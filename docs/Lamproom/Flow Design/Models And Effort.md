@@ -39,8 +39,8 @@ As built in lr-run-flow (2026-10-23), capability negotiation is deferred: nothin
 
 > **Draft mode** — A switch that forces every step onto the cheapest, fastest AI while you're tinkering with the recipe rather than the code. — feature map §7
 
-> [!warning] Not built (2026-11-10)
-> Draft mode is designed only. Neither lr-run-flow nor the flow designer has a draft switch, and nothing overrides a step's `model` or `effort`. `draftFlow` (`cli/src/flow-files.ts`) checks the designer's unsaved edit; it is not draft mode.
+> [!info] Built 2026-11-30, differently
+> Draft mode is a project setting, not a designer switch. When it is on, `lr-run-flow` runs every AI step on OpenCode with OpenRouter's free router (`openrouter/openrouter/free`), whatever `model`, `class` or `effort` the step names: a testing aid, not the haiku/low switch below. See [[Draft Mode]]. `draftFlow` (`cli/src/flow-files.ts`) checks the designer's unsaved edit; it is not draft mode.
 
 | Source | What it does |
 |---|---|

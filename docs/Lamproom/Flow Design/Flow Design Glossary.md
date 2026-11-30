@@ -37,7 +37,7 @@ module: Flow Design
 | **Budget** | `max_budget_usd`: *"The most this step may spend on one attempt."* (flow-designer guide) In lr-run-flow, `limits.budget_usd`, optional; in a flow with no ceiling, `--check` warns about an agent step with neither it nor `limits.max_turns`. |
 | **Ceiling per task** | The canvas bar's sum of every step's budget. lr-run-flow states one instead: the flow's required `budget_usd`, the most the whole flow may spend, `0` for none (Alex's call, 2026-10-23, Flow Design #12). Each agent run may spend only what is left, and once it is spent the flow pauses (Claude's call). See [[Step Guardrails#Ceiling per task]]. |
 | **Model alias / logical id** | `haiku`, `sonnet`, `opus` are Claude aliases, not native ids (the CLI reports ids like `claude-fable-5-1`). In v1 the alias is the logical id (D20). See [[Models And Effort]] and [[Logical Model Ids]]. lr-run-flow takes native ids per adapter: a Claude alias or id, OpenCode's `provider/model` (Claude's call). |
-| **Draft mode** | A switch that forces every step onto the cheapest model while you iterate on the recipe. Not a version. Not built (2026-11-10). |
+| **Draft mode** | A project setting that runs every AI step on OpenCode with OpenRouter's free router while you try flows out. Not a version. Built 2026-11-30 as a testing aid; the designer's haiku/low switch is not built. |
 | **Library** | All flows you can start from, filtered by domain and grouped by name. See [[Flow Library]]. |
 | **Domain** | The job a flow does — Analysis, PO / PM, SDLC, QA, Platform, Design, Marketing — taken from the role starter packs. |
 | **Author** | Who published a flow: `@core`, `@alex`, `@team-sec`, `@pm-guild`, `@growth`. |
