@@ -8,5 +8,7 @@ steps:
     skill: /repo-analyst
     produces: [proposal]
     write_roots: []                # it edits nothing but its output file
-    permissions: { allow: [Read, Grep, Glob, Write], deny: [Bash, Edit, WebFetch, WebSearch] }
+    # No Edit in deny: OpenCode has one edit permission for Write and Edit, so denying Edit would stop the output
+    # file too. write_roots: [] already keeps every write in the artifacts folder, on both agent CLIs.
+    permissions: { allow: [Read, Grep, Glob, Write], deny: [Bash, WebFetch, WebSearch] }
     limits: { max_turns: 40 }

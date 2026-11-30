@@ -155,7 +155,7 @@ export function describe<K extends SettingKey>(k: K, value: Settings[K]): string
     case 'knowledge':
       return knowledgeText(x as Knowledge);
     default:
-      return x ? 'on: every step on the cheapest model' : 'off: steps use their own models';
+      return x ? 'on: every AI step on OpenRouter’s free router' : 'off: steps use their own models';
   }
 }
 

@@ -1763,3 +1763,13 @@ test('a run started in draft mode resumes on the router after draft mode is turn
   assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
   assert.deepEqual(s.script.specs.map((x) => x.model), [DRAFT_MODEL, DRAFT_MODEL]);
 });
+
+test('a --folder given from the home folder (~/…) still finds its project in draft mode', async (t) => {
+  const s = setup(DRAFTED);
+  draftProject(s.base);
+  const home = process.env.HOME;
+  process.env.HOME = s.base;
+  t.after(() => (home === undefined ? delete process.env.HOME : (process.env.HOME = home)));
+  assert.equal(await runFlow(['--folder', '~/proj', '--task', 'task.md', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
+});

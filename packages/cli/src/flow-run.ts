@@ -14,7 +14,7 @@ import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Questi
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, terminalAnswerer } from './ask/terminal.ts';
-import { isDir, isFile } from './config.ts';
+import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { artifactPath, execAi, execShell, processStart, shellEnv } from './flow-exec.ts';
@@ -135,7 +135,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
   const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;
   const dataDir = dataDirOf(deps);
   // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
-  const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, resolve(deps.cwd, v.folder));
+  const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
   let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }) } : undefined, undefined, models);
   // Where a run works is its project's to say, before a workspace changes the repo; a check or a diagram runs nothing.
   let isolated: Isolated | undefined;
