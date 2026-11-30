@@ -133,8 +133,10 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
   }
   const yaml = positionals[0];
   const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;
-  let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget } : undefined, undefined, models);
   const dataDir = dataDirOf(deps);
+  // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
+  const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, resolve(deps.cwd, v.folder));
+  let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }) } : undefined, undefined, models);
   // Where a run works is its project's to say, before a workspace changes the repo; a check or a diagram runs nothing.
   let isolated: Isolated | undefined;
   let capped: Capped | undefined;
@@ -167,7 +169,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
       return 2;
     }
     print(`-- workspace ${ws.path} on branch ${ws.branch}${ws.reused ? ', picked up again' : ', new'}`);
-    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget }, undefined, models);
+    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }) }, undefined, models);
   }
   if (!loaded.ok) {
     loaded.errors.forEach((l) => printErr(l));
@@ -394,6 +396,12 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
  * `knowledge`: its knowledge setting, the commit its maps were last built from, and whether that build made them.
  */
 interface Isolated { sandbox?: Sandbox; isolation: Isolation; line: string; repoPath: string; knowledge: { kn: Knowledge; commit?: string | null; built: boolean } }
+
+/** Whether the project `folder` is in has draft mode on (app → type → project); false for a folder in no project. */
+function draftFor(dataDir: string, folder: string): boolean {
+  const p = findProject(dataDir, folder);
+  return !!p && resolveSettings(readAppSettings(dataDir), p.type, p.overrides).draft.value;
+}
 
 /**
  * The isolation `project` gives a run of a flow whose own sandbox is `flowSandbox` (`isolation.ts`); or why it may not
@@ -998,7 +1006,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     // In a box, an agent's outputs are newest there until it ends: no other step's push may overwrite them.
     const mine = step.kind === 'ai' && d.box ? produces.map((type) => artifactPath(d.artifactsDir, type)) : [];
     for (const f of mine) producing.add(f);
-    show(`-- ${cmd.step} attempt ${cmd.attempt} (${step.kind === 'shell' ? 'shell' : `${step.run.adapter} ${step.run.spec.model}${step.resolved ? ` (${step.resolved.class} in ${step.resolved.profile})` : ''}`})`);
+    show(`-- ${cmd.step} attempt ${cmd.attempt} (${step.kind === 'shell' ? 'shell' : `${step.run.adapter} ${step.run.spec.model}${step.draft ? ' (draft mode)' : step.resolved ? ` (${step.resolved.class} in ${step.resolved.profile})` : ''}`})`);
     mkdirSync(d.runDir, { recursive: true });
     mkdirSync(d.artifactsDir, { recursive: true });
     // timeout_minutes counts the run's own time: the clock stops while one of its questions waits for a person.
