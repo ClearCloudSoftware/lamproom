@@ -10,6 +10,7 @@ import { loadFlow } from '../src/flow-config.ts';
 import { modelRules } from '../src/models.ts';
 import { internalFlowText } from '../src/internal-steps.ts';
 import { APP_DEFAULTS, type InternalStep, INTERNAL_STEPS } from '../src/settings.ts';
+import { actionFor, toPermissionRules } from '../../adapters/src/agent/opencode/permissions.ts';
 
 /** A table whose quality profile has an OpenCode model for deep. */
 const DEEP_OPENCODE: ModelRules = {
@@ -41,6 +42,23 @@ test('internal steps: each loads from any folder with the app’s settings appli
     const [first] = Object.values(fresh.config.steps);
     assert.ok(first.kind === 'ai');
     assert.deepEqual([first.run.spec.model, first.run.spec.effort], id === 'repo-analyst' ? ['sonnet', 'high'] : ['haiku', 'medium']);
+  }
+});
+
+test('an internal step on OpenCode may write its output: OpenCode has one edit permission for Write and Edit', () => {
+  for (const id of Object.keys(INTERNAL_STEPS) as InternalStep[]) {
+    const dir = temp();
+    writeFileSync(join(dir, 'task.md'), 'Analyse this.\n');
+    writeFileSync(join(dir, `${id}.yaml`), internalFlowText(id, { adapter: 'opencode', class: 'deep', budgetUsd: 0.1 }));
+    const r = loadFlow(`${id}.yaml`, dir, { folder: dir, task: 'task.md' }, undefined, DEEP_OPENCODE);
+    assert.ok(r.ok, r.ok ? '' : r.errors.join('\n'));
+    const [step] = Object.values(r.config.steps);
+    assert.ok(step.kind === 'ai');
+    const rules = toPermissionRules(step.run.spec);
+    assert.equal(actionFor(rules, 'edit', join(dir, 'out.md')), 'allow', `${id} could not write its output`);
+    assert.equal(actionFor(rules, 'bash', 'ls'), 'deny', `${id} must never get a shell`);
+    // Its writes stay in the artifacts folder: the guard keeps them off the repo, not the deny list.
+    assert.deepEqual(step.run.spec.guards?.writeRoots, []);
   }
 });
 

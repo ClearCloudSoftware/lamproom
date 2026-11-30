@@ -9,5 +9,6 @@ steps:
     skill: /backlog-importer
     produces: [tasks]
     write_roots: []
-    permissions: { allow: [Write], deny: [Read, Glob, Grep, Bash, Edit, WebFetch, WebSearch] }
+    # No Edit in deny: OpenCode has one edit permission for Write and Edit (see repo-analyst/flow.yaml).
+    permissions: { allow: [Write], deny: [Read, Glob, Grep, Bash, WebFetch, WebSearch] }
     limits: { max_turns: 6 }

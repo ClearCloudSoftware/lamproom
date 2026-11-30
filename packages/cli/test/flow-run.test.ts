@@ -21,7 +21,7 @@ import { addMemories, memoryFile, readMemories, RECALL_HEAD } from '../src/memor
 import { renderPrompt } from '@lamproom/core';
 import type { RunDeps } from '../src/run.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
-import { APP_DEFAULTS } from '../src/settings.ts';
+import { APP_DEFAULTS, DRAFT_MODEL } from '../src/settings.ts';
 import { DELIVERY, flowProject, registerProject, RUN } from './fixtures/flow.ts';
 
 const USAGE = [
@@ -1719,4 +1719,57 @@ test("memory: Lamproom's own runs neither recall nor save", { timeout: 10_000 },
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
   assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
   assert.equal(readFileSync(memoryFile(s.data, 'p-1'), 'utf8'), before);
+});
+
+// --- draft mode (specs/2026-11-30-draft-mode-free-router-design.md)
+
+/** Sets the fixture's project's draft override, approves the router and saves a fresh OpenRouter list, so nothing is fetched. */
+function draftProject(base: string, draft = true) {
+  const data = join(base, 'data');
+  const file = join(data, 'projects.json');
+  const projects = JSON.parse(readFileSync(file, 'utf8')) as { overrides: Record<string, unknown> }[];
+  writeFileSync(file, JSON.stringify(projects.map((p) => ({ ...p, overrides: { ...p.overrides, draft } }))));
+  const router = { id: DRAFT_MODEL, free: true, price: { in: 0, out: 0 } };
+  writeFileSync(join(data, 'openrouter-models.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), models: [{ ...router, name: 'Free Models Router', context: 200_000 }] }));
+  assert.ok(updateAppSettings(data, { opencodeModels: [{ ...router, approvedAt: '2026-11-30T00:00:00.000Z' }] }).ok);
+}
+const DRAFTED = 'budget_usd: 0\ndefaults: { adapter: claude-code, class: standard, effort: high, limits: { max_turns: 5 } }\nsteps:\n  build: { prompt: prompts/build.md }\n';
+const DRAFT_LINE = `-- build attempt 1 (opencode ${DRAFT_MODEL} (draft mode))`;
+
+test('a project in draft mode runs every ai step on OpenCode and the free router', async () => {
+  const s = setup(DRAFTED);
+  draftProject(s.base);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
+  assert.deepEqual(s.script.specs.map((x) => [x.model, x.effort]), [[DRAFT_MODEL, undefined]]);
+});
+
+test("--workspace keeps draft mode in the task's worktree", async () => {
+  const s = setup(DRAFTED);
+  gitProj(s.base);
+  draftProject(s.base);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
+});
+
+test('a run started in draft mode resumes on the router after draft mode is turned off', { timeout: 10_000 }, async () => {
+  const s = setup(DRAFTED, { build: ['hang', 'pass'] });
+  draftProject(s.base);
+  when(() => s.script.timeline.includes('start:build'), () => s.signals.emit('SIGINT'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 130);
+  draftProject(s.base, false);
+  s.out.length = 0;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
+  assert.deepEqual(s.script.specs.map((x) => x.model), [DRAFT_MODEL, DRAFT_MODEL]);
+});
+
+test('a --folder given from the home folder (~/…) still finds its project in draft mode', async (t) => {
+  const s = setup(DRAFTED);
+  draftProject(s.base);
+  const home = process.env.HOME;
+  process.env.HOME = s.base;
+  t.after(() => (home === undefined ? delete process.env.HOME : (process.env.HOME = home)));
+  assert.equal(await runFlow(['--folder', '~/proj', '--task', 'task.md', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
 });

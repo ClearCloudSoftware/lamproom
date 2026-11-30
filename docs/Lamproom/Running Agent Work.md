@@ -222,7 +222,7 @@ To start a run, click **Run**. The runs page opens its **New run** sheet on the 
 - **No known-types list.** A typo in `requires` fails as *no step before it produces that*. Capability-contract, provider-match, and tool-intersection checks aren't built.
 - **The sandbox key is per flow, and the project's isolation is its floor** (2026-11-13): the key may keep that tier or make it stricter, never weaker ([[Repository Trust And Sandboxing#Built]]). The top-level `sandbox:` key sets `runtime` (`docker` by default, or `opensandbox`), `image`, `env`, `egress`, and `credentials`; a per-step `sandbox` is an unknown key. The designer has no field for it and keeps it as written.
 - **Placeholders aren't filled.** `{{…}}` reaches the agent as written.
-- **Designed, not built:** draft mode, `board_order` board columns, the library's domains, authors, variants, preview, and **Use this flow**, and the *unattended and unsandboxed* flag. The built library has search and a shape glyph derived from the routes.
+- **Designed, not built:** the designer's draft-mode switch (draft mode itself is a project setting, below), `board_order` board columns, the library's domains, authors, variants, preview, and **Use this flow**, and the *unattended and unsandboxed* flag. The built library has search and a shape glyph derived from the routes.
 - **Local only.** The flows API returns `403` unless the request's `Host` is `localhost`, `127.0.0.1`, or `[::1]`.
 - Many of these rules are decisions dated 2026-10-23 and 2026-10-24 that remain open to review.
 
@@ -468,7 +468,7 @@ To add a provider, follow the acceptance test from the design:
 
 - **Built (2026-10-18, fixed 2026-10-22):** the port, the Claude Code and OpenCode adapters, Replay, `lr-run-agent`, and the ask-user shim. The decisions behind the 2026-10-22 fixes are open to Alex's review.
 - **Built (2026-10-23):** `lr-run-flow`, which runs several agent and shell steps as one flow. It is a terminal stand-in for the runner.
-- **Not built:** the runner, job queue, database (`runs`, `run_events`), the designed run routes over `run_events` (the app's `app/api/runs/` routes read `lr-run-flow`'s run folders instead), `PricingService`, `SpecTransform` and draft mode, and context-replay for resume.
+- **Not built:** the runner, job queue, database (`runs`, `run_events`), the designed run routes over `run_events` (the app's `app/api/runs/` routes read `lr-run-flow`'s run folders instead), `PricingService`, `SpecTransform`, and context-replay for resume. Draft mode is built without a transform: a project setting that puts every AI step on OpenCode with OpenRouter's free router (2026-11-30).
 - **Capability negotiation is design only.** No code reads `provider.capabilities`. Claude Code and OpenCode both declare all eleven flags, although OpenCode honours several in part: `plugins` mounts only `<dir>/skills`, `partial_stream` emits one `usage` event per step, and the adapter enforces `budget_cap` itself and never trips on an unpriced model.
 - **Built (2026-11-13):** approved OpenCode models and a saved OpenRouter key. **Built (2026-11-15):** Ollama on this machine as a second source, local models only. Only OpenRouter and Ollama models can be approved, so an OpenCode step on another provider is refused.
 - **No shared logical model vocabulary.** The Claude adapter passes aliases through as written. `lr-run-agent` builds OpenCode with an empty `models` table, so OpenCode needs `providerID/modelID`.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { draftFrom, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { describe, draftFrom, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -64,4 +64,9 @@ test('summaries: what each setting comes to, overridden or inherited', () => {
   assert.equal(summary(fresh(), ctx()).budget, 'no cap: only each flow’s own budget');
   assert.equal(s.knowledge, 'Serena and graphify, rebuilt when the base branch moves');
   assert.equal(s.escalation, '#lamproom, after 5 min');
+});
+
+test('the draft mode summary says what it does: every AI step on the free router', () => {
+  assert.equal(describe('draft', true), 'on: every AI step on OpenRouter’s free router');
+  assert.equal(describe('draft', false), 'off: steps use their own models');
 });

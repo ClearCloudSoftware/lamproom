@@ -28,6 +28,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Desktop app on Windows]]
 - [[#License]]
 - [[#Model classes]]
+- [[#Draft mode]]
 
 ## Run flow engine
 
@@ -572,3 +573,17 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 8. **The launch line nests brackets:** `(claude-code sonnet (standard in balanced))`.
 9. **Machine doctor.** Any `modelRules` failure is reported as "settings.json does not parse".
 10. **Flow designer chip effort.** The chip and the summary take the effort from the merged launch, so a step with its own class, or one whose inherited effort is dropped, still shows the effort from `defaults`.
+
+## Draft mode
+
+Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers/specs/2026-11-30-draft-mode-free-router-design.md`. Left open:
+
+1. **A testing aid.** Draft mode runs everything on OpenRouter's free router while Lamproom is being built. Once the app is stable, remove it or give it back its PRD meaning, the cheapest models.
+2. **The router is a black box.** OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, the run doesn't say which model answered, and OpenCode's catalogue caps its output at 8k tokens.
+3. **Free limits stall or end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429. OpenCode retries provider errors itself (its session has a `retry` status, which the adapter drops), so a step may look stuck rather than fail; AI steps have no default timeout. Not checked against OpenCode 1.19.3's retry policy. Set `timeout_minutes` on steps you try in draft mode.
+4. **Not everywhere.** `lr-run-agent`, `lr-run-flow --check` and the flow designer ignore draft mode. No test pins that `--check` and `--mermaid` with `--folder --task` ignore it (`flow-run.ts`, the `!v.check && !v.mermaid` guard).
+5. **A flow's own `sandbox:` lists win.** A flow whose `sandbox:` names `env` (Docker) or `egress`/`credentials` (OpenSandbox) itself keeps them in draft mode, so its box gets no `OPENROUTER_API_KEY` or `openrouter.ai` and the step fails at run time instead of being refused before launch (`flow-config.ts`, the sandbox block). No built-in flow sets `sandbox:`.
+6. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
+7. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked was not checked.
+8. **The project's monthly cap still applies.** A draft run costs nothing, but a project over its cap still refuses it (`flow-run.ts`, `projectCap`). Alex's call whether draft runs should pass.
+9. **Noise and small gaps.** Every draft step prints *"no price for openrouter/openrouter/free: its cost shows as $0, and limits.budget_usd cannot stop it"*. `lr-doctor` loads flows without draft mode, so it can say OpenCode and OpenRouter aren't needed when every draft run needs both (`doctor-needs.ts`). `RunInputs` in `flow-config.ts` has two doc comments in a row, so hover shows only the new one; `AiStep`'s doesn't mention `draft`.

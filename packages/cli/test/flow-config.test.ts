@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import type { FlowDef } from '@lamproom/core';
 import { CLOSING } from '../src/config.ts';
 import type { ModelRules } from '../src/config.ts';
-import { loadFlow, OUTCOME_CLOSING, toMermaid } from '../src/flow-config.ts';
+import { agentNeeds, loadFlow, NEEDS, OUTCOME_CLOSING, toMermaid } from '../src/flow-config.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { modelRules } from '../src/models.ts';
-import { APP_DEFAULTS } from '../src/settings.ts';
+import { APP_DEFAULTS, DRAFT_MODEL, FREE_WARNING, MODELS_PAGE } from '../src/settings.ts';
 import { DELIVERY, flowProject, RUN_IN } from './fixtures/flow.ts';
 
 /** DELIVERY with one piece of text replaced. */
@@ -338,4 +338,40 @@ test('a model in defaults warns once, naming defaults.model', () => {
   const r = loadClass(yaml, RULES);
   assert.ok(r.ok, JSON.stringify(r));
   assert.deepEqual(r.config.warnings, ['defaults.model: names a model directly; class: lets the profile in use pick it']);
+});
+
+// --- draft mode: every ai step on OpenCode and OpenRouter's free router (specs/2026-11-30-draft-mode-free-router-design.md)
+
+const DRAFT_IN = { ...RUN_IN, draft: true };
+
+test('draft mode puts every ai step on OpenCode and the free router, whatever it names; a shell step stays', () => {
+  // deep has no claude-code cell in RULES, and tests names a paid model: draft mode overrides both
+  const yaml = change('defaults: { adapter: claude-code, model: sonnet,', 'defaults: { adapter: claude-code, class: deep, effort: max,');
+  const r = loadFlow('flow.yaml', flowProject(yaml), DRAFT_IN, undefined, RULES);
+  assert.ok(r.ok, JSON.stringify(r));
+  const ai = Object.entries(r.config.steps).flatMap(([n, s]) => (s.kind === 'ai' ? [[n, s.run.adapter, s.run.spec.model, s.run.spec.effort, s.resolved, s.draft]] : []));
+  assert.deepEqual(ai, ['plan', 'implement', 'tests', 'review'].map((n) => [n, 'opencode', DRAFT_MODEL, undefined, undefined, true]));
+  assert.deepEqual(r.config.steps.check, { kind: 'shell', command: 'pnpm test', timeoutMinutes: 30 });
+  assert.deepEqual(agentNeeds(r.config.steps), [NEEDS.openrouter]);
+  assert.ok(!r.config.warnings.some((w) => w.includes('names a model directly')), r.config.warnings.join('\n'));
+});
+
+test('a draft run is refused when the free router is not approved, and warned of as a free model when it is', () => {
+  const base = flowProject(classFlow(''));
+  const data = join(base, 'data');
+  assert.deepEqual(loadFlow('flow.yaml', base, DRAFT_IN, undefined, modelRules(data)), {
+    ok: false,
+    errors: [`flow.yaml: steps.x.model: ${DRAFT_MODEL} is not an approved model; approve it in ${MODELS_PAGE}`],
+  });
+  assert.ok(updateAppSettings(data, { opencodeModels: [{ id: DRAFT_MODEL, free: true, price: { in: 0, out: 0 }, approvedAt: '2026-11-30T00:00:00.000Z' }] }).ok);
+  const r = loadFlow('flow.yaml', base, DRAFT_IN, undefined, modelRules(data));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.ok(r.config.warnings.includes(`steps.x.model: ${DRAFT_MODEL} is ${FREE_WARNING}`), r.config.warnings.join('\n'));
+});
+
+test("a plugin command, which only Claude Code runs, refuses a draft run instead of running without it", () => {
+  const yaml = change('{ prompt: prompts/plan.md,', '{ prompt: prompts/plan.md, plugins: [tools], skill: /tools:plan,');
+  const base = flowProject(yaml, { 'tools/.keep': '', 'tools/commands/plan.md': 'x' });
+  assert.ok(loadFlow('flow.yaml', base, RUN_IN).ok);
+  assert.deepEqual(loadFlow('flow.yaml', base, DRAFT_IN), { ok: false, errors: ['flow.yaml: steps.plan.skill: "plan" is a command of plugin "tools", and OpenCode loads only skills (SKILL.md)'] });
 });

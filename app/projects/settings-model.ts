@@ -18,7 +18,7 @@ export const SETTING_PAGES: SettingPageDef[] = [
   { id: 'escalation', title: 'Escalation', key: 'escalation', errs: ['channel', 'nudge'], intro: 'Where and how soon a question nobody answered in Lamproom is posted to chat.' },
   { id: 'memory', title: 'Memory', key: 'memory', intro: 'Whether runs remember facts about this codebase between them.' },
   { id: 'knowledge', title: 'Knowledge', key: 'knowledge', intro: 'Maps of the code that agents query instead of reading every file. Lamproom rebuilds them from the repo; nobody edits them by hand.' },
-  { id: 'draft', title: 'Draft mode', key: 'draft', intro: 'Every step on the cheapest model, while you are trying flows out on this project.' },
+  { id: 'draft', title: 'Draft mode', key: 'draft', intro: 'Every AI step runs on OpenCode with OpenRouter’s free router, so trying flows out on this project costs nothing.' },
 ];
 
 export const ON_LIMIT = { pause: 'pause new runs', ask: 'ask me first' } as const;
@@ -155,7 +155,7 @@ export function describe<K extends SettingKey>(k: K, value: Settings[K]): string
     case 'knowledge':
       return knowledgeText(x as Knowledge);
     default:
-      return x ? 'on: every step on the cheapest model' : 'off: steps use their own models';
+      return x ? 'on: every AI step on OpenRouter’s free router' : 'off: steps use their own models';
   }
 }
 
