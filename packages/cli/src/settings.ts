@@ -82,6 +82,8 @@ export const isLocal = (id: string) => id.startsWith('ollama/');
 export const MODELS_PAGE = 'Settings → Agents → OpenCode models';
 /** What a free model costs instead of money, as the pages and the flow check say it. */
 export const FREE_WARNING = 'a free model: its provider may keep your prompts and train on them, and the prompts include the project’s code';
+/** What every AI step runs on in draft mode: OpenCode on OpenRouter's free router (a testing aid; Deferred Work, Draft mode). */
+export const DRAFT_MODEL = 'openrouter/openrouter/free';
 
 const perM = (n: number) => `$${Number(n.toFixed(4))}`;
 /**

@@ -15,7 +15,7 @@ import type { ModelRules, RunConfig } from './config.ts';
 import { PROJECT_FILE, projectSettings } from './project.ts';
 import type { Limits } from './project.ts';
 import type { Isolation } from './isolation.ts';
-import { CLASSES, cellProblem, isLocal } from './settings.ts';
+import { CLASSES, cellProblem, DRAFT_MODEL, isLocal } from './settings.ts';
 import type { ModelClass, Profile } from './settings.ts';
 
 export const OUTCOME_CLOSING =
@@ -25,7 +25,7 @@ export const OUTCOME_CLOSING =
  * `verdict`: its routes or its approval gate use the outcome, so it is offered set_outcome. `resolved`: the class it asked
  * for and the profile that picked its model, as the run started; absent for a step that named its model.
  */
-export interface AiStep { kind: 'ai'; run: RunConfig; timeoutMinutes?: number; verdict: boolean; resolved?: { class: ModelClass; profile: Profile } }
+export interface AiStep { kind: 'ai'; run: RunConfig; timeoutMinutes?: number; verdict: boolean; resolved?: { class: ModelClass; profile: Profile }; draft?: true }
 /** `fromProject`: the step's `shell:` is empty, so it runs the project's `check_command` (`.lamproom.yaml`). */
 export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: number; fromProject?: true }
 /**
@@ -48,7 +48,8 @@ export type FlowLoadResult = { ok: true; config: FlowConfig } | { ok: false; err
  * What one run of a recipe adds, as typed: relative paths resolve against the folder lr-run-flow starts in.
  * `budgetUsd` replaces the recipe's `budget_usd` for this run.
  */
-export interface RunInputs { folder: string; task: string; budgetUsd?: number }
+/** `draft`: the run's project is in draft mode, so every AI step runs on OpenCode and `DRAFT_MODEL`. */
+export interface RunInputs { folder: string; task: string; budgetUsd?: number; draft?: boolean }
 
 const SHELL_TIMEOUT_MINUTES = 30;
 /** Step names and artifact types become file names; lowercase only, since macOS treats Plan.md and plan.md as one file. */
@@ -257,7 +258,12 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
     const { class: asked, ...launchKeys } = merged;
     launchKeys.model = level.model;
     let resolved: AiStep['resolved'];
-    if (level.model === undefined && merged.adapter && models?.resolveClass) {
+    if (run?.draft) {
+      // ponytail: draft mode is a testing aid; one constant, no class (Deferred Work, Draft mode)
+      launchKeys.adapter = 'opencode';
+      launchKeys.model = DRAFT_MODEL;
+      delete launchKeys.effort;
+    } else if (level.model === undefined && merged.adapter && models?.resolveClass) {
       const cls = asked ?? 'standard';
       const cell = models.resolveClass(cls, merged.adapter);
       if ('error' in cell) {
@@ -307,6 +313,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
       run: { yamlPath: read.abs, ...r.config },
       verdict,
       ...(resolved && { resolved }),
+      ...(run?.draft && { draft: true as const }),
       ...(st.timeout_minutes !== undefined && { timeoutMinutes: st.timeout_minutes }),
     };
   }
