@@ -28,6 +28,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Desktop app on Windows]]
 - [[#License]]
 - [[#Model classes]]
+- [[#Draft mode]]
 
 ## Run flow engine
 
@@ -572,3 +573,12 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 8. **The launch line nests brackets:** `(claude-code sonnet (standard in balanced))`.
 9. **Machine doctor.** Any `modelRules` failure is reported as "settings.json does not parse".
 10. **Flow designer chip effort.** The chip and the summary take the effort from the merged launch, so a step with its own class, or one whose inherited effort is dropped, still shows the effort from `defaults`.
+
+## Draft mode
+
+Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers/specs/2026-11-30-draft-mode-free-router-design.md`. Left open:
+
+1. **A testing aid.** Draft mode runs everything on OpenRouter's free router while Lamproom is being built. Once the app is stable, remove it or give it back its PRD meaning, the cheapest models.
+2. **The router is a black box.** OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, and the run doesn't say which model answered.
+3. **Free limits end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429 and the step fails. Nothing waits or retries.
+4. **Not everywhere.** `lr-run-agent`, `lr-run-flow --check` and the flow designer ignore draft mode.

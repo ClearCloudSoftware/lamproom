@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { Input } from '@/components/ui/input';
 import type { SettingKey } from '../../packages/cli/src/settings.ts';
 import { SlackNote } from '../settings/slack.tsx';
-import { TRUST } from '../../packages/cli/src/settings.ts';
+import { DRAFT_MODEL, FREE_WARNING, MODELS_PAGE, TRUST } from '../../packages/cli/src/settings.ts';
 import {
   type Ctx,
   describe,
@@ -29,9 +29,6 @@ import {
 } from './settings-model.ts';
 
 interface PageProps { draft: Draft; onChange: (d: Draft) => void; ctx: Ctx; mode: Mode }
-
-/** Not acted on yet: each later phase of the projects work makes one of these real. */
-const NOT_YET = 'Saved now; Lamproom does not act on it yet.';
 
 export const lbl = 'text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase';
 const desc = 'm-0 font-sans text-xs text-muted-foreground';
@@ -230,7 +227,7 @@ const PAGES: Record<Exclude<PageId, 'overview'>, (p: PageProps) => ReactNode> = 
   },
   draft: (p) => (
     <Sets>
-      <Setting k="draft" title="Draft mode" p={p} footnote={NOT_YET}>
+      <Setting k="draft" title="Draft mode" p={p} footnote={`Approve ${DRAFT_MODEL} in ${MODELS_PAGE} first. It is ${FREE_WARNING}.`}>
         <Seg label="Draft mode" value={String(p.draft.v.draft) as 'true' | 'false'} options={onOff} onPick={(v) => set(p, { draft: v === 'true' })} />
       </Setting>
     </Sets>
