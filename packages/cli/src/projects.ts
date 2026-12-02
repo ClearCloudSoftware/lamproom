@@ -412,13 +412,14 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
     const problems = needsCheck.length
       ? [`${p.defaultFlow}'s ${needsCheck.join(', ')} run${needsCheck.length === 1 ? 's' : ''} the project's check command, and none is set; set one, or a run will be refused`]
       : [];
+    const typeProblem = Object.hasOwn(PROJECT_TYPES, p.type) ? [] : [`the project's type "${p.type}" is not one Lamproom knows; its settings are the app's`];
     return {
       ...p,
       baseBranch: p.baseBranch ?? null, // a record from before base branches has none
       checkCommand,
       limits: settings.ok ? settings.settings.limits : {},
       settings: resolved,
-      problems: [...(settings.ok ? [] : settings.errors), ...problems, ...budget, ...(isDir(p.repoPath) ? repoProblems(p) : [])],
+      problems: [...typeProblem, ...(settings.ok ? [] : settings.errors), ...problems, ...budget, ...(isDir(p.repoPath) ? repoProblems(p) : [])],
       runs: counts,
       weekSpendUsd,
       monthSpendUsd,

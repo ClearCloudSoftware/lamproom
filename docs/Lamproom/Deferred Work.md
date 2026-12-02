@@ -89,11 +89,9 @@ Minor problems the final review of the new project wizard found (branch `feature
 ### Projects server
 
 - **Finished clone jobs are never dropped.** `globalThis.__fbClones` in `clone.ts` keeps every job until the server restarts. Drop done or failed jobs after some minutes.
-- **A project record with an unknown `type` crashes `GET /api/projects`.** `PROJECT_TYPES[record.type]` is undefined for a hand-edited record. Skip or mark that record instead.
 
 ### Projects code
 
-- **`/settings` resolves the app's values through the `research` type** (`app/settings/settings.tsx`, two places). It works only because Research sets nothing; once it gets defaults, `/settings` shows them as the app's. Resolve with no type.
 - **A doc comment in `packages/cli/src/project.ts` sits above the wrong function.** The `setLimits` comment is directly above `limitsError`, not `setLimits`.
 
 ## Isolation enforcement

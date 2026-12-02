@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunSummary } from '../src/flow-logs.ts';
 import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
-import { APP_DEFAULTS } from '../src/settings.ts';
+import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import { addMemories, memoryFile } from '../src/memory.ts';
 import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, seedOnce, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
@@ -99,6 +99,13 @@ test('the first look seeds a scratch project with a commit and a passing check, 
   removeProject(data, p.id);
   seedOnce(data, lib);
   assert.deepEqual(readProjects(data), []); // removing the seed does not bring it back
+});
+
+test("a record with an unknown type is listed with a problem, on the app's settings", () => {
+  const p = value(createProject(temp(), flows(), { type: 'software', name: 'Api', repoPath: repo() }));
+  const [view] = viewProjects([{ ...p, type: 'bogus' as ProjectTypeId }], [], temp(), APP_DEFAULTS);
+  assert.equal(view.settings.trust.from, 'app');
+  assert.ok(view.problems.some((x) => x.includes('bogus')));
 });
 
 test("a card counts the runs in the project's repo by status, and what the last seven days' runs cost", () => {

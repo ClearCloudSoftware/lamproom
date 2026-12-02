@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
 import type { ProviderModel } from '@lamproom/core';
-import { APP_DEFAULTS, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, resolveSettings } from '../src/settings.ts';
+import { APP_DEFAULTS, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-settings-')));
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
@@ -151,4 +151,10 @@ test('a settings.json holding null, or a list, falls back to the defaults', () =
     writeFileSync(join(data, 'settings.json'), raw);
     assert.deepEqual(readAppSettings(data), APP_DEFAULTS);
   }
+});
+
+test("settings resolve on the app's values with no type, or one PROJECT_TYPES does not own", () => {
+  assert.ok(Object.values(resolveSettings(APP_DEFAULTS, null, {})).every((s) => s.from === 'app'));
+  assert.ok(Object.values(resolveSettings(APP_DEFAULTS, 'bogus' as ProjectTypeId, {})).every((s) => s.from === 'app'));
+  assert.ok(Object.values(resolveSettings(APP_DEFAULTS, 'toString' as ProjectTypeId, {})).every((s) => s.from === 'app')); // an inherited key is not a type
 });

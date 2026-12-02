@@ -209,8 +209,8 @@ function Inherited({ p, page }: { p: ProjectView; page: PageId }) {
   });
   const def = SETTING_PAGES.find((x) => x.id === page)!;
   if (!app.data) return <Loader />;
-  const type = PROJECT_TYPES[p.type];
-  const ctx = { base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type.name, flows: type.flows, repo: { name: p.name, branch: p.baseBranch } };
+  const type = Object.hasOwn(PROJECT_TYPES, p.type) ? PROJECT_TYPES[p.type] : null; // a hand-edited record can name a type that does not exist
+  const ctx = { base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type?.name ?? p.type, flows: type?.flows ?? [], repo: { name: p.name, branch: p.baseBranch } };
   const dirty = JSON.stringify(toOverrides(draft)) !== JSON.stringify(p.overrides) || JSON.stringify(toLimits(draft)) !== JSON.stringify(p.limits);
   const ok = problems(draft, ctx).ok;
   return (

@@ -240,11 +240,11 @@ export function TaskProvidersPage() {
 
 function Defaults({ view }: { view: AppView }) {
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<Draft>(() => draftFrom(resolveSettings(view.app, 'research', {}), {}));
+  const base = resolveSettings(view.app, null, {});
+  const [draft, setDraft] = useState<Draft>(() => draftFrom(base, {}));
   const [page, setPage] = useState<PageId>('overview');
   const save = useMutation({ mutationFn: () => updateAppSettings(toSettings(draft)), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settings'] }) });
-  // 'research' sets nothing over the app's, so this resolves to the app's own values.
-  const ctx = { base: resolveSettings(view.app, 'research', {}), os: view.machine.os, typeName: 'project', flows: [] };
+  const ctx = { base, os: view.machine.os, typeName: 'project', flows: [] };
   const dirty = JSON.stringify(toSettings(draft)) !== JSON.stringify(toSettings(draftFrom(ctx.base, {})));
   const ok = problems(draft, ctx, 'app').ok;
   return (
