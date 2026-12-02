@@ -1,9 +1,10 @@
 // Lamproom's desktop shell: starts the Next server with the system `node` and opens a window onto it.
 // The server keeps the system node so `flow-start`'s `spawn(process.execPath, …)` still runs lr-run-flow with it.
-import { app, BrowserWindow, dialog, shell } from 'electron';
+import { app, BrowserWindow, dialog, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fullPath } from './path.js';
 
@@ -75,7 +76,22 @@ app.on('will-quit', () => {
   server.kill();
 });
 
+// The API refuses writes without this install's key. The server makes `<data>/api-key` before it answers, so it is
+// there once `serve` returns; the window gets it as the cookie the printed link would set.
+async function handKey(url) {
+  const data = process.env.LAMPROOM_DATA_DIR ? resolve(root, process.env.LAMPROOM_DATA_DIR) : join(root, 'data');
+  const file = join(data, 'api-key');
+  let value;
+  try {
+    value = readFileSync(file, 'utf8').trim();
+  } catch (e) {
+    return fail(`Could not read Lamproom's key at ${file}: ${e.message}`);
+  }
+  await session.defaultSession.cookies.set({ url, name: 'lamproom_key', value, httpOnly: true, sameSite: 'strict', path: '/' });
+  return true;
+}
+
 app.whenReady().then(async () => {
   const url = await serve(await pickPort());
-  if (url) open(url);
+  if (url && (await handKey(url))) open(url);
 });

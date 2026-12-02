@@ -129,9 +129,8 @@ From [[Analysis Agent Handoff]]. Decision numbers refer to its *Decisions open t
 
 The final review declined to judge these. I left each as it is.
 
-1. **A sandboxed agent could call Lamproom's API with a faked `Host` header.** This predates this branch and affects every write route, not only Accept. It belongs with the isolation work ([[Isolation Enforcement Handoff]]).
-2. **Whether the analyst's skill files can be reached inside a box.** The skill folder lives in the app, outside the repo. Checking it needs a real, paid run in each sandbox tier.
-3. **The cost of an automatic analysis after every clone.** Up to $0.50 each by default, set at `/settings/internal`. That is the mockup's design; see decision 2.
+1. **Whether the analyst's skill files can be reached inside a box.** The skill folder lives in the app, outside the repo. Checking it needs a real, paid run in each sandbox tier.
+2. **The cost of an automatic analysis after every clone.** Up to $0.50 each by default, set at `/settings/internal`. That is the mockup's design; see decision 2.
 
 ### Analysis agent problems
 

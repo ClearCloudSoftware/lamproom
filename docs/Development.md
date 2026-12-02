@@ -15,7 +15,7 @@ pnpm -s lr-doctor --json   # the same report as JSON (-s: without pnpm's own ban
 pnpm dev
 ```
 
-Then open [http://localhost:3000/flows](http://localhost:3000/flows).
+The first time, open the link it prints, `Lamproom: open http://localhost:3000/?key=<key>`. After that, open [http://localhost:3000/flows](http://localhost:3000/flows).
 
 The designer edits the recipes in `flows/`, the YAML files that `pnpm lr-run-flow` runs. Set `LAMPROOM_FLOWS_DIR` to edit another folder.
 
@@ -26,7 +26,7 @@ The designer edits the recipes in `flows/`, the YAML files that `pnpm lr-run-flo
 
 Save writes the file in place and changes only the lines whose meaning changed, so comments and alignment written by hand survive. It is refused if the file changed on disk since it was opened. A run already started keeps its own copy of the flow.
 
-The flows API answers only on `localhost`. Notes: [Flow Design Screen](Lamproom/Flow%20Design/Flow%20Design%20Screen.md).
+The API answers only on `localhost`, and a write (anything but `GET` and `HEAD`) also needs this install's key. The key is 32 random bytes in `<data>/api-key` (`LAMPROOM_DATA_DIR`, else `data/`), readable only by you. The server makes it as it starts and prints a link that carries it. Opening the link sets the `lamproom_key` cookie (HttpOnly, SameSite=Strict, for a year) and takes you to `/`. Without the cookie, reads still work and a write gets a 403 that says to open the link. A sandboxed step can reach this machine through `host.docker.internal`, but it cannot read the key. `pnpm start` prints the same link. To get the cookie again, for example in another browser, open the link again; `cat data/api-key` shows the key if the link has scrolled away. Notes: [Flow Design Screen](Lamproom/Flow%20Design/Flow%20Design%20Screen.md).
 
 ## The desktop app
 
@@ -35,7 +35,7 @@ pnpm electron:dev        # the app in a window, on `next dev`
 pnpm build && pnpm electron   # the same, on the production build
 ```
 
-`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Links to other sites open in your browser. Closing the window quits the app and stops the server. Electron downloads its binary the first time it runs.
+`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Before the window loads its first page, it sets the `lamproom_key` cookie from `<data>/api-key`, so the desktop app needs no link. Links to other sites open in your browser. Closing the window quits the app and stops the server. Electron downloads its binary the first time it runs.
 
 Opened from Finder or Explorer, an app does not get your terminal's PATH, so `electron/path.js` rebuilds it before the server starts: on macOS and Linux from a login shell (`$SHELL -ilc`, so nvm and Homebrew are found), on Windows from the registry, then the usual install folders that exist. `node --test electron/path.test.js` checks it.
 
