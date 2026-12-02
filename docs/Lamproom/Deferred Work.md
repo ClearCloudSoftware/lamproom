@@ -53,11 +53,9 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 
 | Issue | Effect | Where |
 |---|---|---|
-| A failing step whose only edges are `always` moves on without a gate | `- { from: check, to: review }` without `condition: on_pass` sends a failed check on to review. That is what `always` means, and the reference says so, but it is an easy edge to write by mistake | `cli/src/flow-config.ts`: `--check` could warn about a shell step with only `always` edges |
 | `--resume` runs the pinned `flow.json`, not the edited YAML | A prompt or setting fixed partway through a flow takes a new run; only `--budget-usd` and `--max-runs` can be given again | `cli/src/flow-run.ts` (`resume`). Re-read the prompt files on resume if restarting for a prompt fix becomes a habit |
 | Skills and plugins are not pinned | `flow.json` pins the flow with its task and prompt text, but each launch reads a step's `skills:` and `plugins:` folders afresh, `--resume` included, so an edit to one partway through a flow reaches the runs after it (Claude's call, 2026-10-23) | `cli/src/run.ts` (`withAsking`). Pinning comes with the capability library's pins |
 | No hash names the recipe a run ran | `flow.json` pins each run's copy of the flow, but no version names it, so runs of one recipe can be matched only by comparing their copies. Now that a flow file is a reusable recipe, a hash of it would name its version; none is recorded until something reads it, the flow library or the Monitor (Claude's call, 2026-10-23, open to Alex's review) | `cli/src/flow-run.ts` (the `flow.json` pin). Add the hash when the flow library or the Monitor needs it |
-| Step names that are whole numbers move to the front | Steps named `"1"`, `"2"` load before every other step, whatever the file says, because JavaScript orders integer keys first (unquoted, YAML reads them as numbers, and `--check` refuses them). Only order-dependent output changes: the diagram, the order parallel steps start in, and the *waiting for a decision* list | `cli/src/flow-config.ts` (`Object.entries` of the parsed steps). Keep the YAML document's key order instead |
 
 ### Run flow rough edges
 

@@ -54,6 +54,7 @@ export interface RunInputs { folder: string; task: string; budgetUsd?: number; d
 const SHELL_TIMEOUT_MINUTES = 30;
 /** Step names and artifact types become file names; lowercase only, since macOS treats Plan.md and plan.md as one file. */
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
+const DIGITS = 'a step name needs a letter; JavaScript would move it to the front';
 const BAD_NAME = 'name may only use lowercase letters, digits, - and _';
 const BOTH = 'set class or model, not both';
 const both = (l?: { model?: string; class?: string }) => l?.model !== undefined && l.class !== undefined;
@@ -143,13 +144,17 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
   // YAML reads an unquoted 007 or true as a number or a boolean, and the key turns into "7" or "true".
   const doc = parseDocument(text ?? readFileSync(read.abs, 'utf8'));
   const stepsNode = doc.get('steps');
+  const flagged = new Set<string>();
   for (const item of isMap(stepsNode) ? stepsNode.items : []) {
     if (isScalar(item.key) && typeof item.key.value !== 'string') {
-      bad.push(`steps.${item.key.source}: YAML reads this name as a ${typeof item.key.value}; quote it: "${item.key.source}"`);
+      flagged.add(String(item.key.value));
+      // Quoting an integer would not help: JavaScript puts all-digit keys first, whatever the file's order.
+      bad.push(typeof item.key.value === 'number' && Number.isInteger(item.key.value) ? `steps.${item.key.source}: ${DIGITS}` : `steps.${item.key.source}: YAML reads this name as a ${typeof item.key.value}; quote it: "${item.key.source}"`);
     }
   }
   for (const [name, st] of Object.entries(y.steps)) {
     if (!NAME.test(name)) bad.push(`steps.${name}: ${BAD_NAME}`);
+    else if (/^\d+$/.test(name) && !flagged.has(name)) bad.push(`steps.${name}: ${DIGITS}`);
     for (const key of ['produces', 'requires'] as const) {
       (st[key] ?? []).forEach((type, i) => NAME.test(type) || bad.push(`steps.${name}.${key}.${i}: ${BAD_NAME}`));
     }
@@ -208,6 +213,11 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
       if (st.write_roots) err(4, `${at}.write_roots: not used by a shell step`);
       if ((st.produces ?? []).length > 1) err(5, `${at}.produces: a shell step writes one artifact`);
       const timeoutMinutes = st.timeout_minutes ?? SHELL_TIMEOUT_MINUTES;
+      // A check's failure only stops the flow where a route reads it; an `always` edge sends it on regardless.
+      const out = y.edges.filter((e) => e.from === name);
+      if (st.gate !== 'approval' && out.length && out.every((e) => e.condition === 'always')) {
+        warnings.push(`${at}: a failed check still goes on to ${out.map((e) => e.to).join(', ')}; give the route condition: on_pass to stop on a failure`);
+      }
       if (st.shell !== null) steps[name] = { kind: 'shell', command: st.shell, timeoutMinutes };
       else if (!run || !filesOk) {
         steps[name] = { kind: 'shell', command: '', timeoutMinutes, fromProject: true }; // a recipe alone has no project
