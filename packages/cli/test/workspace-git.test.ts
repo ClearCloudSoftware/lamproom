@@ -37,6 +37,17 @@ function setup() {
   return { base, root, data, runs: join(base, 'runs'), commit, repo };
 }
 
+test('a folder typed in another case, on a case-insensitive disk, resolves to its repo\'s own subfolder', (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  if (!existsSync(join(s.base, 'REPO'))) return t.skip('the temp folder is case-sensitive');
+  mkdirSync(join(s.root, 'Sub'));
+  const top = openRepo(join(s.base, 'REPO'), s.data) as Repo;
+  assert.deepEqual([top.root, top.sub], [s.root, '']);
+  const sub = openRepo(join(s.base, 'REPO', 'sub'), s.data) as Repo;
+  assert.deepEqual([sub.root, sub.sub], [s.root, 'Sub']);
+});
+
 test('the list names each workspace by where it stands against main', async () => {
   const s = setup();
   const ws = worktreeWorkspace(s.root);

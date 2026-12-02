@@ -35,7 +35,7 @@ export function repoOf(folder: string, dataDir: string): { root: string; sub: st
   if (!project) return { error: `${folder} is not in a Lamproom project; create one for its repo first` };
   const dirs = repoGitDirs(project.repoPath, project.repoPath);
   if ('error' in dirs) return { error: dirs.noRepo ? `${folder} is not in a git repository` : dirs.error };
-  return { root: dirs.workTree, sub: relative(dirs.workTree, realpathSync(folder)) };
+  return { root: dirs.workTree, sub: relative(dirs.workTree, realpathSync.native(folder)) };
 }
 
 /** A repo as the pages see it: its top folder, the branch it is on (the base every task branch lands in), and that branch's tip. */
