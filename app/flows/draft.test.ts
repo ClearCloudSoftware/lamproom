@@ -16,6 +16,7 @@ import {
   reworked,
   setCondition,
   shape,
+  stepNameError,
   stepsOf,
   target,
   toDraft,
@@ -34,6 +35,13 @@ test('a parsed flow file becomes a draft, or the reason the canvas cannot draw i
     ['- a', 'steps: [a]', 'steps: { a: 1 }', 'edges: {}', 'edges: [{ from: a, to: [b, c] }]'].map((y) => toDraft(parse(y))),
     ['the file is not a mapping of keys', 'steps: not a mapping of step names', 'steps.a: not a mapping of keys', 'edges: not a list', 'edges.0: needs one from step and one to step'],
   );
+});
+
+test('a step name needs a letter, as the loader says', () => {
+  assert.equal(stepNameError('step-6'), undefined);
+  assert.equal(stepNameError('7a'), undefined);
+  assert.equal(stepNameError('7'), 'a step name needs a letter; JavaScript would move it to the front');
+  assert.equal(stepNameError('Plan'), 'lowercase letters, digits, - and _ only');
 });
 
 test('steps are added, renamed and removed with their routes and entry', () => {

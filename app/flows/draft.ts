@@ -44,6 +44,10 @@ export interface Draft {
 /** Step names and artifact types: what lr-run-flow accepts as a file name. */
 export const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
+/** Why a step name is refused, or undefined; the loader says the same. */
+export const stepNameError = (v: string) =>
+  !NAME.test(v) ? 'lowercase letters, digits, - and _ only' : /^\d+$/.test(v) ? 'a step name needs a letter; JavaScript would move it to the front' : undefined;
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 

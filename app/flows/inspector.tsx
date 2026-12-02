@@ -18,6 +18,7 @@ import {
   reworked,
   setCondition,
   setStep,
+  stepNameError,
   stepsOf,
   target,
   toFlowValues,
@@ -170,7 +171,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
   });
   const names = Object.keys(stepsOf(draft));
   const rename = (to: string) => {
-    if (to !== id && NAME.test(to) && !names.includes(to)) editor.actions.rename(id, to);
+    if (to !== id && !stepNameError(to) && !names.includes(to)) editor.actions.rename(id, to);
   };
   const defaults = draft.defaults ?? {};
   const inherited = (v: unknown, none = 'not set') => (v === undefined ? none : `${String(v)} (flow default)`);
@@ -271,7 +272,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
           <form.Field
             name="name"
             validators={{
-              onChange: ({ value }) => (!NAME.test(value) ? 'lowercase letters, digits, - and _ only' : value !== id && names.includes(value) ? 'another step has that name' : undefined),
+              onChange: ({ value }) => (stepNameError(value) ?? (value !== id && names.includes(value) ? 'another step has that name' : undefined)),
             }}
           >
             {(f) => (
