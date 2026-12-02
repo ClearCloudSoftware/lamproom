@@ -962,6 +962,9 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         if ((e as Error).name === 'ExitPromptError') interrupt(); // Ctrl+C at the prompt
         else crash(e);
       })
+      // The handlers above can throw too (a print to a closed terminal). Before the finally, whose wake would
+      // otherwise let the loop see no asks left and end before the crash is recorded.
+      .catch(crash)
       .finally(() => {
         if (asks.get(step) === abort) asks.delete(step);
         wake();
@@ -1000,9 +1003,9 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   };
   const feed = (event: FlowEvent) => {
     const r = advance(config.flow, state, event);
-    state = r.state;
     mkdirSync(d.runDir, { recursive: true });
     appendFileSync(join(d.runDir, 'flow.jsonl'), JSON.stringify({ at: now().toISOString(), event, commands: r.commands }) + '\n');
+    state = r.state; // after the log line, so a crash never saves a transition flow.jsonl lacks
     save();
     for (const c of r.commands) act(c);
     // A gate the engine has moved past (a rework replaced its step, the flow ended) needs no answer.
@@ -1157,7 +1160,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       await stopAll();
       save();
     } finally {
-      print(`-- continue with: pnpm lr-run-flow --resume ${d.shown}`);
+      if (state.status === 'running') print(`-- continue with: pnpm lr-run-flow --resume ${d.shown}`);
     }
     throw e;
   } finally {

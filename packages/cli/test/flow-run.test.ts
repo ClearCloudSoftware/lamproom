@@ -545,8 +545,12 @@ test('a host error stops every live run, saves the state and rethrows', async ()
   await assert.rejects(runFlow([...RUN, 'flow.yaml'], s.deps), /disk full/);
   const a = s.state().runs.find((r) => r.step === 'a');
   assert.deepEqual([a?.live, a?.wasted], [false, true]);
+  // b's end threw before its log line, so the saved state does not keep it either.
+  assert.equal(s.state().runs.find((r) => r.step === 'b')?.live, true);
   assert.equal(existsSync(join(s.base, 'proj', '.lamproom', 'lock')), false);
   assert.ok(s.out.includes(`-- continue with: pnpm lr-run-flow --resume ${join('runs', STAMPED)}`), s.out.join('\n'));
+  // The hint is for a flow --resume can continue: never after a crash that saved a finished one.
+  if (s.state().status !== 'running') assert.ok(!s.out.some((l) => l.startsWith('-- continue with:')), s.out.join('\n'));
 });
 
 // --- gates and the terminal
@@ -730,6 +734,18 @@ test('Ctrl+C at a gate prompt stops the flow like a first press', { timeout: 10_
   };
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 130);
   assert.equal(s.state().steps.review.state, 'awaiting_approval');
+});
+
+test('a gate prompt whose stop message cannot print still crashes cleanly', { timeout: 10_000 }, async () => {
+  const s = setup(GATE, { review: ['none'] });
+  s.deps.answer = async () => {
+    throw Object.assign(new Error('User force closed the prompt'), { name: 'ExitPromptError' });
+  };
+  s.deps.print = (l) => {
+    s.out.push(l);
+    if (l === '-- stopping') throw new Error('EPIPE');
+  };
+  await assert.rejects(runFlow([...RUN, 'flow.yaml'], s.deps), /EPIPE/);
 });
 
 test('a paused flow resumes from its pinned copy and asks its open gate again', { timeout: 10_000 }, async () => {
