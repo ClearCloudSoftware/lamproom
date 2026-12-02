@@ -54,7 +54,12 @@ function WithView({ children }: { children: (view: AppView) => ReactNode }) {
         {view.error.message}
       </p>
     );
-  return <>{children(view.data)}</>;
+  return (
+    <>
+      <ErrorLine error={view.data.problem ? new Error(view.data.problem) : null} />
+      {children(view.data)}
+    </>
+  );
 }
 
 function ProjectsFolder({ view }: { view: AppView }) {

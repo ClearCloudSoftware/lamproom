@@ -118,7 +118,7 @@ export const newRunHref = (p: Project) => `/runs?new=${encodeURIComponent(p.defa
 export const usd = (n: number) => `$${n.toFixed(2)}`;
 
 /** The app's settings and what the pages need around them (`/api/settings`). */
-export interface AppView { app: AppSettings; defaultFolder: string; machine: { os: string }; github: GhStatus; recentFolders: string[] }
+export interface AppView { app: AppSettings; problem?: string; defaultFolder: string; machine: { os: string }; github: GhStatus; recentFolders: string[] }
 export const appSettingsQuery = queryOptions({ queryKey: ['settings'], queryFn: () => call<AppView>('/api/settings') });
 export const updateAppSettings = (edit: Partial<AppSettings>) => call<AppSettings>('/api/settings', { method: 'PATCH', body: JSON.stringify(edit) });
 

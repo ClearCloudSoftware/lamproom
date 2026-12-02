@@ -26,19 +26,36 @@ function upgradeOld(raw: unknown): unknown {
   return out;
 }
 
-/** The app's settings: the defaults, with what `settings.json` sets over them. */
-export function readAppSettings(dataDir: string): AppSettings {
+/** The file read and checked: the settings it sets, or why it does not pass. No file is no problem. */
+function load(dataDir: string): { data?: Partial<AppSettings>; problem?: string } {
   const file = fileOf(dataDir);
-  if (!isFile(file)) return APP_DEFAULTS;
-  // ponytail: a file that does not pass is ignored, as only this module writes it; say so on /settings if hand edits appear
-  const r = AppSettingsSchema.partial().safeParse(upgradeOld(JSON.parse(readFileSync(file, 'utf8'))));
-  return r.success ? { ...APP_DEFAULTS, ...r.data } : APP_DEFAULTS;
+  if (!isFile(file)) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    return { problem: `${file} does not parse: ${(e as Error).message}` };
+  }
+  const r = AppSettingsSchema.partial().safeParse(upgradeOld(raw));
+  if (r.success) return { data: r.data };
+  const { path, message } = r.error.issues[0];
+  return { problem: `${file} is not valid: ${path.length ? `${path.join('.')}: ` : ''}${message}` };
+}
+
+/** What is wrong with `settings.json`, if anything: it does not parse, or it breaks a rule of the schema. */
+export const appSettingsProblem = (dataDir: string): string | undefined => load(dataDir).problem;
+
+/** The app's settings: the defaults, with what `settings.json` sets over them. A file that does not pass reads as the defaults; `appSettingsProblem` says why. */
+export function readAppSettings(dataDir: string): AppSettings {
+  return { ...APP_DEFAULTS, ...load(dataDir).data };
 }
 
 /** Sets the keys given; a key holding an object is replaced whole. 400 with the first rule broken. */
 export function updateAppSettings(dataDir: string, edit: Partial<AppSettings>): Result<AppSettings> {
   const r = AppSettingsSchema.partial().safeParse(edit);
   if (!r.success) return { ok: false, status: 400, error: r.error.issues[0].message };
+  const problem = appSettingsProblem(dataDir);
+  if (problem) return { ok: false, status: 409, error: `${problem}; fix or delete it, then save again` };
   const next = { ...readAppSettings(dataDir), ...r.data };
   // Each cell set here must be a model its CLI lists (OpenCode: an approved one); a stale cell saved earlier is left alone.
   const mc = r.data.modelClasses;

@@ -6,13 +6,13 @@
 import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readAppSettings } from './app-settings.ts';
+import { appSettingsProblem, readAppSettings } from './app-settings.ts';
 import { isDir, type ModelRules } from './config.ts';
 import { agentNeeds, loadFlow, NEEDS, type Sandbox } from './flow-config.ts';
 import { boxImage } from './isolation.ts';
 import { modelRules } from './models.ts';
 import { readProjects } from './projects.ts';
-import { APP_DEFAULTS, type AppSettings, isLocal, type Knowledge, resolveSettings, TRUST, type Trust } from './settings.ts';
+import { type AppSettings, isLocal, type Knowledge, resolveSettings, TRUST, type Trust } from './settings.ts';
 
 /** `new`: only the tier a new project gets needs it, so a broken one warns and never fails. */
 export type Need = 'yes' | 'new' | 'no';
@@ -66,7 +66,8 @@ export function readSetup(dataDir: string, flowsDir: string): Setup {
       return fallback;
     }
   };
-  const app = read('settings.json', () => readAppSettings(dataDir), APP_DEFAULTS);
+  dataError = appSettingsProblem(dataDir);
+  const app = readAppSettings(dataDir);
   const projects = read('projects.json', () => readProjects(dataDir), []).map((p) => {
     const r = resolveSettings(app, p.type, p.overrides);
     return { id: p.id, name: p.name, trust: r.trust.value, knowledge: r.knowledge.value };

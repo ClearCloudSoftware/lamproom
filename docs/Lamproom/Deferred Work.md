@@ -98,7 +98,6 @@ Minor problems the final review of the new project wizard found (branch `feature
 ### Projects server
 
 - **Finished clone jobs are never dropped.** `globalThis.__fbClones` in `clone.ts` keeps every job until the server restarts. Drop done or failed jobs after some minutes.
-- **A malformed `data/settings.json` gives a 500** on `/api/settings` and every page that reads it (`readAppSettings` in `packages/cli/src/app-settings.ts`). Fall back to the defaults and say the file was ignored.
 - **A project record with an unknown `type` crashes `GET /api/projects`.** `PROJECT_TYPES[record.type]` is undefined for a hand-edited record. Skip or mark that record instead.
 
 ### Projects code
