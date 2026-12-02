@@ -33,6 +33,9 @@ const json = (path: string): unknown => {
   }
 };
 
+/** A run's cost counts only when it is a positive finite number: a box can write `state.json`, so a negative or odd cost must not lower or break a spend. */
+export const countedCost = (c: unknown): number => (typeof c === 'number' && Number.isFinite(c) && c > 0 ? c : 0);
+
 /** The run folders in `runsDir`, newest first (their names start with the time they started). */
 export function listRuns(runsDir: string): RunSummary[] {
   if (!isDir(runsDir)) return [];
@@ -42,8 +45,8 @@ export function listRuns(runsDir: string): RunSummary[] {
     .reverse()
     .map((name) => {
       const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string } } | undefined;
-      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: number | null }[] } | undefined;
-      const spentUsd = (state?.runs ?? []).reduce((n, r) => n + (r.costUsd ?? 0), 0);
+      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
+      const spentUsd = (state?.runs ?? []).reduce((n, r) => n + countedCost(r.costUsd), 0);
       return { name, flow: pin?.config?.name ?? '', status: statusOf(join(runsDir, name)), folder: pin?.config?.folder ?? '', spentUsd };
     });
 }
@@ -193,7 +196,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
   const logs = readLogs(runsDir, name) ?? [];
   const times = new Map(logs.map((l) => [l.run, { startedAt: l.lines[0]?.at as string | undefined, endedAt: l.lines.findLast((x) => x.kind === 'result')?.at as string | undefined }]));
   const runs = (state?.runs ?? []).map((r) => ({ ...r, ...times.get(r.id) }));
-  const cost = (rs: RunRecord[]) => rs.reduce((n, r) => n + (r.costUsd ?? 0), 0);
+  const cost = (rs: RunRecord[]) => rs.reduce((n, r) => n + countedCost(r.costUsd), 0);
   const steps = config.flow.steps.map((def): StepView => {
     const step = config.steps[def.id];
     const at = state?.steps[def.id];

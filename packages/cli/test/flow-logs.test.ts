@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answerAsk, builtOf, readArtifact, listRuns, planOf, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
@@ -189,4 +189,20 @@ test('an artifact that is a link is neither listed nor read', () => {
   assert.deepEqual(readRun(runs, '2026-10-27T10-00-00-delivery')!.artifacts.map((a) => a.type), ['plan']);
   assert.equal(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'review_notes'), undefined);
   assert.equal(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'plan'), 'the plan');
+});
+
+test("a run's cost counts only when it is a positive finite number", () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const config = { name: 'delivery', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  const costs = ['-100', '1e999', '"5"', '0.5']; // 1e999 parses as Infinity
+  costs.forEach((cost, i) => {
+    const dir = join(runs, `2026-10-27T10-00-0${i}-delivery`);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(dir, 'arts') }));
+    writeFileSync(join(dir, 'state.json'), `{"status":"done","steps":{},"runs":[{"id":1,"step":"s","attempt":1,"live":false,"costUsd":${cost},"wasted":true}]}`);
+  });
+  assert.deepEqual(listRuns(runs).map((r) => r.spentUsd).reverse(), [0, 0, 0, 0.5]);
+  const detail = readdirSync(runs).sort().map((name) => readRun(runs, name)!);
+  assert.deepEqual(detail.map((r) => r.spentUsd), [0, 0, 0, 0.5]);
+  assert.deepEqual(detail.map((r) => r.wastedUsd), [0, 0, 0, 0.5]);
 });
