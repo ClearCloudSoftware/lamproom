@@ -8,6 +8,6 @@ export async function POST(request: Request) {
   if (no) return no;
   const input = z.object({ login: z.string() }).safeParse(await body(request));
   if (!input.success) return Response.json({ error: 'send { login }' }, { status: 400 });
-  const r = ghSwitch(input.data.login);
+  const r = await ghSwitch(input.data.login);
   return r.ok ? Response.json({ ok: true }) : Response.json({ error: r.error }, { status: 400 });
 }

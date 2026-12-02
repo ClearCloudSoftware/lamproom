@@ -14,5 +14,5 @@ export async function GET(request: Request) {
   const owner = new URL(request.url).searchParams.get('owner') ?? '';
   if (!loginOk(owner)) return Response.json({ error: `not a GitHub account name: ${owner}` }, { status: 400 });
   const taken = Object.fromEntries(readProjects(dataDir()).flatMap((p) => (p.source.kind === 'github' ? [[p.source.repo, p.name]] : [])));
-  return Response.json({ ...ghRepos(owner), taken });
+  return Response.json({ ...(await ghRepos(owner)), taken });
 }

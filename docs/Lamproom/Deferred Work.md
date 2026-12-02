@@ -70,11 +70,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 
 Minor problems the final review of the new project wizard found (branch `feature/projects-impl`, 2026-11-12) and left unfixed. None loses data or opens a hole; each is small. Paths are under the repo root.
 
-### GitHub calls (`packages/cli/src/github.ts`)
-
-- **The restricted-organization check reads only the last line of `gh`'s error.** `ghRepos` tests `why(r)`, which keeps the last non-empty line; if `gh` puts *OAuth App access restrictions* earlier, the owner shows as a plain error instead of *no access* with *Request access*.
-- **`gh` runs synchronously.** Every call is `spawnSync`, about 0.65 s each, and blocks the server while it runs: `/api/settings`, `/api/github`, `/api/github/repos`. Fix: `execFile` with a promise.
-
 ### Wizard screens
 
 - **The repo step hides two errors.** A failed organizations list (`ghOwners`) and a failed account switch show nothing (`app/projects/wizard/repo-step.tsx`).
@@ -293,22 +288,14 @@ Found by the page's final review and left unfixed. None blocks merging. Line num
      page waits about 20 s (`image inspect` then `info`) plus 10 s (gVisor) before the other checks start.
    - **Fix:** start `github` with the rest; keep only the checks that wait on `dockerRun` behind it. Or accept it and
      say so in a `ponytail:` comment.
-2. **The async `gh` twin words some errors differently.**
-   - **Where:** `github.ts:31-36` (`runAsync`).
-   - **What's wrong:** the state matches the sync `ghStatus` in every case tried, but a timeout reads
-     `Command failed: <path> auth status --json hosts` instead of `spawnSync … ETIMEDOUT`, and a process killed by a
-     signal reads `did not answer: Command failed: …` instead of `gh exited null`. The doctor's own 30 s timer
-     usually wins, so this rarely shows.
-   - **Fix:** when `e.killed`, pass ``new Error(`timed out after ${timeout / 1000} s`)``; add a timeout case to the
-     test `ghStatusAsync answers as ghStatus`, comparing `.state`.
-3. **No test that the Docker twins don't block.**
-   - **Where:** `packages/cli/test/isolation.test.ts:123`; `gh` has one at `packages/cli/test/github.test.ts:87`.
+2. **No test that the Docker twins don't block.**
+   - **Where:** `packages/cli/test/isolation.test.ts:123`; `gh` has one in `packages/cli/test/github.test.ts` (`ghStatusAsync: does not block the event loop`).
    - **Fix:** the same test with a fake `docker` that runs `sleep 1`.
-4. **Two docs nits in [[Running Agent Work]].**
+3. **Two docs nits in [[Running Agent Work]].**
    - Line 10 still says the page reflects the notes "as of 2026-11-13"; *Check your machine* is from 2026-11-17.
    - Line 123 lists each check's fields as always including `fix`; `fix` appears only when there is one, and the
      optional `version` is left out.
-5. **Copying a fix can fail silently.**
+4. **Copying a fix can fail silently.**
    - **Where:** `app/settings/status.tsx:27`.
    - **What's wrong:** `navigator.clipboard.writeText` isn't caught; a denied clipboard is an unhandled rejection with
      no feedback.
