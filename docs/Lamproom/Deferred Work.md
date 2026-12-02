@@ -72,8 +72,6 @@ Minor problems the final review of the new project wizard found (branch `feature
 
 ### Wizard screens
 
-- **The repo step hides two errors.** A failed organizations list (`ghOwners`) and a failed account switch show nothing (`app/projects/wizard/repo-step.tsx`).
-- **After an account switch the wizard keeps the old account's owner and repo selected.** Clear both on switch.
 
 ### Projects server
 

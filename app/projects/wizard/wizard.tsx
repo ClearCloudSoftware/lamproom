@@ -180,6 +180,8 @@ export function Wizard({ onClose }: { onClose: () => void }) {
         gh={gh.data!}
         owner={owner}
         onOwner={(o) => set({ owner: o })}
+        // another account has other owners and repositories: the old picks are not its
+        onSwitched={() => setSt((s) => ({ ...s, owner: undefined, repo: undefined, reached: Math.min(s.reached, 2) }))}
         picked={st.repo}
         // a different repo is a different project, so its settings are looked at again
         onPick={(r) => setSt((s) => (s.repo?.owner === r.owner && s.repo.name === r.name ? s : { ...s, repo: r, reached: Math.min(s.reached, 3) }))}
