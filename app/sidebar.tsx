@@ -5,7 +5,7 @@
  * "Settings" always means the settings of the scope you're in, and the two never share the rail.
  */
 import { queryOptions, useQuery } from '@tanstack/react-query';
-import { Activity, ArrowLeft, Blocks, BookOpen, Check, ChevronsUpDown, Coins, Database, FileText, FolderGit2, GitBranch, Inbox, Kanban, LayoutDashboard, LayoutGrid, Settings, SlidersHorizontal, Workflow } from 'lucide-react';
+import { Activity, ArrowLeft, Blocks, BookOpen, Check, ChevronsUpDown, Coins, Database, FileText, FolderGit2, GitBranch, Inbox, Kanban, LayoutDashboard, LayoutGrid, Settings, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -167,13 +167,14 @@ function Rail({ path }: { path: string }) {
               <Item href="/" icon={ArrowLeft} label="All projects" active={false} />
               <Item href={`/p/${enc(p.slug)}`} icon={LayoutDashboard} label="Overview" active={path === `/p/${enc(p.slug)}`} />
               <Item href={`/p/${enc(p.slug)}/tasks`} icon={Kanban} label="Board" active={path === `/p/${enc(p.slug)}/tasks`} />
-              {/* ponytail: Runs and Settings are sections of the project page until they get routes of their own */}
+              {/* ponytail: Runs is a section of the project page until it gets a route of its own */}
               <Item href={`/p/${enc(p.slug)}#runs-h`} icon={Activity} label="Runs" active={false}>
                 <Counts waiting={waiting} running={running} />
               </Item>
               <Item href={`/workspaces?folder=${enc(p.repoPath)}`} icon={GitBranch} label="Workspaces" active={path.startsWith('/workspaces')} />
               <Soon icon={FileText} label="Artifacts" />
               <Soon icon={Database} label="Memory" />
+              <Item href={`/p/${enc(p.slug)}/settings`} icon={Settings} label="Settings" active={path.startsWith(`/p/${enc(p.slug)}/settings`)} />
             </SidebarMenu>
           ) : (
             <SidebarMenu>
@@ -185,6 +186,7 @@ function Rail({ path }: { path: string }) {
               <Item href="/flows" icon={Workflow} label="Flows" active={path.startsWith('/flows')} />
               <Soon icon={Blocks} label="Library" />
               <Soon icon={Coins} label="Cost" />
+              <Item href="/settings" icon={Settings} label="Settings" active={path.startsWith('/settings')} />
             </SidebarMenu>
           )}
         </SidebarGroup>
@@ -192,12 +194,7 @@ function Rail({ path }: { path: string }) {
 
       <SidebarFooter className="border-t border-border">
         <SidebarMenu>
-          {/* Plain links: the settings page lists its own sections, the docs page its own contents. */}
-          {p ? (
-            <Item href={`/p/${enc(p.slug)}#project-settings`} icon={SlidersHorizontal} label="Settings" active={false} />
-          ) : (
-            <Item href="/settings" icon={Settings} label="Settings" active={path.startsWith('/settings')} />
-          )}
+          {/* A plain link: the docs page lists its own contents. */}
           <Item href="/docs" icon={BookOpen} label="Docs" active={path.startsWith('/docs')} />
         </SidebarMenu>
       </SidebarFooter>

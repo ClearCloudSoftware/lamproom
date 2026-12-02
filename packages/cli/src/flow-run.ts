@@ -383,7 +383,7 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
     if (b.onLimit === 'ask' && over) return { lines: [`-- project budget: over ${of}; running anyway (--over-project-budget)`] };
     // A run counts in the month it started: once that month is over, waiting no longer helps.
     const wait = month === thisMonth ? `, or wait for ${nextMonthName(month)}` : '';
-    const why = `project ${project.name} has spent ${usd(s.spentUsd)} of ${of}${month === thisMonth ? '' : ', the month this run started'}; raise its monthly cap on the project page${wait}`;
+    const why = `project ${project.name} has spent ${usd(s.spentUsd)} of ${of}${month === thisMonth ? '' : ', the month this run started'}; raise its monthly cap in the project settings${wait}`;
     return { refused: b.onLimit === 'ask' ? `${why}; to run it anyway, add --over-project-budget` : why };
   }
   const lines = [`-- project budget: ${usd(s.spentUsd)} of ${usd(capUsd)} spent in ${monthName(month)}`];

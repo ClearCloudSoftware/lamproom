@@ -4,7 +4,9 @@ import { Activity, Bot, BrainCircuit, Cog, type LucideIcon, Plug, Settings, Slid
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-export const SECTIONS: { href: string; title: string; icon: LucideIcon; pages?: { href: string; title: string }[] }[] = [
+export interface Section { href: string; title: string; icon: LucideIcon; pages?: { href: string; title: string }[] }
+
+export const SECTIONS: Section[] = [
   { href: '/settings', title: 'General', icon: Settings },
   { href: '/settings/status', title: 'System status', icon: Activity },
   {
@@ -44,11 +46,12 @@ export const SECTIONS: { href: string; title: string; icon: LucideIcon; pages?: 
 const item = 'flex items-center gap-2 border-l-[3px] px-2.5 py-1.5 font-sans text-[13px]';
 const mark = (here: boolean) => (here ? 'border-run bg-card font-medium text-foreground' : 'border-transparent text-[var(--ink-2)] hover:bg-secondary hover:text-foreground');
 
-export function SettingsNav() {
+/** `sections`: Lamproom's own, or a project's (`project-settings.tsx`), so both settings pages look alike. */
+export function SettingsNav({ sections = SECTIONS }: { sections?: Section[] }) {
   const path = usePathname();
   return (
     <nav aria-label="Settings sections" className="flex flex-wrap gap-0.5 md:grid">
-      {SECTIONS.map(({ href, title, icon: Icon, pages }) => {
+      {sections.map(({ href, title, icon: Icon, pages }) => {
         // A section may be its own first page (Agents), so it is open there too.
         const open = !!pages && (path === href || path.startsWith(`${href}/`));
         return (

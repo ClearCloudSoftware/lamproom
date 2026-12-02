@@ -190,7 +190,7 @@ These apply when the run works on your machine.
   - `npx`, and `pnpm exec`, `dlx` or `x`;
   - a path or `NAME=value` as the first word;
   - `git` or a package manager followed by a flag.
-- **Saved rules.** They live on the project record in `data/projects.json`, never in the repo. They are read fresh at every question and listed on the project page under **Allowed from now on**, each with a remove button.
+- **Saved rules.** They live on the project record in `data/projects.json`, never in the repo. They are read fresh at every question and listed on the project's Sandbox settings page under **Allowed from now on**, each with a remove button.
 - **When asking fails, the call is denied.** This covers a stopped step, an unreadable `projects.json`, and no one able to answer. The run log shows `-- <step>: denied <what>: no one could be asked`.
 - **An approval never grants more than the flow's own tool policy.** On Claude, a command the policy refuses may still be asked, then refused anyway.
 

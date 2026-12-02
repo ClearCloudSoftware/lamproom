@@ -1452,7 +1452,7 @@ function spentRun(s: ReturnType<typeof setup>, name: string, usd: number) {
   writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'other', folder: join(s.base, 'proj') } }));
   writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'done', runs: [{ costUsd: usd }] }));
 }
-const OVER = 'project proj has spent $1.05 of its $1.00 for October 2026; raise its monthly cap on the project page, or wait for November 2026';
+const OVER = 'project proj has spent $1.05 of its $1.00 for October 2026; raise its monthly cap in the project settings, or wait for November 2026';
 
 test('a project over its monthly cap refuses a new run (pause), and makes no run folder', async () => {
   const s = setup(CHAIN('0'));
@@ -1528,10 +1528,10 @@ test('a run the cap paused in one month, resumed in the next, is told its month 
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   s.deps.now = () => new Date(2026, 10, 2, 9);
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
-  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: project proj has spent $1.05 of its $1.00 for October 2026, the month this run started; raise its monthly cap on the project page`]);
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: project proj has spent $1.05 of its $1.00 for October 2026, the month this run started; raise its monthly cap in the project settings`]);
 });
 
-test('a cap raised on the project page while a run goes applies at once', { timeout: 10_000 }, async () => {
+test('a cap raised in the project settings while a run goes applies at once', { timeout: 10_000 }, async () => {
   const s = setup(CHAIN('0'), { plan: ['slow'] });
   capProject(s, 1, 'pause');
   spentRun(s, '2026-10-01T08-00-00-other', 0.85);
