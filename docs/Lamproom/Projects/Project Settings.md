@@ -20,7 +20,9 @@ The narrowest level that sets a value wins. Every setting shows where its value 
 
 - **App:** Lamproom's own defaults, on `/settings`.
 - **Project type:** the defaults one kind of work needs. This is how *"Software is sandboxed, Writing may not be"* works.
-- **Project:** this codebase's overrides.
+- **Project:** this codebase's overrides, on its own settings, `/p/<slug>/settings`.
+
+The side rail has one **Settings** item, last in its list. In a project's scope (under Memory) it opens that project's settings; in All projects it opens `/settings`. Both look alike: a section per page beside a sidebar listing them. A project's sections are General (its name, default flow, check command and base branch), then one per setting it inherits (`/p/<slug>/settings/budget` and so on), each saved on its own page. Decided by Alex, 2026-11-30.
 - **Flow and step:** what a recipe or one step sets, such as a flow's `budget_usd` or a step's `sandbox:`.
 
 > [!check] Built, 2026-11-12

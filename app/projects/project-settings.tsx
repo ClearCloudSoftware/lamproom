@@ -1,0 +1,265 @@
+'use client';
+/**
+ * A project's settings, laid out as Lamproom's own (`app/settings/`): a section per page beside a sidebar listing
+ * them. General is the project's own; each other section is one setting it inherits from its type and Lamproom, with
+ * an override switch (`settings-pages.tsx`).
+ */
+import { useForm } from '@tanstack/react-form';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { BellRing, Brain, Coins, FlaskConical, Globe, type LucideIcon, MapIcon, Settings, Shield, X } from 'lucide-react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { type ReactNode, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Loader } from '@/components/loader';
+import { libraryQuery } from '../flows/api.ts';
+import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
+import { type Section, SettingsNav } from '../settings/nav.tsx';
+import { ErrorLine, Field, Head, ul } from '../settings/settings.tsx';
+import { appSettingsQuery, projectsQuery, type ProjectView, updateProject } from './api.ts';
+import { FlowSelect } from './flow-select.tsx';
+import { Problems } from './project.tsx';
+import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toLimits, toOverrides } from './settings-model.ts';
+import { SettingPage } from './settings-pages.tsx';
+import { Topbar } from './topbar.tsx';
+
+const ICON: Record<Exclude<PageId, 'overview'>, LucideIcon> = { sandbox: Shield, network: Globe, budget: Coins, escalation: BellRing, memory: Brain, knowledge: MapIcon, draft: FlaskConical };
+
+/** The project the page's slug names. The slug is read in the browser. */
+function useProject() {
+  const { slug } = useParams<{ slug: string }>();
+  const projects = useQuery(projectsQuery);
+  return { slug, projects, p: projects.data?.find((x) => x.slug === slug) };
+}
+
+/** `/p/<slug>/settings/*`: the title and the sections beside the one shown, as `app/settings/layout.tsx` has them. */
+export function ProjectSettingsFrame({ children }: { children: ReactNode }) {
+  const { slug, projects, p } = useProject();
+  const base = `/p/${encodeURIComponent(slug)}/settings`;
+  const sections: Section[] = [
+    { href: base, title: 'General', icon: Settings },
+    ...SETTING_PAGES.flatMap((x) => (x.id === 'overview' ? [] : [{ href: `${base}/${x.id}`, title: x.title, icon: ICON[x.id] }])),
+  ];
+  return (
+    <div className="flex min-h-dvh flex-col text-[13px]">
+      <Topbar slug={slug} here="settings" />
+      <div className="mx-auto grid w-full max-w-6xl gap-x-10 gap-y-4 px-4 py-6 md:grid-cols-[200px_minmax(0,1fr)]">
+        <div className="grid content-start gap-3">
+          <div>
+            <h1 className="m-0 font-sans text-lg font-semibold">Settings</h1>
+            <p className="m-0 font-sans text-xs text-muted-foreground">
+              {slug} only. Its defaults come from{' '}
+              <Link href="/settings" className="text-run underline underline-offset-4">
+                Lamproom&apos;s settings
+              </Link>
+              .
+            </p>
+          </div>
+          <SettingsNav sections={sections} />
+        </div>
+        <main className="grid min-w-0 content-start gap-6">
+          {projects.isPending && <Loader />}
+          {projects.isError && (
+            <p role="alert" className="m-0 text-fail">
+              {projects.error.message}
+            </p>
+          )}
+          {projects.data && !p && (
+            <p className="m-0">
+              No project has the slug <code>{slug}</code>.{' '}
+              <Link href="/" className="text-run underline underline-offset-4">
+                Back to projects
+              </Link>
+            </p>
+          )}
+          {/* Always rendered, so Next can check the page segment; each page shows nothing until its project loads. */}
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+/** `/p/<slug>/settings`: what is the project's own: its name, the flow runs start on, its check command and base branch. */
+export function ProjectGeneral() {
+  const { p } = useProject();
+  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.checkCommand}\n${p.baseBranch}`} p={p} /> : null;
+}
+
+function General({ p }: { p: ProjectView }) {
+  const queryClient = useQueryClient();
+  const library = useQuery(libraryQuery);
+  const save = useMutation({
+    mutationFn: (edit: Parameters<typeof updateProject>[1]) => updateProject(p.id, edit),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  });
+  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
+  const form = useForm({
+    defaultValues: initial,
+    // Only what changed is sent: the check command is a file in the repo, written only when it is edited.
+    onSubmit: ({ value }) =>
+      save.mutate({
+        ...(value.name !== initial.name && { name: value.name }),
+        ...(value.defaultFlow !== initial.defaultFlow && { defaultFlow: value.defaultFlow || null }),
+        ...(value.checkCommand.trim() !== initial.checkCommand && { checkCommand: value.checkCommand.trim() || null }),
+        ...(value.baseBranch.trim() !== initial.baseBranch && { baseBranch: value.baseBranch.trim() || null }),
+      }),
+  });
+  return (
+    <>
+      <Head title="General" />
+      <Problems p={p} />
+      <form
+        className="grid gap-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.handleSubmit();
+        }}
+      >
+        <form.Field name="name" validators={{ onChange: ({ value }) => (value.trim() ? undefined : 'name the project') }}>
+          {(f) => (
+            <Field title="Name" htmlFor="ps-name" text={`How Lamproom shows the project. Its address, /p/${p.slug}, stays.`}>
+              <Input id="ps-name" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} aria-invalid={f.state.meta.errors.length > 0 || undefined} className="max-w-md" />
+              {f.state.meta.errors.length > 0 && <em className="text-[11px] text-fail not-italic">{String(f.state.meta.errors[0])}</em>}
+            </Field>
+          )}
+        </form.Field>
+        <form.Field name="defaultFlow">
+          {(f) => (
+            <Field title="Default flow" htmlFor="ps-flow" text="The flow a new run of this project starts on.">
+              <div className="max-w-md">
+                <FlowSelect id="ps-flow" value={f.state.value} onChange={f.handleChange} flows={library.data?.flows} />
+              </div>
+            </Field>
+          )}
+        </form.Field>
+        <form.Field name="checkCommand">
+          {(f) => (
+            <Field
+              title="Check command"
+              htmlFor="ps-check"
+              text={
+                <>
+                  What a shell step with an empty <code>shell:</code> runs. Kept in <code>.lamproom.yaml</code> in the repo; commit it with the code.
+                </>
+              }
+            >
+              <Input id="ps-check" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder="none set" spellCheck={false} className="max-w-md font-mono" />
+            </Field>
+          )}
+        </form.Field>
+        <form.Field name="baseBranch">
+          {(f) => (
+            <Field title="Base branch" htmlFor="ps-branch" text="The branch work starts from. The project's page warns when the repo has another one checked out.">
+              <Input id="ps-branch" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder="none: HEAD was detached" spellCheck={false} className="max-w-md font-mono" />
+            </Field>
+          )}
+        </form.Field>
+        <ErrorLine error={save.error} />
+        {/* Once saved, the refetched project remounts the form on the new values: that is the confirmation. */}
+        <form.Subscribe selector={(s) => [s.isDirty, s.canSubmit] as const}>
+          {([dirty, ok]) => (
+            <div className="flex items-center gap-3 border-t border-border pt-4">
+              <Button type="submit" size="sm" disabled={!dirty || !ok || save.isPending}>
+                {save.isPending ? 'Saving…' : 'Save'}
+              </Button>
+              {dirty && (
+                <Button type="button" size="sm" variant="ghost" onClick={() => form.reset()}>
+                  Discard
+                </Button>
+              )}
+            </div>
+          )}
+        </form.Subscribe>
+      </form>
+      <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">slug</dt>
+        <dd className="m-0 break-all">{p.slug}</dd>
+        <dt className="text-muted-foreground">repo</dt>
+        <dd className="m-0 break-all">{p.repoPath}</dd>
+        <dt className="text-muted-foreground">registered</dt>
+        <dd className="m-0">{new Date(p.createdAt).toLocaleString()}</dd>
+      </dl>
+    </>
+  );
+}
+
+/** `/p/<slug>/settings/<section>`: one setting the project inherits from its type and Lamproom, and its override switch. */
+export function ProjectSection() {
+  const { section } = useParams<{ section: string }>();
+  const { p } = useProject();
+  const def = SETTING_PAGES.find((x) => x.id === section && x.id !== 'overview');
+  if (!p) return null;
+  if (!def) return <p className="m-0">No settings section <code>{section}</code>.</p>;
+  return <Inherited key={JSON.stringify([p.overrides, p.limits])} p={p} page={def.id} />;
+}
+
+function Inherited({ p, page }: { p: ProjectView; page: PageId }) {
+  const queryClient = useQueryClient();
+  const app = useQuery(appSettingsQuery);
+  const [draft, setDraft] = useState<Draft>(() => draftFrom(p.settings, p.limits));
+  const save = useMutation({
+    mutationFn: () => {
+      const limits = toLimits(draft);
+      // The limits are a file in the repo: written only when they changed.
+      return updateProject(p.id, { overrides: toOverrides(draft), ...(JSON.stringify(limits) !== JSON.stringify(p.limits) && { limits }) });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  });
+  const def = SETTING_PAGES.find((x) => x.id === page)!;
+  if (!app.data) return <Loader />;
+  const type = PROJECT_TYPES[p.type];
+  const ctx = { base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type.name, flows: type.flows, repo: { name: p.name, branch: p.baseBranch } };
+  const dirty = JSON.stringify(toOverrides(draft)) !== JSON.stringify(p.overrides) || JSON.stringify(toLimits(draft)) !== JSON.stringify(p.limits);
+  const ok = problems(draft, ctx).ok;
+  return (
+    <>
+      <Head title={def.title}>{def.intro}</Head>
+      <SettingPage page={page} draft={draft} onChange={setDraft} ctx={ctx} mode="project" onPage={() => undefined} />
+      {/* Network only says what the sandbox may reach; the rest save here. */}
+      {page !== 'network' && (
+        <>
+          <ErrorLine error={save.error} />
+          <div className="flex items-center gap-3 border-t border-border pt-4">
+            <Button size="sm" disabled={!dirty || !ok || save.isPending} onClick={() => save.mutate()}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </Button>
+            {dirty && (
+              <Button size="sm" variant="ghost" onClick={() => setDraft(draftFrom(p.settings, p.limits))}>
+                Discard
+              </Button>
+            )}
+            <span className="text-xs text-muted-foreground">{!ok ? 'fix the fields marked in red' : page === 'sandbox' ? 'limits go into the repo’s .lamproom.yaml; commit it with the code' : ''}</span>
+          </div>
+        </>
+      )}
+      {page === 'sandbox' && !!p.approvals?.length && <Approvals p={p} />}
+    </>
+  );
+}
+
+/** What "Allow from now on" saved on a Trusted project; removing a rule means the agent asks again. */
+function Approvals({ p }: { p: ProjectView }) {
+  const queryClient = useQueryClient();
+  const rules = p.approvals ?? [];
+  const drop = useMutation({
+    mutationFn: (i: number) => updateProject(p.id, { approvals: rules.filter((_, j) => j !== i) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  });
+  return (
+    <Field title="Allowed from now on" text="Agents in this project run these without asking. Removing one means the agent asks again.">
+      <ul className={ul}>
+        {rules.map((r, i) => (
+          <li key={ruleText(r)} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 last:border-b-0">
+            <span>{ruleText(r)}</span>
+            <Button variant="ghost" size="icon-sm" aria-label={`Remove ${ruleText(r)}`} disabled={drop.isPending} onClick={() => drop.mutate(i)}>
+              <X aria-hidden />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <ErrorLine error={drop.error} />
+    </Field>
+  );
+}
