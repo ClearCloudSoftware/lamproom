@@ -74,8 +74,8 @@ test('a build runs only what is on; one that fails says why on its last line and
 
 test('on this machine the tools run through uvx, pinned, with Lamproom’s Serena home', () => {
   const cmd = buildCommand(BOTH, 'abc', { serenaHome: "/data/it's/serena" });
-  assert.match(cmd, /uvx -q --from graphifyy==0\.7\.5 graphify update "\$repo"/);
-  assert.match(cmd, /SERENA_HOME='\/data\/it'\\''s\/serena' uvx -q --from git\+https:\/\/github\.com\/oraios\/serena@5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc serena project index \. --log-level WARNING/);
+  assert.match(cmd, /uvx -q --no-config --from graphifyy==0\.7\.5 graphify update "\$repo"/);
+  assert.match(cmd, /SERENA_HOME='\/data\/it'\\''s\/serena' uvx -q --no-config --from git\+https:\/\/github\.com\/oraios\/serena@5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc serena project index \. --log-level WARNING/);
   assert.doesNotMatch(cmd, /lr-serena/);
 });
 
@@ -123,7 +123,7 @@ test('a Trusted build runs here through uvx with Lamproom’s Serena config; wit
   let flows = '';
   const ok: typeof startRun = async (_r, f) => ((flows = f), { ok: true, name: 'n' });
   await startKnowledgeBuild(data, temp(), p, ok);
-  assert.match(readFileSync(join(flows, 'knowledge-build.yaml'), 'utf8'), /uvx -q --from graphifyy/);
+  assert.match(readFileSync(join(flows, 'knowledge-build.yaml'), 'utf8'), /uvx -q --no-config --from graphifyy/);
   assert.match(readFileSync(join(data, 'serena', 'serena_config.yml'), 'utf8'), /^project_serena_folder_location: "\$projectDir\/\.lamproom\/knowledge\/serena"$/m);
   const off = project('normal', { graphify: false, serena: false, rebuild: 'manual' });
   assert.deepEqual(await startKnowledgeBuild(off.data, temp(), off.p, ok), { ok: false, error: 'knowledge assets are off for this project' });
