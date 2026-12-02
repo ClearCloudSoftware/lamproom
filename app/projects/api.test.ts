@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../flows/api.ts';
-import { cloneJobQuery, cloneLost, doctorQuery, moveTaskMutation } from './api.ts';
+import { cloneJobQuery, cloneLost, doctorQuery, inProject, moveTaskMutation } from './api.ts';
 
 test('a clone is polled until it ends, through a passing error; only a 404 means Lamproom forgot it', () => {
   const q = cloneJobQuery('j');
@@ -26,4 +26,10 @@ test('moveTaskMutation: whatever the outcome, the project\'s tasks are refreshed
   const m = moveTaskMutation('p', { invalidateQueries: (f) => { calls.push(f); return Promise.resolve(); } });
   await (m.onSettled as () => Promise<void>)();
   assert.deepEqual(calls, [{ queryKey: ['project-tasks', 'p'] }]);
+});
+
+test('inProject reads both path separators', () => {
+  assert.equal(inProject('C:\\r', 'C:\\r\\.lamproom\\worktrees\\task-1'), true);
+  assert.equal(inProject('/r', '/r/.lamproom/worktrees/task-1'), true);
+  assert.equal(inProject('C:\\r', 'C:\\r-other\\x'), false);
 });

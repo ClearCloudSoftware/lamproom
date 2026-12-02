@@ -401,7 +401,7 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
 // ponytail: "this week" is the last seven days, and a run's whole cost counts on the day it started (Projects OQ 11)
 export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt): ProjectView[] {
   return projects.map((p) => {
-    const mine = runs.filter((r) => owns(p, r.folder));
+    const mine = runs.filter((r) => ownerOf(projects, realOr(r.folder))?.id === p.id); // the innermost project owns a run, as projectSpendUsd counts it
     const counts: ProjectView['runs'] = {};
     for (const r of mine) counts[r.status] = (counts[r.status] ?? 0) + 1;
     const weekSpendUsd = mine.filter((r) => now - startOf(r.name) < WEEK_MS).reduce((n, r) => n + r.spentUsd, 0);

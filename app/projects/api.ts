@@ -109,8 +109,11 @@ export const forgetMemory = (id: string, memoryId: string) => call<{ ok: true }>
 export const forgetAllMemory = (id: string) => call<{ ok: true }>(`/api/projects/${id}/memory`, { method: 'DELETE', body: '{}' });
 export const removeProject = (id: string) => call<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE', body: '{}' });
 
-/** The run's folder is the project's repo or inside it (`owns` on the server, which this page cannot import). */
-export const inProject = (repoPath: string, folder: string) => folder === repoPath || folder.startsWith(`${repoPath}/`);
+/** The run's folder is the project's repo or inside it (`owns` on the server, which this page cannot import), with either path separator. */
+export const inProject = (repoPath: string, folder: string) => {
+  const [repo, at] = [repoPath, folder].map((x) => x.replaceAll('\\', '/')); // a Windows path has \\
+  return at === repo || at.startsWith(`${repo}/`);
+};
 
 /** `/runs` with the New run sheet open on this flow and folder. */
 export const newRunHref = (p: Project) => `/runs?new=${encodeURIComponent(p.defaultFlow ?? '')}&folder=${encodeURIComponent(p.repoPath)}`;

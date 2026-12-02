@@ -125,6 +125,19 @@ test("a card counts the runs in the project's repo by status, and what the last 
   assert.equal(view.weekSpendUsd, 3.5);
 });
 
+test("a nested project's runs count only for it", () => {
+  const fake = (id: string, repoPath: string): Project => ({ id, name: id, slug: id, repoPath, defaultFlow: null, baseBranch: null, createdAt: '', type: 'software', source: { kind: 'local' }, overrides: {} });
+  const outer = fake('outer', join(tmpdir(), 'lr-no-such', 'outer'));
+  const inner = fake('inner', join(outer.repoPath, 'vendor', 'lib')); // neither folder exists
+  const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
+  const runs: RunSummary[] = [{ name: '2026-11-10T09-00-00-delivery', flow: 'delivery', folder: inner.repoPath, status: 'done', spentUsd: 3 }];
+  const [o, i] = viewProjects([outer, inner], runs, temp(), APP_DEFAULTS, now);
+  assert.deepEqual(o.runs, {});
+  assert.equal(o.weekSpendUsd, 0);
+  assert.deepEqual(i.runs, { done: 1 });
+  assert.equal(i.weekSpendUsd, 3);
+});
+
 test('registering keeps .lamproom/ out of commits and records the branch checked out as the base branch', () => {
   const data = temp();
   const lib = flows();
