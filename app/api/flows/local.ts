@@ -19,8 +19,10 @@ const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
  * must also come from Lamproom's own pages: a browser sends a site's plain-text POST to localhost without asking
  * first, so one with another `Origin`, or that the browser marks as from another site, is refused (CSRF). And a write
  * must carry this install's key in the `lamproom_key` cookie: a sandboxed step reaches this machine through
- * `host.docker.internal` and can send any `Host`, but it cannot read `<data>/api-key`. Reads need no key, so a page
- * can still load and show the refusal.
+ * `host.docker.internal` and can send any `Host`, but no box sees `<data>/api-key`. A Docker box gets an empty tmpfs
+ * over the data folder (`sandboxFor` in flow-run.ts), and an OpenSandbox box gets only the repo's committed files.
+ * A Trusted project's steps run on this machine and could read it, as they could anything else of yours. Reads need
+ * no key, so a page can still load and show the refusal.
  */
 export function refused(request: Request): Response | undefined {
   const h = request.headers;

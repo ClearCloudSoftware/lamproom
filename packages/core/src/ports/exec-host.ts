@@ -26,6 +26,8 @@ export interface SandboxProfile {
   limits?: { memoryMb?: number; cpus?: number; pids?: number; wallClockMs?: number };
   /** Extra mounts beyond the task worktree. Never mount host secrets or the Docker socket. */
   mounts?: Array<{ source: string; target: string; readOnly?: boolean }>;
+  /** Host folders the process must never see, such as Lamproom's data folder: one inside the cwd or a mount is covered by an empty tmpfs. */
+  hide?: string[];
   /** Run-scoped env (model/CLI auth). Never bake secrets into the image. */
   env?: Record<string, string>;
   /** Default true; `bypassPermissions` requires this. */

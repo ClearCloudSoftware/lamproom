@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { isAbsolute, join, relative } from 'node:path';
 import type { ExecHost, SandboxProfile } from '@lamproom/core';
 
 /** How a container reaches this machine: Docker Desktop forwards it to the host's loopback too, so a server there need not listen wider. */
@@ -34,11 +35,24 @@ export function dockerArgs(profile: SandboxProfile, command: string, args: strin
     ...(l.cpus ? ['--cpus', String(l.cpus)] : []),
     '-v', `${cwd}:${cwd}`, '-w', cwd,
     ...(profile.mounts ?? []).flatMap((m) => ['-v', `${m.source}:${m.target}${m.readOnly ? ':ro' : ''}`]),
+    ...hidden(profile, cwd).flatMap((p) => ['--tmpfs', p]), // Docker mounts a deeper path over a shallower one, whatever the order
     ...envNames.flatMap((k) => ['-e', k]),
     '--entrypoint', command, // the image's own entrypoint would take `command` as its arguments
     profile.image,
     ...args,
   ];
+}
+
+/** Where each of `profile.hide` shows in the box: every place the cwd or a mount brings it in. */
+function hidden(profile: SandboxProfile, cwd: string): string[] {
+  const shown = [{ source: cwd, target: cwd }, ...(profile.mounts ?? [])];
+  const at = (profile.hide ?? []).flatMap((h) =>
+    shown.flatMap((m) => {
+      const r = relative(m.source, h);
+      return r.startsWith('..') || isAbsolute(r) ? [] : [join(m.target, r)];
+    }),
+  );
+  return [...new Set(at)];
 }
 
 /**
