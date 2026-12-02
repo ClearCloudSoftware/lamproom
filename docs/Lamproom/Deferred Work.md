@@ -101,7 +101,7 @@ The final review declined to judge these. I left each as it is.
 
 Minor problems the review found and that were left unfixed.
 
-- **The projects list reads each analysed project's run twice per poll**: `listRuns` reads every run, then `analysisView` reads the analyst's run again.
+- **The projects list still reads each analysed project's run twice per poll**: `listRuns` reads every run, then `analysisView` and `knowledgeView` each read their run once more (they no longer read it a second time for the artifact). Passing the summaries from `listRuns` in would make it one.
 
 ## Knowledge assets
 
