@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cloneJob, cloneTarget, recentParents, startClone, type CloneJob, type CloneInput } from '../src/clone.ts';
 import type { Project } from '../src/projects.ts';
-import { readProjects } from '../src/projects.ts';
+import { createProject, readProjects } from '../src/projects.ts';
 import { readAppSettings } from '../src/app-settings.ts';
 import { fakeGh } from './fake-gh.ts';
 
@@ -90,10 +90,25 @@ test('refused before cloning: a repo already a project, one being cloned, a bad 
   await finished(first);
   assert.deepEqual(startClone(data, flows(), input(temp()), gh), { ok: false, status: 409, error: 'lamproom/api is already the project api' });
   assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'a/--upload-pack=x' }), gh), { ok: false, status: 400, error: 'not a GitHub repository: a/--upload-pack=x' });
+  assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/..' }), gh), { ok: false, status: 400, error: 'not a GitHub repository: lamproom/..' });
+  assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/.' }), gh), { ok: false, status: 400, error: 'not a GitHub repository: lamproom/.' });
   assert.deepEqual(startClone(data, flows(), input('code', { repo: 'lamproom/web' }), gh), { ok: false, status: 400, error: 'a folder path: absolute, or starting with ~/' });
   assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/web', overrides: { budget: { capUsd: 0, alertAt: 80, onLimit: 'pause' } } }), gh), { ok: false, status: 400, error: 'a dollar amount above 0' });
   assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/web', limits: { memoryMb: 10 } }), gh), { ok: false, status: 400, error: 'a whole number of MB, 64 or more' });
   assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/web', type: 'data' }), gh), { ok: false, status: 400, error: 'Data projects are coming soon' });
+});
+
+test('refused before cloning: a folder inside a registered repo, one that does not exist yet too', () => {
+  const data = temp();
+  const r = temp();
+  git(r, 'init', '-q', '-b', 'main');
+  git(r, 'commit', '-q', '--allow-empty', '-m', 'init');
+  value(createProject(data, flows(), { type: 'software', name: 'web', repoPath: r }));
+  for (const parent of [join(r, 'vendor'), join(r, 'a', 'b'), r]) {
+    const refused = startClone(data, flows(), input(parent, { repo: 'lamproom/web' }), 'gh-never-run');
+    assert.ok(!refused.ok && refused.status === 409 && /inside project .*'s repo/.test(refused.error), JSON.stringify(refused));
+  }
+  assert.deepEqual(readProjects(data).length, 1);
 });
 
 test('a failed clone says why and registers nothing', async () => {

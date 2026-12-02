@@ -72,7 +72,6 @@ Minor problems the final review of the new project wizard found (branch `feature
 
 ### Wizard input checks
 
-- **`.` and `..` pass as repo names.** `REPO` in `packages/cli/src/clone.ts` and the `name` check in `app/api/projects/clone/route.ts` accept them. GitHub refuses those names, so no real repo has one.
 - **`Infinity` passes the page's budget and CPU check.** `Number()` in `app/projects/settings-model.ts` (`toSettings`, `toLimits`) turns `Infinity` into a number the page accepts; the server refuses it, with its own message.
 
 ### GitHub calls (`packages/cli/src/github.ts`)
@@ -107,7 +106,6 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 - **`projects.json` locking.** Both the app and lr-run-flow write it with no lock, so a rare simultaneous write could be lost.
 - **Containerised lr-run-flow.** lr-run-flow started from the Docker image now needs `LAMPROOM_DATA_DIR`.
 - **Letter case in `--folder`.** On macOS, a `--folder` typed in a different case than on disk finds no project and is refused. The app always passes exact paths.
-- **Cloning into a registered repo.** The wizard clones first and only then refuses a parent folder inside a registered project's repo, leaving the clone on disk.
 
 ## Analysis agent
 

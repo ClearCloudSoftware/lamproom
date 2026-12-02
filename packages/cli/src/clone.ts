@@ -3,18 +3,28 @@
  * the wizard to show, and registers the project once git is done. Nothing is registered for a clone that fails.
  */
 import { spawn } from 'node:child_process';
-import { readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
 import { isDir, toAbs } from './config.ts';
 import { type Limits, limitsError, projectLimits } from './project.ts';
-import { createProject, type Project, readProjects, type Result } from './projects.ts';
+import { createProject, ownerOf, type Project, readProjects, type Result } from './projects.ts';
 import { FOLDER, FOLDER_RE, type Overrides, OverridesSchema, PROJECT_TYPES, type ProjectTypeId, trustText } from './settings.ts';
 
 /** `owner/name` as GitHub allows them; anything else never reaches gh's arguments. */
-const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 const expand = (p: string) => toAbs(p.trim().replace(/\/+$/, ''), '/');
+/** `folder` with its nearest existing part resolved through symlinks, so it compares with a registered repo's path. */
+function realTarget(folder: string): string {
+  const rest: string[] = [];
+  let at = folder;
+  while (!existsSync(at) && dirname(at) !== at) {
+    rest.unshift(basename(at));
+    at = dirname(at);
+  }
+  return join(realpathSync.native(at), ...rest);
+}
 const holdsSomething = (folder: string) => isDir(folder) && readdirSync(folder).length > 0;
 
 /** `<parent>/<name>`, or `-2`, `-3`… past a folder that holds something or is `taken` (a clone in flight). */
@@ -70,6 +80,8 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
 
   const [owner, name] = input.repo.split('/');
   const folder = cloneTarget(input.parent, name, new Set(inFlight().map((j) => j.folder)));
+  const outer = ownerOf(readProjects(dataDir), realTarget(folder));
+  if (outer) return fail(409, `${folder} is inside project ${outer.name}'s repo; choose a folder outside that repo`);
   const job: CloneJob = { id: randomUUID(), repo: input.repo, folder, phase: 'cloning', pct: 0, lines: [`$ gh repo clone ${input.repo} ${folder}`] };
   jobs.set(job.id, job);
 
