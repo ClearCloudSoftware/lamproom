@@ -13,12 +13,13 @@ import { FLOW_NAME } from './flow-files.ts';
 
 /** `overProjectBudget`: `--over-project-budget`, a start past an *ask me first* project's monthly cap. */
 export interface StartInput { flow: string; folder: string; task: string; budgetUsd?: number; allowDirty?: boolean; workspace?: string; overProjectBudget?: boolean }
-/** `askOver`: lr-run-flow refused for the project's cap and takes `--over-project-budget`, so the page may offer it. */
+/** `askOver`: lr-run-flow refused for the project's cap (exit 4) and takes `--over-project-budget`, so the page may offer it. */
 export type Refused = { ok: false; error: string; askOver?: true };
 export type Started = { ok: true; name: string } | Refused;
 
 const OVER = '--over-project-budget';
-const refusedWith = (said: string): Refused => ({ ok: false, error: said, ...(said.includes(OVER) && { askOver: true as const }) });
+const CAP_REFUSED = 4; // lr-run-flow's exit code for a cap the flag lifts; its usage error, which names the flag too, exits 2
+const refusedWith = (r: { said: string; code: number | null }): Refused => ({ ok: false, error: r.said, ...(r.code === CAP_REFUSED && { askOver: true as const }) });
 
 const FLOW_MAIN = resolve(dirname(fileURLToPath(import.meta.url)), 'flow-main.ts');
 const WAIT_MS = 20_000;
@@ -42,7 +43,7 @@ export async function startRun(runsDir: string, flowsDir: string, input: StartIn
   if (input.overProjectBudget) args.push(OVER);
   args.push(join(flowsDir, `${input.flow}.yaml`));
   const r = await launch(args, dirname(runsDir), dataDir, log, /^-- run folder (.+)$/m, waitMs, true);
-  if ('said' in r) return refusedWith(r.said);
+  if ('said' in r) return refusedWith(r);
   return r.ready ? { ok: true, name: r.ready[1].trim().split(/[\\/]/).at(-1)! } : { ok: false, error: `lr-run-flow named no run folder within ${waitMs / 1000} s and was stopped; its output is in ${log}` };
 }
 
@@ -54,7 +55,7 @@ export async function startRun(runsDir: string, flowsDir: string, input: StartIn
 export async function resumeRun(runDir: string, dataDir: string | undefined, budgetUsd?: number, overProjectBudget?: boolean): Promise<{ ok: true } | Refused> {
   const budget = budgetUsd === undefined ? [] : ['--budget-usd', String(budgetUsd)];
   const r = await launch([FLOW_MAIN, '--resume', runDir, '--page', ...budget, ...(overProjectBudget ? [OVER] : [])], process.cwd(), dataDir, join(runDir, 'resume.log'), /^-- resuming /m);
-  return 'said' in r ? refusedWith(r.said) : { ok: true };
+  return 'said' in r ? refusedWith(r) : { ok: true };
 }
 
 /**
@@ -64,7 +65,7 @@ export async function resumeRun(runDir: string, dataDir: string | undefined, bud
  * else it stops lr-run-flow's process group, and a folder named in that window is a stopped run, still returned as `ready`
  * so its name is kept. A resume's silence is taken as resuming, so it is left running.
  */
-async function launch(args: string[], cwd: string, dataDir: string | undefined, log: string, ready: RegExp, waitMs = WAIT_MS, stopOnTimeout = false): Promise<{ ready?: RegExpExecArray } | { said: string }> {
+async function launch(args: string[], cwd: string, dataDir: string | undefined, log: string, ready: RegExp, waitMs = WAIT_MS, stopOnTimeout = false): Promise<{ ready?: RegExpExecArray } | { said: string; code: number | null }> {
   const out = openSync(log, 'a');
   const from = fstatSync(out).size; // an appended log holds earlier attempts' lines
   // lr-run-flow makes its run folder in LAMPROOM_RUNS_DIR, which it inherits, else in runs/ where it starts. flow-main
@@ -81,7 +82,7 @@ async function launch(args: string[], cwd: string, dataDir: string | undefined, 
     const text = readFileSync(log).subarray(from).toString('utf8');
     const m = ready.exec(text);
     if (m) return { ready: m };
-    if (exited !== undefined) return { said: text.trim() || `lr-run-flow exited with ${exited}` };
+    if (exited !== undefined) return { said: text.trim() || `lr-run-flow exited with ${exited}`, code: exited };
   }
   const named = () => ready.exec(readFileSync(log).subarray(from).toString('utf8'));
   if (!stopOnTimeout || exited !== undefined) return {};

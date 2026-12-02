@@ -1592,7 +1592,7 @@ test('ask me first refuses without --over-project-budget, and runs with it, capp
   const s = setup(CHAIN('0'));
   capProject(s, 1, 'ask');
   spentRun(s, '2026-10-01T08-00-00-other', 1.05);
-  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 4); // a refusal the page can lift
   assert.deepEqual(s.err, [`${OVER}; to run it anyway, add --over-project-budget`]);
   assert.equal(await runFlow([...RUN, '--over-project-budget', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.ok(s.out.includes('-- project budget: over its $1.00 for October 2026; running anyway (--over-project-budget)'), s.out.join('\n'));
@@ -1626,7 +1626,23 @@ test('ask me first: a run the cap paused resumes with --over-project-budget', { 
   spentRun(s, '2026-10-01T08-00-00-other', 0.85);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   assert.equal(s.out.at(-1), `-- continue with: pnpm lr-run-flow --resume ${RUN_DIR} --over-project-budget`);
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 4);
+  assert.equal(s.err.length, 1);
+  assert.match(s.err[0], /cannot resume: project proj has spent .*; to run it anyway, add --over-project-budget$/);
   assert.equal(await runFlow(['--resume', RUN_DIR, '--over-project-budget'], s.deps), 0, s.out.join('\n'));
+});
+
+test('both budgets spent at once: the end names both, and the hint carries both flags', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0.15'));
+  capProject(s, 1, 'ask');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.deepEqual(s.out.slice(-4), [
+    '-- flow paused: 2 runs, $0.20 of $0.15 spent, $0.00 wasted',
+    '-- the budget is spent: $0.20 of $0.15',
+    "-- the project's budget for October 2026 is spent: $1.05 of $1.00",
+    `-- continue with: pnpm lr-run-flow --resume ${RUN_DIR} --budget-usd <more> --over-project-budget`,
+  ]);
 });
 
 test("another run's spend counts while this one runs", { timeout: 10_000 }, async () => {

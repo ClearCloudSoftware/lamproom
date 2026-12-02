@@ -157,7 +157,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
     const c = projectCap(project!, dataDir, runsDirOf(deps), month, month, !!v['over-project-budget']);
     if ('refused' in c) {
       printErr(c.refused);
-      return 2;
+      return c.ask ? 4 : 2;
     }
     capped = c;
   }
@@ -367,7 +367,7 @@ interface Capped { lines: string[]; cap?: ProjectCap }
  * spent the cap. `over`: `--over-project-budget`, which lets an *ask me first* project's run go past it. `self`: a
  * resumed run, whose own spend counts and which is left out of the others.
  */
-function projectCap(project: Project, dataDir: string, runsDir: string, month: string, thisMonth: string, over: boolean, self?: { name: string; spentUsd: number }): Capped | { refused: string } {
+function projectCap(project: Project, dataDir: string, runsDir: string, month: string, thisMonth: string, over: boolean, self?: { name: string; spentUsd: number }): Capped | { refused: string; ask?: true } {
   const budget = () => {
     const p = readProjects(dataDir).find((x) => x.id === project.id) ?? project;
     return resolveSettings(readAppSettings(dataDir), p.type, p.overrides).budget.value;
@@ -384,7 +384,7 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
     // A run counts in the month it started: once that month is over, waiting no longer helps.
     const wait = month === thisMonth ? `, or wait for ${nextMonthName(month)}` : '';
     const why = `project ${project.name} has spent ${usd(s.spentUsd)} of ${of}${month === thisMonth ? '' : ', the month this run started'}; raise its monthly cap in the project settings${wait}`;
-    return { refused: b.onLimit === 'ask' ? `${why}; to run it anyway, add --over-project-budget` : why };
+    return b.onLimit === 'ask' ? { refused: `${why}; to run it anyway, add --over-project-budget`, ask: true } : { refused: why };
   }
   const lines = [`-- project budget: ${usd(s.spentUsd)} of ${usd(capUsd)} spent in ${monthName(month)}`];
   if (s.alert) lines.push(`-- warning: project ${project.name} has spent ${s.pct}% of ${of}`);
@@ -695,7 +695,11 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const thisMonth = monthOf((deps.now ?? (() => new Date()))().getTime());
   const month = monthOf(startOf(self.name)) || thisMonth;
   const capped = projectCap(project, dataDir, dirname(runDir), month, thisMonth, !!given.over, self);
-  if ('refused' in capped) return refuse(capped.refused);
+  if ('refused' in capped) {
+    if (!capped.ask) return refuse(capped.refused);
+    printErr(`${typed}: cannot resume: ${capped.refused}`);
+    return 4; // not refuse(): the page may lift this one
+  }
   // The YAML is not read again, and uncommitted changes are not checked: the tree holds the flow's own edits now.
   const lockPath = join(config.folder, '.lamproom', 'lock');
   const taken = takeLock(lockPath);
@@ -836,12 +840,13 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const cap = projectCapUsd();
     return cap ? cap - d.project!.others(basename(d.runDir)) - sumCost(state.runs) : Infinity;
   };
+  let overFlow = false;
   let overProject = false;
   const spentOut = () => {
     if (ended) return false;
-    if (budget > 0 && sumCost(state.runs) >= budget) return true;
+    overFlow = budget > 0 && sumCost(state.runs) >= budget;
     overProject = projectLeft() <= 0;
-    return overProject;
+    return overFlow || overProject;
   };
   const queued: RunCommand[] = [];
   const inbox: FlowEvent[] = [];
@@ -1195,7 +1200,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   print(`-- flow ${status}: ${plural(launched.length, 'run')}, ${total(launched)}${of} spent, ${total(launched.filter((r) => r.wasted))} wasted${unpriced}`);
   const waiting = config.flow.steps.map((s) => s.id).filter((id) => state.steps[id]?.state === 'awaiting_approval');
   if (status === 'paused' && waiting.length) print(`-- waiting for a decision: ${waiting.join(', ')}`);
-  if (status === 'paused' && overBudget && !overProject) print(`-- the budget is spent: ${total(state.runs)} of ${usd(budget)}`);
+  if (status === 'paused' && overFlow) print(`-- the budget is spent: ${total(state.runs)} of ${usd(budget)}`);
   if (status === 'paused' && overProject) {
     const cap = projectCapUsd() ?? 0;
     print(`-- the project's budget for ${monthName(d.project!.month)} is spent: ${usd(cap - projectLeft())} of ${usd(cap)}`);
@@ -1212,7 +1217,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       print(`-- warning: sandbox ${d.box.id}: cannot bring the changes back, so it is kept: ${(e as Error).message}`);
     }
   } else if (d.box) print(`-- sandbox ${d.box.id} kept for --resume`);
-  const more = overProject ? (d.project!.budget().onLimit === 'ask' ? ' --over-project-budget' : '') : overBudget ? ' --budget-usd <more>' : '';
+  const more = (overFlow ? ' --budget-usd <more>' : '') + (overProject && d.project!.budget().onLimit === 'ask' ? ' --over-project-budget' : '');
   if (status === 'paused' || status === 'stopped') print(`-- continue with: pnpm lr-run-flow --resume ${arg(d.shown)}${more}`);
   return { done: 0, failed: 1, paused: 3, stopped: 130 }[status];
 }

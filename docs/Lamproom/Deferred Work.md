@@ -131,8 +131,6 @@ Minor problems the review found and that were left unfixed.
 
 - **The overshoot bound in the docs is too small.** Parallel steps inside one run each get all that is left, so the cap can be passed by one agent call per call running at once, not one per run.
 - **Every check reads every run folder.** `listRuns` also checks each run's status (a second `state.json` read, `host.json`, a process probe), plus a `realpath` per run, on every pass of `drive`'s loop. Fine at hundreds of runs; a lighter reader, or a cache by modification time, past that.
-- **Both budgets spent at once.** The end line then names only the flow's budget and suggests `--budget-usd`, and the resume is refused by the project's cap.
-- **The *anyway* check is a text match.** lr-run-flow's usage error now contains the flag too; the page can't trigger one today. A separate exit code would be sturdier.
 - **The Projects Index overstates the card.** It says the card shows the month's spend; the card shows the week's, plus the problem line past the alert.
 - **Week and month figures count nested repos differently.** The week's spend and the run counts use `owns`, so an outer project includes a nested project's runs; the month's spend uses `ownerOf`, so it doesn't.
 
