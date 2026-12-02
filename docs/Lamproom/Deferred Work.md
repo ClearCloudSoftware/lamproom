@@ -102,7 +102,6 @@ The final review declined to judge these. I left each as it is.
 Minor problems the review found and that were left unfixed.
 
 - **The projects list reads each analysed project's run twice per poll**: `listRuns` reads every run, then `analysisView` reads the analyst's run again.
-- **A start that times out can leave an unrecorded run.** If `startRun` takes longer than 20 s, the route gives up, but the run may still start without its name reaching the project record.
 
 ## Knowledge assets
 

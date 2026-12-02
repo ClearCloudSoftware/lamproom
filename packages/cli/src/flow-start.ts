@@ -23,7 +23,7 @@ const refusedWith = (said: string): Refused => ({ ok: false, error: said, ...(sa
 const FLOW_MAIN = resolve(dirname(fileURLToPath(import.meta.url)), 'flow-main.ts');
 const WAIT_MS = 20_000;
 
-export async function startRun(runsDir: string, flowsDir: string, input: StartInput, dataDir?: string): Promise<Started> {
+export async function startRun(runsDir: string, flowsDir: string, input: StartInput, dataDir?: string, waitMs = WAIT_MS): Promise<Started> {
   if (!FLOW_NAME.test(input.flow)) return { ok: false, error: `"${input.flow}": not a flow name` };
   if (!input.task.trim()) return { ok: false, error: 'the task is empty' };
   const folder = input.folder.startsWith('~/') ? join(homedir(), input.folder.slice(2)) : input.folder;
@@ -41,9 +41,9 @@ export async function startRun(runsDir: string, flowsDir: string, input: StartIn
   if (input.workspace) args.push('--workspace', input.workspace);
   if (input.overProjectBudget) args.push(OVER);
   args.push(join(flowsDir, `${input.flow}.yaml`));
-  const r = await launch(args, dirname(runsDir), dataDir, log, /^-- run folder (.+)$/m);
+  const r = await launch(args, dirname(runsDir), dataDir, log, /^-- run folder (.+)$/m, waitMs, true);
   if ('said' in r) return refusedWith(r.said);
-  return r.ready ? { ok: true, name: r.ready[1].trim().split(/[\\/]/).at(-1)! } : { ok: false, error: `lr-run-flow named no run folder within ${WAIT_MS / 1000} s; its output is in ${log}` };
+  return r.ready ? { ok: true, name: r.ready[1].trim().split(/[\\/]/).at(-1)! } : { ok: false, error: `lr-run-flow named no run folder within ${waitMs / 1000} s and was stopped; its output is in ${log}` };
 }
 
 /**
@@ -59,9 +59,12 @@ export async function resumeRun(runDir: string, dataDir: string | undefined, bud
 
 /**
  * Starts lr-run-flow (`args`, after node) in the background with its output appended to `log`, and waits until what
- * it writes this time matches `ready`, or it exits first: then `said` is what it wrote. Neither within the wait: `{}`.
+ * it writes this time matches `ready`, or it exits first: then `said` is what it wrote. Neither within the wait: `{}`. With `stopOnTimeout` (a start: no run may
+ * outlive a start that gave up) the wait's end reads the log once more and takes a run folder named by then as started;
+ * else it stops lr-run-flow's process group, and a folder named in that window is a stopped run, still returned as `ready`
+ * so its name is kept. A resume's silence is taken as resuming, so it is left running.
  */
-async function launch(args: string[], cwd: string, dataDir: string | undefined, log: string, ready: RegExp): Promise<{ ready?: RegExpExecArray } | { said: string }> {
+async function launch(args: string[], cwd: string, dataDir: string | undefined, log: string, ready: RegExp, waitMs = WAIT_MS, stopOnTimeout = false): Promise<{ ready?: RegExpExecArray } | { said: string }> {
   const out = openSync(log, 'a');
   const from = fstatSync(out).size; // an appended log holds earlier attempts' lines
   // lr-run-flow makes its run folder in LAMPROOM_RUNS_DIR, which it inherits, else in runs/ where it starts. flow-main
@@ -73,12 +76,17 @@ async function launch(args: string[], cwd: string, dataDir: string | undefined, 
   child.unref();
   let exited: number | null | undefined;
   child.on('exit', (code) => (exited = code));
-  for (const end = Date.now() + WAIT_MS; Date.now() < end; ) {
+  for (const end = Date.now() + waitMs; Date.now() < end; ) {
     await new Promise((r) => setTimeout(r, 150));
     const text = readFileSync(log).subarray(from).toString('utf8');
     const m = ready.exec(text);
     if (m) return { ready: m };
     if (exited !== undefined) return { said: text.trim() || `lr-run-flow exited with ${exited}` };
   }
-  return {};
+  const named = () => ready.exec(readFileSync(log).subarray(from).toString('utf8'));
+  if (!stopOnTimeout || exited !== undefined) return {};
+  let m = named();
+  if (m) return { ready: m };
+  try { process.kill(-child.pid!, 'SIGTERM'); } catch { /* already gone */ }
+  return (m = named()) ? { ready: m } : {};
 }

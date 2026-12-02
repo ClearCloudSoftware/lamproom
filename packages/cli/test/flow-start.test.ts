@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { monthOf } from '../src/budget.ts';
@@ -21,6 +21,15 @@ const project = () => {
   registerProject(join(base, 'app'), realpathSync(folder), 'trusted');
   return { base, folder, runs: join(base, 'runs'), flows: join(base, 'flows'), data: join(base, 'app', 'data') };
 };
+
+test('a start that names no run folder in time is stopped: no run outlives it', { timeout: 30_000 }, async () => {
+  const p = project();
+  const r = await startRun(p.runs, p.flows, { flow: 'quick', folder: p.folder, task: 'do it' }, p.data, 1);
+  await new Promise((done) => setTimeout(done, 5000)); // a run left running would have made its folder by now
+  const made = existsSync(p.runs) ? readdirSync(p.runs).filter((n) => n.endsWith('-quick')) : [];
+  if (r.ok) assert.deepEqual(made, [r.name]);
+  else assert.deepEqual(made, [], JSON.stringify(r));
+});
 
 test('a run started from the page is named as soon as lr-run-flow makes its folder', { timeout: 30_000 }, async () => {
   const p = project();
