@@ -94,8 +94,8 @@ From [[Analysis Agent Handoff]]. Decision numbers refer to its *Decisions open t
 
 The final review declined to judge these. I left each as it is.
 
-1. **Whether the analyst's skill files can be reached inside a box.** The skill folder lives in the app, outside the repo. Checking it needs a real, paid run in each sandbox tier.
-2. **The cost of an automatic analysis after every clone.** Up to $0.50 each by default, set at `/settings/internal`. That is the mockup's design; see decision 2.
+1. **Whether the analyst's skill files can be reached inside a box.** The skill folder lives in the app, outside the repo, but the run copies it into the step's temp folder (`withAsking` in `run.ts`, since `6732849`), and every box gets that folder. What is left is one real run in each tier; a draft-mode run costs $0 and needs the OpenRouter key.
+2. **The cost of an automatic analysis after every clone.** Waiting on D-8. Up to $0.50 each by default, set at `/settings/internal`. That is the mockup's design; see decision 2.
 
 ### Analysis agent problems
 
@@ -107,13 +107,11 @@ Minor problems the review found and that were left unfixed.
 
 From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open to your review*; m-numbers to its *Review*.
 
-- **Agents in a task worktree get neither map** (decision 6). Most real work runs in a worktree, so this limits the value of the feature most.
-- **The wizard can wait minutes** on a large repo's Serena index (decision 4). The build's shell step stops at 20 minutes.
-- **The image is 4 GB**, about 0.9 GB more than before, and building it from scratch took over 40 minutes on this network, most of it the existing `pnpm install` layer.
-- **The seeded *Scratch* project gets built on its own.** It is a Trusted Software project, so the scheduler's first pass builds its maps on this machine, which downloads graphify, Serena and its language servers through `uvx` once. Free, but it uses the network.
+- **Agents in a task worktree get neither map** (decision 6). Waiting on D-9. Most real work runs in a worktree, so this limits the value of the feature most.
+- **The wizard can wait minutes** on a large repo's Serena index (decision 4). Waiting on D-10. The build's shell step stops at 20 minutes.
+- **The seeded *Scratch* project gets built on its own.** Waiting on D-11. It is a Trusted Software project, so the scheduler's first pass builds its maps on this machine, which downloads graphify, Serena and its language servers through `uvx` once. Free, but it uses the network.
 - **A file a run makes appear between a Trusted build's delete of `.lamproom/knowledge` and its write could still steer the write** (review m1), a scheduled build included. A symlink at `.lamproom` or at `.lamproom/knowledge` is covered: runs refuse the first, and the build deletes the second. Runs also refuse the maps when git tracks anything under `.lamproom/`, but the build itself doesn't check.
-- **A committed `project.yml` naming other languages** (m5) is covered: the build deletes the folder and writes its own, and runs refuse the maps while git tracks anything under `.lamproom/`.
-- **A Serena index outlives turning Serena off.** The files stay in `.lamproom/knowledge/` until removed by hand; runs stop getting Serena at once.
+- **A Serena index outlives turning Serena off, only when both maps are off.** With either map on, the next build deletes the whole folder, so the index goes. With both off no build runs, so the files stay in `.lamproom/knowledge/` until removed by hand; runs stop getting Serena at once.
 
 ## Project budget
 
@@ -528,5 +526,6 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 5. **A flow's own `sandbox:` lists win.** A flow whose `sandbox:` names `env` (Docker) or `egress`/`credentials` (OpenSandbox) itself keeps them in draft mode, so its box gets no `OPENROUTER_API_KEY` or `openrouter.ai` and the step fails at run time instead of being refused before launch (`flow-config.ts`, the sandbox block). No built-in flow sets `sandbox:`.
 6. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
 7. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked was not checked.
-8. **The project's monthly cap still applies.** A draft run costs nothing, but a project over its cap still refuses it (`flow-run.ts`, `projectCap`). Alex's call whether draft runs should pass.
+8. **The project's monthly cap still applies.** A draft run costs nothing, but a project over its cap still refuses it (`flow-run.ts`, `projectCap`). Fixed by Task 8.11 (D-7 answered: runs that cannot spend skip a spent cap).
+   - **KA-N2: a knowledge build is refused once the cap is spent.** The build has no AI step and costs $0, but it is a run like any other, so a spent cap refuses it, and the scheduler would retry it every pass (it now waits a day after a refused start). Fixed by Task 8.11, the same change as the draft run above.
 9. **Noise and small gaps.** Every draft step prints *"no price for openrouter/openrouter/free: its cost shows as $0, and limits.budget_usd cannot stop it"*. `lr-doctor` loads flows without draft mode, so it can say OpenCode and OpenRouter aren't needed when every draft run needs both (`doctor-needs.ts`). `RunInputs` in `flow-config.ts` has two doc comments in a row, so hover shows only the new one; `AiStep`'s doesn't mention `draft`.
