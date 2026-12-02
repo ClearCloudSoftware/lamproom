@@ -962,8 +962,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         if ((e as Error).name === 'ExitPromptError') interrupt(); // Ctrl+C at the prompt
         else crash(e);
       })
-      // The handlers above can throw too (a print to a closed terminal). Before the finally, whose wake would
-      // otherwise let the loop see no asks left and end before the crash is recorded.
+      // The handlers above can throw too (a print to a closed terminal). Not after the finally: its wake would
+      // let the loop exit before the crash is recorded.
       .catch(crash)
       .finally(() => {
         if (asks.get(step) === abort) asks.delete(step);

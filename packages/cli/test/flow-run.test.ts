@@ -549,8 +549,26 @@ test('a host error stops every live run, saves the state and rethrows', async ()
   assert.equal(s.state().runs.find((r) => r.step === 'b')?.live, true);
   assert.equal(existsSync(join(s.base, 'proj', '.lamproom', 'lock')), false);
   assert.ok(s.out.includes(`-- continue with: pnpm lr-run-flow --resume ${join('runs', STAMPED)}`), s.out.join('\n'));
-  // The hint is for a flow --resume can continue: never after a crash that saved a finished one.
-  if (s.state().status !== 'running') assert.ok(!s.out.some((l) => l.startsWith('-- continue with:')), s.out.join('\n'));
+});
+
+test('a crash after the flow ended prints no --resume hint', async () => {
+  const s = setup(SHELL_ONLY);
+  let armed = false;
+  s.deps.print = (l) => {
+    s.out.push(l);
+    if (l.startsWith('-- check attempt 1:')) armed = true;
+  };
+  s.deps.now = () => {
+    // The feed of the run's end: its log line is written, the state turns done, and then the save fails.
+    if (armed) {
+      armed = false;
+      rmSync(join(s.runDir, 'state.json'));
+      mkdirSync(join(s.runDir, 'state.json'));
+    }
+    return new Date(2026, 9, 18, 9, 5, 7);
+  };
+  await assert.rejects(runFlow([...RUN, 'flow.yaml'], s.deps));
+  assert.ok(!s.out.some((l) => l.startsWith('-- continue with:')), s.out.join('\n'));
 });
 
 // --- gates and the terminal
