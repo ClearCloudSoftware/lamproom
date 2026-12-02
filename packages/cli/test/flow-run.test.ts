@@ -755,6 +755,25 @@ test('--resume refuses a missing state, another version, a finished flow and a h
     `${RUN_DIR}: cannot resume: the flow already ended (done)`,
     `${RUN_DIR}: cannot resume: made by a different version of lr-run-flow`,
   ]);
+  // A file that is there but unusable is named as such, not called missing; a state of another shape is not a flow's.
+  const state = join(done.runDir, 'state.json');
+  const goodState = readFileSync(state, 'utf8');
+  const goodPin = readFileSync(pinned, 'utf8');
+  const refusal = async (why: string) => {
+    done.err.length = 0;
+    assert.equal(await runFlow(['--resume', RUN_DIR], done.deps), 2);
+    assert.deepEqual(done.err, [`${RUN_DIR}: cannot resume: ${why}`]);
+  };
+  writeFileSync(pinned, goodPin);
+  for (const [text, why] of [['{ not json', 'state.json is not JSON'], ['{}', "state.json is not a flow's state"], ['{"status":"running"}', "state.json is not a flow's state"]] as const) {
+    writeFileSync(state, text);
+    await refusal(why);
+  }
+  writeFileSync(state, goodState);
+  writeFileSync(pinned, 'nope');
+  await refusal('flow.json is not JSON');
+  rmSync(pinned);
+  await refusal('no flow.json');
   const paused = setup(GATE, { review: ['none'] });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], paused.deps), 3);
   const lock = join(paused.base, 'proj', '.lamproom', 'lock');
@@ -1068,6 +1087,8 @@ test('--resume refuses when the box is gone', async () => {
   const gone = fakeBox({ gone: true });
   assert.equal(await runFlow(['--resume', join('runs', STAMPED)], { ...s.deps, ...gone.deps }), 2);
   assert.ok(s.err.includes(`${join('runs', STAMPED)}: cannot resume: sandbox box-1 is gone: its edits cannot be resumed; start the flow again`), s.err.join('\n'));
+  // The runs page takes `-- resuming` as success, so a gone box refuses before it.
+  assert.ok(!s.out.some((l) => l.startsWith('-- resuming ')), s.out.join('\n'));
 });
 
 test('--resume refuses an opensandbox run whose box is not recorded, rather than run it on this machine', async () => {

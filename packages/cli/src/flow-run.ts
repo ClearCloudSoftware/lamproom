@@ -642,11 +642,17 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     return 2;
   };
   const runDir = resolve(deps.cwd, typed);
-  const state = parseJson(readText(join(runDir, 'state.json'))) as FlowState | undefined;
-  if (!state) return refuse('no state.json');
+  // A file there but unusable is said so: only an absent one is missing.
+  const stateText = readText(join(runDir, 'state.json'));
+  if (stateText === undefined) return refuse('no state.json');
+  const parsed = parseJson(stateText);
+  if (parsed === undefined) return refuse('state.json is not JSON');
+  if (!StateSchema.safeParse(parsed).success) return refuse("state.json is not a flow's state");
+  const state = parsed as FlowState;
   const text = readText(join(runDir, 'flow.json'));
+  if (text === undefined) return refuse('no flow.json');
   const pinned = parseJson(text) as { version?: unknown; config: FlowConfig; artifactsDir: string; maxRuns?: number | null } | undefined;
-  if (!pinned) return refuse('no flow.json');
+  if (!pinned) return refuse('flow.json is not JSON');
   if (pinned.version !== 1) return refuse('made by a different version of lr-run-flow');
   if (state.status !== 'running') return refuse(`the flow already ended (${state.status})`);
   // A run folder inside --folder is the agents' to write: the isolation pinned is read as untrusted input.
@@ -701,12 +707,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     const { stopped, unsure } = await stopLeftovers(runDir);
     if (stopped) print(`-- stopped ${plural(stopped, 'run')} the last lr-run-flow left running`);
     for (const u of unsure) print(`-- warning: ${u} is running but may not be the process its run started; check it yourself`);
-    print(`-- resuming ${typed}`);
-    capped.lines.forEach((l) => print(l));
-    const runs = given.maxRuns ?? pinned.maxRuns ?? Infinity;
-    // A new budget goes into the pin, for the next resume.
-    const pin = given.budget === undefined ? text! : JSON.stringify({ ...pinned, config }, null, 2) + '\n';
-    if (pin !== text) writeFileSync(join(runDir, 'flow.json'), pin);
+    // Before it says so: the runs page takes that line as success.
     let box: Box | undefined;
     if (recorded) {
       try {
@@ -716,6 +717,12 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
         return refuse(`${(e as Error).message}: its edits cannot be resumed; start the flow again`);
       }
     }
+    print(`-- resuming ${typed}`);
+    capped.lines.forEach((l) => print(l));
+    const runs = given.maxRuns ?? pinned.maxRuns ?? Infinity;
+    // A new budget goes into the pin, for the next resume.
+    const pin = given.budget === undefined ? text! : JSON.stringify({ ...pinned, config }, null, 2) + '\n';
+    if (pin !== text) writeFileSync(join(runDir, 'flow.json'), pin);
     return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(capped.cap && { project: capped.cap }), ...(box && { box }) }, deps);
   } finally {
     releaseLock(lockPath);
@@ -724,6 +731,13 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
 
 /** What `--resume` reads from a pinned config before trusting it; the rest of the config is not checked. */
 const PinSchema = z.object({ folder: z.string(), sandbox: SandboxSchema.optional(), isolation: IsolationSchema.optional() });
+
+/** What `--resume` reads from a state before trusting it: the flow's status, its steps and its runs; other keys are allowed. */
+const StateSchema = z.object({
+  status: z.enum(['running', 'done', 'failed']),
+  steps: z.record(z.string(), z.unknown()),
+  runs: z.array(z.object({ id: z.number(), step: z.string(), live: z.boolean(), costUsd: z.number().min(0).nullable() })),
+});
 
 /** What the runs cost, as far as their providers reported it. */
 const sumCost = (runs: FlowState['runs']) => runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);

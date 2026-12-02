@@ -64,12 +64,9 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | Issue | Effect | Where |
 |---|---|---|
 | On file systems with coarse file times, a fresh output can count as not written | An output counts only if its modification time is at or after the run's start. On FAT, with 2-second times, a file written right away can fall before it, and the step stops at a *did not write* gate; Approve continues | `cli/src/flow-exec.ts` (`writtenSince`). Slack would let a fast rework count the last attempt's file as new, which is worse |
-| A corrupt `state.json` or `flow.json` is reported as missing | `cannot resume: no state.json` for a file that is there but is not JSON | `cli/src/flow-run.ts` (`parseJson`, `resume`) |
-| `--resume` on a `state.json` with no status says *the flow already ended (undefined)* | A confusing message for a hand-edited or foreign file | `cli/src/flow-run.ts` (`resume`): check the state's shape |
 | The `--resume` hint is not quoted | A new run's folder name has no spaces (the flow's name keeps only letters, digits, `_`, `.` and `-`), but after `--resume` the hint repeats the run folder as you typed it: a path with a space fails when copied | `cli/src/flow-run.ts` (`drive`) |
 | `flow.jsonl` can miss the transition during which `lr-run-flow` crashed | `state.json` records that transition, but the log of transitions lacks its line | `cli/src/flow-run.ts` (`feed`) |
 | A gate prompt's callbacks are not routed to the crash path if printing itself fails | If the terminal goes away mid-prompt (EPIPE), Node reports an unhandled rejection instead of stopping, saving and printing the `--resume` hint | `cli/src/flow-run.ts` (`askGate`): end the chain with `.catch(crash)` |
-| No test pins `--resume` refusing a missing `flow.json` | The refusal works, but a change could break it unnoticed | `cli/test/flow-run.test.ts`, next to the other resume refusals |
 | Costs print to the cent | A haiku run costs about $0.002 and prints as `$0.00`. In the review-loop scenario, two wasted runs worth $0.005 printed as `$0.00 wasted`. `state.json` has the exact amounts | `cli/src/flow-run.ts` (`toFixed(2)` in the run-end line and the summary): print amounts under a cent with more digits |
 | Shell and agent runs shape their log's `result` line differently | An agent run logs `{"kind":"result","result":{…}}`, as `lr-run-agent` does; a shell run puts `exitCode`, `costUsd`, `outcome` or `error`, `fingerprint` and `output` beside `kind`. A script reading the logs needs both shapes | `cli/src/flow-exec.ts` (`execShell`'s `finish`) |
 | A check's output has no live log | A shell run's log gets its output only when the shell exits, as the `result` line's `output` (the last 20,000 characters), and the terminal shows only the last line, `-- <step>: last output: …`. While a long check runs, neither shows what it prints | `cli/src/flow-exec.ts` (`execShell`): append the output to the run log as it arrives |
@@ -115,7 +112,6 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 
 - **Plugin tools.** On Claude, a plugin's tool that writes files passes without asking. Only the listed edit and shell tools ask.
 - **"Every file edit" plus a saved script prefix.** Together, rules like "every file edit" and `pnpm test` let an agent run anything: it edits `package.json`, then runs the script.
-- **Resume of a gone OpenSandbox box** from the page still fails silently.
 - **`projects.json` locking.** Both the app and lr-run-flow write it with no lock, so a rare simultaneous write could be lost.
 - **Containerised lr-run-flow.** lr-run-flow started from the Docker image now needs `LAMPROOM_DATA_DIR`.
 - **Letter case in `--folder`.** On macOS, a `--folder` typed in a different case than on disk finds no project and is refused. The app always passes exact paths.
