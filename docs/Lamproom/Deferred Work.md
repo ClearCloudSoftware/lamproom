@@ -70,10 +70,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 
 Minor problems the final review of the new project wizard found (branch `feature/projects-impl`, 2026-11-12) and left unfixed. None loses data or opens a hole; each is small. Paths are under the repo root.
 
-### Wizard input checks
-
-- **`Infinity` passes the page's budget and CPU check.** `Number()` in `app/projects/settings-model.ts` (`toSettings`, `toLimits`) turns `Infinity` into a number the page accepts; the server refuses it, with its own message.
-
 ### GitHub calls (`packages/cli/src/github.ts`)
 
 - **The restricted-organization check reads only the last line of `gh`'s error.** `ghRepos` tests `why(r)`, which keeps the last non-empty line; if `gh` puts *OAuth App access restrictions* earlier, the owner shows as a plain error instead of *no access* with *Request access*.

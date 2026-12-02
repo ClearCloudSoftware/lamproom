@@ -108,9 +108,10 @@ export function problems(d: Draft, ctx: Ctx, mode: Mode = 'project') {
   const v = d.v;
   const on = (k: SettingKey) => mode === 'app' || d.ov[k];
   const whole = (s: string, min: number, max: number) => s.trim() !== '' && Number.isInteger(+s) && +s >= min && +s <= max;
+  const positive = (s: string) => Number.isFinite(+s) && +s > 0;
   const errors: Partial<Record<Field, string>> = {};
   if (on('budget')) {
-    if (!(mode === 'app' && v.cap.trim() === '') && !(+v.cap > 0)) errors.cap = 'a dollar amount above 0';
+    if (!(mode === 'app' && v.cap.trim() === '') && !positive(v.cap)) errors.cap = 'a dollar amount above 0';
     else if (!whole(v.alertAt, 1, 100)) errors.alertAt = 'alert at 1 to 100 percent';
   }
   if (on('escalation')) {
@@ -118,7 +119,7 @@ export function problems(d: Draft, ctx: Ctx, mode: Mode = 'project') {
     else if (!whole(v.nudge, 1, 120)) errors.nudge = '1 to 120 minutes';
   }
   if (v.memMb.trim() !== '' && !whole(v.memMb, 64, Infinity)) errors.memMb = 'a whole number of MB, 64 or more';
-  else if (v.cpus.trim() !== '' && !(+v.cpus > 0)) errors.cpus = 'more than 0; 1.5 is a CPU and a half';
+  else if (v.cpus.trim() !== '' && !positive(v.cpus)) errors.cpus = 'more than 0; 1.5 is a CPU and a half';
 
   const warns: { page: PageId; text: string; caution?: true }[] = [];
   const trust = effective(d, ctx, 'trust', mode);
