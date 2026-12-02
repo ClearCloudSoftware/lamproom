@@ -12,8 +12,8 @@ const short = (v: unknown, n = 160) => {
   const s = (typeof v === 'string' ? v : JSON.stringify(v) ?? '').replace(/\s+/g, ' ').trim();
   return s.length > n ? `${s.slice(0, n)}…` : s;
 };
-/** Dollars; below a cent, to the tenth of a cent, so a cheap model's run does not read as free. */
-export const usd = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
+import { usd } from '../../packages/cli/src/budget.ts';
+export { usd };
 const money = (u: number | undefined) => (typeof u === 'number' ? ` · ${usd(u)}` : '');
 
 /** One log line, or null for the bookkeeping the drawer leaves out (pids). */

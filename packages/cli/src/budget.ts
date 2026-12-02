@@ -5,6 +5,9 @@
  */
 import type { Budget } from './settings.ts';
 
+/** Dollars; below a cent, to the tenth of a cent, so a cheap model's run does not read as free. */
+export const usd = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** The local month of `ms`, like `'2026-11'`; `''` for no time. */

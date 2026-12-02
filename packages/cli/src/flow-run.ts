@@ -24,7 +24,7 @@ import { readAppSettings } from './app-settings.ts';
 import { findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
-import { budgetState, monthName, monthOf, nextMonthName } from './budget.ts';
+import { budgetState, monthName, monthOf, nextMonthName, usd } from './budget.ts';
 import { listRuns } from './flow-logs.ts';
 import { addMemories, readMemories, recall, runNotes } from './memory.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
@@ -292,7 +292,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
     const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null }, null, 2) + '\n';
     writeFileSync(join(runDir, 'flow.json'), pinned);
 
-    const ceiling = config.budgetUsd ? `a budget of $${config.budgetUsd.toFixed(2)}` : 'no budget ceiling';
+    const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
     print(`-- run folder ${shown}`);
     print(isolated!.line);
@@ -352,7 +352,6 @@ const noOneAsks = (iso: Isolation, steps: FlowConfig['steps'], page: boolean, de
 /** Where run folders go: LAMPROOM_RUNS_DIR, which the runs page sets, else runs/ where lr-run-flow starts. */
 const runsDirOf = (deps: RunDeps) => (process.env.LAMPROOM_RUNS_DIR ? resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR) : join(deps.cwd, 'runs'));
 
-const usd = (n: number) => `$${n.toFixed(2)}`;
 
 /**
  * The project's monthly cap as a run goes. `budget()`: its budget setting as it is now, so a cap changed on the project
@@ -443,7 +442,7 @@ function claim(dir: string): boolean {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** `$0.12`, or `cost unknown` when the provider reported none. */
-const cost = (usd: number | null) => (usd === null ? 'cost unknown' : `$${usd.toFixed(2)}`);
+const cost = (n: number | null) => (n === null ? 'cost unknown' : usd(n));
 
 /** Writes `content` to `path` whole, through a temp file: linked, so only if `path` is free, or renamed over it. */
 function publish(path: string, content: object, replace: boolean): void {
@@ -688,7 +687,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   if (config.sandbox && config.sandbox.runtime !== 'docker' && !recorded) return refuse('its OpenSandbox box is not recorded in sandbox.json; start the flow again');
   const spent = sumCost(state.runs);
   if (config.budgetUsd && spent >= config.budgetUsd) {
-    return refuse(`the budget is spent, $${spent.toFixed(2)} of $${config.budgetUsd.toFixed(2)}; give a larger one, or 0 for none, with --budget-usd`);
+    return refuse(`the budget is spent, ${usd(spent)} of ${usd(config.budgetUsd)}; give a larger one, or 0 for none, with --budget-usd`);
   }
   // A run's cost counts in the month it started; a run folder named without its time counts in this one.
   const self = { name: basename(runDir), spentUsd: spent };
@@ -1188,14 +1187,14 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     }
   }
   const launched = state.runs.filter((r) => r.error !== 'not launched');
-  const total = (runs: FlowState['runs']) => sumCost(runs).toFixed(2);
+  const total = (runs: FlowState['runs']) => usd(sumCost(runs));
   const unknown = launched.filter((r) => r.costUsd === null).length;
   const unpriced = unknown ? `, cost unknown for ${plural(unknown, 'run')}` : '';
-  const of = budget > 0 ? ` of $${budget.toFixed(2)}` : '';
-  print(`-- flow ${status}: ${plural(launched.length, 'run')}, $${total(launched)}${of} spent, $${total(launched.filter((r) => r.wasted))} wasted${unpriced}`);
+  const of = budget > 0 ? ` of ${usd(budget)}` : '';
+  print(`-- flow ${status}: ${plural(launched.length, 'run')}, ${total(launched)}${of} spent, ${total(launched.filter((r) => r.wasted))} wasted${unpriced}`);
   const waiting = config.flow.steps.map((s) => s.id).filter((id) => state.steps[id]?.state === 'awaiting_approval');
   if (status === 'paused' && waiting.length) print(`-- waiting for a decision: ${waiting.join(', ')}`);
-  if (status === 'paused' && overBudget && !overProject) print(`-- the budget is spent: $${total(state.runs)} of $${budget.toFixed(2)}`);
+  if (status === 'paused' && overBudget && !overProject) print(`-- the budget is spent: ${total(state.runs)} of ${usd(budget)}`);
   if (status === 'paused' && overProject) {
     const cap = projectCapUsd() ?? 0;
     print(`-- the project's budget for ${monthName(d.project!.month)} is spent: ${usd(cap - projectLeft())} of ${usd(cap)}`);

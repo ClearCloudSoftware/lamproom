@@ -841,6 +841,13 @@ test('a replayed agent drives a flow as an adapter does: the cost is what its st
   }
 });
 
+test('amounts under a cent print with three digits', { timeout: 10_000 }, async () => {
+  const s = setup(ONE_BUILD);
+  s.deps.makeProvider = () => new ReplayProvider({ events: [{ type: 'system', sessionId: 's-1' }, { type: 'assistant_text', text: 'done' }, { type: 'result', usage: { ...ZERO_USAGE, input: 120, output: 40, numTurns: 1, costUsd: 0.002 } }] });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes('-- flow done: 1 run, $0.002 spent, $0.00 wasted'), s.out.join('\n'));
+});
+
 test('a second Ctrl+C more than 300 ms after the first exits at once, after removing the runs\' temp folders', { timeout: 10_000 }, async () => {
   const s = setup(ONE_BUILD, { build: ['hang'] });
   let clock = new Date(2026, 9, 18, 9, 5, 7).getTime();
