@@ -1420,6 +1420,17 @@ test('a resume whose project no longer holds its folder is refused', { timeout: 
   assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: its folder is no longer in its project proj`]);
 });
 
+test("--resume refuses a pin naming another project than the folder's own", { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0.15'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  const file = join(s.base, 'data', 'projects.json');
+  const projects = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify([...projects, { ...projects[0], id: 'p-2', name: 'outer', slug: 'outer', repoPath: s.base }])); // the outer project owns proj too
+  editPin(join(s.runDir, 'flow.json'), (c) => void (c.isolation.projectId = 'p-2'));
+  assert.equal(await runFlow(['--resume', RUN_DIR, '--budget-usd', '1'], s.deps), 2, s.out.join('\n'));
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the pin names project p-2, but the folder belongs to proj`]);
+});
+
 test("a docker box mounts the repo's git dir read-only over the folder, so host-side git never runs a box's hooks", () => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'lr-gitdir-')));
   execFileSync('git', ['init', '-q'], { cwd: repo });

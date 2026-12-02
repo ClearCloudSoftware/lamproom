@@ -189,7 +189,6 @@ From [[Project Memory Handoff]]. m-numbers refer to its *Review*.
 
 - **Two commits ending in the same instant can lose one's notes.** The store is read, changed and written with no lock. Two runs of one project that end within milliseconds can lose one side's notes, and a **Forget** racing a commit brings the forgotten notes back (m6).
 - **A corrupt store hides Forget all** (m1, `app/projects/memory.tsx`): the card shows the read error and no list, so the button isn't there; delete `<data>/memory/<id>.json` by hand.
-- **An edited pin on resume can move a nested run's memory to the outer project** (m2, `flow-run.ts` resume): resume checks only that the project still `owns()` the folder, and takes the project id from the pin.
 - **Keyword stuffing wins recall** (m3): ranking is a raw count of shared words, so a hostile note listing many common words outranks real ones.
 - **Forged answers** (m5): a Trusted agent's shell can write its step logs, so a forged question and choice is saved as *your answer*.
 - **With memory off, an unreadable `projects.json` or app settings file prints a `-- memory: not read` line** (m7), where before this branch nothing was said.

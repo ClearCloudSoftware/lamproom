@@ -662,6 +662,9 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const project = was ? readProjects(dataDir).find((p) => p.id === was.projectId) : findProject(dataDir, pinned.config.folder);
   if (!project) return refuse('its project is gone');
   if (!owns(project, realpathSync(pinned.config.folder))) return refuse(`its folder is no longer in its project ${project.name}`);
+  // The innermost owner, as a start takes it: an edited pin must not move a nested project's run onto an outer one.
+  const home = findProject(dataDir, pinned.config.folder);
+  if (home?.id !== project.id) return refuse(`the pin names project ${project.id}, but the folder belongs to ${home?.name ?? 'no project'}`);
   const now = isolate(project, was ? was.flowSandbox : pinned.config.sandbox, pinned.config.steps, dataDir, deps);
   if ('refused' in now) {
     now.refused.forEach((l) => printErr(`${typed}: cannot resume: ${l}`));
