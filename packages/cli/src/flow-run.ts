@@ -20,7 +20,7 @@ import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { artifactPath, execAi, execShell, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
-import { readAppSettings } from './app-settings.ts';
+import { appSettingsProblem, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
@@ -368,15 +368,26 @@ interface Capped { lines: string[]; cap?: ProjectCap }
  * resumed run, whose own spend counts and which is left out of the others.
  */
 function projectCap(project: Project, dataDir: string, runsDir: string, month: string, thisMonth: string, over: boolean, self?: { name: string; spentUsd: number }): Capped | { refused: string; ask?: true } {
+  // A settings file broken mid-run leaves the last good cap in force: a projects.json that does not parse, or a
+  // settings.json that reads as the defaults, would otherwise crash the run or drop the cap.
+  let projects = readProjects(dataDir);
+  const known = () => {
+    try {
+      projects = readProjects(dataDir);
+    } catch {}
+    return projects;
+  };
+  let last: Budget | undefined;
   const budget = () => {
-    const p = readProjects(dataDir).find((x) => x.id === project.id) ?? project;
-    return resolveSettings(readAppSettings(dataDir), p.type, p.overrides).budget.value;
+    if (last && appSettingsProblem(dataDir)) return last;
+    const p = known().find((x) => x.id === project.id) ?? project;
+    return (last = resolveSettings(readAppSettings(dataDir), p.type, p.overrides).budget.value);
   };
   const b = budget();
   if (!b.capUsd) return { lines: [] };
   const capUsd = b.capUsd;
   // ponytail: every run's state.json is read at each check; cache by mtime if run folders reach the thousands
-  const others = (run?: string) => projectSpendUsd(listRuns(runsDir), readProjects(dataDir), project.id, month, run);
+  const others = (run?: string) => projectSpendUsd(listRuns(runsDir), known(), project.id, month, run);
   const s = budgetState(b, others(self?.name) + (self?.spentUsd ?? 0));
   const of = `its ${usd(capUsd)} for ${monthName(month)}`;
   if (s.over) {
@@ -880,7 +891,12 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const memoryOf = (): { id: string; trust: Trust } | undefined => {
     const iso = config.isolation;
     if (internal || !iso) return undefined;
-    const p = readProjects(d.dataDir).find((x) => x.id === iso.projectId);
+    let p: Project | undefined;
+    try {
+      p = readProjects(d.dataDir).find((x) => x.id === iso.projectId);
+    } catch {
+      return undefined; // a projects.json broken mid-run: the store's own error is the only one worth printing
+    }
     // The trust the run was isolated at, not the project's now: a note keeps how contained its writer was.
     return p && resolveSettings(readAppSettings(d.dataDir), p.type, p.overrides).memory.value ? { id: iso.projectId, trust: iso.trust } : undefined;
   };

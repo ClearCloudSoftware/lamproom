@@ -1680,6 +1680,24 @@ test('a cap raised in the project settings while a run goes applies at once', { 
   assert.ok(Math.abs((s.script.specs[1].limits?.maxBudgetUsd ?? 0) - 4.05) < 1e-9, JSON.stringify(s.script.specs[1].limits));
 });
 
+test('a capped run keeps its last good cap when projects.json breaks mid-run', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'), { plan: ['slow'] });
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'projects.json'), '{oops'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+});
+
+test('a capped run keeps its last good app-level cap when settings.json breaks mid-run', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'), { plan: ['slow'] });
+  assert.ok(updateAppSettings(join(s.base, 'data'), { budget: { capUsd: 1, alertAt: 80, onLimit: 'pause' } }).ok);
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'settings.json'), '{oops'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+});
+
 // --- knowledge assets
 
 /**
@@ -1833,6 +1851,13 @@ test('memory: with memory off the prompt is what it was, and nothing is saved or
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
   assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
   assert.equal(readFileSync(memoryFile(s.data, 'p-1'), 'utf8'), before);
+});
+
+test('memory: with memory off, a projects.json broken mid-run prints no memory line', { timeout: 10_000 }, async () => {
+  const s = memorySetup(false, { plan: ['slow'] });
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'projects.json'), '{oops'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
 });
 
 test('memory: a failed or paused run saves nothing', { timeout: 10_000 }, async () => {

@@ -142,7 +142,6 @@ From [[Project Memory Handoff]]. m-numbers refer to its *Review*.
 - **A corrupt store hides Forget all** (m1, `app/projects/memory.tsx`): the card shows the read error and no list, so the button isn't there; delete `<data>/memory/<id>.json` by hand.
 - **Keyword stuffing wins recall** (m3): ranking is a raw count of shared words, so a hostile note listing many common words outranks real ones.
 - **Forged answers** (m5): a Trusted agent's shell can write its step logs, so a forged question and choice is saved as *your answer*.
-- **With memory off, an unreadable `projects.json` or app settings file prints a `-- memory: not read` line** (m7), where before this branch nothing was said.
 - **Keyword recall is crude.** No stemming (`test` and `tests` are different words), no synonyms, and a long preamble matches broadly. Fine for 500 short notes; Mem0 or FTS5 is the upgrade.
 - **There's no measure of whether memory pays** (Measuring Memory Payoff): no inbox-repeats meter, and part 7's tokens are billed inside the run.
 - **Never run with a real agent.** The commit and recall paths ran with scripted agents only.
