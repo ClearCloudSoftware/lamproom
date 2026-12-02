@@ -169,8 +169,8 @@ export async function knowledgeTick(dataDir: string, runsDir: string, now = Date
  * Once per process: a second call (a dev reload) gets the first timer. A pass still going skips the next.
  */
 export function startScheduler(dataDir: string, runsDir: string, everyMs = 600_000, tick = knowledgeTick): NodeJS.Timeout {
-  const g = globalThis as { __fbKnowledge?: NodeJS.Timeout };
-  if (g.__fbKnowledge) return g.__fbKnowledge;
+  const g = globalThis as { __lrKnowledge?: NodeJS.Timeout };
+  if (g.__lrKnowledge) return g.__lrKnowledge;
   let busy = false;
   const pass = async () => {
     if (busy) return;
@@ -183,7 +183,7 @@ export function startScheduler(dataDir: string, runsDir: string, everyMs = 600_0
       busy = false;
     }
   };
-  g.__fbKnowledge = setInterval(pass, everyMs);
-  g.__fbKnowledge.unref();
-  return g.__fbKnowledge;
+  g.__lrKnowledge = setInterval(pass, everyMs);
+  g.__lrKnowledge.unref();
+  return g.__lrKnowledge;
 }

@@ -70,16 +70,9 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 
 Minor problems the final review of the new project wizard found (branch `feature/projects-impl`, 2026-11-12) and left unfixed. None loses data or opens a hole; each is small. Paths are under the repo root.
 
-### Wizard screens
-
-
 ### Projects server
 
-- **Finished clone jobs are never dropped.** `globalThis.__fbClones` in `clone.ts` keeps every job until the server restarts. Drop done or failed jobs after some minutes.
-
-### Projects code
-
-- **A doc comment in `packages/cli/src/project.ts` sits above the wrong function.** The `setLimits` comment is directly above `limitsError`, not `setLimits`.
+- **Finished clone jobs are never dropped.** `globalThis.__lrClones` in `clone.ts` keeps every job until the server restarts. Drop done or failed jobs after some minutes.
 
 ## Isolation enforcement
 
@@ -89,10 +82,9 @@ From [[Isolation Enforcement Handoff]] (merged into dev 6b3d3a6).
 
 The review's deferred findings, lower priority. Its full list is in the ledger.
 
-- **Plugin tools.** On Claude, a plugin's tool that writes files passes without asking. Only the listed edit and shell tools ask.
-- **"Every file edit" plus a saved script prefix.** Together, rules like "every file edit" and `pnpm test` let an agent run anything: it edits `package.json`, then runs the script.
-- **`projects.json` locking.** Both the app and lr-run-flow write it with no lock, so a rare simultaneous write could be lost.
-- **Containerised lr-run-flow.** lr-run-flow started from the Docker image now needs `LAMPROOM_DATA_DIR`.
+- **Plugin tools.** On Claude, a plugin's tool that writes files passes without asking. Only the listed edit and shell tools ask. This applies only to a tool the flow's `permissions.allow` already lets run.
+- **"Every file edit" plus a saved script prefix.** Waiting on D-3. Together, rules like "every file edit" and `pnpm test` let an agent run anything: it edits `package.json`, then runs the script. With a check step such as `pnpm test`, the edit rule alone is enough.
+- **`projects.json` locking.** The app, lr-run-flow (`addApproval`) and the knowledge scheduler all write it with no lock, so a rare simultaneous write could be lost. Closes when projects move to SQLite.
 
 ## Analysis agent
 

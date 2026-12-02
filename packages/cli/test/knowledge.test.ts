@@ -248,7 +248,7 @@ test('a tick starts each due build once; the scheduler starts once per process',
   const b = startScheduler(push.data, runs, 60_000, tick);
   assert.equal(a, b);
   clearInterval(a);
-  delete (globalThis as { __fbKnowledge?: unknown }).__fbKnowledge;
+  delete (globalThis as { __lrKnowledge?: unknown }).__lrKnowledge;
 });
 
 test("a build starts from nothing: a repo's own files under .lamproom/knowledge never reach Serena or the agents", () => {

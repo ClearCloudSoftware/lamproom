@@ -57,10 +57,14 @@ LAMPROOM_IMAGE=lamproom:cli-knowledge pnpm dev                   # or lr-run-flo
 
 ```sh
 docker build -f docker/Dockerfile -t lamproom:cli .          # from the repo root
-docker run --rm -it -v "$PWD/my-flow:/work" \
+docker run --rm -it -v "$PWD/my-flow:/work" -v "$PWD/data:/data" -e LAMPROOM_DATA_DIR=/data \
   -e CLAUDE_CODE_OAUTH_TOKEN -e OPENROUTER_API_KEY \
-  lamproom:cli flow.yaml
+  lamproom:cli --folder /work --task /work/task.md /work/flow.yaml
 ```
+
+`<data>` (`$PWD/data` above) is a Lamproom data folder, mounted as `/data`. Its `projects.json` must list `/work`
+as a **Trusted** project: a folder no project owns is refused, and there is no Docker inside the box for a Normal
+or Untrusted project's step containers.
 
 Everything runs inside the container: lr-run-flow, the agents, and the socket between them. Gates and agents'
 questions come to your terminal through `-it`. Limits:
@@ -69,7 +73,8 @@ questions come to your terminal through `-it`. Limits:
   `claude setup-token` and pass it as `CLAUDE_CODE_OAUTH_TOKEN`.
 - **Keys are inside the box**, and the network is open: there is no egress proxy yet.
 - **One box for all steps.** A step can touch the flow's state and other steps' files.
-- Mount the flow's base folder (`folder`, `task`, prompts): paths in the YAML resolve inside the container.
+- Mount the flow's base folder (`folder`, `task`, prompts): paths in the YAML resolve inside the container, so the
+  project's `repoPath` in `projects.json` is `/work`.
 
 ## 3. The whole run in one OpenSandbox box: `runtime: opensandbox`
 

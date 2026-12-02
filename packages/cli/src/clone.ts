@@ -47,23 +47,23 @@ export interface CloneInput { repo: string; type: ProjectTypeId; parent: string;
 export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; error?: string; projectFile?: 'new' | 'changed' }
 
 // ponytail: jobs live in this process; a restart mid-clone loses the job (the wizard says so) and may leave a partial folder
-const jobs: Map<string, CloneJob> = ((globalThis as { __fbClones?: Map<string, CloneJob> }).__fbClones ??= new Map());
+const jobs: Map<string, CloneJob> = ((globalThis as { __lrClones?: Map<string, CloneJob> }).__lrClones ??= new Map());
 
 export const cloneJob = (id: string) => jobs.get(id);
 const inFlight = () => [...jobs.values()].filter((j) => j.phase === 'cloning' || j.phase === 'setting up');
 const fail = (status: 400 | 409, error: string) => ({ ok: false as const, status, error });
 
 /**
- * Checks everything a clone needs before it starts, then starts it; the job is returned at once and fills as git goes.
- * `quietMs`: how long git may say nothing before the clone is stopped and failed (a stalled network, a prompt).
- */
-/**
  * What starts the repo analyst on a new project (`buildThenAnalyse`, which builds the knowledge assets first); `say`
  * adds a line to the clone's log. Its refusal is logged, never the clone's failure.
  */
 export type Analyse = (project: Project, say: (line: string) => void) => Promise<{ ok: true; run: string } | { ok: false; error: string }>;
 
-/** `analyse`: run once the project is registered, before the job is done; none starts no analysis. */
+/**
+ * Checks everything a clone needs before it starts, then starts it; the job is returned at once and fills as git goes.
+ * `quietMs`: how long git may say nothing before the clone is stopped and failed (a stalled network, a prompt).
+ * `analyse`: run once the project is registered, before the job is done; none starts no analysis.
+ */
 export function startClone(dataDir: string, flowsDir: string, input: CloneInput, gh = 'gh', quietMs = 5 * 60_000, analyse?: Analyse): Result<CloneJob> {
   if (!REPO.test(input.repo)) return fail(400, `not a GitHub repository: ${input.repo}`);
   const type = PROJECT_TYPES[input.type];

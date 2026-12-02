@@ -297,8 +297,8 @@ export interface EscalationHost {
   /** For tests: stops the pass and the socket, and forgets the host. */
   stop(): void;
 }
-const G = globalThis as { __fbEscalation?: EscalationHost };
-export const escalationHost = (): EscalationHost | undefined => G.__fbEscalation;
+const G = globalThis as { __lrEscalation?: EscalationHost };
+export const escalationHost = (): EscalationHost | undefined => G.__lrEscalation;
 
 /**
  * Once per server process (a dev server's reloads import this again): a Socket Mode connection while both tokens are
@@ -306,7 +306,7 @@ export const escalationHost = (): EscalationHost | undefined => G.__fbEscalation
  */
 // ponytail: a pass every 15 s reads every run folder; a file watcher on the runs folder if there get to be thousands
 export function startEscalation(dataDir: string, runsDir: string, o: { everyMs?: number; base?: string } = {}): EscalationHost {
-  if (G.__fbEscalation) return G.__fbEscalation;
+  if (G.__lrEscalation) return G.__lrEscalation;
   let state: SocketState | { state: 'off' } = { state: 'off' };
   let sock: { close(): void } | undefined;
   let gen = 0; // a closed socket's late state never overwrites the new one's
@@ -349,10 +349,10 @@ export function startEscalation(dataDir: string, runsDir: string, o: { everyMs?:
       clearInterval(timer);
       sock?.close();
       sock = undefined;
-      if (G.__fbEscalation === host) delete G.__fbEscalation;
+      if (G.__lrEscalation === host) delete G.__lrEscalation;
     },
   };
-  G.__fbEscalation = host;
+  G.__lrEscalation = host;
   connect();
   return host;
 }

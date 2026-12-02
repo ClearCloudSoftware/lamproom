@@ -68,10 +68,10 @@ export const LimitsSchema = z.strictObject({
   cpus: z.number({ error: CPUS }).positive({ error: CPUS }).optional(),
 });
 
-/** Sets `sandbox.memory_mb` and `sandbox.cpus` to the limits given, removing those left out, and `sandbox:` once empty. */
 /** What is wrong with the limits, in the words the pages use; undefined when nothing is. */
 export const limitsError = (limits: Limits) => LimitsSchema.safeParse(limits).error?.issues[0].message;
 
+/** Sets `sandbox.memory_mb` and `sandbox.cpus` to the limits given, removing those left out, and `sandbox:` once empty. */
 export function setLimits(folder: string, limits: Limits): { ok: true } | { ok: false; errors: string[] } {
   const bad = limitsError(limits);
   if (bad) return { ok: false, errors: [bad] };
