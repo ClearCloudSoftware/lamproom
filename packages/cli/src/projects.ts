@@ -359,7 +359,8 @@ export function projectSpendUsd(runs: RunSummary[], projects: Pick<Project, 'id'
 
 /**
  * What in the repo's checkout stops or misleads a run: lr-run-flow refuses uncommitted changes, a worktree needs a commit
- * to branch from, and work should start from the base branch. `.lamproom/` is Lamproom's own, so it is left out.
+ * to branch from, and work should start from the base branch. `.lamproom/` is Lamproom's own, so it is left out. An uncommitted `.lamproom.yaml` only
+ * misleads (display only, nothing refuses a run for it).
  */
 // ponytail: one git status per project per poll of the list; cache by the index's mtime if many repos make it slow
 export function repoProblems(p: Pick<Project, 'repoPath' | 'baseBranch'>): string[] {
@@ -373,6 +374,10 @@ export function repoProblems(p: Pick<Project, 'repoPath' | 'baseBranch'>): strin
   if (!branch) problems.push(`HEAD is detached${p.baseBranch ? `; check out ${p.baseBranch}` : ''}`);
   else if (p.baseBranch && branch !== p.baseBranch) problems.push(`${branch} is checked out, not the base branch ${p.baseBranch}`);
   if (changed.length) problems.push(`${changed.length} uncommitted change${changed.length === 1 ? '' : 's'}; a run will not start until they are committed or stashed`);
+  // A task worktree is cut from a commit, so an uncommitted .lamproom.yaml (untracked, or edited) is missing there: no check command, default sandbox limits.
+  const file = hostGit(p.repoPath, p.repoPath, ['status', '--porcelain=v1', '--untracked-files=normal', '--', '.lamproom.yaml']);
+  if ('refused' in file || file.status !== 0) return problems; // the first status already reported what is wrong with the repo
+  if (file.stdout.trim()) problems.push(".lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits");
   return problems;
 }
 

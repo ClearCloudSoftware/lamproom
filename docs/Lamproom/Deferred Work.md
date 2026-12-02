@@ -103,7 +103,7 @@ Minor problems the review found and that were left unfixed.
 
 - **Accepted hosts can't be seen or removed in the UI.** They aren't listed anywhere, and past 20 hosts **Accept** fails with a 400 until some are removed through the API.
 - **Accept replaces an existing check command silently.** On the project page, the card doesn't show the current command before replacing it.
-- **The first run after accepting the check command in the wizard is refused.** Accept leaves `.lamproom.yaml` uncommitted, and runs refuse a dirty repo. The *"commit it"* hint only shows for sandbox limits.
+- **The first run after accepting the check command in the wizard is refused.** Accept leaves `.lamproom.yaml` uncommitted, and a repo that already tracks the file is dirty, which runs refuse. The project page now lists the uncommitted file as a problem, but the analysis card's *"commit it"* hint still only shows for sandbox limits.
 - **The projects list reads each analysed project's run twice per poll**: `listRuns` reads every run, then `analysisView` reads the analyst's run again.
 - **A start that times out can leave an unrecorded run.** If `startRun` takes longer than 20 s, the route gives up, but the run may still start without its name reaching the project record.
 

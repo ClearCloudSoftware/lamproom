@@ -24,6 +24,7 @@ const flows = () => {
   writeFileSync(join(dir, 'delivery.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
   return dir;
 };
+const NOT_COMMITTED = ".lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits";
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
 
 test('a project is a git repo: its top folder is stored, and a path that is not one is refused with why', () => {
@@ -72,7 +73,7 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
   const bad = updateProject(data, lib, p.id, { checkCommand: 'pnpm lint' });
   assert.ok(!bad.ok && bad.status === 400 && bad.error.includes('check'), JSON.stringify(bad));
   assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'check: oops\n'); // a broken file is not written over
-  assert.equal(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems.length, 1);
+  assert.equal(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems.length, 2); // the file's error, and that it is not committed
 
   const fresh = repo();
   const q = value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: fresh, checkCommand: 'pnpm test' }));
@@ -155,6 +156,15 @@ test("a repo's checkout is checked against what a run needs", () => {
   assert.deepEqual(repoProblems({ repoPath: repo(true), baseBranch: 'main' }), ['the repo has no commits yet; commit once so work has something to branch from']);
 });
 
+test('an uncommitted .lamproom.yaml is a problem: a task worktree would not see it', () => {
+  const r = repo();
+  setCheckCommand(r, 'node --test');
+  assert.deepEqual(repoProblems({ repoPath: r, baseBranch: 'main' }), [NOT_COMMITTED]);
+  git(r, 'add', '.lamproom.yaml');
+  git(r, 'commit', '-q', '-m', 'settings');
+  assert.deepEqual(repoProblems({ repoPath: r, baseBranch: 'main' }), []);
+});
+
 test("a project whose default flow runs the check command, in a repo that sets none, is told so before a run", () => {
   const data = temp();
   const lib = flows();
@@ -163,7 +173,7 @@ test("a project whose default flow runs the check command, in a repo that sets n
   const p = value(updateProject(data, lib, value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r })).id, { defaultFlow: 'checked' }));
   assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].problems, ["checked's lint, test run the project's check command, and none is set; set one, or a run will be refused"]);
   value(updateProject(data, lib, p.id, { checkCommand: 'make test' }));
-  assert.deepEqual(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems, []); // the new .lamproom.yaml is untracked: not a change
+  assert.deepEqual(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems, [NOT_COMMITTED]);
 });
 
 const asResult = (r: { ok: true } | { ok: false; errors: string[] }) => (r.ok ? { ok: true as const, value: true } : { ok: false as const, error: r.errors.join('\n') });
