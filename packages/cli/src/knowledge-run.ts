@@ -9,7 +9,7 @@ import { hostGit } from '@lamproom/adapters';
 import { stringify } from 'yaml';
 import { readAppSettings } from './app-settings.ts';
 import { readPlain } from './config.ts';
-import { readRun, stopRun } from './flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, readRun, stopRun } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { INTERNAL_DIR } from './internal-steps.ts';
 import { buildCommand, FAILED, type KnowledgeView } from './knowledge.ts';
@@ -78,7 +78,7 @@ export function knowledgeView(runsDir: string, project: Project, kn: Knowledge):
   if (r.status === 'failed') return { ...base, status: 'failed', error: 'the run failed; see its page' };
   // The script ends 0 either way; its last line says whether a map failed.
   const file = r.artifacts.find((a) => a.type === 'build');
-  const last = ((file && readPlain(file.file, 4 * 1024 * 1024)) ?? '').trim().split('\n').at(-1) ?? '';
+  const last = ((file && readPlain(file.file, ARTIFACT_MAX_BYTES)) ?? '').trim().split('\n').at(-1) ?? '';
   if (last.startsWith(FAILED)) return { ...base, status: 'failed', error: last.slice(FAILED.length) };
   const tip = project.baseBranch ? revParse(project.repoPath, `refs/heads/${project.baseBranch}`) : undefined;
   return tip && tip !== b.commit ? { ...base, status: 'stale', tip } : { ...base, status: 'built' };

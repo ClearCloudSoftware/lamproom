@@ -23,7 +23,7 @@ export interface RunSummary { name: string; flow: string; status: RunStatus; fol
 export interface StepLog { run: number; step: string; lines: Record<string, unknown>[] }
 
 const RUN = /^[\w.-]+$/;
-const ARTIFACT_MAX_BYTES = 4 * 1024 * 1024;
+export const ARTIFACT_MAX_BYTES = 4 * 1024 * 1024;
 const LOG = /^(\d{3,})-([a-z0-9][a-z0-9_-]*)\.jsonl$/;
 const json = (path: string): unknown => {
   try {

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { type AnalysisView, parseProposal } from './analysis.ts';
 import { readAppSettings } from './app-settings.ts';
 import { readPlain } from './config.ts';
-import { readRun } from './flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, readRun } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { internalFlowText } from './internal-steps.ts';
 import { type Project, setAnalysisRun } from './projects.ts';
@@ -26,7 +26,7 @@ export function analysisView(runsDir: string, run: string): AnalysisView {
   const file = r.artifacts.find((a) => a.type === 'proposal');
   if (!file) return { ...base, status: 'failed', error: 'the analyst wrote no proposal' };
   if (statSync(file.file).size > MAX_BYTES) return { ...base, status: 'failed', error: `the proposal is larger than ${MAX_BYTES / 1024} KB` };
-  const p = parseProposal(readPlain(file.file, 4 * 1024 * 1024) ?? '');
+  const p = parseProposal(readPlain(file.file, ARTIFACT_MAX_BYTES) ?? '');
   return p.ok ? { ...base, status: 'done', proposal: p.proposal } : { ...base, status: 'failed', error: p.error };
 }
 
