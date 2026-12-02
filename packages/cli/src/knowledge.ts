@@ -43,9 +43,10 @@ export function buildCommand(kn: { graphify: boolean; serena: boolean }, commit:
   const graphify = host ? `UV_NO_CONFIG=1 uvx -q --no-config --from ${GRAPHIFY_FROM} graphify` : 'graphify';
   const serena = host ? `UV_NO_CONFIG=1 SERENA_HOME=${q(host.serenaHome)} uvx -q --no-config --from ${SERENA_FROM} serena` : 'lr-serena';
   const K = KNOWLEDGE_DIR;
-  // Runs `cmd` with its output in a log, shown after; a failure adds the tool and its last line to $failed.
-  const step = (id: string, cmd: string, then: string) => [
-    `if ${cmd} > "${K}/${id}.log" 2>&1; then ${then}; else failed="$failed; ${id}: $(tail -n 1 "${K}/${id}.log")"; fi`,
+  // Runs `cmd` with its output in a log, shown after; a failure adds the tool and its last line to $failed,
+  // unless the log matches `benign` (an outcome that is not a failure, with nothing made).
+  const step = (id: string, cmd: string, then: string, benign?: string) => [
+    `if ${cmd} > "${K}/${id}.log" 2>&1; then ${then};${benign ? ` elif grep -q '${benign}' "${K}/${id}.log"; then :;` : ''} else failed="$failed; ${id}: $(tail -n 1 "${K}/${id}.log")"; fi`,
     `cat "${K}/${id}.log"`,
   ];
   return [
@@ -54,7 +55,7 @@ export function buildCommand(kn: { graphify: boolean; serena: boolean }, commit:
     `mkdir -p "${K}"`,
     'failed=""; graphify=false; serena=false',
     // From inside the knowledge folder: graphify writes its manifest into ./graphify-out whatever GRAPHIFY_OUT says
-    ...(kn.graphify ? step('graphify', `(repo="$PWD"; cd "${K}" && GRAPHIFY_OUT="$repo/${K}/graphify-out" GRAPHIFY_FORCE=1 ${graphify} update "$repo")`, 'graphify=true') : []),
+    ...(kn.graphify ? step('graphify', `(repo="$PWD"; cd "${K}" && GRAPHIFY_OUT="$repo/${K}/graphify-out" GRAPHIFY_FORCE=1 ${graphify} update "$repo")`, 'graphify=true', 'No code files found') : []),
     ...(kn.serena
       ? [
           `mkdir -p "${K}/serena"`,

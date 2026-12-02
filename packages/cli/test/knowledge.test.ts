@@ -30,13 +30,13 @@ function repo(): { dir: string; head: () => string } {
  * index needs the project.yml Lamproom writes first (Serena would otherwise make one, or use the repo's own
  * `.serena/`), and writes its cache beside it. `fails` makes one exit 1 with a last line.
  */
-function fakeTools(fails?: 'graphify' | 'serena'): string {
+function fakeTools(fails?: 'graphify' | 'serena', noCode = false): string {
   const bin = temp();
   const tool = (name: string, body: string) => {
     writeFileSync(join(bin, name), `#!/bin/sh\n${fails && name.endsWith(fails) ? 'echo "starting"; echo "no language server for go"; exit 1' : body}\n`);
     chmodSync(join(bin, name), 0o755);
   };
-  tool('graphify', '[ "$1" = update ] && [ "$GRAPHIFY_FORCE" = 1 ] && mkdir -p "$GRAPHIFY_OUT" graphify-out && echo "# report" > "$GRAPHIFY_OUT/GRAPH_REPORT.md" && echo "{}" > graphify-out/manifest.json');
+  tool('graphify', noCode ? 'echo "No code files found"; exit 1' : '[ "$1" = update ] && [ "$GRAPHIFY_FORCE" = 1 ] && mkdir -p "$GRAPHIFY_OUT" graphify-out && echo "# report" > "$GRAPHIFY_OUT/GRAPH_REPORT.md" && echo "{}" > graphify-out/manifest.json');
   tool('lr-serena', `[ "$1 $2" = "project index" ] && [ -f ${KNOWLEDGE_DIR}/serena/project.yml ] && mkdir -p ${KNOWLEDGE_DIR}/serena/cache && mkdir -p .serena/logs && echo "a.ts failed" > .serena/logs/indexing.txt`);
   return bin;
 }
@@ -70,6 +70,13 @@ test('a build runs only what is on; one that fails says why on its last line and
   assert.equal(failed.status, 0); // a failed step would wait at a gate for a person; the last line says it failed
   assert.equal(failed.stdout.trim().split('\n').at(-1), '-- knowledge build failed: serena: no language server for go');
   assert.deepEqual([stamp(r.dir).graphify, stamp(r.dir).serena], [true, false]);
+});
+
+test('a repo with no code is built, not failed', () => {
+  const r = repo();
+  const out = sh(buildCommand({ graphify: true, serena: false }, r.head()), r.dir, fakeTools(undefined, true));
+  assert.equal(out.stdout.trim().split('\n').at(-1), `-- knowledge built at ${r.head().slice(0, 7)}`);
+  assert.equal(stamp(r.dir).graphify, false); // no map was made
 });
 
 test('on this machine the tools run through uvx, pinned, with Lamproom’s Serena home', () => {

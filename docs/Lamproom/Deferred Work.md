@@ -110,7 +110,6 @@ From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open
 - **Agents in a task worktree get neither map** (decision 6). Most real work runs in a worktree, so this limits the value of the feature most.
 - **The wizard can wait minutes** on a large repo's Serena index (decision 4). The build's shell step stops at 20 minutes.
 - **The image is 4 GB**, about 0.9 GB more than before, and building it from scratch took over 40 minutes on this network, most of it the existing `pnpm install` layer.
-- **A repo with no code reads as *build failed*:** graphify says *"No code files found"* (seen cloning `octocat/Hello-World`).
 - **The seeded *Scratch* project gets built on its own.** It is a Trusted Software project, so the scheduler's first pass builds its maps on this machine, which downloads graphify, Serena and its language servers through `uvx` once. Free, but it uses the network.
 - **A file a run makes appear between a Trusted build's delete of `.lamproom/knowledge` and its write could still steer the write** (review m1), a scheduled build included. A symlink at `.lamproom` or at `.lamproom/knowledge` is covered: runs refuse the first, and the build deletes the second. Runs also refuse the maps when git tracks anything under `.lamproom/`, but the build itself doesn't check.
 - **A flow with its own Docker image gets `/usr/local/bin/lr-serena`**, which that image doesn't have (m3); its agents then lack Serena's tools.
