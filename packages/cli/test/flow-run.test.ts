@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -427,6 +427,27 @@ test('--workspace needs a git repository and a good id, and makes nothing for a 
   assert.match(err.splice(0)[0], /^flow\.yaml: --workspace: task id "\.\.\/x": use letters/);
   assert.equal(await runFlow(['--folder', 'proj', '--task', 'nope.md', '--workspace', 't1', 'flow.yaml'], deps), 2);
   assert.equal(existsSync(join(proj, '.lamproom', 'worktrees')), false);
+});
+
+test('a folder whose .lamproom is a link is refused, and nothing is written through it', async () => {
+  const { base, err, deps } = setup(SHELL_ONLY);
+  const target = join(base, 'elsewhere');
+  mkdirSync(target);
+  const proj = join(base, 'proj');
+  symlinkSync(target, join(proj, '.lamproom'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 2);
+  assert.deepEqual(err.splice(0), [`flow.yaml: --folder: ${proj}/.lamproom is a link; remove it: Lamproom keeps its lock, artifacts and maps there`]);
+  assert.deepEqual(readdirSync(target), []);
+  // a --workspace run: the link is .lamproom itself, or only its worktrees folder
+  gitProj(base);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
+  assert.deepEqual(err.splice(0), [`flow.yaml: --workspace: ${proj}/.lamproom is a link; remove it: Lamproom keeps its lock, artifacts and maps there`]);
+  rmSync(join(proj, '.lamproom'), { recursive: true }); // removes the link, not its target
+  mkdirSync(join(proj, '.lamproom'));
+  symlinkSync(target, join(proj, '.lamproom', 'worktrees'));
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
+  assert.deepEqual(err.splice(0), [`flow.yaml: --workspace: ${proj}/.lamproom/worktrees is a link; remove it: Lamproom keeps its lock, artifacts and maps there`]);
+  assert.deepEqual(readdirSync(target), []);
 });
 
 test('lr-clean-workspace refuses while a run holds the worktree, and uncommitted work without --force', async () => {

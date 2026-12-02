@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { worktreeWorkspace } from '@lamproom/adapters';
 import { toAbs } from './config.ts';
+import { linkRefusal } from './lock.ts';
 import { removeWorkspace, repoOf } from './workspace-git.ts';
 import { dataDirOf } from './run.ts';
 import type { RunDeps } from './run.ts';
@@ -19,6 +20,9 @@ const USAGE = 'usage: pnpm lr-clean-workspace --folder <dir> [--force] <task id>
 export async function openWorkspace(folder: string, id: string, dataDir: string): Promise<{ path: string; branch?: string; reused: boolean; folder: string } | { error: string }> {
   const repo = repoOf(folder, dataDir);
   if ('error' in repo) return repo;
+  const lamproom = join(repo.root, '.lamproom');
+  const link = linkRefusal(lamproom) ?? linkRefusal(join(lamproom, 'worktrees'));
+  if (link) return { error: link };
   try {
     const ws = await worktreeWorkspace(repo.root).create({ id });
     return { ...ws, folder: join(ws.path, repo.sub) };

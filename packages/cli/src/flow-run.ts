@@ -31,7 +31,7 @@ import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
 import { resolveSettings, TRUST } from './settings.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
-import { alive, readLock } from './lock.ts';
+import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
 import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, SERENA_PROJECT, serenaTool } from './knowledge.ts';
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
@@ -469,6 +469,8 @@ function publish(path: string, content: object, replace: boolean): void {
  */
 // ponytail: a third host taking the lock between a mistaken move and its return still gets in.
 function takeLock(path: string): { refused: string } | { stale?: { pid: unknown; runDir: unknown } } {
+  const link = linkRefusal(dirname(path));
+  if (link) return { refused: link };
   try {
     mkdirSync(dirname(path)); // .lamproom only: a folder that has gone is not made again
   } catch (e) {
