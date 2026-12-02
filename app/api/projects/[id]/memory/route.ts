@@ -7,7 +7,7 @@ type Params = { params: Promise<{ id: string }> };
 
 const project = (id: string) => readProjects(dataDir()).find((p) => p.id === id);
 
-/** The project's memories, newest first; 500 with why when its file cannot be read. */
+/** The project's memories, newest first; 500 with why when its store cannot be read (a JSON file from before that does not parse is kept aside, not an error). */
 export async function GET(request: Request, { params }: Params) {
   await connection();
   const { id } = await params;

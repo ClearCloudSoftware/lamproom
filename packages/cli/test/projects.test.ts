@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { RunSummary } from '../src/flow-logs.ts';
 import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
-import { addMemories, memoryFile } from '../src/memory.ts';
+import { addMemories, readMemories } from '../src/memory.ts';
 import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, seedOnce, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
@@ -83,7 +83,7 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
 
   addMemories(data, p.id, [{ text: 'Tests use vitest, run with pnpm test', source: { run: 'r1' } }]);
   assert.equal(removeProject(data, p.id), true);
-  assert.equal(existsSync(memoryFile(data, p.id)), false); // a re-added repo is a new project: its memory would be an orphan
+  assert.deepEqual(readMemories(data, p.id), []); // a re-added repo is a new project: its memory would be an orphan
   assert.equal(removeProject(data, p.id), false);
 });
 

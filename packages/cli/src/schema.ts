@@ -1,9 +1,10 @@
 /**
  * Lamproom's SQLite schema.
  *
- * Two tables: `tasks` (imported tickets) and `imports` (history of import
- * runs, counters, state). Everything else in Lamproom still lives in JSON
- * (projects.json, settings.json, flow YAMLs, runs/ folders).
+ * Three tables: `tasks` (imported tickets), `imports` (history of import
+ * runs, counters, state) and `memories` (project memory, memory.ts). Everything
+ * else in Lamproom still lives in JSON (projects.json, settings.json, flow
+ * YAMLs, runs/ folders).
  *
  * Primary key on tasks is `(project_id, source_id, import_key)` — matches
  * the port's acceptance test: re-importing is an upsert on that triple,
@@ -18,6 +19,7 @@
  */
 
 import { TASK_TYPES, type StatusId } from '@lamproom/core';
+import type { Source } from './memory.ts';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const tasksTable = sqliteTable(
@@ -67,6 +69,19 @@ export const importsTable = sqliteTable(
     note: text('note'),
   },
   (t) => [index('imports_by_project').on(t.projectId, t.startedAt)],
+);
+
+/** A project's memory notes (memory.ts): one column per field of `Memory`, `source` as JSON. */
+export const memoriesTable = sqliteTable(
+  'memories',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    text: text('text').notNull(),
+    source: text('source', { mode: 'json' }).$type<Source>().notNull(),
+    at: text('at').notNull(),
+  },
+  (t) => [index('memories_by_project').on(t.projectId)],
 );
 
 export type TaskRow = typeof tasksTable.$inferSelect;

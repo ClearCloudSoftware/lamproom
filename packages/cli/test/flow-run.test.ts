@@ -17,7 +17,7 @@ import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor } from '../src/flow-run
 import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
-import { addMemories, memoryFile, readMemories, RECALL_HEAD } from '../src/memory.ts';
+import { addMemories, readMemories, RECALL_HEAD } from '../src/memory.ts';
 import { renderPrompt } from '@lamproom/core';
 import type { RunDeps } from '../src/run.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
@@ -1845,12 +1845,12 @@ test('memory: a done run of a project with memory on saves its review, not a typ
 test('memory: with memory off the prompt is what it was, and nothing is saved or said', { timeout: 10_000 }, async () => {
   const s = memorySetup(false);
   addMemories(s.data, 'p-1', [{ text: 'Tests use vitest, run with pnpm test', source: { run: 'old' } }]);
-  const before = readFileSync(memoryFile(s.data, 'p-1'), 'utf8');
+  const before = s.memories();
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.equal(s.script.specs.length, 2);
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
   assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
-  assert.equal(readFileSync(memoryFile(s.data, 'p-1'), 'utf8'), before);
+  assert.deepEqual(s.memories(), before);
 });
 
 test('memory: with memory off, a projects.json broken mid-run prints no memory line', { timeout: 10_000 }, async () => {
@@ -1866,36 +1866,35 @@ test('memory: a failed or paused run saves nothing', { timeout: 10_000 }, async 
   failed.deps.answer = deciding('fail').answer;
   assert.equal(await runFlow([...RUN, 'flow.yaml'], failed.deps), 1, failed.out.join('\n'));
   assert.ok(existsSync(join(failed.base, 'proj', '.lamproom', STAMPED, 'review_notes.md')));
-  assert.equal(existsSync(memoryFile(failed.data, 'p-1')), false);
+  assert.deepEqual(failed.memories(), []);
   assert.deepEqual(failed.out.filter((l) => l.startsWith('-- memory: saved')), []);
 
   // review reports no outcome, so it waits at a gate nobody is there for
   const paused = memorySetup(true, { [VITEST]: ['none'] }, GATE.replace('prompts/review.md }', 'prompts/review.md, produces: [review_notes] }'));
   delete paused.deps.answer;
   assert.equal(await runFlow([...RUN, 'flow.yaml'], paused.deps), 3, paused.out.join('\n'));
-  assert.equal(existsSync(memoryFile(paused.data, 'p-1')), false);
+  assert.deepEqual(paused.memories(), []);
 });
 
 test('memory: an unreadable store: the run goes on without memory, and its file is left alone', { timeout: 10_000 }, async () => {
   const s = memorySetup(true);
-  mkdirSync(join(s.data, 'memory'));
-  writeFileSync(memoryFile(s.data, 'p-1'), '{oops');
+  writeFileSync(join(s.data, 'lamproom.db'), '{oops');
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.ok(s.out.some((l) => /^-- memory: not read: .+; plan runs without it$/.test(l)), s.out.join('\n'));
   assert.ok(s.out.some((l) => /^-- memory: not saved: .+/.test(l)), s.out.join('\n'));
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
-  assert.equal(readFileSync(memoryFile(s.data, 'p-1'), 'utf8'), '{oops');
+  assert.equal(readFileSync(join(s.data, 'lamproom.db'), 'utf8'), '{oops');
 });
 
 test("memory: Lamproom's own runs neither recall nor save", { timeout: 10_000 }, async () => {
   const s = memorySetup(true, {}, MEMO, { 'data/internal/x/flow.yaml': MEMO, 'data/internal/x/prompts/plan.md': 'plan', 'data/internal/x/prompts/review.md': VITEST });
   addMemories(s.data, 'p-1', [{ text: 'Tests use vitest, run with pnpm test', source: { run: 'old' } }]);
-  const before = readFileSync(memoryFile(s.data, 'p-1'), 'utf8');
+  const before = s.memories();
   assert.equal(await runFlow([...RUN, 'data/internal/x/flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.equal(s.script.specs.length, 2);
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
   assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
-  assert.equal(readFileSync(memoryFile(s.data, 'p-1'), 'utf8'), before);
+  assert.deepEqual(s.memories(), before);
 });
 
 // --- draft mode (specs/2026-11-30-draft-mode-free-router-design.md)
