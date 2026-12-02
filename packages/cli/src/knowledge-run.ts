@@ -151,7 +151,10 @@ const branchOf = (repo: string) => {
   return 'refused' in r || r.status !== 0 ? undefined : r.stdout.trim();
 };
 
-/** One pass over the projects: each due build started in turn. A refusal is reported and tried again next pass. */
+/** Builds a project was refused, by data folder and project: not tried again for the same reason within a day. A restart forgets them. */
+const refused = new Map<string, { why: string; at: number }>();
+
+/** One pass over the projects: each due build started in turn. A refusal is reported, then not tried again for a day unless the reason changes. */
 export async function knowledgeTick(dataDir: string, runsDir: string, now = Date.now(), start = startKnowledgeBuild): Promise<{ project: string; why: string; run?: string; error?: string }[]> {
   const out: { project: string; why: string; run?: string; error?: string }[] = [];
   for (const p of readProjects(dataDir)) {
@@ -160,7 +163,12 @@ export async function knowledgeTick(dataDir: string, runsDir: string, now = Date
     const kn = knowledgeOf(dataDir, p);
     const why = dueBuild(p, kn, knowledgeView(runsDir, p, kn), { branch: branchOf(p.repoPath), tip: p.baseBranch ? revParse(p.repoPath, `refs/heads/${p.baseBranch}`) : undefined }, now);
     if (!why) continue;
+    const key = `${dataDir}\0${p.id}`;
+    const was = refused.get(key);
+    if (was && was.why === why && now - was.at < DAY_MS) continue;
     const r = await start(dataDir, runsDir, p).catch((e: Error): Started => ({ ok: false, error: e.message }));
+    if (r.ok) refused.delete(key);
+    else refused.set(key, { why, at: now });
     out.push({ project: p.name, why, ...(r.ok ? { run: r.run } : { error: r.error.split('\n')[0] }) });
   }
   return out;

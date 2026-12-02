@@ -258,6 +258,20 @@ test('a tick starts each due build once; the scheduler starts once per process',
   delete (globalThis as { __lrKnowledge?: unknown }).__lrKnowledge;
 });
 
+test('a refused build is not tried again for a day', async () => {
+  const runs = temp();
+  const { data } = project('normal');
+  let calls = 0;
+  const refusing = async () => (calls++, { ok: false as const, error: 'Untrusted projects cannot build on macOS' });
+  const now = Date.now();
+  const first = await knowledgeTick(data, runs, now, refusing);
+  assert.equal(first[0]?.error, 'Untrusted projects cannot build on macOS');
+  await knowledgeTick(data, runs, now + 3_600_000, refusing);
+  assert.equal(calls, 1);
+  await knowledgeTick(data, runs, now + 24 * 3_600_000, refusing);
+  assert.equal(calls, 2);
+});
+
 test("a build starts from nothing: a repo's own files under .lamproom/knowledge never reach Serena or the agents", () => {
   const r = repo();
   const k = join(r.dir, KNOWLEDGE_DIR);
