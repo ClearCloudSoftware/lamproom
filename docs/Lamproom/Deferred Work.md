@@ -83,7 +83,6 @@ Minor problems the final review of the new project wizard found (branch `feature
 
 - **The repo step hides two errors.** A failed organizations list (`ghOwners`) and a failed account switch show nothing (`app/projects/wizard/repo-step.tsx`).
 - **After an account switch the wizard keeps the old account's owner and repo selected.** Clear both on switch.
-- **The done screen says *".lamproom.yaml is new in the repo"* whenever limits were set,** even when the repo already had one (`app/projects/wizard/finish.tsx`). The clone job knows whether the file existed; it should say so.
 
 ### Projects server
 

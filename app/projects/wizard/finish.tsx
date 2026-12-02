@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FOLDER, FOLDER_RE, type ProjectType } from '../../../packages/cli/src/settings.ts';
 import { type AppView, cloneJobQuery, cloneLost, startClone, targetQuery } from '../api.ts';
-import { type Ctx, type Draft, fromLabel, limitsText, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
+import { type Ctx, type Draft, fromLabel, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
 import { Warn } from '../settings-pages.tsx';
 import { Analysis } from '../analysis.tsx';
 import { Frame, type WizardState } from './wizard.tsx';
@@ -94,7 +94,8 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
               {done.repoPath} on <b>{done.baseBranch}</b> · {type.name}: {type.flows.join(', ')} · {s.trust}
             </span>
             <span>knowledge: {s.knowledge}</span>
-            {limitsText(draft.v) && <span className="text-wait">.lamproom.yaml is new in the repo: commit it so the limits travel with the code</span>}
+            {j?.projectFile === 'new' && <span className="text-wait">.lamproom.yaml is new in the repo: commit it so the limits travel with the code</span>}
+            {j?.projectFile === 'changed' && <span className="text-wait">the repo&apos;s .lamproom.yaml now holds the limits: commit it so they travel with the code</span>}
             <span className="text-muted-foreground">Next: accept the proposals below, or later on the project page.</span>
           </div>
         )}

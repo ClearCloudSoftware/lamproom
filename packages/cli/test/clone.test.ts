@@ -14,10 +14,11 @@ const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-clone-')));
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
 /** A bare repo on `main` with one commit, as GitHub would serve it. */
-const remote = () => {
+const remote = (files: Record<string, string> = {}) => {
   const work = temp();
   git(work, 'init', '-q', '-b', 'main');
   writeFileSync(join(work, 'README.md'), '# api\n');
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(work, name), text);
   git(work, 'add', '.');
   git(work, 'commit', '-q', '-m', 'init');
   const bare = join(temp(), 'api.git');
@@ -73,6 +74,7 @@ test('a clone registers the project when git is done, with its overrides, and ca
   assert.deepEqual([done.project!.source, done.project!.overrides, done.project!.baseBranch, done.project!.slug], [{ kind: 'github', repo: 'lamproom/api' }, { draft: true }, 'main', 'api']);
   assert.equal(done.pct, 100);
   assert.equal(readAppSettings(data).projectsFolder, parent);
+  assert.equal(done.projectFile, 'new');
   assert.equal(readProjects(data).length, 1);
   assert.ok(done.lines.includes('Receiving objects: 100% (2/2), done.'), done.lines.join('\n')); // progress replaces itself
   assert.ok(!done.lines.some((l) => l.includes(' 50%')), done.lines.join('\n')); // even with git's remote: lines between
@@ -132,6 +134,14 @@ test('a repo whose .lamproom.yaml does not pass is still registered; the limits 
   assert.equal(done.phase, 'done', done.error);
   assert.ok(done.lines.includes('-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why'), done.lines.join('\n'));
   assert.equal(readProjects(data).length, 1);
+  assert.equal(done.projectFile, undefined);
+});
+
+test('a clone into a repo with a .lamproom.yaml says it was changed, not made', async () => {
+  const gh = ghCloning('lamproom/api', remote({ '.lamproom.yaml': 'check_command: node --test\n' }));
+  const done = await finished(value(startClone(temp(), flows(), input(temp(), { limits: { memoryMb: 1024 } }), gh)));
+  assert.equal(done.phase, 'done', done.error);
+  assert.equal(done.projectFile, 'changed');
 });
 
 test('a clone that goes quiet is stopped and fails, so the repo can be tried again', async () => {

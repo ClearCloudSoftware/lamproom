@@ -7,8 +7,8 @@ import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
-import { isDir, toAbs } from './config.ts';
-import { type Limits, limitsError, projectLimits } from './project.ts';
+import { isDir, isFile, toAbs } from './config.ts';
+import { type Limits, limitsError, PROJECT_FILE, projectLimits } from './project.ts';
 import { createProject, ownerOf, type Project, readProjects, type Result } from './projects.ts';
 import { FOLDER, FOLDER_RE, type Overrides, OverridesSchema, PROJECT_TYPES, type ProjectTypeId, trustText } from './settings.ts';
 
@@ -44,7 +44,7 @@ export function recentParents(projects: Pick<Project, 'repoPath' | 'createdAt' |
 /** `parent`: the folder the clone goes inside, absolute or from `~/`; `makeDefault`: save it as the projects folder. */
 export interface CloneInput { repo: string; type: ProjectTypeId; parent: string; makeDefault: boolean; overrides: Overrides; limits: Limits }
 /** `lines`: git's output, a progress line replaced as it moves, then Lamproom's own `-- …` lines. */
-export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; error?: string }
+export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; error?: string; projectFile?: 'new' | 'changed' }
 
 // ponytail: jobs live in this process; a restart mid-clone loses the job (the wizard says so) and may leave a partial folder
 const jobs: Map<string, CloneJob> = ((globalThis as { __fbClones?: Map<string, CloneJob> }).__fbClones ??= new Map());
@@ -132,18 +132,21 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
     if (code !== 0) return Object.assign(job, { phase: 'failed', error: job.lines.at(-1) ?? `gh exited ${code}` });
     job.phase = 'setting up';
     job.pct = 100;
+    const hadFile = isFile(join(folder, PROJECT_FILE));
     const made = createProject(dataDir, flowsDir, { name, owner, repoPath: folder, type: input.type, source: { kind: 'github', repo: input.repo }, overrides: ov.data, limits: input.limits });
     if (!made.ok) return Object.assign(job, { phase: 'failed', error: made.error });
     const p = made.value;
     const own = Object.keys(p.overrides);
     const limits = [input.limits.memoryMb && `${input.limits.memoryMb} MB`, input.limits.cpus && `${input.limits.cpus} CPUs`].filter(Boolean).join(' · ');
+    const wrote = limits && projectLimits(folder).ok;
+    if (wrote) job.projectFile = hadFile ? 'changed' : 'new';
     const app = input.makeDefault ? updateAppSettings(dataDir, { projectsFolder: input.parent.trim() }) : undefined;
     job.lines.push(
       ...(app?.ok ? [`-- your projects folder is now ${input.parent.trim()} (app settings); new projects clone there`] : []),
       '-- added .lamproom/ to .git/info/exclude',
       `-- project ${p.name} registered at /p/${p.slug}: ${type.name}, ${trustText(p.overrides.trust ?? type.defaults.trust ?? readAppSettings(dataDir).trust)}`,
       own.length ? `-- overrides: ${own.join(', ')}` : '-- every setting inherited',
-      ...(!limits ? [] : projectLimits(folder).ok ? [`-- wrote .lamproom.yaml: sandbox limits ${limits}`] : ['-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why']),
+      ...(!limits ? [] : wrote ? [`-- wrote .lamproom.yaml: sandbox limits ${limits}`] : ['-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why']),
     );
     if (!analyse) return Object.assign(job, { phase: 'done', project: p });
     const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${r.error.split('\n')[0]}`);
