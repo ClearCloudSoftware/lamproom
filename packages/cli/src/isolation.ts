@@ -44,7 +44,7 @@ export const boxImage = () => process.env.LAMPROOM_IMAGE || 'lamproom:cli';
 export function findProject(dataDir: string, folder: string): Project | undefined {
   let real: string;
   try {
-    real = realpathSync(folder);
+    real = realpathSync.native(folder);
   } catch {
     return undefined; // gone
   }

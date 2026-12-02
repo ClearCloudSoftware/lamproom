@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Sandbox } from '../src/flow-config.ts';
@@ -88,6 +88,17 @@ test('findProject follows links and owns worktrees', () => {
   assert.equal(findProject(data, join(repo, '.lamproom', 'worktrees', 'task-1'))?.id, 'p-1');
   assert.equal(findProject(data, join(base, 'repo-other')), undefined);
   assert.equal(findProject(data, join(base, 'gone')), undefined);
+});
+
+test('findProject finds a folder typed in another case, on a case-insensitive disk', (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-find-')));
+  const repo = join(base, 'CaseRepo');
+  mkdirSync(repo);
+  if (!existsSync(join(base, 'caserepo'))) return t.skip('the temp folder is case-sensitive');
+  const data = join(base, 'data');
+  mkdirSync(data);
+  writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'p-1', name: 'repo', slug: 'repo', repoPath: repo, defaultFlow: null, baseBranch: null, createdAt: '', type: 'software', source: { kind: 'local' }, overrides: {} }]));
+  assert.equal(findProject(data, join(base, 'caserepo'))?.id, 'p-1');
 });
 
 test('findProject: a repo inside another is its own project, whichever was registered first', () => {

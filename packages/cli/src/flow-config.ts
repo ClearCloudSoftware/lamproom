@@ -171,7 +171,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
   // ponytail: lr-run-agent's checks need a folder and a task file; a recipe checked alone gets its own folder and file.
   const folderAbs = run ? toAbs(run.folder, baseDir) : recipeDir;
   if (!isDir(folderAbs)) err(0, `--folder: not a directory: ${folderAbs}`);
-  const folder = isDir(folderAbs) ? realpathSync(folderAbs) : folderAbs;
+  const folder = isDir(folderAbs) ? realpathSync.native(folderAbs) : folderAbs;
   const taskAbs = run ? toAbs(run.task, baseDir) : read.abs;
   if (!isFile(taskAbs)) err(0, `--task: not a file: ${taskAbs}`);
   else if (!readFileSync(taskAbs, 'utf8').trim()) err(0, '--task: file is empty');
