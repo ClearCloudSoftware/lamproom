@@ -1210,6 +1210,22 @@ test('LAMPROOM_RUNS_DIR names the folder run folders go in, as the runs page rea
   assert.equal(existsSync(join(base, 'runs', STAMPED)), false);
 });
 
+test('printed commands quote a path with a space', async () => {
+  process.env.LAMPROOM_RUNS_DIR = 'my runs';
+  try {
+    const g = setup(GATE, { review: ['none'] });
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], g.deps), 3);
+    assert.equal(g.out.at(-1), `-- continue with: pnpm lr-run-flow --resume '${join('my runs', STAMPED)}'`);
+    const s = setup(BOXED(LINEAR));
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], { ...s.deps, ...fakeBox().deps }), 0, s.out.join('\n'));
+    const patch = join(s.base, 'my runs', STAMPED, 'changes.patch');
+    assert.ok(s.out.some((l) => l.endsWith(`git -C ${join(s.base, 'proj')} apply '${patch}'`)), s.out.join('\n'));
+    assert.ok(s.out.includes(`-- run folder ${join('my runs', STAMPED)}`), 'the run folder line stays unquoted: the page parses it');
+  } finally {
+    delete process.env.LAMPROOM_RUNS_DIR;
+  }
+});
+
 // --- the project's isolation tier
 
 /** A stand-in Docker: `gvisor` says whether runsc is there, `notReady` what is missing; `calls` records each check. */

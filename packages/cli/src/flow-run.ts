@@ -33,7 +33,7 @@ import { resolveSettings, TRUST } from './settings.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
 import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
-import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, SERENA_PROJECT, serenaTool } from './knowledge.ts';
+import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, q, SERENA_PROJECT, serenaTool } from './knowledge.ts';
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, stamp } from './run.ts';
 import type { RunDeps } from './run.ts';
@@ -789,6 +789,9 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
   );
 };
 
+/** A path as a printed command shows it: quoted only when the shell would split or expand it. */
+const arg = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
+
 interface Drive {
   config: FlowConfig;
   runDir: string;
@@ -1160,7 +1163,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       await stopAll();
       save();
     } finally {
-      if (state.status === 'running') print(`-- continue with: pnpm lr-run-flow --resume ${d.shown}`);
+      if (state.status === 'running') print(`-- continue with: pnpm lr-run-flow --resume ${arg(d.shown)}`);
     }
     throw e;
   } finally {
@@ -1203,13 +1206,13 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       const patch = await d.box.patch();
       writeFileSync(patchPath, patch);
       const files = (patch.toString('latin1').match(/^diff --git /gm) ?? []).length;
-      print(`-- changes: ${join(d.shown, 'changes.patch')} (${plural(files, 'file')}); review it, then: git -C ${config.folder} apply ${patchPath}`);
+      print(`-- changes: ${join(d.shown, 'changes.patch')} (${plural(files, 'file')}); review it, then: git -C ${arg(config.folder)} apply ${arg(patchPath)}`);
       await d.box.kill();
     } catch (e) {
       print(`-- warning: sandbox ${d.box.id}: cannot bring the changes back, so it is kept: ${(e as Error).message}`);
     }
   } else if (d.box) print(`-- sandbox ${d.box.id} kept for --resume`);
   const more = overProject ? (d.project!.budget().onLimit === 'ask' ? ' --over-project-budget' : '') : overBudget ? ' --budget-usd <more>' : '';
-  if (status === 'paused' || status === 'stopped') print(`-- continue with: pnpm lr-run-flow --resume ${d.shown}${more}`);
+  if (status === 'paused' || status === 'stopped') print(`-- continue with: pnpm lr-run-flow --resume ${arg(d.shown)}${more}`);
   return { done: 0, failed: 1, paused: 3, stopped: 130 }[status];
 }

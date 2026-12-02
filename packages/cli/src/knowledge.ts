@@ -28,7 +28,7 @@ export interface KnowledgeView { status: 'off' | 'never' | 'building' | 'built' 
 /** The build step's last line when one asked-for map failed; the pages show what follows it. */
 export const FAILED = '-- knowledge build failed: ';
 
-const q = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+export const q = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
 /**
  * The build's shell script, run in the repo's top folder. `host`: on this machine, with Lamproom's Serena home;
