@@ -21,7 +21,7 @@ import { artifactPath, execAi, execShell, processStart, shellEnv } from './flow-
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { readAppSettings } from './app-settings.ts';
-import { findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
+import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
 import { budgetState, monthName, monthOf, nextMonthName, usd } from './budget.ts';
@@ -325,7 +325,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
  * run in the repo's own folder (a task worktree or a subfolder has no index of its own, and a box sees only its folder)
  * on this machine or in a Docker box; an OpenSandbox box holds the last commit, which never has `.lamproom/`.
  * Only what Lamproom's last build made counts: none when that build failed, or when git tracks anything under
- * `.lamproom/` (the repo shipped it). Serena not when a `project.local.yml` would override Lamproom's project file,
+ * `.lamproom/` (the repo shipped it). Serena not in a box from an image other than Lamproom's own, and not when a `project.local.yml` would override Lamproom's project file,
  * which could hand agents its shell and editing tools, pre-approved as every injected server is.
  */
 function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { serena?: ReturnType<typeof serenaTool>; line?: string } {
@@ -337,7 +337,8 @@ function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { ser
   if ('refused' in tracked ? existsSync(join(iso.repoPath, '.git')) : tracked.status !== 0 || tracked.stdout.trim()) return {};
   const where = tier === 'host' ? 'host' : 'box';
   const yml = join(iso.repoPath, SERENA_PROJECT);
-  const serenaOk = isFile(yml) && /^read_only: true$/m.test(readFileSync(yml, 'utf8')) && !existsSync(join(iso.repoPath, KNOWLEDGE_DIR, 'serena', 'project.local.yml'));
+  // lr-serena exists only in Lamproom's own image; a box from another image gets the report alone
+  const serenaOk = (where === 'host' || iso.sandbox?.image === boxImage()) && isFile(yml) && /^read_only: true$/m.test(readFileSync(yml, 'utf8')) && !existsSync(join(iso.repoPath, KNOWLEDGE_DIR, 'serena', 'project.local.yml'));
   return {
     ...(kn.serena && serenaOk && { serena: serenaTool(where, iso.repoPath, where === 'host' ? writeSerenaConfig(dataDir) : '', process.env) }),
     ...(kn.graphify && isFile(join(iso.repoPath, GRAPH_REPORT)) && { line: graphifyLine(iso.repoPath, commit) }),

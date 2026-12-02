@@ -112,7 +112,6 @@ From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open
 - **The image is 4 GB**, about 0.9 GB more than before, and building it from scratch took over 40 minutes on this network, most of it the existing `pnpm install` layer.
 - **The seeded *Scratch* project gets built on its own.** It is a Trusted Software project, so the scheduler's first pass builds its maps on this machine, which downloads graphify, Serena and its language servers through `uvx` once. Free, but it uses the network.
 - **A file a run makes appear between a Trusted build's delete of `.lamproom/knowledge` and its write could still steer the write** (review m1), a scheduled build included. A symlink at `.lamproom` or at `.lamproom/knowledge` is covered: runs refuse the first, and the build deletes the second. Runs also refuse the maps when git tracks anything under `.lamproom/`, but the build itself doesn't check.
-- **A flow with its own Docker image gets `/usr/local/bin/lr-serena`**, which that image doesn't have (m3); its agents then lack Serena's tools.
 - **The scheduler retries refused starts every 10 minutes forever** (m4): an Untrusted project on macOS, or a spent budget.
 - **A committed `project.yml` naming other languages** (m5) is covered: the build deletes the folder and writes its own, and runs refuse the maps while git tracks anything under `.lamproom/`.
 - **A Serena index outlives turning Serena off.** The files stay in `.lamproom/knowledge/` until removed by hand; runs stop getting Serena at once.

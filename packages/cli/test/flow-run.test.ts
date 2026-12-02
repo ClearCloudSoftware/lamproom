@@ -1748,6 +1748,17 @@ test("an agent step gets Serena and graphify's report once they are built, and o
   assert.doesNotMatch(unbuilt.script.specs[0].prompt.preamble, /graphify/);
 });
 
+test("a box from another image gets graphify's report but not Serena", async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'x');
+  const s = setup(ONE_BUILD.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`));
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  builtMaps(s.base);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, true]); // lr-serena is only in lamproom's own image
+});
+
 // --- project memory
 
 const VITEST = '- Tests use vitest, run with pnpm test';
