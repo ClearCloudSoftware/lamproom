@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { answerAsk, builtOf, listRuns, planOf, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { answerAsk, builtOf, readArtifact, listRuns, planOf, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -172,4 +172,21 @@ test("what a run built is not diffed with a .git a box planted in its folder: th
   writeFileSync(join(runs, 'r', 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(base, 'arts') }));
   assert.deepEqual(builtOf(runs, 'r', data), { error: `${join(folder, '.git')} was not made by git for ${repo}; a sandboxed step may have written it. Remove it and check the repo.` });
   assert.equal(existsSync(marker), false);
+});
+
+test('an artifact that is a link is neither listed nor read', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, '2026-10-27T10-00-00-delivery');
+  const arts = join(runs, 'arts');
+  mkdirSync(dir);
+  mkdirSync(arts);
+  writeFileSync(join(runs, 'host-secret.txt'), 'HOST SECRET');
+  symlinkSync(join(runs, 'host-secret.txt'), join(arts, 'review_notes.md'));
+  writeFileSync(join(arts, 'plan.md'), 'the plan');
+  const config = { name: 'delivery', folder: '/w', budgetUsd: 5, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: arts }));
+
+  assert.deepEqual(readRun(runs, '2026-10-27T10-00-00-delivery')!.artifacts.map((a) => a.type), ['plan']);
+  assert.equal(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'review_notes'), undefined);
+  assert.equal(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'plan'), 'the plan');
 });

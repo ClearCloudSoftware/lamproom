@@ -2,13 +2,13 @@
  * The flow designer's view of lr-run-flow's run folders: `runs/<stamp>-<flow>/`, each with its pinned `flow.json`,
  * its `state.json`, and one `<NNN>-<step>.jsonl` log per step run, a line per event as the adapter emitted it.
  */
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
 import { hostGit } from '@lamproom/adapters';
 import { z } from 'zod';
 import { type PageAsk, QuestionsSchema } from './ask/page.ts';
-import { isDir, isFile } from './config.ts';
+import { isDir, isFile, readPlain } from './config.ts';
 import type { FlowConfig } from './flow-config.ts';
 import { findProject } from './isolation.ts';
 
@@ -23,6 +23,7 @@ export interface RunSummary { name: string; flow: string; status: RunStatus; fol
 export interface StepLog { run: number; step: string; lines: Record<string, unknown>[] }
 
 const RUN = /^[\w.-]+$/;
+const ARTIFACT_MAX_BYTES = 4 * 1024 * 1024;
 const LOG = /^(\d{3,})-([a-z0-9][a-z0-9_-]*)\.jsonl$/;
 const json = (path: string): unknown => {
   try {
@@ -210,7 +211,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
   const by = (type: string) => config.flow.steps.find((s) => s.produces.includes(type))?.id;
   const artifacts = isDir(pin.artifactsDir)
     ? readdirSync(pin.artifactsDir)
-        .filter((f) => f.endsWith('.md') && isFile(join(pin.artifactsDir, f)))
+        .filter((f) => f.endsWith('.md') && lstatSync(join(pin.artifactsDir, f), { throwIfNoEntry: false })?.isFile()) // never a link: the page would show its target
         .map((f) => ({ type: f.slice(0, -3), file: join(pin.artifactsDir, f), bytes: statSync(join(pin.artifactsDir, f)).size, by: by(f.slice(0, -3)) }))
     : [];
   const patchFile = join(dir, 'changes.patch');
@@ -247,7 +248,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
 export function readArtifact(runsDir: string, name: string, type: string): string | undefined {
   const run = readRun(runsDir, name);
   const a = run?.artifacts.find((x) => x.type === type);
-  return a && readFileSync(a.file, 'utf8');
+  return a && readPlain(a.file, ARTIFACT_MAX_BYTES);
 }
 
 /**

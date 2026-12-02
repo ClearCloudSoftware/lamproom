@@ -2,7 +2,7 @@
  * One YAML file -> one validated RunSpec. See
  * docs/superpowers/specs/2026-10-18-yaml-run-config-design.md.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parse } from 'yaml';
@@ -88,6 +88,24 @@ export function toAbs(p: string, baseDir: string): string {
 
 export const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
 export const isFile = (p: string) => existsSync(p) && statSync(p).isFile();
+
+/**
+ * The file's text, up to `max` bytes, only when it is a regular file. Agents can write the folders it reads: a link
+ * they planted is never followed, and a FIFO is opened without waiting for a writer (it is no regular file).
+ */
+export function readPlain(path: string, max: number): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (!fstatSync(fd).isFile()) return undefined;
+    const buf = Buffer.alloc(max);
+    return buf.subarray(0, readSync(fd, buf, 0, max, 0)).toString('utf8');
+  } catch {
+    return undefined; // missing, a link, unreadable: nothing to remember
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /** Writes `value` as JSON to a temp file beside `file`, then renames it over, so a reader never sees half of it. */
 export function writeJsonFile(file: string, value: unknown, mode?: number) {

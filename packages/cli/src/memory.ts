@@ -5,13 +5,13 @@
  * the prompt's 7th part, labelled background. No AI anywhere: notes are a document's bullets and paragraphs.
  * Notes come from agents that read untrusted repos, so each must be text a person can see, and capped.
  */
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Answers, Question } from '../../core/src/hitl/question.ts';
 import { VISIBLE } from './analysis.ts';
-import { writeJsonFile } from './config.ts';
+import { readPlain, writeJsonFile } from './config.ts';
 import { QuestionsSchema } from './ask/page.ts';
 import { looksSecret } from './secrets.ts';
 import { answerText } from './slack-blocks.ts';
@@ -109,24 +109,6 @@ export function notesOf(text: string): string[] {
     return items;
   });
   return chunks.map((c) => c.replace(/\s+/g, ' ').trim()).filter((c) => c.length >= MIN_CHARS).map(cut);
-}
-
-/**
- * The file's text, up to `max` bytes, only when it is a regular file. Agents can write the folders it reads: a link
- * they planted is never followed, and a FIFO is opened without waiting for a writer (it is no regular file).
- */
-function readPlain(path: string, max: number): string | undefined {
-  let fd: number | undefined;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    if (!fstatSync(fd).isFile()) return undefined;
-    const buf = Buffer.alloc(max);
-    return buf.subarray(0, readSync(fd, buf, 0, max, 0)).toString('utf8');
-  } catch {
-    return undefined; // missing, a link, unreadable: nothing to remember
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
 }
 
 const LOG = /^(\d{3,})-([a-z0-9][a-z0-9_-]*)\.jsonl$/;
