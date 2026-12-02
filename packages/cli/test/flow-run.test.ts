@@ -1626,6 +1626,7 @@ test("an agent step gets Serena and graphify's report once they are built, and o
   assert.equal(serena?.command, 'uvx'); // Trusted: on this machine
   assert.deepEqual(serena?.args?.slice(0, 8), ['-q', '--no-config', '--from', 'git+https://github.com/oraios/serena@5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc', 'serena', 'start-mcp-server', '--project', proj]);
   assert.equal(serena?.env?.SERENA_HOME, join(s.base, 'data', 'serena'));
+  assert.equal(serena?.env?.UV_NO_CONFIG, '1'); // nested uv calls (language servers) ignore the repo's config too
   assert.match(readFileSync(join(s.base, 'data', 'serena', 'serena_config.yml'), 'utf8'), /\.lamproom\/knowledge\/serena/);
   assert.match(spec.prompt.preamble, new RegExp(`graphify, built at abc1234; it may be older than the code\\): ${proj}/\\.lamproom/knowledge/graphify-out/GRAPH_REPORT\\.md`));
 

@@ -74,8 +74,8 @@ test('a build runs only what is on; one that fails says why on its last line and
 
 test('on this machine the tools run through uvx, pinned, with Lamproom’s Serena home', () => {
   const cmd = buildCommand(BOTH, 'abc', { serenaHome: "/data/it's/serena" });
-  assert.match(cmd, /uvx -q --no-config --from graphifyy==0\.7\.5 graphify update "\$repo"/);
-  assert.match(cmd, /SERENA_HOME='\/data\/it'\\''s\/serena' uvx -q --no-config --from git\+https:\/\/github\.com\/oraios\/serena@5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc serena project index \. --log-level WARNING/);
+  assert.match(cmd, /UV_NO_CONFIG=1 uvx -q --no-config --from graphifyy==0\.7\.5 graphify update "\$repo"/);
+  assert.match(cmd, /UV_NO_CONFIG=1 SERENA_HOME='\/data\/it'\\''s\/serena' uvx -q --no-config --from git\+https:\/\/github\.com\/oraios\/serena@5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc serena project index \. --log-level WARNING/);
   assert.doesNotMatch(cmd, /lr-serena/);
 });
 

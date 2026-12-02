@@ -40,8 +40,8 @@ const q = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
  * write its own, or use a `.serena/` the repo ships.
  */
 export function buildCommand(kn: { graphify: boolean; serena: boolean }, commit: string | null, host?: { serenaHome: string }): string {
-  const graphify = host ? `uvx -q --no-config --from ${GRAPHIFY_FROM} graphify` : 'graphify';
-  const serena = host ? `SERENA_HOME=${q(host.serenaHome)} uvx -q --no-config --from ${SERENA_FROM} serena` : 'lr-serena';
+  const graphify = host ? `UV_NO_CONFIG=1 uvx -q --no-config --from ${GRAPHIFY_FROM} graphify` : 'graphify';
+  const serena = host ? `UV_NO_CONFIG=1 SERENA_HOME=${q(host.serenaHome)} uvx -q --no-config --from ${SERENA_FROM} serena` : 'lr-serena';
   const K = KNOWLEDGE_DIR;
   // Runs `cmd` with its output in a log, shown after; a failure adds the tool and its last line to $failed.
   const step = (id: string, cmd: string, then: string) => [
@@ -79,7 +79,7 @@ export const SERENA_SERVE = (repoPath: string) => ['start-mcp-server', '--projec
  */
 export function serenaTool(where: 'host' | 'box', repoPath: string, serenaHome: string, env: { PATH?: string; HOME?: string } = {}): ToolServer {
   return where === 'host'
-    ? { name: 'serena', command: 'uvx', args: ['-q', '--no-config', '--from', SERENA_FROM, 'serena', ...SERENA_SERVE(repoPath)], env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', SERENA_HOME: serenaHome } }
+    ? { name: 'serena', command: 'uvx', args: ['-q', '--no-config', '--from', SERENA_FROM, 'serena', ...SERENA_SERVE(repoPath)], env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', SERENA_HOME: serenaHome, UV_NO_CONFIG: '1' } }
     : { name: 'serena', command: '/usr/local/bin/lr-serena', args: SERENA_SERVE(repoPath), env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp' } };
 }
 
