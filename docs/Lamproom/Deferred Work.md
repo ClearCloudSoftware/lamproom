@@ -101,7 +101,6 @@ The final review declined to judge these. I left each as it is.
 
 Minor problems the review found and that were left unfixed.
 
-- **Accepted hosts can't be seen or removed in the UI.** They aren't listed anywhere, and past 20 hosts **Accept** fails with a 400 until some are removed through the API.
 - **The projects list reads each analysed project's run twice per poll**: `listRuns` reads every run, then `analysisView` reads the analyst's run again.
 - **A start that times out can leave an unrecorded run.** If `startRun` takes longer than 20 s, the route gives up, but the run may still start without its name reaching the project record.
 

@@ -226,10 +226,12 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
   if (badOverrides) return badOverrides;
   const approvals = edit.approvals !== undefined ? z.array(ApprovalRuleSchema).safeParse(edit.approvals) : undefined;
   if (approvals && !approvals.success) return fail(400, BAD_APPROVAL);
+  // Host names are not case-sensitive: a stored `PyPI.org` and an accepted `pypi.org` are one entry.
+  const hosts = edit.networkHosts && [...new Set(edit.networkHosts.map((h) => h.toLowerCase()))].sort();
   if (edit.networkHosts !== undefined) {
     const bad = edit.networkHosts.find((h) => !HOST.test(h));
     if (bad !== undefined) return fail(400, `network hosts: ${bad} is not a host name`);
-    if (new Set(edit.networkHosts).size > MAX_HOSTS) return fail(400, `network hosts: at most ${MAX_HOSTS}`);
+    if (hosts!.length > MAX_HOSTS) return fail(400, `network hosts: at most ${MAX_HOSTS}`);
   }
   const branch = edit.baseBranch?.trim();
   if (branch && gitOut(projects[at].repoPath, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`) === undefined && branch !== currentBranch(projects[at].repoPath)) {
@@ -250,7 +252,7 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     ...(edit.baseBranch !== undefined && { baseBranch: branch || null }),
     ...(edit.overrides !== undefined && { overrides: edit.overrides }),
     ...(approvals?.success && { approvals: approvals.data }),
-    ...(edit.networkHosts !== undefined && { networkHosts: [...new Set(edit.networkHosts)].sort() }),
+    ...(hosts && { networkHosts: hosts }),
   };
   projects[at] = p;
   writeProjects(dataDir, projects);

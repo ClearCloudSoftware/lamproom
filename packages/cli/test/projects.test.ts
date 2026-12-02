@@ -398,6 +398,17 @@ test("a project's analysis is on its view, read by the reader it is given; none 
   assert.deepEqual(viewProjects([analysed], [], lib, APP_DEFAULTS, Date.now(), read)[0].analysed, { run: '2026-11-13T10-00-00-repo-analyst', status: 'running', spentUsd: 0 });
 });
 
+test("network hosts: a stored PyPI.org and an accepted pypi.org are one entry, in lower case", () => {
+  const r = repo();
+  const data = temp();
+  const lib = flows();
+  const proj = value(createProject(data, lib, { name: 'p', repoPath: r, type: 'software' }));
+  assert.deepEqual(value(updateProject(data, lib, proj.id, { networkHosts: ['PyPI.org', 'pypi.org', 'Files.PythonHosted.org'] })).networkHosts, ['files.pythonhosted.org', 'pypi.org']);
+  // 20 hosts that differ only in case are 10 hosts, not 20 distinct ones: the cap counts them once.
+  const twice = Array.from({ length: 10 }, (_, i) => [`h${i}.example.com`, `H${i}.Example.com`]).flat();
+  assert.equal(updateProject(data, lib, proj.id, { networkHosts: [...twice, ...Array.from({ length: 10 }, (_, i) => `x${i}.example.com`)] }).ok, true);
+});
+
 test("network hosts: saved sorted and once each on the record; anything but a host name is refused; an invalid .lamproom.yaml refuses a check command", () => {
   const r = repo();
   const data = temp();
