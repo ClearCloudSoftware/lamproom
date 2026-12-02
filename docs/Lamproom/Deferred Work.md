@@ -106,7 +106,6 @@ Minor problems the review found and that were left unfixed.
 - **The first run after accepting the check command in the wizard is refused.** Accept leaves `.lamproom.yaml` uncommitted, and runs refuse a dirty repo. The *"commit it"* hint only shows for sandbox limits.
 - **The projects list reads each analysed project's run twice per poll**: `listRuns` reads every run, then `analysisView` reads the analyst's run again.
 - **A start that times out can leave an unrecorded run.** If `startRun` takes longer than 20 s, the route gives up, but the run may still start without its name reaching the project record.
-- **Repeated entries cause a console warning.** A stack entry or host the agent lists twice gives duplicate React keys on the card.
 
 ## Knowledge assets
 

@@ -45,14 +45,23 @@ const INVISIBLE = 'only characters a person can see: no control, bidi or zero-wi
 const level = z.enum(['high', 'medium', 'low']).optional();
 const evidence = z.array(z.string().max(300)).max(20).default([]);
 const Shape = z.object({
-  stack: z.object({ value: z.array(z.string().trim().min(1).max(40).regex(VISIBLE, { error: INVISIBLE })).max(12).nullable(), evidence, confidence: level }),
+  stack: z.object({
+    value: z.array(z.string().trim().min(1).max(40).regex(VISIBLE, { error: INVISIBLE })).transform((l) => [...new Set(l)]).refine((l) => l.length <= 12, { error: 'at most 12 entries' }).nullable(),
+    evidence,
+    confidence: level,
+  }),
   check_command: z.object({
     value: z.string().trim().min(1).max(500).regex(VISIBLE, { error: INVISIBLE }).nullable(),
     evidence,
     confidence: level,
   }),
   network_hosts: z.object({
-    value: z.array(z.object({ host: z.string().regex(HOST, { error: 'a host name, with no scheme, path or port' }), evidence, custom: z.boolean().default(false) })).max(MAX_HOSTS).nullable(),
+    value: z
+      .array(z.object({ host: z.string().regex(HOST, { error: 'a host name, with no scheme, path or port' }).transform((h) => h.toLowerCase()), evidence, custom: z.boolean().default(false) }))
+      // each host once (the first kept), before the limit, so repeats don't use it up
+      .transform((l) => l.filter((h, i) => l.findIndex((x) => x.host === h.host) === i))
+      .refine((l) => l.length <= MAX_HOSTS, { error: `at most ${MAX_HOSTS} hosts` })
+      .nullable(),
     confidence: level,
   }),
   notes: z.string().default(''),
@@ -80,7 +89,7 @@ export function parseProposal(text: string): { ok: true; proposal: Proposal } | 
     proposal: {
       stack: p.stack.value,
       checkCommand: p.check_command.value,
-      networkHosts: p.network_hosts.value?.map((h) => ({ ...h, custom: h.custom || !REGISTRY_HOSTS.has(h.host.toLowerCase()) })) ?? null,
+      networkHosts: p.network_hosts.value?.map((h) => ({ ...h, custom: h.custom || !REGISTRY_HOSTS.has(h.host) })) ?? null,
       evidence: { stack: p.stack.evidence, checkCommand: p.check_command.evidence },
       confidence: { stack: p.stack.confidence, checkCommand: p.check_command.confidence, networkHosts: p.network_hosts.confidence },
       notes: p.notes.slice(0, 1000),
@@ -91,9 +100,9 @@ export function parseProposal(text: string): { ok: true; proposal: Proposal } | 
 /** Each proposal the project already holds: its check command equal, every proposed host in its list. */
 export function analysisAccepted(p: Pick<ProjectView, 'checkCommand' | 'networkHosts' | 'analysed'>): { checkCommand: boolean; networkHosts: boolean } {
   const proposal = p.analysed?.proposal;
-  const hosts = new Set(p.networkHosts ?? []);
+  const hosts = new Set((p.networkHosts ?? []).map((h) => h.toLowerCase()));
   return {
     checkCommand: !!proposal?.checkCommand && proposal.checkCommand === p.checkCommand,
-    networkHosts: !!proposal?.networkHosts?.length && proposal.networkHosts.every((h) => hosts.has(h.host)),
+    networkHosts: !!proposal?.networkHosts?.length && proposal.networkHosts.every((h) => hosts.has(h.host.toLowerCase())),
   };
 }
