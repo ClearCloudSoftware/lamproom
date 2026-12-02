@@ -114,7 +114,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
     const nothing = (what: string) => (
       <div className="border-b border-border px-3 py-2.5 last:border-b-0">
         <b className="font-sans text-sm font-semibold">{what}</b>
-        <small className={`block ${small}`}>nothing to go on{pr.notes ? `: ${pr.notes}` : ''}. Set one on the project page.</small>
+        <small className={`block ${small}`}>nothing to go on{pr.notes ? `: ${pr.notes}` : ''}. Set one in the project settings.</small>
       </div>
     );
     const custom = pr.networkHosts?.filter((h) => h.custom) ?? [];

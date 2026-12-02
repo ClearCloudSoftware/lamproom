@@ -52,8 +52,8 @@ The decisions taken while building, in the order they were made.
 | 9 | The month's spend is in the project page's header, beside *in the last 7 days*, not in the settings card | The header already holds the page's spend figure | Moving one element |
 | 10 | The page offers *anyway* when lr-run-flow's refusal contains `--over-project-budget` | lr-run-flow's words are what reaches the page; a test pins the text | A reworded refusal would hide the button |
 | 11 | The Run Flow Reference's command line also gained `--workspace <task id>` | lr-run-flow's usage already printed it | None |
-| 12 | After review: the cap is read again at each check, so raising, lowering or removing it on the project page applies to a run already going | Raising the cap after the alert otherwise still paused the run at the old one | None |
-| 13 | After review: a run resumed after its month is over is told *"…for October 2026, the month this run started; raise its monthly cap on the project page"*, without *"or wait for November"* | Waiting never helps such a run | A wording change |
+| 12 | After review: the cap is read again at each check, so raising, lowering or removing it in the project settings applies to a run already going | Raising the cap after the alert otherwise still paused the run at the old one | None |
+| 13 | After review: a run resumed after its month is over is told *"…for October 2026, the month this run started; raise its monthly cap in the project settings"*, without *"or wait for November"* | Waiting never helps such a run | A wording change |
 | 14 | After review: when `runs/` sits inside the project's folder, agents may not write any of it, other runs' folders included, not only their own run's | Other runs' `state.json` is what the cap adds up; an agent could zero it and spend more | An agent can't write under `runs/` in that layout |
 
 ## Left for later
