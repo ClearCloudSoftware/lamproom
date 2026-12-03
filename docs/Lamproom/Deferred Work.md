@@ -426,8 +426,7 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 6. **Internal-steps page.** The resolution line does not recheck a saved cell against the CLI's current list.
 7. **Flow designer: no Class select.** The step and flow forms have no Class field: the chip and the summary show the class, and a class is set in the YAML. Typing a model removes the class on that level. In the flow-defaults form, typing a model and then clearing it loses `defaults.class` (it falls back to `standard`), because that form applies each change to the current draft; the step form doesn't have this problem.
 8. **The launch line nests brackets:** `(claude-code sonnet (standard in balanced))`.
-9. **Machine doctor.** Any `modelRules` failure is reported as "settings.json does not parse".
-10. **Flow designer chip effort.** The chip and the summary take the effort from the merged launch, so a step with its own class, or one whose inherited effort is dropped, still shows the effort from `defaults`.
+9. **Flow designer chip effort.** The chip and the summary take the effort from the merged launch, so a step with its own class, or one whose inherited effort is dropped, still shows the effort from `defaults`.
 
 ## Draft mode
 
@@ -442,7 +441,7 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 7. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked was not checked.
 8. **The project's monthly cap still applies.** A draft run costs nothing, but a project over its cap still refuses it (`flow-run.ts`, `projectCap`). Fixed by Task 8.11 (D-7 answered: runs that cannot spend skip a spent cap).
    - **KA-N2: a knowledge build is refused once the cap is spent.** The build has no AI step and costs $0, but it is a run like any other, so a spent cap refuses it, and the scheduler would retry it every pass (it now waits a day after a refused start). Fixed by Task 8.11, the same change as the draft run above.
-9. **Noise and small gaps.** Every draft step prints *"no price for openrouter/openrouter/free: its cost shows as $0, and limits.budget_usd cannot stop it"*. `lr-doctor` loads flows without draft mode, so it can say OpenCode and OpenRouter aren't needed when every draft run needs both (`doctor-needs.ts`). `RunInputs` in `flow-config.ts` has two doc comments in a row, so hover shows only the new one; `AiStep`'s doesn't mention `draft`.
+9. **Noise and small gaps.** Every draft step prints *"no price for openrouter/openrouter/free: its cost shows as $0, and limits.budget_usd cannot stop it"*. `RunInputs` in `flow-config.ts` has two doc comments in a row, so hover shows only the new one; `AiStep`'s doesn't mention `draft`.
 
 ## Real runs
 
