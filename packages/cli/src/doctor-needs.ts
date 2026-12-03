@@ -11,7 +11,7 @@ import { isDir, type ModelRules } from './config.ts';
 import { agentNeeds, loadFlow, NEEDS, type Sandbox } from './flow-config.ts';
 import { boxImage } from './isolation.ts';
 import { readProjects } from './projects.ts';
-import { type AppSettings, isLocal, type Knowledge, resolveSettings, TRUST, type Trust } from './settings.ts';
+import { type AppSettings, isLocal, type Knowledge, resolveCell, resolveSettings, TRUST, type Trust } from './settings.ts';
 
 /** `new`: only the tier a new project gets needs it, so a broken one warns and never fails. */
 export type Need = 'yes' | 'new' | 'no';
@@ -76,14 +76,10 @@ export function readSetup(dataDir: string, flowsDir: string): Setup {
   const unreadableFlows: string[] = [];
   const names = isDir(flowsDir) ? readdirSync(flowsDir).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -'.yaml'.length)).sort() : [];
   // Classes resolve through the saved table and nothing else: whether a cell's model may run is the run's check (`cellProblem`), not this one's, so a stale or unlisted cell still says what the flow reaches.
-  const { inUse, profiles } = app.modelClasses;
   const rules: ModelRules = {
     problem: () => undefined,
     warning: () => undefined,
-    resolveClass: (cls, cli) => {
-      const cell = profiles[inUse][cls][cli];
-      return cell ? { model: cell.model, ...(cell.effort && { effort: cell.effort }), profile: inUse } : { error: `no ${cli} model for ${cls} in ${inUse}` };
-    },
+    resolveClass: (cls, cli) => resolveCell(app.modelClasses, cls, cli, null, []), // offered null: no cell check
   };
   for (const name of names) {
     const r = loadFlow(`${name}.yaml`, flowsDir, undefined, undefined, rules);
