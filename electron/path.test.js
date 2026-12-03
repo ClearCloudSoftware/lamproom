@@ -26,6 +26,6 @@ test('shellPath gives nothing, not an error, when the shell will not run', { ski
 test('the Windows fallback folders follow ProgramFiles, APPDATA and the home folder', () => {
   const env = { ProgramFiles: 'D:\\Apps', APPDATA: 'C:\\Users\\a\\AppData\\Roaming', ProgramData: 'C:\\ProgramData' };
   const got = fallbackFolders('win32', env, 'C:\\Users\\a');
-  for (const want of ['D:\\Apps\\nodejs', 'D:\\Apps\\Git\\cmd', 'D:\\Apps\\GitHub CLI', 'C:\\Users\\a\\.local\\bin', 'C:\\Users\\a\\AppData\\Roaming\\npm'])
+  for (const want of ['D:\\Apps\\nodejs', 'D:\\Apps\\Git\\cmd', 'D:\\Apps\\Git\\bin', 'D:\\Apps\\GitHub CLI', 'C:\\Users\\a\\.local\\bin', 'C:\\Users\\a\\AppData\\Roaming\\npm'])
     assert.ok(got.includes(want), `${want} in ${got.join(' ; ')}`);
 });

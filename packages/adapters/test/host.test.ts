@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hostCommand } from '../src/exec/host.ts';
+import { hostCommand, posixShell } from '../src/exec/host.ts';
 
 const NPM = 'C:\\Users\\a\\AppData\\Roaming\\npm';
 const OPENCODE = 'C:\\Users\\a\\.opencode\\bin';
@@ -99,8 +99,9 @@ describe('hostCommand', () => {
   });
 
   test('a relative PATH entry (the cwd\'s) is never searched', () => {
-    files.add('.\\nope.cmd');
-    assert.deepEqual(hostCommand('nope', [], 'win32', { ...env, Path: `.;${env.Path}` }, isFile), { command: 'nope', args: [] });
+    // `.` joins to a bare `nope.cmd`: a file a worktree could plant, which only the filter keeps out.
+    const planted = (p: string) => p === 'nope.cmd';
+    assert.deepEqual(hostCommand('nope', [], 'win32', { ...env, Path: `.;${env.Path}` }, planted), { command: 'nope', args: [] });
   });
 
   test('an .exe on PATH comes back as its path', () => {
@@ -117,5 +118,37 @@ describe('hostCommand', () => {
 
   test('a line break in an argument is refused, since cmd would cut the line there', () => {
     assert.throws(() => hostCommand('claude', ['a\nb'], 'win32', env, isFile), /line break/);
+  });
+});
+
+describe('posixShell', () => {
+  const GIT = 'C:\\Program Files\\Git';
+  const SH = `${GIT}\\bin\\sh.exe`;
+  const has = (...fs: string[]) => (p: string) => fs.map((f) => f.toLowerCase()).includes(p.toLowerCase());
+
+  test('on Windows it is bin\\sh.exe beside the git found on PATH', () => {
+    assert.equal(posixShell('win32', { Path: `${GIT}\\cmd` }, has(`${GIT}\\cmd\\git.exe`, SH)), SH);
+  });
+
+  test('without a git on PATH it tries ProgramFiles\\Git\\bin\\sh.exe', () => {
+    assert.equal(posixShell('win32', { Path: 'C:\\Windows', ProgramFiles: 'D:\\Apps' }, has('D:\\Apps\\Git\\bin\\sh.exe')), 'D:\\Apps\\Git\\bin\\sh.exe');
+    assert.equal(posixShell('win32', { Path: 'C:\\Windows' }, has(SH)), SH);
+  });
+
+  test('last it is the sh.exe on PATH, as an absolute path', () => {
+    assert.equal(posixShell('win32', { Path: 'C:\\msys\\usr\\bin' }, has('C:\\msys\\usr\\bin\\sh.exe')), 'C:\\msys\\usr\\bin\\sh.exe');
+  });
+
+  test('a relative PATH entry (the cwd\'s) is never searched for sh.exe', () => {
+    assert.equal(posixShell('win32', { Path: '.;..\\bin' }, (p) => p === 'sh.exe' || p === '..\\bin\\sh.exe' || p === 'git.exe'), undefined);
+  });
+
+  test('nothing found is undefined', () => {
+    assert.equal(posixShell('win32', { Path: 'C:\\Windows' }, () => false), undefined);
+  });
+
+  test('off Windows it is sh', () => {
+    assert.equal(posixShell('linux', {}, () => false), 'sh');
+    assert.equal(posixShell('darwin'), 'sh');
   });
 });

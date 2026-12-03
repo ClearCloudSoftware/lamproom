@@ -233,14 +233,11 @@ The app's own shell, `electron/`, is written for Windows. The rest of Lamproom a
 
 ### Shell steps on Windows
 
-| Where | Code |
-|---|---|
-| `packages/cli/src/flow-exec.ts:136` | `exec.spawn('sh', ['-c', command], …)` inside a sandbox |
-| `packages/cli/src/flow-exec.ts:137` | `spawn('sh', ['-c', command], { detached: true, … })` on the host |
+#### Windows had no `sh`. Fixed in 9.6, unconfirmed on Windows
 
-Windows has no `sh`. Recipes' commands are written for `sh` (`pnpm test`, `&&`, `$VAR`, pipes), so switching to `cmd.exe` would change what they mean.
+Recipes' commands are written for `sh` (`pnpm test`, `&&`, `$VAR`, pipes), so switching to `cmd.exe` would change what they mean. `posixShell` in `packages/adapters/src/exec/host.ts` now gives the host's shell step (`execShell`, `packages/cli/src/flow-exec.ts`; the knowledge build runs through it too) Git for Windows' `sh.exe` on Windows, always as an absolute path and searching only absolute `PATH` entries (a bare name is looked up in the spawn's cwd, a worktree, first). It tries `bin\sh.exe` beside the `git.exe` found on PATH (`bin\sh.exe` puts `usr\bin` on PATH, so `tail` and `date` are found), then `%ProgramFiles%\Git\bin\sh.exe`, then any `sh.exe` on PATH. With none, the step fails at setup: `shell steps need Git for Windows' sh.exe`. `electron/path.js` adds `Git\bin` to the fallback folders. macOS and Linux still spawn `sh`; commands inside a container still run Linux's `sh`. The unit tests (`packages/adapters/test/host.test.ts`, `electron/path.test.js`) pass `'win32'` and a fake `isFile`.
 
-**Fix:** on Windows, run Git for Windows' `sh.exe` (`C:\Program Files\Git\bin\sh.exe` or `usr\bin\sh.exe`), and refuse the step with a clear message when Git for Windows is missing. Add `Git\bin` to the fallback folders in `electron/path.js` too: it lists only `Git\cmd`, which holds `git.exe` but not `sh.exe`. Commands inside a container are unaffected: they run Linux's `sh`.
+**Confirm on Windows:** `pnpm test`, `test -n "$(git status --porcelain)"` and the knowledge build script behave as under sh; a machine without Git for Windows fails the step with the message above.
 
 ### Process control on Windows
 

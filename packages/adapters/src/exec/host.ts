@@ -17,6 +17,27 @@ function shimArg(arg: string): string {
   return quoted.replace(CMD_META, '^^^$1');
 }
 
+const envGet = (env: NodeJS.ProcessEnv, key: string) => Object.entries(env).find(([k]) => k.toUpperCase() === key)?.[1] ?? '';
+// A relative PATH entry is the cwd's: a worktree's, which may hold a planted program.
+const absoluteDirs = (env: NodeJS.ProcessEnv) => envGet(env, 'PATH').split(';').map((d) => d.replace(/"/g, '')).filter((d) => path.win32.isAbsolute(d));
+
+/**
+ * The `sh` that runs a shell step. Off Windows, `sh`. On Windows, Git for Windows' `sh.exe` as an absolute path (a bare
+ * name would be looked up in the spawn's cwd first): `bin\sh.exe` beside the `git.exe` found on PATH (it puts `usr\bin`
+ * on PATH, so `tail` and `date` are found), then `%ProgramFiles%\Git\bin\sh.exe`, then any `sh.exe` on PATH.
+ * Nothing found: undefined.
+ */
+export function posixShell(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, isFile: (p: string) => boolean = existsSync): string | undefined {
+  if (platform !== 'win32') return 'sh';
+  const { join, dirname, isAbsolute } = path.win32;
+  const dirs = absoluteDirs(env);
+  const onPath = (name: string) => dirs.map((d) => join(d, name)).find(isFile);
+  const git = onPath('git.exe');
+  const pf = envGet(env, 'PROGRAMFILES');
+  const candidates = [git && join(dirname(dirname(git)), 'bin', 'sh.exe'), join(isAbsolute(pf) ? pf : 'C:\\Program Files', 'Git', 'bin', 'sh.exe')];
+  return candidates.find((c) => c && isFile(c)) || onPath('sh.exe');
+}
+
 /**
  * What to spawn for `command`. Off Windows, the input. On Windows, the first `.com`/`.exe`/`.bat`/`.cmd` on PATH ×
  * PATHEXT: an `.exe` as its path, and a `.cmd` or `.bat` (npm's shims) through the system's `cmd.exe` (`ComSpec`),
@@ -31,9 +52,9 @@ export function hostCommand(
   isFile: (p: string) => boolean = existsSync,
 ): { command: string; args: string[]; windowsVerbatimArguments?: true } {
   if (platform !== 'win32') return { command, args };
-  const get = (key: string) => Object.entries(env).find(([k]) => k.toUpperCase() === key)?.[1] ?? '';
+  const get = (key: string) => envGet(env, key);
   const exts = (get('PATHEXT') || RUNNABLE.join(';')).toLowerCase().split(';').filter((e) => RUNNABLE.includes(e));
-  const dirs = /[\\/]/.test(command) ? [''] : get('PATH').split(';').map((d) => d.replace(/"/g, '')).filter((d) => path.win32.isAbsolute(d)); // a relative entry is the cwd's: a worktree's
+  const dirs = /[\\/]/.test(command) ? [''] : absoluteDirs(env);
   const names = path.win32.extname(command) ? [command] : exts.map((e) => command + e);
   for (const dir of dirs) {
     for (const name of names) {

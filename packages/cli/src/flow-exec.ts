@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
-import { killTree } from '@lamproom/adapters';
+import { killTree, posixShell } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, ApprovalCall, ExecHost, Outcome, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
@@ -142,9 +142,15 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   // stdin is /dev/null (or closed): a check never waits for input. A person's note reaches it as LAMPROOM_NOTE.
   const env = { ...shellEnv(process.env).env, LAMPROOM_ARTIFACTS: ctx.artifactsDir, ...(run.note !== undefined && { LAMPROOM_NOTE: run.note }) };
   const exec = ctx.sandbox?.({});
+  // A sandbox runs Linux's `sh`; the host runs this machine's (Git for Windows' on Windows).
+  const sh = exec ? 'sh' : posixShell(process.platform, env);
+  if (!sh) {
+    close();
+    return { ended: Promise.resolve({ costUsd: 0, error: "shell steps need Git for Windows' sh.exe" }), stop: () => {}, kill: () => {} };
+  }
   const child = exec
-    ? exec.spawn('sh', ['-c', command], { cwd: folder, env })
-    : spawn('sh', ['-c', command], { cwd: folder, env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    ? exec.spawn(sh, ['-c', command], { cwd: folder, env })
+    : spawn(sh, ['-c', command], { cwd: folder, env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdin?.end();
   try {
     // The group to stop, should this host die with the check still running; `started` tells it from a later one.
