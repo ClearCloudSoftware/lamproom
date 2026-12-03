@@ -52,3 +52,14 @@ test('a stop file from the page stops the flow once', async () => {
   assert.equal(stops, 1);
   assert.equal(existsSync(join(dir, 'stop')), false);
 });
+
+test('a live app keeps the run going: no stop while the app pid is alive', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  let stops = 0;
+  // process.pid is alive; pid 1 is alive too, and answers EPERM when we aren't root (not Windows, where it may not exist)
+  const pids = process.platform === 'win32' ? [process.pid] : [process.pid, 1];
+  const unwatch = pids.map((pid) => watchStop(dir, () => stops++, pid));
+  await new Promise((r) => setTimeout(r, 1000)); // two or three polls
+  unwatch.forEach((u) => u());
+  assert.equal(stops, 0);
+});

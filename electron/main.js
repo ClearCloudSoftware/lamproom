@@ -71,7 +71,7 @@ function open(url) {
   win.loadURL(url);
 }
 
-app.on('window-all-closed', () => app.quit()); // ponytail: quits on macOS too; the server dies with the window, and the app's runs stop within a second (`watchStop`)
+app.on('window-all-closed', () => app.quit()); // ponytail: quits on macOS too; the server dies with the window, and the app's runs notice within a second and stop within a few (`watchStop`)
 app.on('will-quit', () => {
   if (!server) return;
   server.removeAllListeners('exit');

@@ -72,6 +72,7 @@ Minor problems the final review of the new project wizard found (branch `feature
 
 ### Projects server
 
+- **A clone started from the app outlives the app.** `packages/cli/src/clone.ts` spawns `gh repo clone` detached (its own process group) on macOS and Linux, so quitting the app leaves it running until it finishes or goes quiet. It is the one process the app starts that `LAMPROOM_APP_PID` doesn't stop. Kill each running clone's group (`killTree(child.pid, 'SIGKILL', true)`) when the server stops, or have the clone poll the app's pid as `watchStop` does. On Windows the tree kill on quit already reaches it.
 - **Finished clone jobs are never dropped.** `globalThis.__lrClones` in `clone.ts` keeps every job until the server restarts. Drop done or failed jobs after some minutes.
 
 ## Isolation enforcement
@@ -267,7 +268,7 @@ On Windows, shell steps and clones are no longer `detached`: a child left attach
 
 #### Signals. Fixed in 9.3, unconfirmed on Windows
 
-On Windows, `child.kill('SIGTERM')` ended a process at once. `terminate` (agent CLIs and `opencode serve`) now runs `taskkill /T`, then `taskkill /T /F` after the grace. Quitting the Electron app runs `taskkill /pid <server> /T /F` (`electron/main.js`): the server, its workers and the runs it started all end (D-15 (a)), and `--resume` continues the runs. On every OS the app's runs stop when the app goes: each run sees `LAMPROOM_APP_PID` (set in `electron/main.js`) gone within a second and stops as a Stop on the page would (`watchStop`, `packages/cli/src/ask/page.ts`), so `--resume` can continue it. This covers a crash or a force quit too. On Windows, 9.3's tree kill gets there first.
+On Windows, `child.kill('SIGTERM')` ended a process at once. `terminate` (agent CLIs and `opencode serve`) now runs `taskkill /T`, then `taskkill /T /F` after the grace. Quitting the Electron app runs `taskkill /pid <server> /T /F` (`electron/main.js`): the server, its workers and the runs it started all end (D-15 (a)), and `--resume` continues the runs. On every OS the app's runs stop when the app goes: each run sees `LAMPROOM_APP_PID` (set in `electron/main.js`) gone within a second, and stops within a few seconds (an agent step mid-flight gets its grace, `KILL_GRACE_MS`, before `SIGKILL`) as a Stop on the page would (`watchStop`, `packages/cli/src/ask/page.ts`), so `--resume` can continue it. This covers a crash or a force quit too. On Windows, 9.3's tree kill gets there first.
 
 What is left: there is still no graceful stop on Windows. A soft `taskkill` closes windows, and a console process with none ignores it, so it ends only at the `/F` after the grace. Agent CLIs can't save their state, and `opencode serve` can't shut down its own children. Windows never delivers `SIGTERM` to lr-run-flow either, which stops cleanly on `SIGINT`, `SIGTERM` or `SIGHUP` (`packages/cli/src/flow-run.ts`), and `lr-run-agent` relies on the same signals (`packages/cli/src/run.ts`). Run from the app, lr-run-flow stops cleanly only through its `stop` file.
 
