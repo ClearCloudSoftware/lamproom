@@ -286,6 +286,15 @@ export function finishImport(
     .run();
 }
 
+/** At server start: a run the last server watched in memory is gone, so its `running` row ends as failed. */
+export function failRunningImports(db: LamproomDb, why: string): number {
+  return db
+    .update(importsTable)
+    .set({ state: 'failed', endedAt: new Date().toISOString(), error: why })
+    .where(eq(importsTable.state, 'running'))
+    .run().changes;
+}
+
 export function getImport(db: LamproomDb, id: string): ImportRow | undefined {
   return db.select().from(importsTable).where(eq(importsTable.id, id)).get();
 }

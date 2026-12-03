@@ -150,7 +150,7 @@ From [[Slack Escalation Handoff]].
 
 - **Never run against a real Slack workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
 - **The two tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive.
-- **Two Lamproom servers on one data folder both post.** The `globalThis` guard is per process.
+- **Two Lamproom servers on one data folder both post.** The `globalThis` guard is per process. The same holds for imports: at start each server fails every `running` import in the shared `lamproom.db`, so a second server starting mid-import ends the first one's import as failed.
 - **A question asked before the server started** is posted on the first check after it, however long it waited.
 - **Answers from Slack need the server's socket.** While it reconnects, a click or a submission is delivered again by Slack on the next connection, or lost after Slack's retries.
 - **Agents' questions in runs started without `--page`** (a terminal-only `pnpm lr-run-flow`) have no asks file and never escalate.
@@ -300,7 +300,6 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | Issue | Effect | Where |
 |---|---|---|
 | The importer agent hasn't run with a real `claude` | It is the main path, but it is tested only with a stand-in `startRun` and run output | `packages/cli/src/backlog-import.ts`, `internal/backlog-importer/SKILL.md`. Import a real backlog once and check the tasks it makes |
-| A restart during the importer's run leaves the import `running` | The server watches the run in memory. After a restart nothing applies the run's tasks, and the row never ends | `startBacklogImport`. Apply the tasks when the run ends (lr-run-flow), or mark `running` rows failed on start |
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
 | The *Import markdown* dialog hasn't been used in a browser | The route was checked with `curl` against a dev server (parser path, note saved, project page 200). The paste box, file picker and toast haven't been seen | `app/projects/import-markdown.tsx` |
 | The importer needs `CLAUDE_CODE_OAUTH_TOKEN` on this machine | Its run is sandboxed like any run, so without the token it never starts and the parser reads every backlog. The note says so | Run `claude setup-token` and set the token where Lamproom runs |

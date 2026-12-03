@@ -12,6 +12,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { ParsedTask } from '@lamproom/core';
 import {
   deleteTasks,
+  failRunningImports,
   finishImport,
   findRunningImport,
   getImport,
@@ -157,6 +158,20 @@ test('finishImport state=failed carries the redacted error', async () => {
   const after = getImport(db, row.id);
   assert.equal(after?.state, 'failed');
   assert.equal(after?.error, 'boom [redacted]');
+});
+
+test('an import a restart cut off ends as failed with the reason; finished ones keep theirs', async () => {
+  const db = await freshDb();
+  const cut = recordImport(db, 'p', 'markdown', new Date());
+  const finished = recordImport(db, 'p', 'jira', new Date());
+  finishImport(db, finished.id, 'done');
+  const why = 'Lamproom restarted during the import; import again';
+  assert.equal(failRunningImports(db, why), 1);
+  assert.equal(getImport(db, cut.id)?.state, 'failed');
+  assert.equal(getImport(db, cut.id)?.error, why);
+  assert.ok(getImport(db, cut.id)?.endedAt);
+  assert.equal(getImport(db, finished.id)?.state, 'done');
+  assert.equal(failRunningImports(db, why), 0);
 });
 
 test('findRunningImport returns the single running row for a (project, source) pair', async () => {
