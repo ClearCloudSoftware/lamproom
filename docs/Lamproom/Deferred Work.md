@@ -278,25 +278,19 @@ On Windows `processStart` now returns PowerShell's ISO 8601 start time, so `stop
 
 ### Sandboxes on Windows
 
-#### `container` tier: Docker mounts
+#### Sandboxed runs are refused on Windows. Fixed in 9.7, unconfirmed on Windows
 
-| Where | Code |
-|---|---|
-| `packages/adapters/src/exec/docker.ts:29` | `-v ${cwd}:${cwd}`, `-w ${cwd}`: the folder is mounted at the same path |
-| `packages/adapters/src/exec/docker.ts:30`, `:46` | extra mounts and `tmpDir` the same way |
+Every path that crosses into a box is the host's path: the folder, the artifacts and verdicts, the temp folder, the shim, the plugins, OpenCode's config and the guard's write roots. A Windows path such as `C:\Users\a\repo` is not a Linux path, and the `:` after the drive letter breaks `-v`'s `source:target` syntax (`packages/adapters/src/exec/docker.ts`, which mounts each folder at the same path). OpenSandbox's `tar` push of extra files (`packages/adapters/src/exec/opensandbox/box.ts`, `-C /` with root-relative paths) assumes POSIX absolute paths too.
 
-The design mounts each folder at the same path, so paths mean the same thing inside and out. A Windows path such as `C:\Users\a\repo` can't be a path in a Linux container, and the `:` after the drive letter breaks `-v`'s `source:target` syntax.
+Nothing translates them (D-14 (a), native Windows). `isolationFor` (`packages/cli/src/isolation.ts`) takes a trailing `platform` and, on `win32`, refuses every sandboxed result: Normal, Untrusted, and any flow with `sandbox:` at any trust. The run says `sandboxes need Linux paths: on Windows run this project as Trusted, or run Lamproom inside WSL2`. Trusted without a flow `sandbox:` runs on the host. macOS and Linux refuse nothing new. The unit test passes `'win32'`.
 
-**Fix:** mount Windows folders at a translated path (`C:\Users\a\repo` → `/c/Users/a/repo`). Then translate every path that crosses the boundary: the step's `cwd`, the artifact and verdict paths, and the `tmpDir` the providers write into. This is a design change, not a one-line fix. Settle it before promising sandboxes on Windows.
+**Not built:** path translation (`C:\Users\a\repo` → `/c/Users/a/repo`, then every path above) is its own plan, built on the existing `ExecHost.mapPath` seam. Until then:
 
-#### OpenSandbox
+- A flow with its own `sandbox:` is refused on Windows even in a Trusted project, so the advice to run as Trusted doesn't help that flow; run Lamproom inside WSL2.
+- New projects default to Normal (`defaults.trust` in `packages/cli/src/settings.ts`, the New Project wizard and project settings), so on Windows each new project refuses its runs until its trust is set to Trusted. Nothing defaults them to Trusted there.
+- The doctor (`packages/cli/src/doctor-needs.ts`) still asks for Docker, the box image and gVisor for Normal and Untrusted projects and for flows with `sandbox:`, though no box can start on Windows. It should say boxes aren't available there instead.
 
-| Where | Code |
-|---|---|
-| `packages/adapters/src/exec/opensandbox/box.ts:101`, `:142` | `tar --no-mac-metadata -czf - -C <dir> .` to push files into the box |
-| `packages/adapters/src/exec/opensandbox/box.ts:197` | `tar -xzf - -C <scratch> --no-same-owner` to pull them back |
-
-Windows 10 and later ship bsdtar as `tar.exe`, which accepts these options. The push at `:142` uses `-C /` with paths relative to the root, which assumes POSIX absolute paths. Unverified; expect the push of extra files to fail.
+**Confirm on Windows:** a Normal project's run stops at setup with the message above, and the same project set to Trusted runs on the host.
 
 ### Smaller Windows gaps
 

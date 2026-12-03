@@ -89,6 +89,20 @@ test('isolationFor: a sandbox runtime neither docker nor opensandbox is refused 
   }
 });
 
+const WIN_REFUSED = { refused: 'sandboxes need Linux paths: on Windows run this project as Trusted, or run Lamproom inside WSL2' };
+
+test('isolationFor: on Windows every sandboxed result is refused with a way forward; Trusted still runs on the host', () => {
+  assert.deepEqual(isolationFor('normal', undefined, [], false, [], 'win32'), WIN_REFUSED);
+  assert.deepEqual(isolationFor('untrusted', undefined, NEEDS, true, [], 'win32'), WIN_REFUSED);
+  assert.deepEqual(isolationFor('normal', DOCKER, NEEDS, false, [], 'win32'), WIN_REFUSED);
+  assert.deepEqual(isolationFor('trusted', undefined, NEEDS, false, [], 'win32'), { tier: 'host', approvals: true });
+  assert.deepEqual(isolationFor('trusted', OPEN, NEEDS, false, [], 'win32'), WIN_REFUSED);
+  assert.deepEqual(isolationFor('trusted', DOCKER, NEEDS, false, [], 'win32'), WIN_REFUSED);
+  // macOS and Linux refuse nothing of this
+  assert.deepEqual(isolationFor('normal', undefined, [], false, [], 'darwin'), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: [] }, tier: 'container', approvals: false });
+  assert.deepEqual(isolationFor('trusted', OPEN, NEEDS, false, [], 'linux'), { sandbox: OPEN, tier: 'opensandbox', approvals: false });
+});
+
 test('findProject follows links and owns worktrees', () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-find-')));
   const repo = join(base, 'repo');
