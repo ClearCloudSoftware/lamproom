@@ -6,6 +6,7 @@ export * from './agent/claude/provider.ts';
 export * from './agent/opencode/provider.ts';
 export { allowsAnyShell } from './agent/opencode/permissions.ts';
 export * from './exec/docker.ts';
+export { killTree } from './exec/terminate.ts';
 export { connectBox, OPENSANDBOX_DEFAULT_DOMAIN, openBox } from './exec/opensandbox/box.ts';
 export type { Box, BoxOptions } from './exec/opensandbox/box.ts';
 export * from './credentials/env-file-resolver.ts';

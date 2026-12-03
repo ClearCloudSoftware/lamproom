@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
+import { killTree } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, ApprovalCall, ExecHost, Outcome, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
@@ -132,14 +133,15 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   }
   const { log, close } = logger;
   missingInputs(run, ctx);
-  // On the host, `detached` makes the command and everything it starts one group, so stop() reaches all.
+  // On the host, `detached` makes the command and everything it starts one group, so stop() reaches all. Windows has no
+  // groups: there stop() reaches the tree through the shell, and a child left attached dies with lr-run-flow.
   // In a sandbox, the container is the group: it ends with the shell, and stopping `docker` stops it.
   // stdin is /dev/null (or closed): a check never waits for input. A person's note reaches it as LAMPROOM_NOTE.
   const env = { ...shellEnv(process.env).env, LAMPROOM_ARTIFACTS: ctx.artifactsDir, ...(run.note !== undefined && { LAMPROOM_NOTE: run.note }) };
   const exec = ctx.sandbox?.({});
   const child = exec
     ? exec.spawn('sh', ['-c', command], { cwd: folder, env })
-    : spawn('sh', ['-c', command], { cwd: folder, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    : spawn('sh', ['-c', command], { cwd: folder, env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdin?.end();
   try {
     // The group to stop, should this host die with the check still running; `started` tells it from a later one.
@@ -206,10 +208,9 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
 
   /** False when the group has already gone. */
   const signal = (sig: NodeJS.Signals): boolean => {
+    if (!exec) return child.pid !== undefined && killTree(child.pid, sig, true);
     try {
-      if (exec) return child.kill(sig);
-      if (child.pid) process.kill(-child.pid, sig);
-      return child.pid !== undefined;
+      return child.kill(sig);
     } catch {
       return false;
     }
@@ -419,11 +420,7 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
     kill() {
       // No pid here: the agent runs in a box, which only its provider can reach.
       if (agentPid === undefined || agentPid <= 0) return agent?.stop();
-      try {
-        process.kill(agentPid, 'SIGKILL');
-      } catch {
-        // already gone
-      }
+      killTree(agentPid, 'SIGKILL');
     },
   };
 }

@@ -35,7 +35,7 @@ const SIGN_IN: Record<Harness, { args: string[]; parse: (out: string) => { ok: b
 /** One harness, run from `path` (null for its name on PATH). */
 export async function harnessStatus(id: Harness, path: string | null): Promise<HarnessStatus> {
   const program = path ?? HARNESSES[id].bin;
-  const run = (args: string[]) => exec(home(program), args, { timeout: 20_000, env: { ...process.env, NO_COLOR: '1' } });
+  const run = (args: string[]) => exec(home(program), args, { timeout: 20_000, env: { ...process.env, NO_COLOR: '1' }, windowsHide: true });
   let version: string;
   try {
     version = (await run(['--version'])).stdout.trim().split(/\s/)[0];

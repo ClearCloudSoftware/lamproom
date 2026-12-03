@@ -84,7 +84,7 @@ const VERSION = /\d+\.\d+(?:\.\d+)?/;
 export const realProbes: Probes = {
   async version(bin) {
     try {
-      const r = await exec(bin, ['--version'], { timeout: 10_000, env: { ...process.env, NO_COLOR: '1' } });
+      const r = await exec(bin, ['--version'], { timeout: 10_000, env: { ...process.env, NO_COLOR: '1' }, windowsHide: true });
       const m = VERSION.exec(`${r.stdout} ${r.stderr}`);
       return m ? { ok: true, version: m[0] } : { ok: false, missing: false, error: `${bin} --version printed no version` };
     } catch (e) {
@@ -100,7 +100,7 @@ export const realProbes: Probes = {
   },
   async image(name) {
     try {
-      const r = await exec('docker', ['image', 'inspect', '--format', '{{.Created}} {{.Size}}', name], { timeout: 10_000 });
+      const r = await exec('docker', ['image', 'inspect', '--format', '{{.Created}} {{.Size}}', name], { timeout: 10_000, windowsHide: true });
       const [created, size] = r.stdout.trim().split(' ');
       return { created, sizeBytes: Number(size) };
     } catch {

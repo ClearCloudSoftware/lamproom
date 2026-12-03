@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileS
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
-import { connectBox, dockerExecHost, excludeLamproom, hostGit, openBox, repoGitDirs } from '@lamproom/adapters';
+import { connectBox, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, repoGitDirs } from '@lamproom/adapters';
 import type { Box } from '@lamproom/adapters';
 import { advance, entries, GIT, newFlowState } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
@@ -558,15 +558,7 @@ async function stopLeftovers(runDir: string): Promise<{ stopped: number; unsure:
     } else if (started === line.started) targets.push({ pid, group });
     else unsure.push(`pid ${pid} (${join(runDir, f)})`);
   }
-  const signal = (sig: NodeJS.Signals | 0) =>
-    targets.filter((t) => {
-      try {
-        process.kill(t.group ? -t.pid : t.pid, sig);
-        return true;
-      } catch {
-        return false; // gone
-      }
-    });
+  const signal = (sig: NodeJS.Signals | 0) => targets.filter((t) => killTree(t.pid, sig, t.group)); // false: gone
   const hit = signal('SIGTERM');
   for (let i = 0; i < 20 && signal(0).length; i++) await new Promise((r) => setTimeout(r, 100)); // 2 s to go quietly
   signal('SIGKILL');

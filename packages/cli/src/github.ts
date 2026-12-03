@@ -29,7 +29,7 @@ type Ran = { status: number | null; stdout: string; stderr: string; error?: Erro
 /** Runs `gh` without blocking the server: a non-zero exit is a status, not an error. */
 const runAsync = (gh: string, args: string[], timeout = 30_000): Promise<Ran> =>
   new Promise((done) =>
-    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV() }, (err, stdout, stderr) => {
+    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV(), windowsHide: true }, (err, stdout, stderr) => {
       const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
       if (!e) return done({ status: 0, stdout, stderr });
       if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${timeout / 1000} s`) });

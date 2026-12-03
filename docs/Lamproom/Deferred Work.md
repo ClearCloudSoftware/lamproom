@@ -199,7 +199,7 @@ The app's own shell, `electron/`, is written for Windows. The rest of Lamproom a
 ### What already handles Windows
 
 - `electron/path.js` reads the current machine and user PATH from the registry (an app opened from Explorer gets Explorer's PATH, which misses tools installed since login), then adds the usual install folders that exist: Program Files `nodejs`, `Git\cmd`, `GitHub CLI` and `Docker\Docker\resources\bin`; `%USERPROFILE%\.local\bin` (Claude Code's installer); `%APPDATA%\npm`; Scoop's shims; Chocolatey's `bin`. Only the folder list is tested (`electron/path.test.js`). The registry read has never run.
-- The page's Stop writes a `stop` file in the run folder (`stopRun`, `packages/cli/src/flow-logs.ts:265`), not a signal, so asking a run to stop works. What the run then does to its processes does not; see [[#Process control on Windows|process control]].
+- The page's Stop writes a `stop` file in the run folder (`stopRun`, `packages/cli/src/flow-logs.ts:265`), not a signal, so asking a run to stop works. What the run then does to its processes is fixed in 9.3, unconfirmed on Windows; see [[#Process control on Windows|process control]].
 - Secrets live in `secrets.json` in the data folder, not the macOS keychain, as `CLAUDE.md` asks.
 
 ### Windows order to fix
@@ -250,40 +250,28 @@ Windows has no `sh`. Recipes' commands are written for `sh` (`pnpm test`, `&&`, 
 
 ### Process control on Windows
 
-#### Process groups
+#### Process groups. Fixed in 9.3, unconfirmed on Windows
 
-| Where | Code |
-|---|---|
-| `packages/cli/src/flow-exec.ts:137`, `:206` | shell step in its own group (`detached: true`); stopped with `process.kill(-child.pid, sig)` |
-| `packages/cli/src/flow-run.ts:505` | `stopLeftovers` on `--resume`: `process.kill(t.group ? -t.pid : t.pid, sig)` |
-| `packages/cli/src/clone.ts:71`, `:80` | `gh repo clone` in its own group; a silent clone killed with `process.kill(-child.pid, 'SIGKILL')` |
-| `packages/cli/src/flow-start.ts:71` | lr-run-flow started `detached: true` from the app |
+Windows has no process groups: `process.kill(-pid)` threw and was read as "already gone", so a stopped shell step, a quiet clone and `--resume`'s leftovers kept running. Every stop now goes through `killTree` in `packages/adapters/src/exec/terminate.ts`. On macOS and Linux it sends the same signals to the same groups as before. On Windows it runs `taskkill /pid <pid> /T`, with `/F` for `SIGKILL`, and reads a process as gone only when `process.kill(pid, 0)` says so. Its callers:
 
-Windows has no process groups, and a negative pid makes `process.kill` throw. Each of these calls catches that and treats it as "already gone":
+- a shell step's stop and timeout, what a check leaves running, and the agent's hard kill (`packages/cli/src/flow-exec.ts`);
+- `stopLeftovers` on `--resume` (`packages/cli/src/flow-run.ts`);
+- a clone that goes quiet (`packages/cli/src/clone.ts`);
+- a start that names no run folder in time (`packages/cli/src/flow-start.ts`); on Windows it force-kills, as nothing follows its stop up.
 
-- Stopping a shell step, or a step that times out, leaves the shell and everything it started still running. The run then waits on them.
-- A clone that goes quiet is reported as stopped but is not.
-- `--resume` cannot stop what an earlier host left behind.
+On Windows, shell steps and clones are no longer `detached`: a child left attached dies with its parent. lr-run-flow stays `detached` from the server, as a run must outlive a dev-server reload. Every host spawn outside the sandboxes (refused on Windows) passes `windowsHide: true`, so no console window opens. The unit test (`packages/adapters/test/terminate.test.ts`) passes `'win32'` and a fake `spawnSync`.
 
-`detached: true` has a second effect on Windows: the child gets its own console window. A window would open for every run started from the app and every shell step.
+**Windows ceiling:** `taskkill /T` follows parent pids from a live root. What a check starts in the background and leaves after its shell exits can't be reached, nor can `--resume` reach what a dead shell left. A Job Object would; Node has none.
 
-**Fix:** on Windows, stop a tree with `taskkill /pid <pid> /T` (add `/F` for the hard stop), and pass `windowsHide: true` wherever `detached: true` is set. A small `killTree(pid, hard)` beside `packages/adapters/src/exec/terminate.ts` would serve all four places.
+**Confirm on Windows:** after a Stop on the runs page and after a quiet clone, `tasklist | findstr /i "node sh claude opencode"` lists nothing of theirs, and no console window opens for a run, a shell step, an agent step or a clone.
 
-#### Signals
+#### Signals. Fixed in 9.3, unconfirmed on Windows
 
-| Where | Code |
-|---|---|
-| `packages/adapters/src/exec/terminate.ts:9`, `:11` | `SIGTERM`, then `SIGKILL` after a grace period |
-| `packages/cli/src/flow-exec.ts:217`, `:221` | the same for shell steps |
-| `packages/cli/src/flow-run.ts:1032` | lr-run-flow stops cleanly on `SIGINT`, `SIGTERM` or `SIGHUP` |
-| `packages/cli/src/run.ts:192` | the same for lr-run-agent |
-| `electron/main.js:75` | `server.kill()` when the app quits |
+On Windows, `child.kill('SIGTERM')` ended a process at once. `terminate` (agent CLIs and `opencode serve`) now runs `taskkill /T`, then `taskkill /T /F` after the grace. Quitting the Electron app runs `taskkill /pid <server> /T /F` (`electron/main.js`): the server, its workers and the runs it started all end (D-15 (a)), and `--resume` continues the runs.
 
-On Windows, `child.kill('SIGTERM')` ends the process at once, as `SIGKILL` does. Nothing gets a grace period: agent CLIs can't save their state, and `opencode serve` can't shut down its own children. Windows never delivers `SIGTERM` to lr-run-flow, so only Ctrl+C or closing its console makes it stop cleanly. Run from the app, it has no console, so a run can only end, or stop through its `stop` file.
+What is left: there is still no graceful stop on Windows. A soft `taskkill` closes windows, and a console process with none ignores it, so it ends only at the `/F` after the grace. Agent CLIs can't save their state, and `opencode serve` can't shut down its own children. Windows never delivers `SIGTERM` to lr-run-flow either: run from the app, it stops cleanly only through its `stop` file.
 
-`server.kill()` ends `next` but not the processes `next` started. When the app quits, a `next dev` worker or a run started from the app may be left running.
-
-**Fix:** use the `stop` file, or another message, wherever a graceful stop matters, and `taskkill /T` for the hard stop. In `electron/main.js`, stop the server's tree on quit.
+**Confirm on Windows:** an agent step stopped from the page ends within the grace with nothing of it left in `tasklist`; quitting the app leaves no `node` behind.
 
 #### `ps` tells processes apart
 

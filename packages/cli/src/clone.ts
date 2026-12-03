@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { killTree } from '@lamproom/adapters';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { type Limits, limitsError, PROJECT_FILE, projectLimits } from './project.ts';
@@ -85,9 +86,11 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
   const job: CloneJob = { id: randomUUID(), repo: input.repo, folder, phase: 'cloning', pct: 0, lines: [`$ gh repo clone ${input.repo} ${folder}`] };
   jobs.set(job.id, job);
 
-  // Its own process group, so stopping it stops the git that gh runs too. No prompts: ssh asks on the terminal otherwise.
+  // Its own process group, so stopping it stops the git that gh runs too; on Windows the tree kill reaches git, and gh
+  // left attached dies with the server. No prompts: ssh asks on the terminal otherwise.
   const child = spawn(gh, ['repo', 'clone', input.repo, folder, '--', '--progress'], {
-    detached: true,
+    detached: process.platform !== 'win32',
+    windowsHide: true,
     env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' },
   });
   let quiet: NodeJS.Timeout | undefined;
@@ -95,11 +98,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
     clearTimeout(quiet);
     quiet = setTimeout(() => {
       Object.assign(job, { phase: 'failed', error: `git went quiet for ${quietMs >= 60_000 ? `${quietMs / 60_000} min` : `${quietMs / 1000} s`}, so the clone was stopped; check the network and the GitHub CLI’s login, then try again` });
-      try {
-        process.kill(-child.pid!, 'SIGKILL');
-      } catch {
-        // already gone
-      }
+      if (child.pid) killTree(child.pid, 'SIGKILL', true);
     }, quietMs);
   };
   hush();

@@ -96,7 +96,7 @@ export function repoRoot(path: string): Result<string> {
   if (!isDir(p)) return fail(400, `${p}: no such folder`);
   // Plain git: registering trusts the repo the person names (createProject refuses one inside a project's repo, which a box
   // may have made); from then on Lamproom's git uses only its .git (hostGit).
-  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, encoding: 'utf8' });
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, encoding: 'utf8', windowsHide: true });
   if (git.error || git.status !== 0) return fail(400, `${p}: not in a git repository; run git init there first`);
   // A .git a box wrote can name any work tree (core.worktree) or git dir: the folder must be in the one, and git's
   // dir the repo's own.
@@ -287,7 +287,7 @@ export function removeProject(dataDir: string, id: string): boolean {
 }
 
 // Plain git: the scratch repo is one Lamproom makes here, before any run.
-const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=Lamproom', '-c', 'user.email=lamproom@localhost', ...args], { cwd, encoding: 'utf8' });
+const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=Lamproom', '-c', 'user.email=lamproom@localhost', ...args], { cwd, encoding: 'utf8', windowsHide: true });
 
 /**
  * The first time Lamproom looks for projects, it makes one so there is something to run: a scratch repo in the
