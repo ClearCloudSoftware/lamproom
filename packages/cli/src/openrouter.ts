@@ -43,9 +43,13 @@ export const removeKey = (dataDir: string) => setSecret(dataDir, 'openrouter', n
 
 /** Which key runs would use, never the key itself: `source` env when exported, saved when only saved. */
 export interface KeyView { source: 'env' | 'saved' | null; last4: string | null }
+/** An exported value equal to the saved one is the saved one, copied in by `applySavedKey`: it can still be removed. */
+const viewOf = (exported: string | undefined, saved: string | undefined): KeyView => {
+  const value = exported || saved;
+  return { source: exported && exported !== saved ? 'env' : value ? 'saved' : null, last4: value ? value.slice(-4) : null };
+};
 export function keyView(dataDir: string, env: NodeJS.ProcessEnv = process.env): KeyView {
-  const key = env[KEY_VAR] || savedKey(dataDir);
-  return { source: env[KEY_VAR] ? 'env' : key ? 'saved' : null, last4: key ? key.slice(-4) : null };
+  return viewOf(env[KEY_VAR], savedKey(dataDir));
 }
 
 /** The saved Claude token, or undefined. */
@@ -66,8 +70,7 @@ export const removeClaudeToken = (dataDir: string) => setSecret(dataDir, 'claude
 
 /** Which token runs would use, never the token itself: the same shape as `keyView`. */
 export function claudeTokenView(dataDir: string, env: NodeJS.ProcessEnv = process.env): KeyView {
-  const token = env[TOKEN_VAR] || savedClaudeToken(dataDir);
-  return { source: env[TOKEN_VAR] ? 'env' : token ? 'saved' : null, last4: token ? token.slice(-4) : null };
+  return viewOf(env[TOKEN_VAR], savedClaudeToken(dataDir));
 }
 
 /**

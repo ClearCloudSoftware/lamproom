@@ -57,6 +57,7 @@ test('the key: saved owner-only and never shown, an exported one wins, a bad one
   if (process.platform !== 'win32') assert.equal(statSync(join(data, 'secrets.json')).mode & 0o777, 0o600);
   assert.deepEqual(keyView(data, {}), { source: 'saved', last4: 'beef' });
   assert.deepEqual(keyView(data, { OPENROUTER_API_KEY: 'sk-or-exported1234' }), { source: 'env', last4: '1234' });
+  assert.deepEqual(keyView(data, { OPENROUTER_API_KEY: KEY }), { source: 'saved', last4: 'beef' }); // copied into env by a run: still removable
   const env: NodeJS.ProcessEnv = {};
   applySavedKey(data, env);
   assert.equal(env.OPENROUTER_API_KEY, KEY);
@@ -79,6 +80,7 @@ test('the Claude token: saved beside the key, copied to CLAUDE_CODE_OAUTH_TOKEN 
   assert.equal(savedKey(data), KEY); // each keeps the other
   assert.deepEqual(claudeTokenView(data, {}), { source: 'saved', last4: 'cafe' });
   assert.deepEqual(claudeTokenView(data, { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-exported1234' }), { source: 'env', last4: '1234' });
+  assert.deepEqual(claudeTokenView(data, { CLAUDE_CODE_OAUTH_TOKEN: TOKEN }), { source: 'saved', last4: 'cafe' }); // copied into env by a run: still removable
   const env: NodeJS.ProcessEnv = {};
   applySavedKey(data, env);
   assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
