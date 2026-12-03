@@ -22,7 +22,7 @@ In the *Source* column, `agent-provider.ts`, `events.ts`, `exec-host.ts` and `re
 | **PromptParts** | The six-part prompt, *"passed structured rather than pre-flattened"* | `agent-provider.ts`; PRD §7 |
 | **AgentRun** | *"A live handle on one running attempt"*: `sessionId`, `pid` (a promise), `events`, `result`, `stop()`. See [[Agent Run Handle And Result]] | `agent-provider.ts` |
 | **RunResult** | `{ usage, exitCode, outcome?, error? }`, settled when the run is over and its process has exited; a set `error` means failed, even at exit 0 | `agent-provider.ts` |
-| **NormalizedEvent** | One of eight event kinds every adapter emits: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `error`, each with an optional `raw`. `01-ports.md` has the first seven. See [[Normalized Event Envelope]] | `events.ts`; `01-ports.md` |
+| **NormalizedEvent** | One of nine event kinds every adapter emits: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `warning`, `error`, each with an optional `raw`. `01-ports.md` has the first seven. See [[Normalized Event Envelope]] | `events.ts`; `01-ports.md` |
 | **Usage** | Token counts, the main agent's turns and an optional `costUsd` | `events.ts` |
 | **`usage` event** | The eighth kind: the run's running totals, emitted mid-run (Claude on `message_start` and `message_delta`, OpenCode on each step). Claude's carry no `costUsd` | `events.ts` |
 | **Capability negotiation** | Querying `capabilities` *"before using a knob"* and degrading when absent. Design: nothing reads `capabilities` yet | `01-ports.md` |

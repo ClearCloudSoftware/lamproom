@@ -476,7 +476,7 @@ To add a provider, follow the acceptance test from the design:
 - **Guards have gaps.** Only file-edit tools and recursive `rm` are checked against paths. Any other permitted shell command can write anywhere, and a script, `eval`, or `git clean` gets around the `rm` rule.
 - **Sandboxing.** The provider notes (2026-10-22) predate the sandbox runtimes and say only the host `ExecHost` tier exists. Since 2026-10-24, `lr-run-flow` sets `RunSpec.exec` from a flow-level `sandbox` key (`runtime: docker` or `opensandbox`); see [Sandboxing](#sandboxing).
 - **Codex is designed, not built.** `codex` is only a name in `ProviderId`. Whether OpenCode is in v1, and whether Codex is still next, is undecided (open question #38).
-- **Exit classification is crude.** Neither adapter emits rate-limit or retry records, and a signal kill shows as exit code `1`, so a future runner has to match `error` text to classify failures.
+- **Exit classification is crude.** Claude emits no rate-limit or retry records; OpenCode's retry status is surfaced as a `warning` event, but no adapter classifies the failure. A signal kill shows as exit code `1`, so a future runner has to match `error` text to classify failures.
 
 ### Related notes
 

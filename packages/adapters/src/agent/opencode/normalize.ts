@@ -85,7 +85,7 @@ export function createNormalizer(rootSessionID: string): (event: Event) => Norma
 
       case 'session.status': {
         const s = event.properties.status;
-        // `next` is the time of the next try, in ms since the epoch
+        // `next` is the time of the next try, in ms since the epoch (OpenCode 1.19.3 sets it to now plus the delay); any session the run owns counts
         return s.type === 'retry'
           ? [{ type: 'warning', message: `retry ${s.attempt}: ${s.message}; next try in ${Math.max(0, Math.round((s.next - Date.now()) / 1000))} s`, raw }]
           : [];
