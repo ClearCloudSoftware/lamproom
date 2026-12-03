@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { monthOf } from '../src/budget.ts';
@@ -84,13 +84,24 @@ test('ask me first: a start lr-run-flow refuses for the cap says the page may as
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'add', 'tracked.txt'], { cwd: p.folder });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'add'], { cwd: p.folder });
   writeFileSync(join(p.folder, 'tracked.txt'), 'y');
-  const r = await startRun(p.runs, p.flows, { flow: 'ai', folder: p.folder, task: 'do it' }, p.data);
-  assert.equal(r.ok, false);
-  assert.equal((r as { askOver?: true }).askOver, true, JSON.stringify(r));
-  const again = await startRun(p.runs, p.flows, { flow: 'ai', folder: p.folder, task: 'do it', overProjectBudget: true }, p.data);
-  assert.equal(again.ok, false);
-  assert.match((again as { error: string }).error, /uncommitted changes/);
-  assert.equal((again as { askOver?: true }).askOver, undefined);
+  // Tests spend nothing: if the dirty check ever stops this run before its agent, the run still finds no `claude`
+  // on its PATH (the child inherits it), only git.
+  const bin = join(p.base, 'bin');
+  mkdirSync(bin);
+  symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git'));
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    const r = await startRun(p.runs, p.flows, { flow: 'ai', folder: p.folder, task: 'do it' }, p.data);
+    assert.equal(r.ok, false);
+    assert.equal((r as { askOver?: true }).askOver, true, JSON.stringify(r));
+    const again = await startRun(p.runs, p.flows, { flow: 'ai', folder: p.folder, task: 'do it', overProjectBudget: true }, p.data);
+    assert.equal(again.ok, false);
+    assert.match((again as { error: string }).error, /uncommitted changes/);
+    assert.equal((again as { askOver?: true }).askOver, undefined);
+  } finally {
+    process.env.PATH = oldPath;
+  }
   // a refusal for anything else does not ask
   const other = await startRun(p.runs, p.flows, { flow: 'quick', folder: join(p.base, 'nope'), task: 'do it' }, p.data);
   assert.equal((other as { askOver?: true }).askOver, undefined);
