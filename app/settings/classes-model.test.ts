@@ -21,14 +21,14 @@ test('"N not set" counts empty cells and cells the save would refuse; Save is bl
   // Defaults: every OpenCode cell is empty, every Claude cell set.
   assert.equal(notSet(t, 'opencode', offered), 9);
   assert.equal(notSet(t, 'claude-code', null), 0);
-  assert.equal(blocking(t, { 'claude-code': null, opencode: offered }), 0);
+  assert.deepEqual(blocking(t, { 'claude-code': null, opencode: offered }), { 'claude-code': 0, opencode: 0 });
   t.profiles.balanced.fast.opencode = { model: flash.id, effort: null }; // cleared: needs a level
   t.profiles.budget.deep.opencode = { model: coder.id, effort: null }; // no levels: fine
   assert.equal(notSet(t, 'opencode', offered), 8);
-  assert.equal(blocking(t, { 'claude-code': null, opencode: offered }), 1);
+  assert.deepEqual(blocking(t, { 'claude-code': null, opencode: offered }), { 'claude-code': 0, opencode: 1 });
   t.profiles.balanced.fast.opencode = { model: flash.id, effort: 'low' };
   assert.equal(notSet(t, 'opencode', offered), 7);
-  assert.equal(blocking(t, { 'claude-code': null, opencode: offered }), 0);
+  assert.deepEqual(blocking(t, { 'claude-code': null, opencode: offered }), { 'claude-code': 0, opencode: 0 });
 });
 
 test('an alias shows where it points; default names the alias it matches', () => {

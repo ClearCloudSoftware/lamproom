@@ -365,8 +365,7 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 
 2. **App-start listing.** The listings run one CLI at a time, and `harnessStatus` (up to about 2 x 20 s) runs outside the 60 s list timeout, so a slow check delays the later CLIs; a `ponytail:` comment in `listAllAgentModels` names it. Run the CLIs in parallel, with `harnessStatus` under the timeout, if that is felt.
 3. **Missing tests.** Claude's default list is untested: the SDK needs a CLI that speaks its control protocol.
-4. **Model classes page, accessibility.** The CLI tabs use `role="tab"` without a tabpanel or arrow-key movement.
-5. **Model classes page, wording and keys.** "N cells need an effort level" does not say which CLI tab holds them. The mockup's `[`, `]` and Escape keys are not built.
+4. **Tab strips without panels.** The tab strips in `app/settings/models.tsx`, `JiraPage.tsx` and `app/runs/run-view.tsx` declare tab roles without tabpanels (or arrow-key movement), as the Model classes page did before it moved to the shadcn `Tabs`.
 6. **Internal-steps page.** The resolution line does not recheck a saved cell against the CLI's current list.
 7. **Flow designer: no Class select.** The step and flow forms have no Class field: the chip and the summary show the class, and a class is set in the YAML. Typing a model removes the class on that level. In the flow-defaults form, typing a model and then clearing it loses `defaults.class` (it falls back to `standard`), because that form applies each change to the current draft; the step form doesn't have this problem.
 8. **The launch line nests brackets:** `(claude-code sonnet (standard in balanced))`.
