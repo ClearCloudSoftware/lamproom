@@ -231,6 +231,8 @@ test('runDoctor: skips with a reason when not needed', async () => {
     assert.equal(byId(r, id).status, 'skip', id);
     assert.ok(byId(r, id).detail, id);
   }
+  // The internal steps use claude, and a new project runs in a container: the token only warns (needed for new projects).
+  assert.equal(byId(r, 'token.claude').status, 'warn');
 });
 
 test('runDoctor: docker down skips the image and gVisor checks that depend on it', async () => {

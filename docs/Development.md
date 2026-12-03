@@ -35,7 +35,7 @@ pnpm electron:dev        # the app in a window, on `next dev`
 pnpm build && pnpm electron   # the same, on the production build
 ```
 
-`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Before the window loads its first page, it sets the `lamproom_key` cookie from `<data>/api-key`, so the desktop app needs no link. Links to other sites open in your browser. Closing the window quits the app and stops the server. Electron downloads its binary the first time it runs.
+`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Before the window loads its first page, it sets the `lamproom_key` cookie from `<data>/api-key`, so the desktop app needs no link. Links to other sites open in your browser. Closing the window quits the app and stops the server. Electron downloads its binary the first time it runs. The app is not packaged yet: it runs from a checkout, so it needs `node` and `pnpm` on the machine. A packaged app (option 2 in the doctor's design) would drop both from the doctor's list.
 
 Opened from Finder or Explorer, an app does not get your terminal's PATH, so `electron/path.js` rebuilds it before the server starts: on macOS and Linux from a login shell (`$SHELL -ilc`, so nvm and Homebrew are found), on Windows from the registry, then the usual install folders that exist. `node --test electron/path.test.js` checks it.
 
@@ -45,6 +45,7 @@ Opened from Finder or Explorer, an app does not get your terminal's PATH, so `el
 pnpm test:app            # the designer's draft model
 pnpm test:packages       # the packages; no live runs
 pnpm typecheck:packages
+pnpm typecheck:app      # the app's types (runs `next typegen` first, so a fresh clone has `LayoutProps`)
 pnpm lint
 pnpm build               # also typechecks the app
 ```
@@ -55,7 +56,7 @@ pnpm build               # also typechecks the app
 
 Route tests sit beside the route (`app/api/doctor/route.test.ts`) and run under `pnpm test:app`, not `node --test <file>` over a `[run]`-style folder, which Node reads as a glob. Three things to know:
 
-- **Point the data folder at a temp folder before importing the route**: set `process.env.LAMPROOM_DATA_DIR` to a `mkdtempSync` folder, then `await import('./route.ts')`. A static import resolves first, so the env would be too late.
+- **Point the data folder at a temp folder before importing the route**: set `process.env.LAMPROOM_DATA_DIR` to a `mkdtempSync` folder, then `await import('./route.ts')`. A static import runs first, so a module that reads the env when it loads would see it too late; a module that reads it per call needs no dynamic import. Routes that touch runs also need `LAMPROOM_RUNS_DIR` set to a temp folder.
 - **A write needs the install key.** Send `host: localhost:3000` and `cookie: lamproom_key=<key>` with `apiKey()` from `app/api/flows/key.ts` (see `app/api/claude/token/route.test.ts`). A request without the cookie gets 403. A `GET` needs no key, but a foreign `Host` is refused (`host: evil.example` gets 403).
 - **A route that imports `next/server` needs a resolve hook.** `next` has no `exports` map, so plain Node can't resolve `next/server`, though `next/server.js` loads. Register the hook first and import the route dynamically:
 

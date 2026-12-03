@@ -7,7 +7,7 @@ tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design
 This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
 
 > [!note] Design versus build
-> Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. This page reflects the notes as of 2026-11-13. Where a note and the code disagree, the code-checked note wins.
+> Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. This page reflects the notes as of 2026-11-30. Where a note and the code disagree, the code-checked note wins.
 
 ## How the parts fit together
 
@@ -120,7 +120,7 @@ To get the report as JSON, add `--json` and run pnpm silently, so its own banner
 pnpm -s lr-doctor --json | jq '.summary'
 ```
 
-The report has `schema: 1`, the context it worked from (projects, the trust for new projects, what the flows use), a summary, and every check in a fixed order. Each check has `id`, `group`, `label`, `status`, `needed`, `why`, `detail`, `fix` and `ms`.
+The report has `schema: 1`, the context it worked from (projects, the trust for new projects, what the flows use), a summary, and every check in a fixed order. Each check has `id`, `group`, `label`, `status`, `needed`, `why`, `detail` and `ms`, plus `fix` and `version` when there is one.
 
 To check from the app, open **Settings → System status**. The page runs the checks when it opens; click **Check again** to run them again, and the copy button beside a fix to copy it. The app checks its own environment, which can differ from your terminal's. The desktop app opened from Finder or Explorer gets your shell's `PATH` but not its other variables, so a `CLAUDE_CODE_OAUTH_TOKEN` you exported in `.zshrc` shows as set in the terminal and missing in the app. Save the token under **Settings → Agents → Claude token** instead: Lamproom keeps it in `secrets.json` in its data folder, as it keeps the OpenRouter key, and an exported variable still wins over it. The page is the one that matches the app's runs.
 
@@ -128,7 +128,7 @@ To check from the app, open **Settings → System status**. The page runs the ch
 
 - **Built 2026-11-17:** `lr-doctor` with `--json`, and the System status page (`/settings/status`, from `GET /api/doctor`). The Docker and GitHub probes don't block, so the page never freezes the app while it checks.
 - **Not checked:** whether the app server is up, whether the image is older than its Dockerfile, egress, and Codex (no adapter yet).
-- **Known small gaps,** listed with fixes in [[Deferred Work#Machine doctor]]: for example, a Normal project requires `lamproom:cli` even when every flow brings its own image.
+- **Known small gaps** are in [[Deferred Work#Machine doctor]].
 
 ### Related notes
 

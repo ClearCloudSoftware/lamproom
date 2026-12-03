@@ -152,68 +152,13 @@ From [[Slack Escalation Handoff]].
 
 From [[Machine Doctor Handoff]] (`pnpm lr-doctor`, merged into dev 1988916) and the System status page (`/settings/status`, branch `feature/doctor-page`, 2026-11-17). Paths are under the repo root; bare file names such as `doctor.ts` are in `packages/cli/src/`. The calls made while building `lr-doctor` itself are in [[Machine Doctor Handoff#Calls made without asking]].
 
-### Doctor next steps
-
-1. **Packaging the Electron app** (option 2 in the design), which drops `node` and `pnpm` from the list.
-2. **The minor issues below**, the doctor's and the page's, in any order.
-
-The UI page, the first next step until 2026-11-17, is built: **Settings → System status** at `/settings/status`,
-from `GET /api/doctor`, with non-blocking Docker and `gh` probes.
-
-### Doctor minor issues
-
-None of these blocks merging. Each names the file, what's wrong, and a fix. Line numbers are at `2eab770`.
-
-1. **The image check can demand `lamproom:cli` when no run uses it.**
-   - **Where:** `doctor-needs.ts:121`.
-   - **What's wrong:** `boxImage()` is added whenever a Normal or Untrusted project exists, even if every flow brings
-     its own `sandbox: { runtime: docker, image }`. `isolationFor` then never uses `lamproom:cli`, but the doctor
-     fails the image check.
-   - **Fix:** add `boxImage()` only when some flow without a docker sandbox runs on a boxed project. A setup where
-     every flow sets its own image is rare today.
-2. **An OpenCode step on another provider makes `opencode` look unneeded.**
-   - **Where:** `doctor-needs.ts:135`.
-   - **What's wrong:** `opencode` is needed only through flows that use OpenRouter or Ollama. An `adapter: opencode`
-     step on another provider, where `agentNeeds` returns nothing, still runs `opencode` on a Trusted host. `claude`
-     is keyed by adapter, so the two are inconsistent.
-   - **Fix:** in `readSetup`, also record each flow's adapters (`st.run.adapter`). Key `opencode` on the adapter, and
-     `openrouter`/`ollama` on the model.
-
-Also found, not fixed: an unparseable Node version string grades as `ok`, because `NaN` comparisons are false
-(`doctor.ts`, the `node` check). `process.version` is always well formed, so this can't happen in practice; a guard
-would only matter if `nodeVersion` came from somewhere else.
-
-### System status page calls
-
-Decisions taken while building the page (`feature/doctor-page`, 2026-11-17) without asking, open to Alex's review.
-Spec: `docs/superpowers/specs/2026-11-17-doctor-page-design.md`; plan: `docs/superpowers/plans/2026-11-17-doctor-page.md`.
-
-| # | Call | Why | Cost if wrong |
-|---|---|---|---|
-| 1 | The section is **System status** at `/settings/status`, second in the sidebar, lucide `Activity` icon. Shown to Alex as the proposal; he approved the design. | The page shows which systems are up; "Doctor" reads oddly in Settings. | A rename. |
-| 2 | The checks run when the page opens (every time, showing the last report meanwhile) and on **Check again**, never on focus or a timer (`doctorQuery`: `staleTime: Infinity`, `refetchOnMount: 'always'`, `refetchOnWindowFocus: false`). | Each run takes a couple of seconds and calls OpenRouter, Slack and GitHub. | A stale screen if something changes while the page stays open. |
-| 3 | The Docker, gVisor and `gh` probes got async twins (`dockerNotReadyAsync`, `dockerHasGvisorAsync`, `dockerDefaultMemoryMbAsync`, `ghStatusAsync`) sharing one parser with the sync ones; the sync callers (`flow-run.ts`, `/api/settings`, `/api/github`) are unchanged. | `spawnSync` in the Next server would freeze every request, up to about 20 s with Docker stuck. | None found. |
-| 4 | The async `gh` runner maps `execFile`'s result to `spawnSync`'s shape: a non-zero exit is a status, a missing binary or a timeout is an error. | One parser serves both. | A rare error reads differently (see the page's minor issues). |
-| 5 | `GROUPS` and `summaryLine` moved to `doctor-view.ts`, which has no Node imports; the CLI and the page both use it. | The terminal and the page always say the same; a client component can import it. | None. |
-| 6 | The route calls `refused(request)` before `await connection()`. | A refused request never waits. Both end prerendering (Next 16 route-handler guide), so the route is never cached. | None. |
-| 8 | **Check again** sits in the summary bar, not beside the title as the design's sketch showed. | `Head`, the full-width hairline header every section uses, stays unchanged. | A layout tweak. |
-| 9 | Details and fixes wrap with `overflow-wrap: anywhere`. | The browser check found a long path pushing the detail past the card and hiding the copy button; `break-all` split words at phone width. | None. |
-| 10 | A corrupt `secrets.json` makes the page show its error line and **Check again**, not a red data check (`savedKey` and `slackTokens` parse outside the timed checks). | The spec kept what the doctor checks unchanged. | It reads as "the check failed" instead of naming the file. |
-| 11 | The page leaves out the CLI's `Projects: … · new projects: …` line. | Each group's `needed:` line gives the reason. | A little less context. |
-| 12 | Two open tabs each run their own checks, and leaving the page doesn't cancel a check in progress. | Harmless: a few child processes until their timeouts. | Some extra work. |
-| 14 | The app type check (`tsc --noEmit -p .`) shows one error, `LayoutProps` in `app/layout.tsx`, a type `next typegen` makes. It is not in the page's files; the dev server compiled and served them. | Not this work's to fix. | None. |
-
 ### System status page minor issues
 
-Found by the page's final review and left unfixed. None blocks merging. Line numbers are at `3b4d76d`.
+Found by the page's final review and left unfixed. None blocks merging.
 
 1. **Docker, gVisor and `gh` still run one after another before the other checks.** Accepted; named in the code (a
    `ponytail:` comment on the serial phase in `doctor.ts`). With Docker stuck the page waits about 20 s, plus `gh`'s time.
    The phase goes, with its test, once no blocking probe can be passed in.
-2. **Two docs nits in [[Running Agent Work]].**
-   - Line 10 still says the page reflects the notes "as of 2026-11-13"; *Check your machine* is from 2026-11-17.
-   - Line 123 lists each check's fields as always including `fix`; `fix` appears only when there is one, and the
-     optional `version` is left out.
 
 ### Found outside the doctor
 
@@ -233,8 +178,6 @@ Found by the page's final review and left unfixed. None blocks merging. Line num
   The cause found so far is fixed: the relay test ran a machine-wide `pkill -f 'sleep 30$'`, which ended other
   files' checks mid-test, and `flow-exec.test.ts` waited fixed times for processes to start or end. The cases above
   still need a cause. A run with `--test-concurrency=4` passes: 1016 tests, 984 pass, 0 fail, 32 live tests skipped.
-- **`next dev` once exited with code 1 to show an upgrade notice** for a security advisory on Next 16.4.1, before
-  serving anything; starting it again served normally. Worth checking whether Next has a patched release.
 
 ## Markdown backlog import
 
@@ -442,6 +385,7 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 8. **The project's monthly cap still applies.** A draft run costs nothing, but a project over its cap still refuses it (`flow-run.ts`, `projectCap`). Fixed by Task 8.11 (D-7 answered: runs that cannot spend skip a spent cap).
    - **KA-N2: a knowledge build is refused once the cap is spent.** The build has no AI step and costs $0, but it is a run like any other, so a spent cap refuses it, and the scheduler would retry it every pass (it now waits a day after a refused start). Fixed by Task 8.11, the same change as the draft run above.
 9. **Noise and small gaps.** Every draft step prints *"no price for openrouter/openrouter/free: its cost shows as $0, and limits.budget_usd cannot stop it"*. `RunInputs` in `flow-config.ts` has two doc comments in a row, so hover shows only the new one; `AiStep`'s doesn't mention `draft`.
+   - **Limits left in `doctor-needs.ts`** (a `ponytail:` comment there): draft needs are not told per project (they also feed `openrouterInBox`); an OpenCode step with no resolvable cell lists no need; claude steps still count `token.claude` and `claude` under draft.
 
 ## Real runs
 
