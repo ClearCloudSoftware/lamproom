@@ -23,7 +23,7 @@ Each agent CLI provider reports the models it can run and the effort levels each
 - **An inherited effort a step's own model does not take is dropped** (R12). A step with its own `model:` that inherits an effort from `defaults` the model does not list runs without it, and `--check` warns: `steps.x.effort: <model> has no high effort; the high from defaults is dropped`. An effort set on the same level as the model or class is still refused.
 - **A model in `defaults` is warned about once**, as `defaults.model: names a model directly; …`, not once per step.
 - **A direct Ollama model with `effort:` is refused** (it takes none), where the effort used to be dropped.
-- **The launch line** reads `claude-code sonnet (standard in balanced)` inside the existing brackets, so it nests.
+- **The launch line** reads `claude-code sonnet, standard in balanced` inside its one pair of brackets.
 - **Machine doctor** resolves classes too, so a flow that names only classes does not show as unreadable.
 - **The page.** The model name sits above the effort meter, not beside it. The mockup's `[`, `]` and Escape keys are not built. An empty cell counts in the tab's "N not set" badge but does not block Save, since a fresh install has every OpenCode cell empty. Only a set model with a missing or unlisted effort blocks Save.
 - **Internal steps.** The resolution line on `/settings/internal` does not recheck the saved cell against the CLI's current list; the run refuses it at launch.

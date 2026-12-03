@@ -684,7 +684,7 @@ test('a resumed run keeps the class, profile and model it started with, whatever
   const s = setup('budget_usd: 0\ndefaults: { adapter: claude-code, class: standard, limits: { max_turns: 5 } }\nsteps:\n  build: { prompt: prompts/build.md }\n', { build: ['hang', 'pass'] });
   when(() => s.script.timeline.includes('start:build'), () => s.signals.emit('SIGINT'));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 130);
-  const line = '-- build attempt 1 (claude-code sonnet (standard in balanced))';
+  const line = '-- build attempt 1 (claude-code sonnet, standard in balanced)';
   assert.ok(s.out.includes(line), s.out.join('\n'));
   // quality's standard is opus: a resume must not pick it up
   assert.ok(updateAppSettings(join(s.base, 'data'), { modelClasses: { ...APP_DEFAULTS.modelClasses, inUse: 'quality' } }).ok);
@@ -1923,7 +1923,7 @@ function draftProject(base: string, draft = true) {
   assert.ok(updateAppSettings(data, { opencodeModels: [{ ...router, approvedAt: '2026-11-30T00:00:00.000Z' }] }).ok);
 }
 const DRAFTED = 'budget_usd: 0\ndefaults: { adapter: claude-code, class: standard, effort: high, limits: { max_turns: 5 } }\nsteps:\n  build: { prompt: prompts/build.md }\n';
-const DRAFT_LINE = `-- build attempt 1 (opencode ${DRAFT_MODEL} (draft mode))`;
+const DRAFT_LINE = `-- build attempt 1 (opencode ${DRAFT_MODEL}, draft mode)`;
 
 test('a project in draft mode runs every ai step on OpenCode and the free router', async () => {
   const s = setup(DRAFTED);
