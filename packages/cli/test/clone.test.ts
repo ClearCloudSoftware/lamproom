@@ -146,7 +146,6 @@ test('a clone into a repo with a .lamproom.yaml says it was changed, not made', 
 
 test('a clone that goes quiet is stopped and fails, so the repo can be tried again', async () => {
   const data = temp();
-  // not `sleep 30`: opensandbox-relay.test.ts pkills that, and the files run side by side
   const gh = fakeGh({ 'repo clone lamproom/stuck *': "echo 'Cloning into stuck...' >&2; sleep 25" });
   const started = Date.now();
   const done = await finished(value(startClone(data, flows(), input(temp(), { repo: 'lamproom/stuck' }), gh, 300)));

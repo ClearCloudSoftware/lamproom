@@ -227,10 +227,12 @@ Found by the page's final review and left unfixed. None blocks merging. Line num
     not pass…" (timeouts)
   - `packages/cli/test/flow-run.test.ts`: "a lock a check deletes is taken again"
   - `packages/adapters/test/opensandbox-relay.test.ts`: hung once
+  - `packages/adapters/test/opencode-provider.test.ts`: the `stop()` test (listed before; not seen failing on
+    2026-12-03, no cause found)
 
   The cause found so far is fixed: the relay test ran a machine-wide `pkill -f 'sleep 30$'`, which ended other
   files' checks mid-test, and `flow-exec.test.ts` waited fixed times for processes to start or end. The cases above
-  still need a cause; clone.test.ts's comment about avoiding `sleep 30` is now stale.
+  still need a cause. A run with `--test-concurrency=4` passes: 1016 tests, 984 pass, 0 fail, 32 live tests skipped.
 - **`next dev` once exited with code 1 to show an upgrade notice** for a security advisory on Next 16.4.1, before
   serving anything; starting it again served normally. Worth checking whether Next has a patched release.
 
