@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { allowsAnyShell } from '@lamproom/adapters';
 import { DEFAULT_DENY_COMMANDS } from '@lamproom/core';
 import type { RunSpec } from '@lamproom/core';
-import type { Effort, Harness, ModelClass, Profile } from './settings.ts';
+import { cellProblem, type Effort, type Harness, type ModelClass, type Profile } from './settings.ts';
 
 export type Adapter = 'claude-code' | 'opencode';
 
@@ -285,6 +285,10 @@ export function configFromObject(
     const problem = models.problem(y.model);
     if (problem) errors.push(`model: ${problem}`);
   }
+  // An effort the model does not take is refused here, so lr-run-agent says so up front instead of the adapter dropping it.
+  const levels = y.effort && models?.efforts?.(y.adapter, y.model);
+  const effortProblem = y.effort && levels && cellProblem(y.adapter, { model: y.model, effort: y.effort }, [{ id: y.model, name: y.model, efforts: levels }]);
+  if (effortProblem) errors.push(`effort: ${effortProblem}`);
   (y.guards?.deny_commands ?? []).forEach((src, i) => {
     try {
       new RegExp(src);
