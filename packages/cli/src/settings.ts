@@ -284,6 +284,18 @@ export function cellProblem(cli: Harness, cell: ClassCell, offered: ProviderMode
   return undefined;
 }
 
+/**
+ * What a class gives under the profile in use, or why a run would refuse it: no cell, or `cellProblem`.
+ * The one lookup the runs (`modelRules().resolveClass`) and the Internal steps page share.
+ */
+export function resolveCell(classes: ModelClasses, cls: ModelClass, cli: Harness, offered: ProviderModel[] | null, approved: string[] = []): { model: string; effort?: Effort; profile: Profile } | { error: string } {
+  const profile = classes.inUse;
+  const cell = classes.profiles[profile][cls][cli];
+  if (!cell) return { error: `no ${cli} model for ${cls} in ${profile}` };
+  const problem = cellProblem(cli, cell, offered, approved);
+  return problem ? { error: problem } : { model: cell.model, ...(cell.effort && { effort: cell.effort }), profile };
+}
+
 const usd = z.number().nonnegative();
 /** The approved models, each id once. */
 export const APPROVED_MODELS_SCHEMA = z

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { APP_DEFAULTS, type Effort, type ModelClasses } from '../../packages/cli/src/settings.ts';
-import { blocking, aliasOf, notSet, withModel } from './classes-model.ts';
+import { blocking, aliasOf, notSet, resolution, withModel } from './classes-model.ts';
 
 const flash = { id: 'openrouter/deepseek/deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', efforts: ['low', 'high', 'max'] as Effort[] };
 const coder = { id: 'openrouter/qwen/qwen3-coder', name: 'qwen3-coder', efforts: [] };
@@ -40,4 +40,13 @@ test('an alias shows where it points; default names the alias it matches', () =>
   assert.equal(aliasOf(all[0], all), 'Opus 5.5');
   assert.equal(aliasOf(all[1], all), 'Opus 5.5');
   assert.equal(aliasOf(all[2], all), undefined);
+});
+
+test('resolution gives what a run would use, or why it would refuse', () => {
+  const opus = { id: 'opus', name: 'Opus', efforts: ['low'] as Effort[] };
+  const classes = APP_DEFAULTS.modelClasses;
+  // The saved cell is sonnet · high, but this machine's list has no sonnet.
+  assert.deepEqual(resolution(classes, 'standard', 'claude-code', [opus], []), { error: 'sonnet is not a claude-code model on this machine' });
+  assert.deepEqual(resolution(classes, 'standard', 'claude-code', null, []), { model: 'sonnet', effort: 'high', profile: 'balanced' }); // never listed: only the shape is checked
+  assert.deepEqual(resolution(classes, 'standard', 'opencode', [flash], []), { error: 'no opencode model for standard in balanced' });
 });

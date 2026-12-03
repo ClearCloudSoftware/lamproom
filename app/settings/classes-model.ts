@@ -1,6 +1,6 @@
 /** The Model classes page's rules, kept out of the component so a test can hold them (`classes-model.test.ts`). */
 import type { ProviderModel } from '../../packages/core/src/ports/agent-provider.ts';
-import { CLASSES, type ClassCell, cellProblem, type Harness, type ModelClasses, PROFILES } from '../../packages/cli/src/settings.ts';
+import { CLASSES, type ClassCell, cellProblem, type Harness, type ModelClasses, PROFILES, resolveCell } from '../../packages/cli/src/settings.ts';
 
 /**
  * A cell after its model changes: the effort stays if the new model lists it, else it is cleared (the cell then
@@ -19,6 +19,9 @@ export const unset = (cli: Harness, cell: ClassCell | null, offered: ProviderMod
 /** The tab's "N not set": every profile × class cell of one CLI that is red. */
 export const notSet = (t: ModelClasses, cli: Harness, offered: ProviderModel[] | null) =>
   PROFILES.flatMap((p) => CLASSES.map((k) => t.profiles[p][k][cli])).filter((c) => unset(cli, c, offered)).length;
+
+/** What a run would use for a class, or why it would refuse (`resolveCell`, which `modelRules().resolveClass` also calls). */
+export const resolution = resolveCell;
 
 /** Cells the save would refuse, per CLI; an empty cell is allowed (a run that asks for it is refused instead). */
 export const blocking = (t: ModelClasses, offered: Record<Harness, ProviderModel[] | null>) =>
