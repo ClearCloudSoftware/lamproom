@@ -51,6 +51,22 @@ pnpm build               # also typechecks the app
 
 `pnpm test:live` runs real agents and costs money.
 
+### Testing a route
+
+Route tests sit beside the route (`app/api/doctor/route.test.ts`) and run under `pnpm test:app`, not `node --test <file>` over a `[run]`-style folder, which Node reads as a glob. Three things to know:
+
+- **Point the data folder at a temp folder before importing the route**: set `process.env.LAMPROOM_DATA_DIR` to a `mkdtempSync` folder, then `await import('./route.ts')`. A static import resolves first, so the env would be too late.
+- **A write needs the install key.** Send `host: localhost:3000` and `cookie: lamproom_key=<key>` with `apiKey()` from `app/api/flows/key.ts` (see `app/api/claude/token/route.test.ts`). A request without the cookie gets 403. A `GET` needs no key, but a foreign `Host` is refused (`host: evil.example` gets 403).
+- **A route that imports `next/server` needs a resolve hook.** `next` has no `exports` map, so plain Node can't resolve `next/server`, though `next/server.js` loads. Register the hook first and import the route dynamically:
+
+  ```ts
+  import { registerHooks } from 'node:module';
+  registerHooks({ resolve: (s, c, n) => n(s === 'next/server' ? 'next/server.js' : s, c) });
+  const { GET } = await import('./route.ts');
+  ```
+
+  `connection()` throws outside a request, so only the code before it can be tested: a route that refuses before `await connection()` can be tested for the refusal.
+
 ## Renamed from FlowBoard
 
 The project was FlowBoard until 2026-11-16. Nothing reads the old names, so an existing setup moves its state by hand:

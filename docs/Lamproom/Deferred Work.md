@@ -196,7 +196,6 @@ Spec: `docs/superpowers/specs/2026-11-17-doctor-page-design.md`; plan: `docs/sup
 | 4 | The async `gh` runner maps `execFile`'s result to `spawnSync`'s shape: a non-zero exit is a status, a missing binary or a timeout is an error. | One parser serves both. | A rare error reads differently (see the page's minor issues). |
 | 5 | `GROUPS` and `summaryLine` moved to `doctor-view.ts`, which has no Node imports; the CLI and the page both use it. | The terminal and the page always say the same; a client component can import it. | None. |
 | 6 | The route calls `refused(request)` before `await connection()`. | A refused request never waits. Both end prerendering (Next 16 route-handler guide), so the route is never cached. | None. |
-| 7 | No unit test for the route: plain `node --test` can't load `next/server` (see [[#Found outside the doctor]]). `refused` is tested in `app/api/flows/local.test.ts`, and a foreign `Host` got 403 against the dev server. | The plan foresaw it. | A later edit that drops the refusal isn't caught by a test. |
 | 8 | **Check again** sits in the summary bar, not beside the title as the design's sketch showed. | `Head`, the full-width hairline header every section uses, stays unchanged. | A layout tweak. |
 | 9 | Details and fixes wrap with `overflow-wrap: anywhere`. | The browser check found a long path pushing the detail past the card and hiding the copy button; `break-all` split words at phone width. | None. |
 | 10 | A corrupt `secrets.json` makes the page show its error line and **Check again**, not a red data check (`savedKey` and `slackTokens` parse outside the timed checks). | The spec kept what the doctor checks unchanged. | It reads as "the check failed" instead of naming the file. |
@@ -230,10 +229,6 @@ Found by the page's final review and left unfixed. None blocks merging. Line num
 
   The doctor branch doesn't touch them. A run with `--test-concurrency=4` passes: 729 tests, 704 pass, 0 fail, 25
   live tests skipped.
-- **A route handler can't be unit tested with plain `node --test`.** A route that imports from `next/server` fails to
-  load with `ERR_MODULE_NOT_FOUND` for the bare specifier, so `app/api/doctor/route.ts` has no test of its own (see
-  the page's call 7). Anything that tests a route module directly hits the same wall; test the helpers it calls
-  instead, or find a loader that resolves `next/server`.
 - **`next dev` once exited with code 1 to show an upgrade notice** for a security advisory on Next 16.4.1, before
   serving anything; starting it again served normally. Worth checking whether Next has a patched release.
 
