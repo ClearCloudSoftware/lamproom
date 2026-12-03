@@ -192,7 +192,7 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 
 ## Desktop app on Windows
 
-What stops Lamproom working on Windows, found while making the Electron app (`feature/electron-app`, 2026-11-15). Nothing here has been fixed. Nothing has been run on a Windows machine either: every item comes from reading the code, so each fix needs a run on Windows to confirm it.
+What stops Lamproom working on Windows, found while making the Electron app (`feature/electron-app`, 2026-11-15). Items marked "Fixed in 9.1, unconfirmed on Windows" are fixed in code; the rest are not. Nothing has been run on a Windows machine either: every item comes from reading the code, so each fix needs a run on Windows to confirm it.
 
 The app's own shell, `electron/`, is written for Windows. The rest of Lamproom assumes macOS or Linux. Paths below are relative to the repo root.
 
@@ -340,6 +340,8 @@ Windows 10 and later ship bsdtar as `tar.exe`, which accepts these options. The 
 
 | Gap | Where | Effect | Fix |
 |---|---|---|---|
+| Failure fingerprints saw only POSIX paths. Fixed in 9.1, unconfirmed on Windows | `packages/core/src/flow/fingerprint.ts` (`ABSOLUTE_PATH`) | `C:\…` paths are now cut to their last segment, and the unit test passes | Confirm on Windows that the paths real tools print (`C:\…` and `C:/…`) are cut, so the same failure in two checkouts keeps one fingerprint |
+| Env assignments in `package.json` scripts. Fixed in 9.1, unconfirmed on Windows | `package.json` `test:packages`, `test:live` | The scripts no longer set a variable inline; `test:live` reads `packages/live.env` through `--env-file` | Confirm on Windows that pnpm runs both scripts under `cmd.exe` |
 | File modes are ignored | `packages/cli/src/openrouter.ts:44` (`secrets.json`, `0o600`), `packages/cli/src/flow-run.ts:304` (`sandbox.json`) | The files take the folder's permissions. The user's profile is private by default, so this is acceptable unless the data folder is moved somewhere shared | Note it in the settings docs; no code change unless the data folder can live outside the profile |
 | The keychain message names macOS only | `packages/cli/src/flow-run.ts:377` | Only the wording: Claude Code on Windows keeps its login in `%USERPROFILE%\.claude\.credentials.json`, which a container can't read either | Reword it so it holds on every platform |
 | `nvm` is not a fallback folder | `electron/path.js` (both platforms) | If the shell or registry read fails, a `node` from nvm or nvm-windows is not found | Bundle Node with the packaged app, which also removes the need for `node` on PATH |
