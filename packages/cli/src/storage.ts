@@ -14,7 +14,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { canMove, columnOf } from '@lamproom/core';
 import type { ParsedTask, StatusId } from '@lamproom/core';
 import type { LamproomDb } from './db.ts';
@@ -124,7 +124,8 @@ export function listTasks(db: LamproomDb, projectId: string, opts: ListTasksOpti
         ? and(eq(tasksTable.projectId, projectId), eq(tasksTable.sourceId, opts.sourceId))
         : eq(tasksTable.projectId, projectId),
     )
-    .orderBy(desc(tasksTable.updatedAt))
+    // The key breaks ties: one import's tasks share updatedAt, and offset paging must not show one twice or skip one.
+    .orderBy(desc(tasksTable.updatedAt), asc(tasksTable.sourceId), asc(tasksTable.importKey))
     .$dynamic();
   if (opts.limit !== undefined) q.limit(opts.limit);
   if (opts.offset !== undefined) q.offset(opts.offset);

@@ -114,6 +114,15 @@ test('listTasks orders by updatedAt descending', async () => {
   assert.equal(rows[1]?.importKey, 'older');
 });
 
+test('listTasks pages through tasks of one import, which share updatedAt, each once and in a fixed order', async () => {
+  const db = await freshDb();
+  const now = new Date();
+  upsertTasks(db, 'p', 'jira', [task('c', 'C'), task('a', 'A'), task('b', 'B')], now);
+  upsertTasks(db, 'p', 'github', [task('a', 'GA')], now);
+  const paged = [0, 1, 2, 3].map((offset) => listTasks(db, 'p', { limit: 1, offset })[0]).map((r) => `${r?.sourceId}/${r?.importKey}`);
+  assert.deepEqual(paged, ['github/a', 'jira/a', 'jira/b', 'jira/c']);
+});
+
 test('deleteTasks clears a (project, source) pair but not others', async () => {
   const db = await freshDb();
   const now = new Date();
