@@ -23,7 +23,7 @@ export const OUTCOME_CLOSING =
 
 /**
  * `verdict`: its routes or its approval gate use the outcome, so it is offered set_outcome. `resolved`: the class it asked
- * for and the profile that picked its model, as the run started; absent for a step that named its model.
+ * for and the profile that picked its model, as the run started; absent for a step that named its model. `draft`: the step was moved to OpenCode on `DRAFT_MODEL`.
  */
 export interface AiStep { kind: 'ai'; run: RunConfig; timeoutMinutes?: number; verdict: boolean; resolved?: { class: ModelClass; profile: Profile }; draft?: true }
 /** `fromProject`: the step's `shell:` is empty, so it runs the project's `check_command` (`.lamproom.yaml`). */
@@ -46,9 +46,9 @@ export interface FlowConfig { yamlPath: string; name: string; folder: string; bu
 export type FlowLoadResult = { ok: true; config: FlowConfig } | { ok: false; errors: string[] };
 /**
  * What one run of a recipe adds, as typed: relative paths resolve against the folder lr-run-flow starts in.
- * `budgetUsd` replaces the recipe's `budget_usd` for this run.
+ * `budgetUsd` replaces the recipe's `budget_usd` for this run. `draft`: the run's project is in draft mode, so every AI
+ * step runs on OpenCode and `DRAFT_MODEL`.
  */
-/** `draft`: the run's project is in draft mode, so every AI step runs on OpenCode and `DRAFT_MODEL`. */
 export interface RunInputs { folder: string; task: string; budgetUsd?: number; draft?: boolean }
 
 const SHELL_TIMEOUT_MINUTES = 30;
@@ -336,16 +336,22 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
     const unknown = (y.sandbox.credentials ?? []).findIndex((c) => !known.includes(c));
     if (unknown !== -1) return fail([`sandbox.credentials.${unknown}: OpenSandbox injects only ${known.join(' and ')}`]);
     const needs = agentNeeds(steps);
-    sandbox = { runtime: 'opensandbox', image: y.sandbox.image, egress: y.sandbox.egress ?? needs.map((n) => n.host), credentials: y.sandbox.credentials ?? needs.flatMap((n) => n.credential ?? []) };
+    const hosts = needs.map((n) => n.host);
+    const keys = needs.flatMap((n) => n.credential ?? []);
+    // a draft run's own lists also get what the free router needs, or the step fails at run time
+    sandbox = { runtime: 'opensandbox', image: y.sandbox.image, egress: y.sandbox.egress ? (run?.draft ? merge(y.sandbox.egress, hosts) : y.sandbox.egress) : hosts, credentials: y.sandbox.credentials ? (run?.draft ? merge(y.sandbox.credentials, keys) : y.sandbox.credentials) : keys };
     warnings.push("sandbox: agents' edits stay in the sandbox; the run ends with changes.patch to review");
   } else if (y.sandbox) {
     for (const key of ['egress', 'credentials'] as const) if (y.sandbox[key]) return fail([`sandbox.${key}: only for runtime opensandbox`]);
-    sandbox = { runtime: 'docker', image: y.sandbox.image, env: y.sandbox.env ?? [] };
+    const env = y.sandbox.env ?? [];
+    sandbox = { runtime: 'docker', image: y.sandbox.image, env: run?.draft ? merge(env, agentNeeds(steps).flatMap((n) => n.credential ?? [])) : env };
     // ponytail: no egress proxy for docker, so agents' boxes are online and hold the keys sandbox.env names (Sandboxing Roadmap)
     if (Object.values(steps).some((s) => s.kind === 'ai')) warnings.push('sandbox: ai steps have open network access and the variables in sandbox.env');
   }
   return { ok: true, config: { yamlPath: read.abs, name: basename(read.abs, extname(read.abs)), folder, budgetUsd, flow, steps, warnings, ...(sandbox && { sandbox }) } };
 }
+
+const merge = (own: string[], needed: string[]) => [...new Set([...own, ...needed])];
 
 /** What the flow's agents need to reach, each once: an agent on another provider (OpenCode's own login) needs nothing known. */
 export const agentNeeds = (steps: FlowConfig['steps']) => [

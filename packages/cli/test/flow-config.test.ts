@@ -407,6 +407,15 @@ test('a draft run is refused when the free router is not approved, and warned of
   assert.ok(r.config.warnings.includes(`steps.x.model: ${DRAFT_MODEL} is ${FREE_WARNING}`), r.config.warnings.join('\n'));
 });
 
+test("a flow's own sandbox lists get what the free router needs in a draft run, and keep their own", () => {
+  const os = loadFlow('flow.yaml', osb(', egress: [registry.npmjs.org], credentials: [CLAUDE_CODE_OAUTH_TOKEN]'), DRAFT_IN);
+  assert.ok(os.ok, JSON.stringify(os));
+  assert.deepEqual(os.config.sandbox?.runtime === 'opensandbox' && [os.config.sandbox.egress, os.config.sandbox.credentials], [['registry.npmjs.org', 'openrouter.ai'], ['CLAUDE_CODE_OAUTH_TOKEN', 'OPENROUTER_API_KEY']]);
+  const dk = loadFlow('flow.yaml', flowProject(`sandbox: { image: alpine, env: [FOO] }\n${DELIVERY}`), DRAFT_IN);
+  assert.ok(dk.ok, JSON.stringify(dk));
+  assert.deepEqual(dk.config.sandbox?.runtime === 'docker' && dk.config.sandbox.env, ['FOO', 'OPENROUTER_API_KEY']);
+});
+
 test("a plugin command, which only Claude Code runs, refuses a draft run instead of running without it", () => {
   const yaml = change('{ prompt: prompts/plan.md,', '{ prompt: prompts/plan.md, plugins: [tools], skill: /tools:plan,');
   const base = flowProject(yaml, { 'tools/.keep': '', 'tools/commands/plan.md': 'x' });
