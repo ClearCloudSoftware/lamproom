@@ -312,7 +312,6 @@ What `feature/board-task-types` (2026-11-27) left unfixed. It built task types, 
 | Issue | Effect | Where |
 |---|---|---|
 | Moves aren't written back to the provider | A move stays in Lamproom. Jira, GitHub and the markdown file never hear of it | `moveTask` in `packages/cli/src/storage.ts` |
-| A Jira task directly under an epic shows inside the epic's box, but the epic's progress bar counts only stories | An epic with only direct tasks reads "0 of 0 stories done" | `countedKids` in `app/projects/board-group.tsx` |
 | A GitHub sub-issue whose parent is in another repository gets `parentKey github-<n>` | It can match an issue with the same number in this repo and attach to the wrong parent | `normalizeIssueNode` in `packages/adapters/src/ticket/github/normalize.ts` |
 | The filter state keeps a vanished epic's id | The epic filter applies again if that epic comes back | `Filters` in `app/projects/board-model.ts` and the board's `useState` |
 | The disabled *Move to* buttons' tooltip wrapper puts `aria-label` on a span with no role | A screen reader may ignore the reason | `app/projects/task-sheet.tsx` |

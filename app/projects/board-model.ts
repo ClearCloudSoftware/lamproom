@@ -38,6 +38,13 @@ export function indexTasks(tasks: TaskRow[]): BoardIndex {
   return { byId, kids, column };
 }
 
+/** The children a container's progress counts: every child that fits it, as `columnFor` does. */
+export const countedKids = (head: TaskRow, ix: BoardIndex): TaskRow[] => (ix.kids.get(taskId(head)) ?? []).toSorted(byKey);
+
+/** "stories" only when every counted child is a story, "tasks" when none is, else "items". */
+export const kidsWord = (kids: TaskRow[]): string =>
+  kids.every((k) => k.type === 'story') ? 'stories' : kids.some((k) => k.type === 'story') ? 'items' : 'tasks';
+
 /** The card this one sits under, when its parent is here and of a type that holds it. */
 export function parentOf(t: TaskRow, byId: Map<string, TaskRow>): TaskRow | undefined {
   const p = t.parentKey === null ? undefined : byId.get(`${t.sourceId}:${t.parentKey}`);
@@ -89,7 +96,7 @@ export function groupColumn(
   expanded: ReadonlySet<string>,
 ): ColumnGroups {
   const f = effectiveFilters(filters, ix);
-  const kidsOf = (t: TaskRow) => (ix.kids.get(taskId(t)) ?? []).toSorted(byKey);
+  const kidsOf = (t: TaskRow) => countedKids(t, ix);
   const hasKids = (t: TaskRow) => (ix.kids.get(taskId(t))?.length ?? 0) > 0;
   const shown = (t: TaskRow) =>
     ix.column.get(taskId(t)) === column && (f.type === 'all' || t.type === f.type);
@@ -107,14 +114,13 @@ export function groupColumn(
     const cards: TaskRow[] = [];
     for (const k of kids) place(k, stories, cards);
     if (stories.length === 0 && cards.length === 0) return undefined;
-    const counted = head.type === 'epic' ? kids.filter((k) => k.type === 'story') : kids;
     return {
       head,
       cards,
       stories,
       folded: !expanded.has(`${column}:${taskId(head)}`),
-      done: counted.filter((k) => ix.column.get(taskId(k)) === 'done').length,
-      total: counted.length,
+      done: kids.filter((k) => ix.column.get(taskId(k)) === 'done').length,
+      total: kids.length,
     };
   };
 

@@ -24,8 +24,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { STATUSES, TASK_TYPES, type StatusDef, type TaskType } from '../../packages/core/src/board.ts';
 import { Topbar } from './topbar.tsx';
 import { projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
-import { effectiveFilters, groupColumn, indexTasks, taskId, type BoardIndex, type Filters } from './board-model.ts';
-import { countedKids, GroupBox, KidBar, TypeTag } from './board-group.tsx';
+import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, taskId, type BoardIndex, type Filters } from './board-model.ts';
+import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
 import { shownKey, sourceBadge, statusName, TaskSheet } from './task-sheet.tsx';
 
 const ALL_EPICS = 'all'; // a Select item can't have an empty value
@@ -238,7 +238,7 @@ function TaskCard({ row, ix, onOpen }: { row: TaskRow; ix: BoardIndex; onOpen: (
           <KidBar kids={kids} ix={ix} />
           <span className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
             <Layers aria-hidden className="size-3" />
-            {done} of {kids.length} {row.type === 'epic' ? 'stories' : 'tasks'} done
+            {done} of {kids.length} {kidsWord(kids)} done
           </span>
         </>
       )}
