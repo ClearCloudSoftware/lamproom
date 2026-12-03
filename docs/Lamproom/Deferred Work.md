@@ -379,9 +379,7 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 4. **Not everywhere, by design.** `lr-run-agent`, `lr-run-flow --check` and the flow designer ignore draft mode (a test pins `--check` and `--mermaid`).
 6. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
 7. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked was not checked.
-8. **The project's monthly cap still applies.** A draft run costs nothing, but a project over its cap still refuses it (`flow-run.ts`, `projectCap`). Fixed by Task 8.11 (D-7 answered: runs that cannot spend skip a spent cap).
-   - **KA-N2: a knowledge build is refused once the cap is spent.** The build has no AI step and costs $0, but it is a run like any other, so a spent cap refuses it, and the scheduler would retry it every pass (it now waits a day after a refused start). Fixed by Task 8.11, the same change as the draft run above.
-9. **Small gaps.**
+8. **Small gaps.**
    - **Limits left in `doctor-needs.ts`** (a `ponytail:` comment there): draft needs are not told per project (they also feed `openrouterInBox`); an OpenCode step with no resolvable cell lists no need; claude steps still count `token.claude` and `claude` under draft.
 
 ## Real runs

@@ -76,11 +76,21 @@ test('ask me first: a start lr-run-flow refuses for the cap says the page may as
   mkdirSync(spent, { recursive: true });
   writeFileSync(join(spent, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'other', folder: realpathSync(p.folder) } }));
   writeFileSync(join(spent, 'state.json'), JSON.stringify({ status: 'done', runs: [{ costUsd: 2 }] }));
-  const r = await startRun(p.runs, p.flows, { flow: 'quick', folder: p.folder, task: 'do it' }, p.data);
+  // An AI step, since a flow with none skips the cap; a tracked file is changed so the run that gets past the cap stops there and spends nothing.
+  writeFileSync(join(p.flows, 'ai.yaml'), 'budget_usd: 0\ndefaults: { adapter: claude-code, model: sonnet }\nsteps:\n  a: { prompt: prompts/a.md }\n');
+  mkdirSync(join(p.flows, 'prompts'));
+  writeFileSync(join(p.flows, 'prompts', 'a.md'), 'a');
+  writeFileSync(join(p.folder, 'tracked.txt'), 'x');
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'add', 'tracked.txt'], { cwd: p.folder });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'add'], { cwd: p.folder });
+  writeFileSync(join(p.folder, 'tracked.txt'), 'y');
+  const r = await startRun(p.runs, p.flows, { flow: 'ai', folder: p.folder, task: 'do it' }, p.data);
   assert.equal(r.ok, false);
   assert.equal((r as { askOver?: true }).askOver, true, JSON.stringify(r));
-  const again = await startRun(p.runs, p.flows, { flow: 'quick', folder: p.folder, task: 'do it', overProjectBudget: true }, p.data);
-  assert.ok(again.ok, JSON.stringify(again));
+  const again = await startRun(p.runs, p.flows, { flow: 'ai', folder: p.folder, task: 'do it', overProjectBudget: true }, p.data);
+  assert.equal(again.ok, false);
+  assert.match((again as { error: string }).error, /uncommitted changes/);
+  assert.equal((again as { askOver?: true }).askOver, undefined);
   // a refusal for anything else does not ask
   const other = await startRun(p.runs, p.flows, { flow: 'quick', folder: join(p.base, 'nope'), task: 'do it' }, p.data);
   assert.equal((other as { askOver?: true }).askOver, undefined);

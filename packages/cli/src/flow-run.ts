@@ -154,7 +154,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
     }
     isolated = r;
     const month = monthOf(now().getTime());
-    const c = projectCap(project!, dataDir, runsDirOf(deps), month, month, !!v['over-project-budget']);
+    const c = projectCap(project!, dataDir, runsDirOf(deps), month, month, !!v['over-project-budget'], steps);
     if ('refused' in c) {
       printErr(c.refused);
       return c.ask ? 4 : 2;
@@ -364,10 +364,11 @@ interface Capped { lines: string[]; cap?: ProjectCap }
 
 /**
  * The monthly cap of `project` for a run counted in `month` (`budget.ts`), or why it may not start: its runs have
- * spent the cap. `over`: `--over-project-budget`, which lets an *ask me first* project's run go past it. `self`: a
- * resumed run, whose own spend counts and which is left out of the others.
+ * spent the cap. `over`: `--over-project-budget`, which lets an *ask me first* project's run go past it. `steps`: the
+ * run's steps; when none can spend (no AI step, or every one in draft mode) the cap is skipped, here and mid-run. `self`:
+ * a resumed run, whose own spend counts and which is left out of the others.
  */
-function projectCap(project: Project, dataDir: string, runsDir: string, month: string, thisMonth: string, over: boolean, self?: { name: string; spentUsd: number }): Capped | { refused: string; ask?: true } {
+function projectCap(project: Project, dataDir: string, runsDir: string, month: string, thisMonth: string, over: boolean, steps: FlowConfig['steps'], self?: { name: string; spentUsd: number }): Capped | { refused: string; ask?: true } {
   // A settings file broken mid-run leaves the last good cap in force: a projects.json that does not parse, or a
   // settings.json that reads as the defaults, would otherwise crash the run or drop the cap.
   let projects = readProjects(dataDir);
@@ -385,6 +386,8 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
   };
   const b = budget();
   if (!b.capUsd) return { lines: [] };
+  // No cap object means `drive` never checks one either, so other runs' spend cannot pause this run mid-way.
+  if (Object.values(steps).every((x) => x.kind !== 'ai' || x.draft)) return { lines: ['-- project budget: this run spends nothing; the cap is not checked'] };
   const capUsd = b.capUsd;
   // ponytail: every run's state.json is read at each check; cache by mtime if run folders reach the thousands
   const others = (run?: string) => projectSpendUsd(listRuns(runsDir), known(), project.id, month, run);
@@ -705,7 +708,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const self = { name: basename(runDir), spentUsd: spent };
   const thisMonth = monthOf((deps.now ?? (() => new Date()))().getTime());
   const month = monthOf(startOf(self.name)) || thisMonth;
-  const capped = projectCap(project, dataDir, dirname(runDir), month, thisMonth, !!given.over, self);
+  const capped = projectCap(project, dataDir, dirname(runDir), month, thisMonth, !!given.over, pinned.config.steps, self);
   if ('refused' in capped) {
     if (!capped.ask) return refuse(capped.refused);
     printErr(`${typed}: cannot resume: ${capped.refused}`);

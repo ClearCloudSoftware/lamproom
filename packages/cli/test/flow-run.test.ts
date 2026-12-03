@@ -1910,6 +1910,47 @@ test("memory: Lamproom's own runs neither recall nor save", { timeout: 10_000 },
   assert.deepEqual(s.memories(), before);
 });
 
+const SKIP = '-- project budget: this run spends nothing; the cap is not checked';
+
+test('a draft run, which spends nothing, passes a spent cap, at the start and on resume (DM-08)', { timeout: 10_000 }, async () => {
+  const s = setup(DRAFTED, { build: ['hang', 'pass'] });
+  draftProject(s.base);
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 1.05);
+  when(() => s.script.timeline.includes('start:build'), () => s.signals.emit('SIGINT'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 130, s.err.join('\n'));
+  assert.ok(s.out.includes(SKIP), s.out.join('\n'));
+  s.out.length = 0;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.err.join('\n'));
+  assert.ok(s.out.includes(SKIP), s.out.join('\n'));
+});
+
+test('a draft run is not paused mid-run by a cap that other runs spent', { timeout: 10_000 }, async () => {
+  const s = setup(DRAFTED + '  next: { prompt: prompts/b.md }\nedges:\n  - { from: build, to: next }\n', { build: ['slow'] });
+  draftProject(s.base);
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  when(() => s.script.timeline.includes('start:build'), () => spentRun(s, '2026-10-02T08-00-00-other', 5));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.concat(s.err).join('\n'));
+  assert.deepEqual(s.script.timeline.filter((x) => x.startsWith('start:')), ['start:build', 'start:b']);
+});
+
+test('a flow with no ai step passes a spent cap', async () => {
+  const s = setup(SHELL_ONLY);
+  capProject(s, 1, 'ask');
+  spentRun(s, '2026-10-01T08-00-00-other', 1.05);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes(SKIP), s.out.join('\n'));
+});
+
+test('a flow with an ai step that is not in draft mode still stops at a spent cap', async () => {
+  const s = setup(CHAIN('0'));
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 1.05);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.ok(!s.out.includes(SKIP));
+});
+
 // --- draft mode (specs/2026-11-30-draft-mode-free-router-design.md)
 
 /** Sets the fixture's project's draft override, approves the router and saves a fresh OpenRouter list, so nothing is fetched. */
