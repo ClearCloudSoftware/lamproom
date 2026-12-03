@@ -225,18 +225,11 @@ The app's own shell, `electron/`, is written for Windows. The rest of Lamproom a
 
 **Confirm on Windows:** the shim connects on the pipe, and an agent step gets past setup to its first question and answer.
 
-#### npm-installed CLIs are `.cmd` files
+#### npm-installed CLIs are `.cmd` files. Fixed in 9.5, unconfirmed on Windows
 
-| Where | Code |
-|---|---|
-| `packages/adapters/src/agent/claude/provider.ts:46` | `opts.claudePath ?? 'claude'` |
-| `packages/adapters/src/agent/opencode/provider.ts:67` | `opts.opencodePath ?? 'opencode'` |
-| `packages/adapters/src/agent/opencode/server.ts:33` | `exec.spawn(opts.opencodePath, ['serve', …])` |
-| `packages/adapters/src/exec/host.ts:7` | `spawn(command, args, { cwd, env, stdio: 'pipe' })`, with no shell |
+`spawn` without a shell runs only `.exe` and `.com` files, and since Node's 2024 security fix (CVE-2024-27980) spawning a `.cmd` without a shell fails with `EINVAL`; npm installs `claude`, `opencode` and `pnpm` as `.cmd` shims. `hostCommand` in `packages/adapters/src/exec/host.ts` now looks a command up on `PATH` × `PATHEXT` on Windows: an `.exe` runs from its path, and a `.cmd` or `.bat` runs as `cmd.exe /d /s /c "<file> <args>"` with verbatim arguments, each argument quoted for node.exe's argv and `^`-escaped twice (cmd parses it once for `/c` and again when the shim passes `%*` on). `:` is escaped too, so no `%NAME%` or `%NAME:…%` in an argument expands. The host tier (`hostExecHost`), Claude's `listModels`, `packages/cli/src/harnesses.ts` and the doctor's `--version` probe go through it. The unit test (`packages/adapters/test/host.test.ts`) passes `'win32'` and replays cmd's two passes on a model of cmd, not cmd itself. An argument with a line break is refused.
 
-`spawn` without a shell runs only `.exe` and `.com` files. npm installs `claude` and `opencode` on Windows as `claude.cmd` and `opencode.cmd`, so `spawn('claude')` fails with `ENOENT`. Passing the full path doesn't help: since Node's 2024 security fix (CVE-2024-27980), spawning a `.cmd` without a shell fails with `EINVAL`. Claude Code's own installer gives `claude.exe` in `%USERPROFILE%\.local\bin`, which works. `git`, `gh`, `docker` and `node` are `.exe` files and work.
-
-**Fix:** in the host `ExecHost`, on Windows, look the command up on PATH with `PATHEXT`. If it is a `.cmd` or `.bat`, run it as `cmd.exe /d /s /c "<file>" <args>` with each argument quoted. Don't set `shell: true` on the whole spawn: it gets the quoting of agent prompts wrong.
+**Confirm on Windows:** `claude.cmd`, `opencode.cmd` and `pnpm.cmd` start; the `--mcp-config` JSON arrives intact; an argument holding `%PATH%`, `&`, `^` and `"` reaches the program as typed; stopping a step or a listing ends the CLI behind `cmd.exe` (the tree kill from 9.3), and a harness or doctor probe that times out leaves no `node.exe` behind (`execFile`'s timeout kills only `cmd.exe`).
 
 ### Shell steps on Windows
 

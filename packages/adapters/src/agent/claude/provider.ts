@@ -64,7 +64,14 @@ export class ClaudeCodeProvider implements AgentProvider {
       await new Promise(() => {});
     })();
     // As a launch starts it: its own login and no settings files (hooks, MCP servers, plugins), outside the app's folder.
-    const q = this.listQuery({ prompt: idle, options: { pathToClaudeCodeExecutable: this.claudePath, env: cliEnv(this.env), settingSources: [], cwd: tmpdir() } });
+    // Spawned through the host tier, so an npm `claude.cmd` runs on Windows; closing the query aborts `o.signal`, which ends the tree.
+    const spawnClaudeCodeProcess = (o: SpawnOptions) => {
+      const child = hostExecHost.spawn(o.command, o.args, { cwd: o.cwd ?? tmpdir(), env: o.env as NodeJS.ProcessEnv });
+      child.stderr.resume(); // drains the pipe
+      o.signal.addEventListener('abort', () => terminate(child, this.killGraceMs), { once: true });
+      return child;
+    };
+    const q = this.listQuery({ prompt: idle, options: { pathToClaudeCodeExecutable: this.claudePath, env: cliEnv(this.env), settingSources: [], cwd: tmpdir(), spawnClaudeCodeProcess } });
     let onAbort: (() => void) | undefined;
     try {
       // The abort only rejects; the `finally` closes the query, which ends the CLI.

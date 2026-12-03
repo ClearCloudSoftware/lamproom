@@ -1,10 +1,12 @@
 /**
  * What this machine's agent CLIs say about themselves: whether each is installed, its version, and the login it would
- * run on. Each call runs the CLI with its arguments as a list, never through a shell.
+ * run on. Each call runs the CLI with its arguments as a list, never through a shell (on Windows, an npm `.cmd` goes
+ * through cmd.exe with each argument escaped: `hostCommand`).
  */
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
+import { hostCommand } from '@lamproom/adapters';
 import { HARNESSES, type Harness } from './settings.ts';
 
 /** `signIn.ok`: the CLI has a login it can run on; `text`: which, or what is wrong, in a line. */
@@ -35,7 +37,10 @@ const SIGN_IN: Record<Harness, { args: string[]; parse: (out: string) => { ok: b
 /** One harness, run from `path` (null for its name on PATH). */
 export async function harnessStatus(id: Harness, path: string | null): Promise<HarnessStatus> {
   const program = path ?? HARNESSES[id].bin;
-  const run = (args: string[]) => exec(home(program), args, { timeout: 20_000, env: { ...process.env, NO_COLOR: '1' }, windowsHide: true });
+  const run = (args: string[]) => {
+    const { command, args: argv, ...verbatim } = hostCommand(home(program), args);
+    return exec(command, argv, { timeout: 20_000, env: { ...process.env, NO_COLOR: '1' }, windowsHide: true, ...verbatim });
+  };
   let version: string;
   try {
     version = (await run(['--version'])).stdout.trim().split(/\s/)[0];

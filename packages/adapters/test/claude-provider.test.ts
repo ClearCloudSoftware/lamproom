@@ -175,6 +175,7 @@ describe('listModels', () => {
     const env = { PATH: '/bin', ANTHROPIC_API_KEY: 'sk-x', ANTHROPIC_AUTH_TOKEN: 't' };
     await new ClaudeCodeProvider({ listQuery, env, claudePath: '/x/claude' }).listModels();
     assert.deepEqual([options?.env, options?.settingSources, options?.cwd, options?.pathToClaudeCodeExecutable], [{ PATH: '/bin' }, [], tmpdir(), '/x/claude']);
+    assert.equal(typeof options?.spawnClaudeCodeProcess, 'function'); // through the host tier, which runs npm's claude.cmd on Windows
   });
 
   test('an aborted listing rejects and closes the query, even when the CLI never answers', async () => {

@@ -9,7 +9,7 @@ import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
+import { hostCommand, OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
 import { defaultDataDir } from './app-settings.ts';
 import { defaultFlowsDir, doctorNeeds, type FlowNeed, type Need, readSetup } from './doctor-needs.ts';
 import { type GhStatus, ghStatusAsync } from './github.ts';
@@ -84,7 +84,8 @@ const VERSION = /\d+\.\d+(?:\.\d+)?/;
 export const realProbes: Probes = {
   async version(bin) {
     try {
-      const r = await exec(bin, ['--version'], { timeout: 10_000, env: { ...process.env, NO_COLOR: '1' }, windowsHide: true });
+      const { command, args, ...verbatim } = hostCommand(bin, ['--version']); // pnpm is an npm `.cmd` on Windows
+      const r = await exec(command, args, { timeout: 10_000, env: { ...process.env, NO_COLOR: '1' }, windowsHide: true, ...verbatim });
       const m = VERSION.exec(`${r.stdout} ${r.stderr}`);
       return m ? { ok: true, version: m[0] } : { ok: false, missing: false, error: `${bin} --version printed no version` };
     } catch (e) {
