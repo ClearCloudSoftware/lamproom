@@ -174,13 +174,11 @@ function Placement({ projectId, row, ix }: { projectId: string; row: TaskRow; ix
             );
           return (
             <Tooltip key={s.id}>
-              {/* A disabled button gets no pointer events, so the tooltip hangs on a focusable wrapper. */}
+              {/* aria-disabled, not disabled: a disabled button gets no pointer events, so its tooltip would never open. */}
               <TooltipTrigger asChild>
-                <span tabIndex={0} aria-label={`${s.id}: ${why}`}>
-                  <Button size="xs" variant="outline" disabled tabIndex={-1}>
-                    {s.id}
-                  </Button>
-                </span>
+                <Button size="xs" variant="outline" aria-disabled="true" className="aria-disabled:opacity-50">
+                  {s.id}
+                </Button>
               </TooltipTrigger>
               <TooltipContent>{why}</TooltipContent>
             </Tooltip>
