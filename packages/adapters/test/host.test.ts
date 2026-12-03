@@ -5,7 +5,7 @@ import { hostCommand } from '../src/exec/host.ts';
 const NPM = 'C:\\Users\\a\\AppData\\Roaming\\npm';
 const OPENCODE = 'C:\\Users\\a\\.opencode\\bin';
 // Windows' own spelling of the keys: `Path`, not `PATH`.
-const env = { Path: `C:\\Windows\\system32;${OPENCODE};${NPM}`, PathExt: '.COM;.EXE;.BAT;.CMD;.VBS;.JS', APPDATA: 'C:\\Users\\a\\AppData\\Roaming' };
+const env = { Path: `C:\\Windows\\system32;${OPENCODE};${NPM}`, PathExt: '.COM;.EXE;.BAT;.CMD;.VBS;.JS', APPDATA: 'C:\\Users\\a\\AppData\\Roaming', ComSpec: 'C:\\Windows\\system32\\cmd.exe' };
 // npm puts a `claude` sh script beside `claude.cmd`: it must not be picked.
 const files = new Set([`${NPM}\\claude`, `${NPM}\\claude.cmd`, `${NPM}\\opencode.cmd`, `${OPENCODE}\\opencode.exe`, 'C:\\Windows\\system32\\cmd.exe'].map((f) => f.toLowerCase()));
 const isFile = (p: string) => files.has(p.toLowerCase());
@@ -70,12 +70,12 @@ describe('hostCommand', () => {
 
   test('runs an npm .cmd shim through cmd.exe, every " & and , escaped twice, and the arguments arrive intact', () => {
     const r = hostCommand('claude', args, 'win32', env, isFile);
-    assert.equal(r.command, 'cmd.exe');
-    assert.deepEqual(r.args.slice(0, 3), ['/d', '/s', '/c']);
+    assert.equal(r.command, 'C:\\Windows\\system32\\cmd.exe');
+    assert.deepEqual(r.args.slice(0, 4), ['/d', '/v:off', '/s', '/c']);
     assert.equal(r.windowsVerbatimArguments, true);
-    assert.equal(r.args.length, 4);
+    assert.equal(r.args.length, 5);
     // `/s`: cmd drops the first and last quote and runs the rest.
-    const line = r.args[3];
+    const line = r.args[4];
     assert.ok(line.startsWith('"') && line.endsWith('"'));
     const inner = line.slice(1, -1);
     const file = `"${NPM}\\claude.cmd" `;
@@ -86,6 +86,21 @@ describe('hostCommand', () => {
     assertNoExpansion(inner);
     const once = caretPass(inner).slice(file.length);
     assert.deepEqual(argv(caretPass(once)), args);
+  });
+
+  test('the cmd.exe is always an absolute path, so one planted in the cwd (a worktree) is never run', () => {
+    const bare: Record<string, string> = { ...env };
+    delete bare.ComSpec;
+    const cmd = (extra: Record<string, string>) => hostCommand('claude', [], 'win32', { ...bare, ...extra }, isFile).command;
+    assert.equal(cmd({ COMSPEC: 'D:\\Win\\System32\\cmd.exe' }), 'D:\\Win\\System32\\cmd.exe');
+    assert.equal(cmd({ SystemRoot: 'D:\\Win' }), 'D:\\Win\\System32\\cmd.exe');
+    assert.equal(cmd({ ComSpec: 'cmd.exe', SystemRoot: '.' }), 'C:\\Windows\\System32\\cmd.exe');
+    assert.equal(cmd({}), 'C:\\Windows\\System32\\cmd.exe');
+  });
+
+  test('a relative PATH entry (the cwd\'s) is never searched', () => {
+    files.add('.\\nope.cmd');
+    assert.deepEqual(hostCommand('nope', [], 'win32', { ...env, Path: `.;${env.Path}` }, isFile), { command: 'nope', args: [] });
   });
 
   test('an .exe on PATH comes back as its path', () => {

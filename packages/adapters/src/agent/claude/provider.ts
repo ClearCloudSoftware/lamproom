@@ -65,9 +65,10 @@ export class ClaudeCodeProvider implements AgentProvider {
     })();
     // As a launch starts it: its own login and no settings files (hooks, MCP servers, plugins), outside the app's folder.
     // Spawned through the host tier, so an npm `claude.cmd` runs on Windows; closing the query aborts `o.signal`, which ends the tree.
+    let stderrTail = '';
     const spawnClaudeCodeProcess = (o: SpawnOptions) => {
       const child = hostExecHost.spawn(o.command, o.args, { cwd: o.cwd ?? tmpdir(), env: o.env as NodeJS.ProcessEnv });
-      child.stderr.resume(); // drains the pipe
+      child.stderr.on('data', (d) => (stderrTail = (stderrTail + d).slice(-4000))); // also drains the pipe
       o.signal.addEventListener('abort', () => terminate(child, this.killGraceMs), { once: true });
       return child;
     };
@@ -81,7 +82,11 @@ export class ClaudeCodeProvider implements AgentProvider {
         if (signal.aborted) onAbort();
         else signal.addEventListener('abort', onAbort, { once: true });
       });
-      return (await Promise.race([q.supportedModels(), aborted])).map((m) => ({
+      // The SDK keeps the CLI's stderr only for a spawn of its own, so a failure gets it from here.
+      const listed = q.supportedModels().catch((e: Error) => {
+        throw stderrTail.trim() ? new Error(`${e.message}\n${stderrTail.trim()}`, { cause: e }) : e;
+      });
+      return (await Promise.race([listed, aborted])).map((m) => ({
         id: m.value,
         name: m.displayName,
         ...(m.resolvedModel && m.resolvedModel !== m.value && { resolvesTo: m.resolvedModel }),

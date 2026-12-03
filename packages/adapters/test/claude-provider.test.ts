@@ -184,6 +184,16 @@ describe('listModels', () => {
     assert.equal(calls.close, 1);
   });
 
+  test('a failed listing carries the stderr of the CLI', async () => {
+    // A real child that prints to stderr and exits, spawned the way the SDK would.
+    const listQuery: ListQueryFn = (p) => {
+      const child = p.options.spawnClaudeCodeProcess!({ command: process.execPath, args: ['-e', "process.stderr.write('Invalid API key')"], cwd: tmpdir(), env: process.env, signal: new AbortController().signal });
+      const exited = new Promise((r) => (child as unknown as NodeJS.EventEmitter).once('exit', r));
+      return { supportedModels: () => exited.then(() => Promise.reject(new Error('process exited with code 1'))), close: () => {} };
+    };
+    await assert.rejects(new ClaudeCodeProvider({ listQuery }).listModels(), /process exited with code 1\nInvalid API key/);
+  });
+
   test('closes the query when supportedModels rejects', async () => {
     const { calls, provider } = fakeList(() => Promise.reject(new Error('no login')));
     await assert.rejects(provider.listModels(), /no login/);

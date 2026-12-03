@@ -19,8 +19,8 @@ function shimArg(arg: string): string {
 
 /**
  * What to spawn for `command`. Off Windows, the input. On Windows, the first `.com`/`.exe`/`.bat`/`.cmd` on PATH ×
- * PATHEXT: an `.exe` as its path, and a `.cmd` or `.bat` (npm's shims) through `cmd.exe`, since Node refuses to spawn
- * those without a shell. Not found: the input, so ENOENT stays ENOENT.
+ * PATHEXT: an `.exe` as its path, and a `.cmd` or `.bat` (npm's shims) through the system's `cmd.exe` (`ComSpec`),
+ * since Node refuses to spawn those without a shell. Not found: the input, so ENOENT stays ENOENT.
  */
 // ponytail: the shim's own path goes in quotes unescaped, so a folder on PATH named like %VAR% would expand; no real install has one
 export function hostCommand(
@@ -33,7 +33,7 @@ export function hostCommand(
   if (platform !== 'win32') return { command, args };
   const get = (key: string) => Object.entries(env).find(([k]) => k.toUpperCase() === key)?.[1] ?? '';
   const exts = (get('PATHEXT') || RUNNABLE.join(';')).toLowerCase().split(';').filter((e) => RUNNABLE.includes(e));
-  const dirs = /[\\/]/.test(command) ? [''] : get('PATH').split(';').map((d) => d.replace(/"/g, '')).filter(Boolean);
+  const dirs = /[\\/]/.test(command) ? [''] : get('PATH').split(';').map((d) => d.replace(/"/g, '')).filter((d) => path.win32.isAbsolute(d)); // a relative entry is the cwd's: a worktree's
   const names = path.win32.extname(command) ? [command] : exts.map((e) => command + e);
   for (const dir of dirs) {
     for (const name of names) {
@@ -41,7 +41,11 @@ export function hostCommand(
       const ext = path.win32.extname(file).toLowerCase();
       if (!RUNNABLE.includes(ext) || !isFile(file)) continue;
       if (ext !== '.cmd' && ext !== '.bat') return { command: file, args };
-      return { command: 'cmd.exe', args: ['/d', '/s', '/c', `""${file}" ${args.map(shimArg).join(' ')}"`], windowsVerbatimArguments: true };
+      // An absolute cmd.exe: a bare name is looked up in the spawn's cwd first, a worktree that may hold a planted cmd.exe.
+      const abs = (p: string) => (path.win32.isAbsolute(p) ? p : '');
+      const cmd = abs(get('COMSPEC')) || path.win32.join(abs(get('SYSTEMROOT')) || 'C:\\Windows', 'System32', 'cmd.exe');
+      // `/v:off`: delayed expansion can be on from the registry, and would expand `!VAR!` in an argument.
+      return { command: cmd, args: ['/d', '/v:off', '/s', '/c', `""${file}" ${args.map(shimArg).join(' ')}"`], windowsVerbatimArguments: true };
     }
   }
   return { command, args };
