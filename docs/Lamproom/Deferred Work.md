@@ -367,9 +367,8 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 3. **Missing tests.** Claude's default list is untested: the SDK needs a CLI that speaks its control protocol.
 4. **Tab strips without panels.** The tab strips in `app/settings/models.tsx`, `JiraPage.tsx` and `app/runs/run-view.tsx` declare tab roles without tabpanels (or arrow-key movement), as the Model classes page did before it moved to the shadcn `Tabs`.
 5. **Dead `data-open:`/`data-closed:` styles in `components/ui/select.tsx`.** About line 71 styles the popup with `data-open:`/`data-closed:`, but Radix Select sets `data-state`, so those rules never apply (as `tabs.tsx` did with `data-active:`).
-7. **Flow designer: no Class select.** The step and flow forms have no Class field: the chip and the summary show the class, and a class is set in the YAML. Typing a model removes the class on that level. In the flow-defaults form, typing a model and then clearing it loses `defaults.class` (it falls back to `standard`), because that form applies each change to the current draft; the step form doesn't have this problem.
+7. **Flow designer: no Class select.** The step and flow forms have no Class field: the chip and the summary show the class, and a class is set in the YAML. Typing a model removes the class on that level.
 8. **The launch line nests brackets:** `(claude-code sonnet (standard in balanced))`.
-9. **Flow designer chip effort.** The chip and the summary take the effort from the merged launch, so a step with its own class, or one whose inherited effort is dropped, still shows the effort from `defaults`.
 
 ## Draft mode
 

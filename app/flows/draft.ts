@@ -167,6 +167,9 @@ export function modelText(d: Draft, s: Step): string {
   return level.model !== undefined ? String(level.model) : `${String(level.class ?? 'standard')} class`;
 }
 
+/** The effort a run uses: the step's own, else the defaults' unless the step's class replaces the defaults' launch settings. */
+export const effortText = (d: Draft, s: Step) => s.effort ?? (s.class === undefined ? d.defaults?.effort : undefined);
+
 const text = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 const str = (v: string) => (v === '' ? undefined : v);
 const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
@@ -270,8 +273,9 @@ export function toFlowValues(d: Draft): FlowValues {
 /** The order the lr-run-flow reference writes a flow's own keys in. */
 const FLOW_KEYS = ['budget_usd', 'entry', 'defaults', 'steps', 'edges'];
 
-export function fromFlowValues(v: FlowValues, d: Draft): Draft {
-  const l = d.defaults ?? {};
+/** `base` is the defaults the form opened with: typing a model drops the class only while it is typed, so clearing it brings the class back. */
+export function fromFlowValues(v: FlowValues, d: Draft, base = d.defaults): Draft {
+  const l = base ?? {};
   const defaults = assign(l, { adapter: str(v.adapter), ...(str(v.model) && { class: undefined }), model: str(v.model), effort: str(v.effort), limits: limitsOf(l.limits, v.run_budget, v.max_turns) });
   const out = assign(d, { budget_usd: num(v.budget), entry: str(v.entry), defaults: Object.keys(defaults).length ? defaults : undefined });
   // A key the flow did not have (or had, until its field was emptied) goes where the reference writes it, not last.

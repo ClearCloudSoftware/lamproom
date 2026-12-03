@@ -6,6 +6,7 @@ import {
   addStep,
   connect,
   edgesOf,
+  effortText,
   fromFlowValues,
   fromValues,
   layout,
@@ -170,4 +171,14 @@ test('class: what picks the model is shown, a model typed in removes the class o
   assert.deepEqual(fromFlowValues({ ...toFlowValues(d), model: 'sonnet' }, d).defaults, { adapter: 'claude-code', model: 'sonnet' });
   // a shell step takes no class
   assert.deepEqual(fromValues({ ...toValues('b', b), kind: 'shell', shell: 'true' }, b), { shell: 'true' });
+});
+
+test("the defaults form keeps the flow's class when a model is typed and cleared; a step's class drops the defaults' effort", () => {
+  const d: Draft = { defaults: { adapter: 'claude-code', class: 'deep', effort: 'high' }, steps: { a: { prompt: 'a.md' } } };
+  const v = toFlowValues(d);
+  const d1 = fromFlowValues({ ...v, model: 'opus' }, d);
+  assert.deepEqual(fromFlowValues(v, d1, d.defaults).defaults, d.defaults);
+  assert.equal(effortText(d, { class: 'fast' }), undefined);
+  assert.equal(effortText(d, {}), 'high');
+  assert.equal(effortText(d, { class: 'fast', effort: 'low' }), 'low');
 });
