@@ -50,7 +50,7 @@ The decisions taken while building, in the order they were made.
 | 7 | The plan's test that "no cap means other runs are not read" was dropped | Not observable without a spy; the code returns before it defines the reader | An extra read per start if that regresses |
 | 8 | A resumed run whose folder name has no time counts in the current month | Otherwise it would match every unnamed run folder | A hand-named run's resume checks this month |
 | 9 | The month's spend is in the project page's header, beside *in the last 7 days*, not in the settings card | The header already holds the page's spend figure | Moving one element |
-| 10 | The page offers *anyway* when lr-run-flow's refusal contains `--over-project-budget` | lr-run-flow's words are what reaches the page; a test pins the text | A reworded refusal would hide the button |
+| 10 | The page offers *anyway* when lr-run-flow exits with code 4 (a cap *ask me first* can lift; since 2026-12-02, before that it matched `--over-project-budget` in the refusal text) | The exit code is the contract, so a reworded refusal can't hide the button | None |
 | 11 | The Run Flow Reference's command line also gained `--workspace <task id>` | lr-run-flow's usage already printed it | None |
 | 12 | After review: the cap is read again at each check, so raising, lowering or removing it in the project settings applies to a run already going | Raising the cap after the alert otherwise still paused the run at the old one | None |
 | 13 | After review: a run resumed after its month is over is told *"…for October 2026, the month this run started; raise its monthly cap in the project settings"*, without *"or wait for November"* | Waiting never helps such a run | A wording change |

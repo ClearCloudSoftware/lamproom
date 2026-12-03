@@ -121,17 +121,16 @@ From [[Project Budget Handoff]]. Decision numbers refer to its *Decisions open t
 
 The final review set these aside as yours to decide.
 
-1. **Which month does a resumed run spend against?** Today, its start month (decision 1). A run that paused on Oct 31 and resumes in November is refused against October's cap until that cap is raised. The alternative is to check a resume against the current month, counting the run's earlier spend in October and its new spend in November.
-2. **Should *Start anyway* lift the cap for the rest of that run?** Today it does: after *anyway*, only the flow's own budget limits that run until it next pauses. The alternative is to let it through and then pause again at the next agent call.
-3. **Should runs outside the app's `runs/` folder count?** A run started from the command line in another folder, without `LAMPROOM_RUNS_DIR`, writes its run folder elsewhere, and the cap never sees it. The runs folder layout predates this branch.
+1. **Which month does a resumed run spend against?** Waiting on D-4. Today, its start month (decision 1). A run that paused on Oct 31 and resumes in November is refused against October's cap until that cap is raised. The alternative is to check a resume against the current month, counting the run's earlier spend in October and its new spend in November.
+2. **Should *Start anyway* lift the cap for the rest of that run?** Waiting on D-5. Today it does: after *anyway*, only the flow's own budget limits that run until it next pauses. The alternative is to let it through and then pause again at the next agent call.
+3. **Should runs outside the app's `runs/` folder count?** Waiting on D-6. A run started from the command line in another folder, without `LAMPROOM_RUNS_DIR`, writes its run folder elsewhere. The app's runs never see it, so they leave its spend out of the cap, and its own cap check misses the app's runs the same way. The runs page never lists it either. The runs folder layout predates this branch.
 
 ### Budget deferred findings
 
 Minor problems the review found and that were left unfixed.
 
-- **The overshoot bound in the docs is too small.** Parallel steps inside one run each get all that is left, so the cap can be passed by one agent call per call running at once, not one per run.
-- **Every check reads every run folder.** `listRuns` also checks each run's status (a second `state.json` read, `host.json`, a process probe), plus a `realpath` per run, on every pass of `drive`'s loop. Fine at hundreds of runs; a lighter reader, or a cache by modification time, past that.
-- **The Projects Index overstates the card.** It says the card shows the month's spend; the card shows the week's, plus the problem line past the alert.
+- **Every check reads every run folder.** `listRuns` also checks each run's status (a second `state.json` read, `host.json`, a process probe), plus a `realpath` per run of the month, on every pass of `drive`'s loop. Fine at hundreds of runs; a lighter reader, or a cache by modification time, past that.
+- **The project page's run list and the sidebar's scope count a nested project's runs under the outer project.** `inProject` (`app/projects/project.tsx`, `app/sidebar.tsx`) is a path-prefix test, so a project inside another's folder shows its runs in both lists, while the card counts each run once, by its innermost owner (`ownerOf` in `cli/src/projects.ts`). Filter by the owner the server reports, if nested projects become common.
 
 ## Project memory
 
@@ -141,6 +140,8 @@ From [[Project Memory Handoff]]. m-numbers refer to its *Review*.
 - **Forged answers** (m5): a Trusted agent's shell can write its step logs, so a forged question and choice is saved as *your answer*.
 - **Keyword recall is crude.** No stemming (`test` and `tests` are different words), no synonyms, and a long preamble matches broadly. Fine for 500 short notes; Mem0 or FTS5 is the upgrade, and FTS5 is now one table away: the notes are rows of `memories` in `lamproom.db`.
 - **There's no measure of whether memory pays** (Measuring Memory Payoff): no inbox-repeats meter, and part 7's tokens are billed inside the run.
+### Real runs
+
 - **Never run with a real agent.** The commit and recall paths ran with scripted agents only.
 
 ## Slack escalation
