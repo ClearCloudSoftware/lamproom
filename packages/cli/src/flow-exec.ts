@@ -79,10 +79,12 @@ export function shellEnv(env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; remo
  */
 export function processStart(pid: number, platform: NodeJS.Platform = process.platform, run = spawnSync): string | undefined {
   if (!(pid > 0)) return undefined;
+  // A probe that stalls would block lr-run-flow, Stop included; past the timeout it has no status: unknown.
+  const timeout = 5000;
   const ps =
     platform === 'win32'
-      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).StartTime.ToString('o')`], { encoding: 'utf8', windowsHide: true })
-      : run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).StartTime.ToString('o')`], { encoding: 'utf8', windowsHide: true, timeout })
+      : run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout });
   return (ps.status === 0 && ps.stdout.trim()) || undefined;
 }
 

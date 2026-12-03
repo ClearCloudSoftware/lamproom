@@ -514,3 +514,11 @@ test('processStart reads a start time with PowerShell on Windows, and ps elsewhe
   assert.deepEqual(seen[2].slice(0, 2), ['ps', ['-o', 'lstart=', '-p', '4242']]);
   assert.equal((seen[2][2] as { windowsHide?: boolean }).windowsHide, undefined);
 });
+
+test('processStart gives each probe a few seconds, and a probe that timed out reads as unknown', () => {
+  const seen: { timeout?: number }[] = [];
+  // spawnSync past its timeout: killed, no exit status, whatever it printed so far
+  const stalled = ((_cmd: string, _args: string[], o: { timeout?: number }) => (seen.push(o), { status: null, signal: 'SIGTERM', stdout: '2026-12-03', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) })) as unknown as typeof spawnSync;
+  for (const platform of ['win32', 'darwin'] as const) assert.equal(processStart(4242, platform, stalled), undefined);
+  for (const o of seen) assert.ok(o.timeout && o.timeout >= 1000 && o.timeout <= 10_000, JSON.stringify(o));
+});
