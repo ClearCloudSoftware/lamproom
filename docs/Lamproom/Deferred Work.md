@@ -156,7 +156,6 @@ From [[Slack Escalation Handoff]].
 - **Agents' questions in runs started without `--page`** (a terminal-only `pnpm lr-run-flow`) have no asks file and never escalate.
 
 - **Minors from the review, not fixed:**
-  - **m4:** an ask with more than 99 questions dead-ends in the modal when a question past the 99th is required.
   - **m5:** a select with no options makes Slack refuse `views.open`, which is only logged.
 
 ## Machine doctor

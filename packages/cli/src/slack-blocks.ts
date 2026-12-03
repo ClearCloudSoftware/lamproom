@@ -76,6 +76,7 @@ function element(q: Question): object {
 
 /** The `views.open` view answering the whole batch; `private_metadata` says which run and ask. */
 export function askModal(a: { run: string; ask: PageAsk }): View {
+  if (a.ask.questions.length > MAX_INPUTS) return noticeModal('This question has too many parts for Slack; answer it in Lamproom.');
   return {
     type: 'modal',
     callback_id: 'lr_answer',
@@ -85,7 +86,7 @@ export function askModal(a: { run: string; ask: PageAsk }): View {
     private_metadata: JSON.stringify({ run: a.run, id: a.ask.id }),
     blocks: [
       { type: 'context', elements: [pt(`run ${a.run} · ${stepOf(a.ask)}`, 2000)] },
-      ...a.ask.questions.slice(0, MAX_INPUTS).map((q, i) => ({
+      ...a.ask.questions.map((q, i) => ({
         type: 'input',
         block_id: `q${i}`,
         ...(q.required === false && { optional: true }),

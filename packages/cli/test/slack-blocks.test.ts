@@ -140,3 +140,9 @@ test('the repaint says where and what, and has no buttons', () => {
   assert.equal(n.submit, undefined);
   assert.ok(walk(n).some((o) => o.text === 'Already answered in Lamproom.'));
 });
+
+test('an ask of more than 99 questions is answered in Lamproom', () => {
+  const v = askModal({ run: RUN, ask: ask(Array.from({ length: 100 }, (_, i) => ({ id: `q${i}`, kind: 'text' as const, prompt: `Question ${i}?` }))) });
+  assert.equal(v.submit, undefined);
+  assert.match(JSON.stringify(v.blocks), /Lamproom/);
+});
