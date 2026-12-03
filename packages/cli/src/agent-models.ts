@@ -15,7 +15,7 @@ import { applySavedKey, CATALOGUE_MAX_AGE_MS } from './openrouter.ts';
 import { HARNESSES, type Harness, isLocal } from './settings.ts';
 
 export interface AgentModels { fetchedAt: string; models: ProviderModel[] }
-/** Lists one CLI's models, run from `path` (null for its name on PATH). Aborting `signal` stops the CLI and rejects. */
+/** Lists one CLI's models, run from `path` (null for its name on PATH). A ListFn MUST honour `signal`: on abort it stops the CLI and rejects. One that ignores it hangs the caller and pins `inFlight` for that CLI. */
 export type ListFn = (cli: Harness, path: string | null, signal: AbortSignal) => Promise<ProviderModel[]>;
 
 /** How long one CLI may take to list before it is stopped: a CLI that hangs (installed, not signed in) must not stall the rest. */

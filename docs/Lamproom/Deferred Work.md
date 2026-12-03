@@ -357,35 +357,36 @@ There is no Windows machine in the loop yet. For each fix:
 
 Lamproom is under Apache-2.0 since 2026-11-19: `LICENSE` is the apache.org text, unchanged, `NOTICE` names Clear Cloud Software, Alex's company, as the copyright holder, and every `package.json` says `"license": "Apache-2.0"`. `CONTRIBUTING.md` says contributions come in under the same license. Left open:
 
-1. **Third-party terms once builds ship.** `LICENSE` covers Lamproom's own code only. A packaged Electron app should ship third-party notices, including libvips (LGPL-3.0-or-later, through `sharp`). The Claude Agent SDK, and the Claude Code CLI that `docker/Dockerfile` installs, are Anthropic's, all rights reserved. Check the terms the SDK's `LICENSE.md` links to before redistributing them, for example in a published image.
+1. **Third-party terms once builds ship** (waiting on D-13). `LICENSE` covers Lamproom's own code only. A packaged Electron app should ship third-party notices, including libvips (LGPL-3.0-or-later, through `sharp`). The Claude Agent SDK, and the Claude Code CLI that `docker/Dockerfile` installs, are Anthropic's, all rights reserved. Check the terms the SDK's `LICENSE.md` links to before redistributing them, for example in a published image.
 
 ## Model classes
 
 Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]], with its departures listed there. Left open:
 
-2. **App-start listing.** The listings run one CLI at a time, and `harnessStatus` (up to about 2 x 20 s) runs outside the 60 s list timeout, so a slow check delays the later CLIs; a `ponytail:` comment in `listAllAgentModels` names it. Run the CLIs in parallel, with `harnessStatus` under the timeout, if that is felt.
-3. **Missing tests.** Claude's default list is untested: the SDK needs a CLI that speaks its control protocol.
-4. **Tab strips without panels.** The tab strips in `app/settings/models.tsx`, `JiraPage.tsx` and `app/runs/run-view.tsx` declare tab roles without tabpanels (or arrow-key movement), as the Model classes page did before it moved to the shadcn `Tabs`.
-5. **Dead `data-open:`/`data-closed:` styles in `components/ui/select.tsx`.** About line 71 styles the popup with `data-open:`/`data-closed:`, but Radix Select sets `data-state`, so those rules never apply (as `tabs.tsx` did with `data-active:`).
-7. **Flow designer: no Class select.** The step and flow forms have no Class field: the chip and the summary show the class, and a class is set in the YAML. Typing a model removes the class on that level.
+1. **App-start listing.** The listings run one CLI at a time, and `harnessStatus` (up to about 2 x 20 s) runs outside the 60 s list timeout, so a slow check delays the later CLIs; a `ponytail:` comment in `listAllAgentModels` names it. Run the CLIs in parallel, with `harnessStatus` under the timeout, if that is felt.
+2. **Missing tests.** Claude's default list is untested: the SDK needs a CLI that speaks its control protocol.
+3. **Tab strips without panels.** The tab strips in `app/settings/models.tsx`, `JiraPage.tsx` and `app/runs/run-view.tsx` declare tab roles without tabpanels (or arrow-key movement), as the Model classes page did before it moved to the shadcn `Tabs`.
+4. **Dead `data-open:`/`data-closed:` styles in `components/ui/select.tsx`.** About line 71 styles the popup with `data-open:`/`data-closed:`, but Radix Select sets `data-state`, so those rules never apply (as `tabs.tsx` did with `data-active:`).
+5. **Flow designer: no Class select.** The step and flow forms have no Class field: the chip and the summary show the class, and a class is set in the YAML. Typing a model removes the class on that level.
 
 ## Draft mode
 
 Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers/specs/2026-11-30-draft-mode-free-router-design.md`. Left open:
 
-1. **A testing aid.** Draft mode runs everything on OpenRouter's free router while Lamproom is being built. Once the app is stable, remove it or give it back its PRD meaning, the cheapest models.
-2. **The router is a black box.** OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, the run doesn't say which model answered, and OpenCode's catalogue caps its output at 8k tokens.
+1. **A testing aid** (waiting on D-12). Draft mode runs everything on OpenRouter's free router while Lamproom is being built. Once the app is stable, remove it or give it back its PRD meaning, the cheapest models.
+2. **The router is a black box.** Accepted with approach C, which chose the free router knowing this. OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, the run doesn't say which model answered, and OpenCode's catalogue caps its output at 8k tokens.
 3. **Free limits stall or end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429. OpenCode retries provider errors itself, and the run log now shows each retry as a `warning` line, but a step stuck on 429s still does not fail: AI steps have no default timeout (open question: should they get one?). Not checked against OpenCode 1.19.3's retry policy. Set `timeout_minutes` on steps you try in draft mode.
 4. **Not everywhere, by design.** `lr-run-agent`, `lr-run-flow --check` and the flow designer ignore draft mode (a test pins `--check` and `--mermaid`).
-6. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
-7. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked was not checked.
-8. **Small gaps.**
+5. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
+6. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked is under *Real runs*.
+7. **Small gaps.**
    - **Limits left in `doctor-needs.ts`** (a `ponytail:` comment there): draft needs are not told per project (they also feed `openrouterInBox`); an OpenCode step with no resolvable cell lists no need; claude steps still count `token.claude` and `claude` under draft.
 
 ## Real runs
 
 Paths that have only run against fakes and stand-ins. Each needs one real run, which spends money or a subscription or needs a real account, so none is part of the test suites.
 
+- **OpenCode in an OpenSandbox box may not know the free router.** Draft mode runs every AI step on `openrouter/free`. Nothing checked that OpenCode inside a box knows that model when models.dev is blocked. Run one draft step in an OpenSandbox box with outbound traffic limited to OpenRouter, and see whether OpenCode finds the model.
 - **Project memory has run only with scripted agents.** Run a real agent through the commit and recall paths once, and check the notes it commits and the ones a later run recalls.
 - **Slack escalation has never run against a real workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
 - **The two Slack tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive. A real workspace is needed to confirm which field names the bot's app; then the check is code.

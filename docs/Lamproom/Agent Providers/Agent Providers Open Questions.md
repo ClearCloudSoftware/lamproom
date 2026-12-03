@@ -181,7 +181,7 @@ Named once (architecture README table), nowhere else. → [[Adding A Provider]]
 As built for OpenCode: the effort is sent as the model's variant only when the model has a variant of exactly that name; otherwise it is dropped without a message (`pickVariant` in `opencode/options.ts`; R7 in [[Run Agent CLI Decisions]]). Codex is still unstated.
 
 > [!check] Closed 2026-11-27, on `feature/model-classes`, for the check before launch
-> Each CLI now lists its models and the effort levels each takes ([[Model Catalogue]]), and a run refuses an effort its model does not list, in `--check` and before launch. The silent drop in `pickVariant` remains only when a model's variants change between that check and the launch; the port has no warning event for it ([[Deferred Work#Model classes]]).
+> Each CLI now lists its models and the effort levels each takes ([[Model Catalogue]]), and a run refuses an effort its model does not list, in `--check` and before launch. The drop in `pickVariant` remains only when a model's variants change between that check and the launch, and the OpenCode adapter then emits a `warning` event instead of dropping it silently.
 
 ### 30. Re-attaching after restart
 Restart recovery re-attaches by pid (`03` §7), but the port only gives a stream through `launch()`. How a new worker re-reads a live process's output is unstated. Same as [[Execution Open Questions]] #31. → [[Agent Providers Runtime]]
