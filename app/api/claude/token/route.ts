@@ -4,8 +4,10 @@ import { body, dataDir, refused } from '../../flows/local.ts';
 
 const Token = z.object({ token: z.string() });
 
-/** Which Claude token runs would use, never the token. A read, so the page shows it even without the install key. */
-export async function GET() {
+/** Which Claude token runs would use, never the token. A read, so the page shows it even without the install key; localhost only. */
+export async function GET(request: Request) {
+  const no = refused(request);
+  if (no) return no;
   return Response.json(claudeTokenView(dataDir()));
 }
 
