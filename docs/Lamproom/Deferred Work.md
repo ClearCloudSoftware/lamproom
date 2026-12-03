@@ -24,11 +24,11 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Slack escalation]]
 - [[#Machine doctor]]
 - [[#Markdown backlog import]]
-- [[#Board]]
 - [[#Desktop app on Windows]]
 - [[#License]]
 - [[#Model classes]]
 - [[#Draft mode]]
+- [[#Real runs]]
 
 ## Run flow engine
 
@@ -130,7 +130,7 @@ The final review set these aside as yours to decide.
 Minor problems the review found and that were left unfixed.
 
 - **Every check reads every run folder.** `listRuns` also checks each run's status (a second `state.json` read, `host.json`, a process probe), plus a `realpath` per run of the month, on every pass of `drive`'s loop. Fine at hundreds of runs; a lighter reader, or a cache by modification time, past that.
-- **The project page's run list and the sidebar's scope count a nested project's runs under the outer project.** `inProject` (`app/projects/project.tsx`, `app/sidebar.tsx`) is a path-prefix test, so a project inside another's folder shows its runs in both lists, while the card counts each run once, by its innermost owner (`ownerOf` in `cli/src/projects.ts`). Filter by the owner the server reports, if nested projects become common.
+- **The project page's run list and the sidebar's scope count a nested project's runs under the outer project.** `inProject` (defined in `app/projects/api.ts`, used in `app/projects/project.tsx` and `app/sidebar.tsx`) is a path-prefix test, so a project inside another's folder shows its runs in both lists, while the card counts each run once, by its innermost owner (`ownerOf` in `cli/src/projects.ts`). Filter by the owner the server reports, if nested projects become common.
 
 ## Project memory
 
@@ -140,23 +140,13 @@ From [[Project Memory Handoff]]. m-numbers refer to its *Review*.
 - **Forged answers** (m5): a Trusted agent's shell can write its step logs, so a forged question and choice is saved as *your answer*.
 - **Keyword recall is crude.** No stemming (`test` and `tests` are different words), no synonyms, and a long preamble matches broadly. Fine for 500 short notes; Mem0 or FTS5 is the upgrade, and FTS5 is now one table away: the notes are rows of `memories` in `lamproom.db`.
 - **There's no measure of whether memory pays** (Measuring Memory Payoff): no inbox-repeats meter, and part 7's tokens are billed inside the run.
-### Real runs
-
-- **Never run with a real agent.** The commit and recall paths ran with scripted agents only.
-
 ## Slack escalation
 
 From [[Slack Escalation Handoff]].
 
-- **Never run against a real Slack workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
-- **The two tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive.
-- **Two Lamproom servers on one data folder both post.** The `globalThis` guard is per process. The same holds for imports: at start each server fails every `running` import in the shared `lamproom.db`, so a second server starting mid-import ends the first one's import as failed.
-- **A question asked before the server started** is posted on the first check after it, however long it waited.
+- **Two Lamproom servers on one data folder can both post.** The `globalThis` guard is per process, so a double post needs one server's pass to run while the other's post is still in flight. The same holds for imports: at start each server fails every `running` import in the shared `lamproom.db`, so a second server starting mid-import ends the first one's import as failed.
 - **Answers from Slack need the server's socket.** While it reconnects, a click or a submission is delivered again by Slack on the next connection, or lost after Slack's retries.
 - **Agents' questions in runs started without `--page`** (a terminal-only `pnpm lr-run-flow`) have no asks file and never escalate.
-
-- **Minors from the review, not fixed:**
-  - **m5:** a select with no options makes Slack refuse `views.open`, which is only logged.
 
 ## Machine doctor
 
@@ -299,19 +289,8 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 
 | Issue | Effect | Where |
 |---|---|---|
-| The importer agent hasn't run with a real `claude` | It is the main path, but it is tested only with a stand-in `startRun` and run output | `packages/cli/src/backlog-import.ts`, `internal/backlog-importer/SKILL.md`. Import a real backlog once and check the tasks it makes |
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
-| The *Import markdown* dialog hasn't been used in a browser | The route was checked with `curl` against a dev server (parser path, note saved, project page 200). The paste box, file picker and toast haven't been seen | `app/projects/import-markdown.tsx` |
-| The importer needs `CLAUDE_CODE_OAUTH_TOKEN` on this machine | Its run is sandboxed like any run, so without the token it never starts and the parser reads every backlog. The note says so | Run `claude setup-token` and set the token where Lamproom runs |
 | The parser drops `###` sections under a `##` | A file with no `##` reads its `###` headings as tasks (their sections are then `####`). A file with a `##` still reads only `##` as tasks, so a `###` in it is a section or dropped, and a file that mixes the two loses its `###` tasks to the agent, or entirely when the agent fails. [[Backlog File Shapes]] says the reference took `###` as tasks | `packages/adapters/src/ticket/markdown/normalize.ts` |
-
-## Board
-
-What `feature/board-task-types` (2026-11-27) left unfixed. It built task types, epics and stories on the project board. What it built is in [[Board Handoff]]. Work it didn't build is in [[Task Types And Statuses]].
-
-| Issue | Effect | Where |
-|---|---|---|
-| Moves aren't written back to the provider | A move stays in Lamproom. Jira, GitHub and the markdown file never hear of it | `moveTask` in `packages/cli/src/storage.ts` |
 
 ## Desktop app on Windows
 
@@ -511,3 +490,14 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 8. **The project's monthly cap still applies.** A draft run costs nothing, but a project over its cap still refuses it (`flow-run.ts`, `projectCap`). Fixed by Task 8.11 (D-7 answered: runs that cannot spend skip a spent cap).
    - **KA-N2: a knowledge build is refused once the cap is spent.** The build has no AI step and costs $0, but it is a run like any other, so a spent cap refuses it, and the scheduler would retry it every pass (it now waits a day after a refused start). Fixed by Task 8.11, the same change as the draft run above.
 9. **Noise and small gaps.** Every draft step prints *"no price for openrouter/openrouter/free: its cost shows as $0, and limits.budget_usd cannot stop it"*. `lr-doctor` loads flows without draft mode, so it can say OpenCode and OpenRouter aren't needed when every draft run needs both (`doctor-needs.ts`). `RunInputs` in `flow-config.ts` has two doc comments in a row, so hover shows only the new one; `AiStep`'s doesn't mention `draft`.
+
+## Real runs
+
+Paths that have only run against fakes and stand-ins. Each needs one real run, which spends money or a subscription or needs a real account, so none is part of the test suites.
+
+- **Project memory has run only with scripted agents.** Run a real agent through the commit and recall paths once, and check the notes it commits and the ones a later run recalls.
+- **Slack escalation has never run against a real workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
+- **The two Slack tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive. A real workspace is needed to confirm which field names the bot's app; then the check is code.
+- **The importer agent hasn't run with a real `claude`.** It is the main import path, but it is tested only with a stand-in `startRun` and run output (`packages/cli/src/backlog-import.ts`, `internal/backlog-importer/SKILL.md`). Import a real backlog once and check the tasks it makes.
+- **The *Import markdown* dialog hasn't been used in a browser.** The route was checked with `curl` against a dev server (parser path, note saved, project page 200). The paste box, file picker and toast haven't been seen (`app/projects/import-markdown.tsx`).
+- **The importer's credentials depend on the project's tier.** A Trusted project runs the importer on this machine with the `claude` login. A Normal or Untrusted project runs it in a container, which needs `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) set where Lamproom runs; without it the run never starts and the parser reads every backlog, and the note says so. Draft mode or an OpenCode importer needs the OpenRouter key instead. Check each once.

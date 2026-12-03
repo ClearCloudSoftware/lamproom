@@ -55,7 +55,7 @@ The smaller calls, in the order they came up.
 | 5 | The move route doesn't call `decodeURIComponent` again | Next already decodes params. Checked with a key holding `%2F` | A key with a `%` would break |
 | 6 | The markdown block also accepts a plain `{#id}` after the bold in a shape B bullet (`- **T** {#x} — body`). That changes the import key for that rare shape on re-import, from the title slug to `x` | The attribute block should work wherever the id works | A re-import of such a bullet makes a new task and leaves the old one |
 | 7 | A block with two `parent=` tokens, like one with two types, isn't an attribute block | The same rule as two types: say nothing rather than guess | A regex in `markdown/normalize.ts` |
-| 8 | The browser check seeded a scratch data folder rather than running the agent import. The backlog-importer agent's `type` and `parent` output has been unit-tested only, never run against real Claude | The agent needs `CLAUDE_CODE_OAUTH_TOKEN` on this machine (see [[Deferred Work#Markdown backlog import]]) | A wrong guess by the agent shows up on the board only |
+| 8 | The browser check seeded a scratch data folder rather than running the agent import. The backlog-importer agent's `type` and `parent` output has been unit-tested only, never run against real Claude | The agent needs `CLAUDE_CODE_OAUTH_TOKEN` on this machine (see [[Deferred Work#Real runs]]) | A wrong guess by the agent shows up on the board only |
 
 ## How to try it
 
@@ -89,7 +89,7 @@ What you should see:
 
 ## Left for later
 
-What this work left unfixed is in [[Deferred Work#Board]], the one list of deferred work. Designed-but-unbuilt work stays in [[Task Types And Statuses]].
+Nothing from this work is left unfixed in [[Deferred Work]]. Designed-but-unbuilt work, such as writing moves back to the provider, stays in [[Task Types And Statuses]].
 
 ## Related
 
