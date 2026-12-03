@@ -180,18 +180,13 @@ None of these blocks merging. Each names the file, what's wrong, and a fix. Line
      is keyed by adapter, so the two are inconsistent.
    - **Fix:** in `readSetup`, also record each flow's adapters (`st.run.adapter`). Key `opencode` on the adapter, and
      `openrouter`/`ollama` on the model.
-3. **A Docker check that timed out reads as "Docker is not running".**
-   - **Where:** `doctor.ts:199-201`.
-   - **What's wrong:** `dockerDown` maps anything that isn't ok or "not installed" to "Docker is not running". The
-     image and gVisor checks then repeat that, though Docker may be up but slow.
-   - **Fix:** pass the Docker check's own detail through, for example "Docker did not answer in 30 s".
-4. **Ollama is probed when nothing needs it, and that creates `data/`.**
+3. **Ollama is probed when nothing needs it, and that creates `data/`.**
    - **Where:** `doctor.ts:316`.
    - **What's wrong:** on a fresh clone with Ollama running, the `refreshOllama` cache write creates the data folder,
      while the `data` check in the same report says "no data folder yet".
    - **Fix:** skip the Ollama probe when its need is `no`, as `opensandbox` does. Or run the `data` check before the
      others.
-5. **The header can print a long relative path.**
+4. **The header can print a long relative path.**
    - **Where:** `doctor-cli.ts:28`.
    - **What's wrong:** `relative(process.cwd(), dataDir)` prints `../../..` chains when the data folder is outside the
      current folder.
@@ -234,14 +229,11 @@ Found by the page's final review and left unfixed. None blocks merging. Line num
      page waits about 20 s (`image inspect` then `info`) plus 10 s (gVisor) before the other checks start.
    - **Fix:** start `github` with the rest; keep only the checks that wait on `dockerRun` behind it. Or accept it and
      say so in a `ponytail:` comment.
-2. **No test that the Docker twins don't block.**
-   - **Where:** `packages/cli/test/isolation.test.ts:123`; `gh` has one in `packages/cli/test/github.test.ts` (`ghStatusAsync: does not block the event loop`).
-   - **Fix:** the same test with a fake `docker` that runs `sleep 1`.
-3. **Two docs nits in [[Running Agent Work]].**
+2. **Two docs nits in [[Running Agent Work]].**
    - Line 10 still says the page reflects the notes "as of 2026-11-13"; *Check your machine* is from 2026-11-17.
    - Line 123 lists each check's fields as always including `fix`; `fix` appears only when there is one, and the
      optional `version` is left out.
-4. **Copying a fix can fail silently.**
+3. **Copying a fix can fail silently.**
    - **Where:** `app/settings/status.tsx:27`.
    - **What's wrong:** `navigator.clipboard.writeText` isn't caught; a denied clipboard is an unhandled rejection with
      no feedback.

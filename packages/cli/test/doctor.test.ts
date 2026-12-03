@@ -251,6 +251,7 @@ test('runDoctor: a hung probe times out, the rest still report', async () => {
   const r = await runDoctor({ runner: 'terminal', dataDir: data([pj('api', 'normal')]), flowsDir: flows(), env: {}, timeoutMs: 50, probes: fakeProbes({ docker: () => new Promise(() => {}) }) });
   assert.equal(byId(r, 'docker').status, 'fail');
   assert.match(byId(r, 'docker').detail, /did not answer/);
+  assert.match(byId(r, 'docker.image').detail, /did not answer/);
   assert.equal(byId(r, 'git').status, 'ok');
 });
 

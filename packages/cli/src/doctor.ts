@@ -17,7 +17,7 @@ import { type HarnessStatus, harnessStatus } from './harnesses.ts';
 import { boxImage } from './isolation.ts';
 import { type OllamaState, refreshOllama } from './ollama.ts';
 import { keyView, type KeyTest, savedKey, testKey } from './openrouter.ts';
-import { dockerDefaultMemoryMbAsync, dockerHasGvisorAsync, dockerNotReadyAsync } from './project.ts';
+import { dockerDefaultMemoryMbAsync, dockerHasGvisorAsync, dockerNotReadyAsync, NOT_RUNNING } from './project.ts';
 import type { Harness, Trust } from './settings.ts';
 import { type SlackAnswer, slackCall, slackTokens } from './slack.ts';
 
@@ -79,7 +79,6 @@ export interface Probes {
 
 const exec = promisify(execFile);
 const VERSION = /\d+\.\d+(?:\.\d+)?/;
-const NOT_RUNNING = 'Docker is not running';
 
 // The docker and gh probes are the async twins of the run's own checks, so a page's server never blocks on them.
 export const realProbes: Probes = {
@@ -94,7 +93,8 @@ export const realProbes: Probes = {
     }
   },
   async docker() {
-    if ((await dockerNotReadyAsync(boxImage())) === NOT_RUNNING) return { up: false, error: NOT_RUNNING };
+    const why = await dockerNotReadyAsync(boxImage());
+    if (why === NOT_RUNNING || why?.startsWith('Docker did not answer')) return { up: false, error: why };
     const quarter = await dockerDefaultMemoryMbAsync(); // a step's default limit: a quarter of Docker's memory
     return { up: true, ...(quarter && { memoryMb: quarter * 4 }) };
   },
@@ -199,7 +199,8 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
   /** Why a check that needs Docker cannot run, or undefined when Docker is up. */
   const dockerDown = async () => {
     const { out } = await dockerRun;
-    return out.health === 'ok' ? undefined : out.detail === 'not installed' ? 'Docker is not installed' : NOT_RUNNING;
+    if (out.health === 'ok') return undefined;
+    return out.detail === 'not installed' ? 'Docker is not installed' : out.detail.startsWith('did not answer') ? `Docker ${out.detail}` : out.detail;
   };
 
   // One opencode probe for both its own check and the OpenRouter key's fallback.

@@ -8,9 +8,9 @@ import { findProject, isolationFor } from '../src/isolation.ts';
 import { dockerDefaultMemoryMb, dockerDefaultMemoryMbAsync, dockerHasGvisor, dockerHasGvisorAsync, dockerNotReady, dockerNotReadyAsync } from '../src/project.ts';
 
 /** A stand-in `docker`: an executable that prints `runtimes` for `info`, and exits `info`/`inspect` as told. */
-function fakeDocker(o: { runtimes?: string; info?: number; inspect?: number }): string {
+function fakeDocker(o: { runtimes?: string; info?: number; inspect?: number; sleep?: number }): string {
   const file = join(realpathSync(mkdtempSync(join(tmpdir(), 'lr-docker-'))), 'docker');
-  writeFileSync(file, `#!/bin/sh\ncase "$1" in\n  info) echo '${o.runtimes ?? '{}'}'; exit ${o.info ?? 0};;\n  image) exit ${o.inspect ?? 0};;\nesac\n`);
+  writeFileSync(file, `#!/bin/sh\n${o.sleep ? `sleep ${o.sleep}\n` : ''}case "$1" in\n  info) echo '${o.runtimes ?? '{}'}'; exit ${o.info ?? 0};;\n  image) exit ${o.inspect ?? 0};;\nesac\n`);
   chmodSync(file, 0o755);
   return file;
 }
@@ -30,6 +30,21 @@ test('dockerNotReady: undefined when the image is there; else says what is missi
   );
   assert.equal(dockerNotReady('lamproom:cli', fakeDocker({ info: 1, inspect: 1 })), 'Docker is not running');
   assert.equal(dockerNotReady('lamproom:cli', '/no/such/docker'), 'Docker is not running');
+});
+
+test('dockerNotReady: a Docker that does not answer in time is not "not running"', async () => {
+  const slow = fakeDocker({ sleep: 2 });
+  assert.equal(dockerNotReady('lamproom:cli', slow, 100), 'Docker did not answer in 0.1 s');
+  assert.equal(await dockerNotReadyAsync('lamproom:cli', slow, 100), 'Docker did not answer in 0.1 s');
+});
+
+test('the Docker twins do not block the event loop', async () => {
+  let ticked = false;
+  setTimeout(() => (ticked = true), 50);
+  const p = dockerNotReadyAsync('lamproom:cli', fakeDocker({ sleep: 1 }));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(ticked, true);
+  assert.equal(await p, undefined);
 });
 
 const NO_GVISOR = 'Untrusted runs need gVisor, and this machine\'s Docker has no runsc runtime; set the project to Normal, or run it on a Linux host with gVisor';
