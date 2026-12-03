@@ -20,7 +20,7 @@ import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { artifactPath, execAi, execShell, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
-import { appSettingsProblem, readAppSettings } from './app-settings.ts';
+import { appSettingsForRun, appSettingsProblem, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
@@ -132,8 +132,15 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
     return resume(v.resume, { maxRuns, budget, page: v.page, over: !!v['over-project-budget'] }, deps);
   }
   const yaml = positionals[0];
-  const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;
   const dataDir = dataDirOf(deps);
+  if (!v.check && !v.mermaid) {
+    const bad = settingsRefused(dataDir, print);
+    if (bad) {
+      printErr(`${yaml}: ${bad}, then start again`);
+      return 2;
+    }
+  }
+  const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;
   // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
   const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
   let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }) } : undefined, undefined, models);
@@ -638,6 +645,16 @@ function parseJson(text: string | undefined): unknown {
 }
 
 /**
+ * A `settings.json` that does not parse refuses a run, start or resume: on the defaults it would quietly lose the
+ * app's trust, cap, draft mode and models. One the schema refuses runs on the defaults, as it always has, said so.
+ */
+function settingsRefused(dataDir: string, print: (line: string) => void): string | undefined {
+  const { refused, invalid } = appSettingsForRun(dataDir);
+  if (invalid) print(`-- settings.json is not valid: ${invalid}; this run uses the defaults`);
+  return refused && `${refused}; fix or delete it`;
+}
+
+/**
  * `--resume <dir>`: continues a stopped, paused or crashed flow from its pinned flow.json and its state.json,
  * with the `--max-runs` and budget it started with unless others are given.
  */
@@ -671,6 +688,8 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   // pin they edited must not take the run below its project's tier. A run pinned before isolation was has no project
   // id: it is its folder's project's, and its sandbox was the flow's own.
   const dataDir = dataDirOf(deps);
+  const bad = settingsRefused(dataDir, print);
+  if (bad) return refuse(`${bad}, then resume again`);
   const was = pinned.config.isolation;
   const project = was ? readProjects(dataDir).find((p) => p.id === was.projectId) : findProject(dataDir, pinned.config.folder);
   if (!project) return refuse('its project is gone');

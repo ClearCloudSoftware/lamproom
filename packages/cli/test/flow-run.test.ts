@@ -1736,6 +1736,34 @@ test('a capped run keeps its last good app-level cap when settings.json breaks m
   assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
 });
 
+test('a settings.json that does not parse refuses a start and a resume, naming the file and what to do', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'));
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n')); // paused by the cap
+  const file = join(s.base, 'data', 'settings.json');
+  writeFileSync(file, '{oops');
+  capProject(s, 5, 'pause'); // a resume would go on now
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.equal(s.err.length, 1);
+  assert.ok(s.err[0].startsWith(`flow.yaml: ${file} does not parse: `), s.err[0]);
+  assert.ok(s.err[0].endsWith('; fix or delete it, then start again'), s.err[0]);
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
+  assert.ok(s.err[1].startsWith(`${RUN_DIR}: cannot resume: ${file} does not parse: `), s.err[1]);
+  assert.ok(s.err[1].endsWith('; fix or delete it, then resume again'), s.err[1]);
+  rmSync(file);
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
+});
+
+test('a settings.json the schema refuses runs on the defaults, said in one line', async () => {
+  const s = setup(CHAIN('0'));
+  writeFileSync(join(s.base, 'data', 'settings.json'), JSON.stringify({ budget: 5 }));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.equal(s.out.filter((l) => l.startsWith('-- settings.json')).length, 1, s.out.join('\n'));
+  assert.match(s.out.find((l) => l.startsWith('-- settings.json'))!, /^-- settings\.json is not valid: budget: .+; this run uses the defaults$/);
+  assert.deepEqual(s.err, []);
+});
+
 // --- knowledge assets
 
 /**

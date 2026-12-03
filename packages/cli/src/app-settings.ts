@@ -26,24 +26,38 @@ function upgradeOld(raw: unknown): unknown {
   return out;
 }
 
-/** The file read and checked: the settings it sets, or why it does not pass. No file is no problem. */
-function load(dataDir: string): { data?: Partial<AppSettings>; problem?: string } {
+/**
+ * The file read and checked: the settings it sets, or why it does not pass (`problem`). `unparsed` is set when the
+ * file is not JSON at all, `invalid` (the rule broken) when it is JSON the schema refuses. No file is no problem.
+ */
+function load(dataDir: string): { data?: Partial<AppSettings>; problem?: string; unparsed?: true; invalid?: string } {
   const file = fileOf(dataDir);
   if (!isFile(file)) return {};
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, 'utf8'));
   } catch (e) {
-    return { problem: `${file} does not parse: ${(e as Error).message}` };
+    return { problem: `${file} does not parse: ${(e as Error).message}`, unparsed: true };
   }
   const r = AppSettingsSchema.partial().safeParse(upgradeOld(raw));
   if (r.success) return { data: r.data };
   const { path, message } = r.error.issues[0];
-  return { problem: `${file} is not valid: ${path.length ? `${path.join('.')}: ` : ''}${message}` };
+  const invalid = `${path.length ? `${path.join('.')}: ` : ''}${message}`;
+  return { problem: `${file} is not valid: ${invalid}`, invalid };
 }
 
 /** What is wrong with `settings.json`, if anything: it does not parse, or it breaks a rule of the schema. */
 export const appSettingsProblem = (dataDir: string): string | undefined => load(dataDir).problem;
+
+/**
+ * What a run makes of `settings.json`: `refused` (the whole message) when it does not parse, since a run would
+ * otherwise drop to the defaults' trust, cap and models unseen; `invalid` (the rule broken) when the schema refuses
+ * it, which runs on the defaults as it always has.
+ */
+export function appSettingsForRun(dataDir: string): { refused?: string; invalid?: string } {
+  const l = load(dataDir);
+  return l.unparsed ? { refused: l.problem } : { invalid: l.invalid };
+}
 
 /** The app's settings: the defaults, with what `settings.json` sets over them. A file that does not pass reads as the defaults; `appSettingsProblem` says why. */
 export function readAppSettings(dataDir: string): AppSettings {
