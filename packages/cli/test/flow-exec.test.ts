@@ -11,7 +11,7 @@ import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, execShell, OUTPUT_TAIL, shellEnv } from '../src/flow-exec.ts';
+import { artifactPath, execAi, execShell, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
 
@@ -501,4 +501,16 @@ test('kill() of an agent with no host pid stops it through its provider', async 
   run.kill();
   await run.ended;
   assert.equal(stopped, 1);
+});
+
+test('processStart reads a start time with PowerShell on Windows, and ps elsewhere', () => {
+  const seen: unknown[][] = [];
+  const fake = (status: number, stdout: string) => ((...call: unknown[]) => (seen.push(call), { status, stdout })) as unknown as typeof spawnSync;
+  assert.equal(processStart(4242, 'win32', fake(0, '2026-12-03T09:05:07.1234567+01:00\r\n')), '2026-12-03T09:05:07.1234567+01:00');
+  assert.deepEqual(seen[0].slice(0, 2), ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "(Get-Process -Id 4242).StartTime.ToString('o')"]]);
+  assert.equal((seen[0][2] as { windowsHide?: boolean }).windowsHide, true);
+  assert.equal(processStart(4242, 'win32', fake(1, '')), undefined);
+  assert.equal(processStart(4242, 'linux', fake(0, 'Wed Dec  3 09:05:07 2026\n')), 'Wed Dec  3 09:05:07 2026');
+  assert.deepEqual(seen[2].slice(0, 2), ['ps', ['-o', 'lstart=', '-p', '4242']]);
+  assert.equal((seen[2][2] as { windowsHide?: boolean }).windowsHide, undefined);
 });

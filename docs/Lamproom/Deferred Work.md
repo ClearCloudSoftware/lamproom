@@ -274,17 +274,17 @@ What is left: there is still no graceful stop on Windows. A soft `taskkill` clos
 
 **Confirm on Windows:** an agent step stopped from the page ends within the grace with nothing of it left in `tasklist`; quitting the app leaves no `node` behind.
 
-#### `ps` tells processes apart
+#### `ps` tells processes apart. Fixed in 9.4, unconfirmed on Windows
 
 | Where | Code |
 |---|---|
-| `packages/cli/src/flow-exec.ts:76` | `processStart(pid)`: `ps -o lstart= -p <pid>` |
-| `packages/cli/src/flow-exec.ts:142`, `:359` | the start time logged with each pid |
-| `packages/cli/src/flow-run.ts:496` | `stopLeftovers` compares it, so a reused pid is never killed |
+| `packages/cli/src/flow-exec.ts` (`processStart`) | `ps -o lstart= -p <pid>` on macOS and Linux; on Windows `powershell.exe -NoProfile -NonInteractive -Command "(Get-Process -Id <pid>).StartTime.ToString('o')"`, with `windowsHide: true` |
+| `packages/cli/src/flow-exec.ts` (`execShell`, the agent step's pid log) | the start time logged with each pid |
+| `packages/cli/src/flow-run.ts` (`stopLeftovers`) | compares it, so a reused pid is never killed; on Windows it never targets a pid whose start time is unknown (9.3) |
 
-Windows has no `ps`, so `processStart` always returns `undefined`, and `stopLeftovers` reads every logged process as gone. On macOS and Linux a gone shell's group is still signalled, for what the shell left running. On Windows nothing is signalled: a `taskkill /T` on a pid that may have been reused could end another process. Until this is fixed, `--resume` on Windows stops nothing an earlier host left running.
+On Windows `processStart` now returns PowerShell's ISO 8601 start time, so `stopLeftovers` can tell an earlier host's process from a reused pid and stops it with `taskkill /T`. If PowerShell fails or is missing, the start time is "unknown" and `--resume` stops nothing of that process. The unit test passes `'win32'` and a fake `spawnSync`.
 
-**Fix:** on Windows, read the start time with `powershell -NoProfile -Command "(Get-Process -Id <pid>).StartTime.ToString('o')"`. The logged value and the later reading must use the same format.
+**Confirm on Windows:** two reads of one process give the same string, so `--resume` stops a process an earlier host left running; and the cost per call (a few hundred ms at each step start) is acceptable.
 
 ### Sandboxes on Windows
 

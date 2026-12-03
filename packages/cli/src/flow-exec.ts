@@ -74,12 +74,15 @@ export function shellEnv(env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; remo
 }
 
 /**
- * When process `pid` started, as `ps` prints it; undefined when it has gone or `ps` cannot say. With the pid it
- * tells a run's process from a later one given the same pid.
+ * When process `pid` started: as `ps` prints it, or on Windows as PowerShell's ISO 8601 `StartTime`; undefined when
+ * it has gone or the tool cannot say. With the pid it tells a run's process from a later one given the same pid.
  */
-export function processStart(pid: number): string | undefined {
+export function processStart(pid: number, platform: NodeJS.Platform = process.platform, run = spawnSync): string | undefined {
   if (!(pid > 0)) return undefined;
-  const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  const ps =
+    platform === 'win32'
+      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).StartTime.ToString('o')`], { encoding: 'utf8', windowsHide: true })
+      : run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
   return (ps.status === 0 && ps.stdout.trim()) || undefined;
 }
 
