@@ -128,12 +128,12 @@ export async function dockerNotReadyAsync(image: string, docker = 'docker', time
 type Ran = { status: number | null; timedOut?: boolean; stdout: string };
 const DOCKER_TIMEOUT_MS = 10_000;
 const runSync = (docker: string, args: string[], timeoutMs = DOCKER_TIMEOUT_MS): Ran => {
-  const r = spawnSync(docker, args, { encoding: 'utf8', timeout: timeoutMs });
+  const r = spawnSync(docker, args, { encoding: 'utf8', timeout: timeoutMs, windowsHide: true });
   return { status: r.status, timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT', stdout: r.stdout ?? '' };
 };
 const runAsync = (docker: string, args: string[], timeoutMs = DOCKER_TIMEOUT_MS): Promise<Ran> =>
   new Promise((done) =>
-    execFile(docker, args, { encoding: 'utf8', timeout: timeoutMs }, (err, stdout) => done({ status: err ? null : 0, timedOut: err?.killed === true, stdout: stdout ?? '' })),
+    execFile(docker, args, { encoding: 'utf8', timeout: timeoutMs, windowsHide: true }, (err, stdout) => done({ status: err ? null : 0, timedOut: err?.killed === true, stdout: stdout ?? '' })),
   );
 
 const MEM_TOTAL = ['info', '--format', '{{.MemTotal}}'];

@@ -192,7 +192,7 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 
 ## Desktop app on Windows
 
-What stops Lamproom working on Windows, found while making the Electron app (`feature/electron-app`, 2026-11-15). Items marked "Fixed in 9.1, unconfirmed on Windows" are fixed in code; the rest are not. Nothing has been run on a Windows machine either: every item comes from reading the code, so each fix needs a run on Windows to confirm it.
+What stops Lamproom working on Windows, found while making the Electron app (`feature/electron-app`, 2026-11-15). Items marked "Fixed in 9.x, unconfirmed on Windows" are fixed in code; the rest are not. Nothing has been run on a Windows machine either: every item comes from reading the code, so each fix needs a run on Windows to confirm it.
 
 The app's own shell, `electron/`, is written for Windows. The rest of Lamproom assumes macOS or Linux. Paths below are relative to the repo root.
 
@@ -269,7 +269,7 @@ On Windows, shell steps and clones are no longer `detached`: a child left attach
 
 On Windows, `child.kill('SIGTERM')` ended a process at once. `terminate` (agent CLIs and `opencode serve`) now runs `taskkill /T`, then `taskkill /T /F` after the grace. Quitting the Electron app runs `taskkill /pid <server> /T /F` (`electron/main.js`): the server, its workers and the runs it started all end (D-15 (a)), and `--resume` continues the runs.
 
-What is left: there is still no graceful stop on Windows. A soft `taskkill` closes windows, and a console process with none ignores it, so it ends only at the `/F` after the grace. Agent CLIs can't save their state, and `opencode serve` can't shut down its own children. Windows never delivers `SIGTERM` to lr-run-flow either: run from the app, it stops cleanly only through its `stop` file.
+What is left: there is still no graceful stop on Windows. A soft `taskkill` closes windows, and a console process with none ignores it, so it ends only at the `/F` after the grace. Agent CLIs can't save their state, and `opencode serve` can't shut down its own children. Windows never delivers `SIGTERM` to lr-run-flow either, which stops cleanly on `SIGINT`, `SIGTERM` or `SIGHUP` (`packages/cli/src/flow-run.ts`), and `lr-run-agent` relies on the same signals (`packages/cli/src/run.ts`). Run from the app, lr-run-flow stops cleanly only through its `stop` file.
 
 **Confirm on Windows:** an agent step stopped from the page ends within the grace with nothing of it left in `tasklist`; quitting the app leaves no `node` behind.
 
@@ -281,7 +281,7 @@ What is left: there is still no graceful stop on Windows. A soft `taskkill` clos
 | `packages/cli/src/flow-exec.ts:142`, `:359` | the start time logged with each pid |
 | `packages/cli/src/flow-run.ts:496` | `stopLeftovers` compares it, so a reused pid is never killed |
 
-Windows has no `ps`, so `processStart` always returns `undefined`. `stopLeftovers` then reads every logged process as gone. It skips them, or, for a group, tries the negative-pid kill above.
+Windows has no `ps`, so `processStart` always returns `undefined`, and `stopLeftovers` reads every logged process as gone. On macOS and Linux a gone shell's group is still signalled, for what the shell left running. On Windows nothing is signalled: a `taskkill /T` on a pid that may have been reused could end another process. Until this is fixed, `--resume` on Windows stops nothing an earlier host left running.
 
 **Fix:** on Windows, read the start time with `powershell -NoProfile -Command "(Get-Process -Id <pid>).StartTime.ToString('o')"`. The logged value and the later reading must use the same format.
 

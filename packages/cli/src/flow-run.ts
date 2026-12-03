@@ -527,11 +527,12 @@ function takeLock(path: string): { refused: string } | { stale?: { pid: unknown;
 /**
  * Stops what a lr-run-flow that died left running in `runDir`: the process of each run whose log has a `pid` line
  * and no `result`. A pid is signalled only while its process is the one the log recorded, by its start time:
- * the pid may be another process's by now. A check's group is signalled even when its shell has gone.
+ * the pid may be another process's by now. A check's group is signalled even when its shell has gone, but not on Windows:
+ * there no start time is known, and a tree kill of a reused pid would end someone else's process.
  */
 // ponytail: an agent is signalled by its CLI's pid; what that CLI started and left behind is not reached.
 /** `stopped` counts runs: a check's whole process group is one. */
-async function stopLeftovers(runDir: string): Promise<{ stopped: number; unsure: string[] }> {
+export async function stopLeftovers(runDir: string, platform: NodeJS.Platform = process.platform): Promise<{ stopped: number; unsure: string[] }> {
   const targets: { pid: number; group: boolean }[] = [];
   const unsure: string[] = [];
   let logs: string[] = [];
@@ -554,11 +555,11 @@ async function stopLeftovers(runDir: string): Promise<{ stopped: number; unsure:
     const group = line.group === true;
     const started = processStart(pid);
     if (started === undefined) {
-      if (group) targets.push({ pid, group }); // the shell has gone; what it left in its group has not, perhaps
+      if (group && platform !== 'win32') targets.push({ pid, group }); // the shell has gone; what it left in its group has not, perhaps
     } else if (started === line.started) targets.push({ pid, group });
     else unsure.push(`pid ${pid} (${join(runDir, f)})`);
   }
-  const signal = (sig: NodeJS.Signals | 0) => targets.filter((t) => killTree(t.pid, sig, t.group)); // false: gone
+  const signal = (sig: NodeJS.Signals | 0) => targets.filter((t) => killTree(t.pid, sig, t.group, platform)); // false: gone
   const hit = signal('SIGTERM');
   for (let i = 0; i < 20 && signal(0).length; i++) await new Promise((r) => setTimeout(r, 100)); // 2 s to go quietly
   signal('SIGKILL');

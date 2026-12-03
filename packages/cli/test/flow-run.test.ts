@@ -13,7 +13,7 @@ import { dockerArgs, hostExecHost, ReplayProvider } from '@lamproom/adapters';
 import type { Box } from '@lamproom/adapters';
 import { askBroker } from '@lamproom/ask-user';
 import { processStart } from '../src/flow-exec.ts';
-import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor } from '../src/flow-run.ts';
+import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
 import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
@@ -996,6 +996,22 @@ test('the lr-run-flow after one that died stops the processes its run logs name,
   await delay(100);
   assert.equal(left.signalCode, 'SIGTERM');
   assert.equal(other.exitCode ?? other.signalCode, null);
+});
+
+test('on Windows, --resume never tree-kills a logged pid it cannot tell is still its own', async (t) => {
+  const old = mkdtempSync(join(tmpdir(), 'lr-left-'));
+  const gone = spawnSync('true').pid!; // no start time to compare, as on Windows, where there is no `ps`
+  const line = (o: object) => JSON.stringify(o) + '\n';
+  writeFileSync(join(old, '001-check.jsonl'), line({ kind: 'start' }) + line({ kind: 'pid', pid: gone, group: true, started: 'x' }));
+  const kill = t.mock.method(process, 'kill', (_pid: number, sig?: string | number) => {
+    if (sig === 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    return true;
+  });
+  assert.deepEqual(await stopLeftovers(old, 'win32'), { stopped: 0, unsure: [] });
+  assert.deepEqual(kill.mock.calls.map((c) => c.arguments), []);
+  // On macOS the same log still signals the group, whose shell has gone but whose children may not have.
+  assert.deepEqual(await stopLeftovers(old, 'darwin'), { stopped: 1, unsure: [] });
+  assert.deepEqual(kill.mock.calls[0].arguments, [-gone, 'SIGTERM']);
 });
 
 test('a second Ctrl+C kills a run that its stop did not end', { timeout: 10_000 }, async (t) => {
