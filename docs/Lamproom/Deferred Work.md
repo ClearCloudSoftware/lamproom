@@ -303,7 +303,7 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
 | The *Import markdown* dialog hasn't been used in a browser | The route was checked with `curl` against a dev server (parser path, note saved, project page 200). The paste box, file picker and toast haven't been seen | `app/projects/import-markdown.tsx` |
 | The importer needs `CLAUDE_CODE_OAUTH_TOKEN` on this machine | Its run is sandboxed like any run, so without the token it never starts and the parser reads every backlog. The note says so | Run `claude setup-token` and set the token where Lamproom runs |
-| The parser reads only `##` headings as tasks | [[Backlog File Shapes]] says the reference also took `###`. The stack's parser keeps `##` only (a test pins it), so a `###`-per-task file goes to the agent, or is lost when the agent fails | `packages/adapters/src/ticket/markdown/normalize.ts` |
+| The parser drops `###` sections under a `##` | A file with no `##` reads its `###` headings as tasks (their sections are then `####`). A file with a `##` still reads only `##` as tasks, so a `###` in it is a section or dropped, and a file that mixes the two loses its `###` tasks to the agent, or entirely when the agent fails. [[Backlog File Shapes]] says the reference took `###` as tasks | `packages/adapters/src/ticket/markdown/normalize.ts` |
 
 ## Board
 
