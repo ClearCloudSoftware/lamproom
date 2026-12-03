@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
@@ -32,6 +32,19 @@ function stepSetup(ctx: Partial<ExecContext> = {}) {
   };
   return { folder, ctx: full, artifact: (type: string) => readFileSync(artifactPath(full.artifactsDir, type), 'utf8') };
 }
+
+/** Resolves once `done()` holds, or fails saying `what` after 2 s: under load, a process takes a while to start or end. */
+async function waitFor(done: () => boolean, what: string) {
+  for (const until = Date.now() + 2000; !done(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > until) assert.fail(what);
+}
+
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 
 /** Runs `command` as the check step, which writes check_output. */
 function check(command: string) {
@@ -72,16 +85,14 @@ test('a check ends when its shell exits, and a background command it left is sto
   assert.ok(Date.now() - at < 2000, `took ${Date.now() - at} ms`);
   assert.equal(artifact('check_output'), 'started\n');
   const pid = Number(readFileSync(join(folder, 'bg.pid'), 'utf8'));
-  await new Promise((r) => setTimeout(r, 100));
-  assert.throws(() => process.kill(pid, 0), 'the background sleep is still running');
+  await waitFor(() => !alive(pid), 'the background sleep is still running');
 });
 
 test('a background command that redirected its output is stopped too', async () => {
   const { run, folder } = check('sleep 5 > /dev/null 2>&1 & echo $! > bg.pid; echo started');
   assert.deepEqual(await run.ended, { costUsd: 0, outcome: 'pass' });
   const pid = Number(readFileSync(join(folder, 'bg.pid'), 'utf8'));
-  await new Promise((r) => setTimeout(r, 100));
-  assert.throws(() => process.kill(pid, 0), 'the background sleep is still running');
+  await waitFor(() => !alive(pid), 'the background sleep is still running');
 });
 
 test('a shell that cannot run its command, or dies by a signal, is a setup failure, not a fail', async () => {
@@ -118,8 +129,8 @@ test('a check says its last line of output, and its log keeps the tail, with or 
 });
 
 test('a stopped check keeps the output it had, and ends with the reason it was stopped for', async () => {
-  const { run, artifact } = check('echo partial; sleep 30');
-  await new Promise((r) => setTimeout(r, 200));
+  const { run, artifact, folder } = check('echo partial; touch started; sleep 30');
+  await waitFor(() => existsSync(join(folder, 'started')), 'the check never started');
   run.stop('timed out after 0.1 minutes');
   assert.deepEqual(await run.ended, { costUsd: 0, error: 'timed out after 0.1 minutes' });
   assert.equal(artifact('check_output'), 'partial\n');

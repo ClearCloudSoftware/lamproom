@@ -255,8 +255,9 @@ test('a relay that stops answering ends the step instead of hanging it', async (
     const e = await Promise.race([err, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('still waiting after 5 s')), 5000))]);
     assert.match(e.message, /stopped answering/);
   } finally {
+    // Only this relay's own sleep: a machine-wide `pkill -f 'sleep 30$'` also ended other files' checks mid-test.
+    spawnSync('pkill', ['-P', String(frozen.pid)]);
     frozen.kill('SIGCONT');
     frozen.kill('SIGKILL');
-    spawnSync('pkill', ['-f', 'sleep 30$']);
   }
 });

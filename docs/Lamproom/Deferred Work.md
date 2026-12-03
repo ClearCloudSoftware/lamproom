@@ -221,14 +221,16 @@ Found by the page's final review and left unfixed. None blocks merging. Line num
   Agents into the server's own `process.env` (`applySavedKey`), so afterwards it reads as exported and **Remove**
   takes effect only after Lamproom restarts. The OpenRouter key works the same way. The app still takes nothing but
   `PATH` from your shell (`electron/path.js`); saving the token in Settings is how it gets one.
-- **Some existing tests are flaky under load.** These files time out or hang when the whole suite runs at full
-  parallelism, and pass when run alone:
-  - `packages/adapters/test/opensandbox-relay.test.ts`
-  - `packages/adapters/test/opencode-provider.test.ts` (the `stop()` test)
-  - `packages/cli/test/clone.test.ts`
+- **Some existing tests are flaky under load.** These time out or hang now and then while the whole suite runs at
+  full parallelism, and pass when run alone (seen 2026-12-03 on `fix/deferred-work`):
+  - `packages/cli/test/clone.test.ts`: "a clone that finished stays done…" and "a repo whose `.lamproom.yaml` does
+    not pass…" (timeouts)
+  - `packages/cli/test/flow-run.test.ts`: "a lock a check deletes is taken again"
+  - `packages/adapters/test/opensandbox-relay.test.ts`: hung once
 
-  The doctor branch doesn't touch them. A run with `--test-concurrency=4` passes: 729 tests, 704 pass, 0 fail, 25
-  live tests skipped.
+  The cause found so far is fixed: the relay test ran a machine-wide `pkill -f 'sleep 30$'`, which ended other
+  files' checks mid-test, and `flow-exec.test.ts` waited fixed times for processes to start or end. The cases above
+  still need a cause; clone.test.ts's comment about avoiding `sleep 30` is now stale.
 - **`next dev` once exited with code 1 to show an upgrade notice** for a security advisory on Next 16.4.1, before
   serving anything; starting it again served normally. Worth checking whether Next has a patched release.
 
