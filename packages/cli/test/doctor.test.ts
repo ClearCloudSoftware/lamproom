@@ -184,7 +184,7 @@ test('runDoctor: optional broken is warn, never fail', async () => {
 
 test('runDoctor: skips with a reason when not needed', async () => {
   const r = await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: flows(), env: {}, probes: fakeProbes() });
-  for (const id of ['docker.gvisor', 'token.claude', 'opensandbox', 'slack', 'openrouter']) {
+  for (const id of ['docker.gvisor', 'token.claude', 'opensandbox', 'slack', 'openrouter', 'ollama']) {
     assert.equal(byId(r, id).status, 'skip', id);
     assert.ok(byId(r, id).detail, id);
   }
@@ -294,6 +294,10 @@ test('renderReport: groups, marks and summary as in the spec sample', () => {
   assert.match(t, /^ {2}– gVisor/m);
   assert.match(t, /^ {2}! opencode/m);
   assert.match(t, /^Not ready: 1 problem stops runs, 1 warning\.$/m);
+});
+
+test('renderReport: a data folder outside this one prints in full', () => {
+  assert.match(renderReport(sampleReport(), false), /· data \/d$/m);
 });
 
 test('renderReport: ready summaries', () => {

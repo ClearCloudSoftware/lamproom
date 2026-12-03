@@ -15,9 +15,10 @@ const NEEDED_AT = 44;
 export function renderReport(r: DoctorReport, color: boolean): string {
   const paint = (code: string, s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
   const { context: c, summary: s } = r;
+  const rel = relative(process.cwd(), c.dataDir);
   const projects = c.projects.length ? c.projects.map((p) => `${p.name} (${TRUST[p.trust].label})`).join(', ') : 'none yet';
   const lines = [
-    `Lamproom doctor · ${OS[r.host.platform] ?? r.host.platform} ${r.host.arch} · data ${relative(process.cwd(), c.dataDir) || '.'}`,
+    `Lamproom doctor · ${OS[r.host.platform] ?? r.host.platform} ${r.host.arch} · data ${rel.startsWith('..') ? c.dataDir : rel || '.'}`,
     `Projects: ${projects} · new projects: ${TRUST[c.defaultTrust].label}`,
     '',
   ];

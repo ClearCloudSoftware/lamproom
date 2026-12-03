@@ -318,6 +318,7 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
     ollama: {
       group: 'models', label: 'Ollama', need: needs.ollama, why: needs.why.ollama,
       run: async () => {
+        if (needs.ollama === 'no') return notNeeded('ollama');
         const s = await p.ollama(dataDir);
         if (s.error || !s.models) return broken(s.error ?? `Ollama does not answer on ${s.address}`, 'start Ollama');
         return ok(`${s.version ?? 'unknown version'}, ${plural(s.models.length, 'model')} on ${s.address}`, s.version ?? undefined);
@@ -363,6 +364,8 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
 
   // Docker, gVisor and gh first, one after another: an injected probe that blocks (a sync one) then cannot expire the
   // other probes' timers. The real ones are async; this keeps the guarantee whatever is passed in.
+  // ponytail: with Docker stuck this holds every other check back for about 20 s, plus gh's own time. Drop the phase,
+  // and its test, once no blocking probe can be passed in.
   const first = new Map<CheckId, Awaited<typeof dockerRun>>([['docker', await dockerRun]]);
   for (const id of ['docker.gvisor', 'github'] as const) first.set(id, await timed(specs[id].run));
   const results = await Promise.all(CHECK_IDS.map((id) => first.get(id) ?? timed(specs[id].run)));

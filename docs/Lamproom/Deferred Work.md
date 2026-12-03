@@ -180,17 +180,6 @@ None of these blocks merging. Each names the file, what's wrong, and a fix. Line
      is keyed by adapter, so the two are inconsistent.
    - **Fix:** in `readSetup`, also record each flow's adapters (`st.run.adapter`). Key `opencode` on the adapter, and
      `openrouter`/`ollama` on the model.
-3. **Ollama is probed when nothing needs it, and that creates `data/`.**
-   - **Where:** `doctor.ts:316`.
-   - **What's wrong:** on a fresh clone with Ollama running, the `refreshOllama` cache write creates the data folder,
-     while the `data` check in the same report says "no data folder yet".
-   - **Fix:** skip the Ollama probe when its need is `no`, as `opensandbox` does. Or run the `data` check before the
-     others.
-4. **The header can print a long relative path.**
-   - **Where:** `doctor-cli.ts:28`.
-   - **What's wrong:** `relative(process.cwd(), dataDir)` prints `../../..` chains when the data folder is outside the
-     current folder.
-   - **Fix:** print the absolute path when the relative one starts with `..`.
 
 Also found, not fixed: an unparseable Node version string grades as `ok`, because `NaN` comparisons are false
 (`doctor.ts`, the `node` check). `process.version` is always well formed, so this can't happen in practice; a guard
@@ -222,13 +211,9 @@ Spec: `docs/superpowers/specs/2026-11-17-doctor-page-design.md`; plan: `docs/sup
 
 Found by the page's final review and left unfixed. None blocks merging. Line numbers are at `3b4d76d`.
 
-1. **Docker, gVisor and `gh` still run one after another before the other checks.**
-   - **Where:** `doctor.ts:359-360`.
-   - **What's wrong:** the real probes are all async now; the serial phase only guards an injected sync probe (the
-     test `runDoctor: a blocking (spawnSync-like) probe does not time out the async ones`). With Docker stuck, the
-     page waits about 20 s (`image inspect` then `info`) plus 10 s (gVisor) before the other checks start.
-   - **Fix:** start `github` with the rest; keep only the checks that wait on `dockerRun` behind it. Or accept it and
-     say so in a `ponytail:` comment.
+1. **Docker, gVisor and `gh` still run one after another before the other checks.** Accepted; named in the code (a
+   `ponytail:` comment on the serial phase in `doctor.ts`). With Docker stuck the page waits about 20 s, plus `gh`'s time.
+   The phase goes, with its test, once no blocking probe can be passed in.
 2. **Two docs nits in [[Running Agent Work]].**
    - Line 10 still says the page reflects the notes "as of 2026-11-13"; *Check your machine* is from 2026-11-17.
    - Line 123 lists each check's fields as always including `fix`; `fix` appears only when there is one, and the
