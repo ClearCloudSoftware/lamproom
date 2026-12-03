@@ -732,6 +732,8 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
         return refuse(`${(e as Error).message}: its edits cannot be resumed; start the flow again`);
       }
     }
+    // A dead host's questions have no one waiting; the steps they came from run again and ask afresh.
+    for (const d of ['asks', 'answers']) rmSync(join(runDir, d), { recursive: true, force: true });
     print(`-- resuming ${typed}`);
     capped.lines.forEach((l) => print(l));
     const runs = given.maxRuns ?? pinned.maxRuns ?? Infinity;

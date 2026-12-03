@@ -776,6 +776,19 @@ test('a paused flow resumes from its pinned copy and asks its open gate again', 
   assert.ok(s.script.timeline.includes('start:ship'));
 });
 
+test('--resume clears the asks and answers a dead host left', { timeout: 10_000 }, async () => {
+  const s = setup(GATE, { review: ['none'] });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3);
+  for (const d of ['asks', 'answers']) {
+    mkdirSync(join(s.runDir, d), { recursive: true });
+    writeFileSync(join(s.runDir, d, 'x.json'), '{}');
+  }
+  s.deps.answer = deciding('approve').answer;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
+  assert.equal(existsSync(join(s.runDir, 'asks')), false);
+  assert.equal(existsSync(join(s.runDir, 'answers')), false);
+});
+
 test('--resume refuses a missing state, another version, a finished flow and a held lock', { timeout: 10_000 }, async () => {
   const done = setup(SHELL_ONLY);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], done.deps), 0);
