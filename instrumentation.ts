@@ -6,12 +6,25 @@
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs' || process.env.NEXT_PHASE === 'phase-production-build') return;
-  const { apiKey } = await import('./app/api/flows/key.ts');
-  console.log(`Lamproom: open http://localhost:${process.env.PORT ?? 3000}/?key=${apiKey()}`);
-  const { failRunningImports, openDb } = await import('./packages/cli/src/storage.ts');
+  // A step that throws is said and skipped: Next stops the server when register() throws, and the rest must start.
+  // Writes still need the key; `refused` makes it on the first one if it could not be made here.
+  const step = async (what: string, f: () => unknown) => {
+    try {
+      await f();
+    } catch (e) {
+      console.error(`-- ${what}: ${(e as Error).message}`);
+    }
+  };
+  await step("Lamproom's API key", async () => {
+    const { apiKey } = await import('./app/api/flows/key.ts');
+    console.log(`Lamproom: open http://localhost:${process.env.PORT ?? 3000}/?key=${apiKey()}`);
+  });
   const { join } = await import('node:path');
   const { dataDir, runsDir } = await import('./app/api/flows/local.ts');
-  failRunningImports(openDb(join(dataDir(), 'lamproom.db')), 'Lamproom restarted during the import; import again');
+  await step('imports a restart cut off', async () => {
+    const { failRunningImports, openDb } = await import('./packages/cli/src/storage.ts');
+    failRunningImports(openDb(join(dataDir(), 'lamproom.db')), 'Lamproom restarted during the import; import again');
+  });
   const { startScheduler } = await import('./packages/cli/src/knowledge-run.ts');
   startScheduler(dataDir(), runsDir());
   const { startEscalation } = await import('./packages/cli/src/escalation.ts');
