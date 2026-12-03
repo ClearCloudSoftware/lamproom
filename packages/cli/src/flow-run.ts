@@ -670,8 +670,8 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const stateText = readText(join(runDir, 'state.json'));
   if (stateText === undefined) return refuse('no state.json');
   const parsed = parseJson(stateText);
-  if (parsed === undefined) return refuse('state.json is not JSON');
-  if (!StateSchema.safeParse(parsed).success) return refuse("state.json is not a flow's state");
+  if (parsed === undefined) return refuse('state.json is not JSON; start the flow again');
+  if (!StateSchema.safeParse(parsed).success) return refuse("state.json is not a flow's state; start the flow again");
   const state = parsed as FlowState;
   const text = readText(join(runDir, 'flow.json'));
   if (text === undefined) return refuse('no flow.json');
@@ -696,7 +696,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   if (!owns(project, realpathSync.native(pinned.config.folder))) return refuse(`its folder is no longer in its project ${project.name}`);
   // The innermost owner, as a start takes it: an edited pin must not move a nested project's run onto an outer one.
   const home = findProject(dataDir, pinned.config.folder);
-  if (home?.id !== project.id) return refuse(`the pin names project ${project.id}, but the folder belongs to ${home?.name ?? 'no project'}`);
+  if (home?.id !== project.id) return refuse(`the pin names project ${project.id}, but the folder belongs to ${home?.name ?? 'no project'}; start the flow again`);
   const now = isolate(project, was ? was.flowSandbox : pinned.config.sandbox, pinned.config.steps, dataDir, deps);
   if ('refused' in now) {
     now.refused.forEach((l) => printErr(`${typed}: cannot resume: ${l}`));

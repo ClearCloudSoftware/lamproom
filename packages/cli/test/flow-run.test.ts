@@ -821,7 +821,7 @@ test('--resume refuses a missing state, another version, a finished flow and a h
     assert.deepEqual(done.err, [`${RUN_DIR}: cannot resume: ${why}`]);
   };
   writeFileSync(pinned, goodPin);
-  for (const [text, why] of [['{ not json', 'state.json is not JSON'], ['{}', "state.json is not a flow's state"], ['{"status":"running"}', "state.json is not a flow's state"]] as const) {
+  for (const [text, why] of [['{ not json', 'state.json is not JSON; start the flow again'], ['{}', "state.json is not a flow's state; start the flow again"], ['{"status":"running"}', "state.json is not a flow's state; start the flow again"]] as const) {
     writeFileSync(state, text);
     await refusal(why);
   }
@@ -1570,7 +1570,7 @@ test("--resume refuses a pin naming another project than the folder's own", { ti
   writeFileSync(file, JSON.stringify([...projects, { ...projects[0], id: 'p-2', name: 'outer', slug: 'outer', repoPath: s.base }])); // the outer project owns proj too
   editPin(join(s.runDir, 'flow.json'), (c) => void (c.isolation.projectId = 'p-2'));
   assert.equal(await runFlow(['--resume', RUN_DIR, '--budget-usd', '1'], s.deps), 2, s.out.join('\n'));
-  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the pin names project p-2, but the folder belongs to proj`]);
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the pin names project p-2, but the folder belongs to proj; start the flow again`]);
 });
 
 test("a docker box mounts the repo's git dir read-only over the folder, so host-side git never runs a box's hooks", () => {
