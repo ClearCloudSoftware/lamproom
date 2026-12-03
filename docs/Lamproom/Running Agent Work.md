@@ -365,7 +365,7 @@ Agent Providers is the layer that lets Lamproom drive different AI coding CLIs t
 | `RunSpec` | Everything needed to launch one attempt of one step: `prompt` (a six-part `PromptParts`), `model`, `effort`, `toolPolicy`, `tools`, `capabilities`, `cwd`, `exec`, `resume`, `limits`, `permissionMode`, `systemPrompt`, and `guards`. |
 | `AgentRun` | The live handle that `launch()` returns without blocking: `sessionId` and `pid` (both promises), `events`, `result`, and `stop()`. |
 | `RunResult` | `{ usage, exitCode, outcome?, error? }`. A set `error` means the run failed, even at exit code `0`. An unset `outcome` is never a pass. |
-| `NormalizedEvent` | One of eight kinds: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, and `error`. Each event can carry the native message as `raw`. |
+| `NormalizedEvent` | One of nine kinds: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `warning`, and `error`. Each event can carry the native message as `raw`. |
 | Provider capability | One of eleven flags, such as `effort`, `resume_fork`, `mcp_tools`, `native_cost`, and `tool_hooks`, that says what a CLI supports. |
 | Logical model id | A provider-neutral model name that `resolveModel` maps to a native id. As built, there is no shared vocabulary (see *Limits and status*). |
 | Approved model | An OpenCode model you approved under **Settings → Agents → OpenCode models**. An OpenCode step runs only on one, free or paid. |
@@ -484,7 +484,7 @@ To add a provider, follow the acceptance test from the design:
 - [[AgentProvider Port|The port's four members and an adapter's two jobs]]
 - [[Run Spec|Every RunSpec field, tool policy, and guard rule]]
 - [[Agent Run Handle And Result|How a run is stopped, settles, and fails]]
-- [[Normalized Event Envelope|The eight event kinds and where each comes from]]
+- [[Normalized Event Envelope|The nine event kinds and where each comes from]]
 - [[Capability Negotiation|Designed graceful degradation per missing capability]]
 - [[Run Config Reference|Every field of the lr-run-agent YAML file]]
 - [[OpenCode Models|Approved OpenCode models from OpenRouter and Ollama, their warnings, and the saved key]]

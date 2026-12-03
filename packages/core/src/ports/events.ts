@@ -26,8 +26,9 @@ export interface Usage {
 export const ZERO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, numTurns: 0 };
 
 /**
- * The eight normalized event kinds. `usage` carries running totals for the run
- * so far, emitted mid-run so the live view shows a running number. `raw`
+ * The nine normalized event kinds. `usage` carries running totals for the run
+ * so far, emitted mid-run so the live view shows a running number. `warning`
+ * says something went on past a problem (an effort dropped, a provider retry); it never fails the run. `raw`
  * carries the native message the event came from, for `run_events.raw`; an
  * error the adapter raises with no native message behind it (a thrown
  * exception, a limit it enforces) has none.
@@ -40,5 +41,6 @@ export type NormalizedEvent = (
   | { type: 'system'; sessionId?: string }
   | { type: 'usage'; usage: Usage }
   | { type: 'result'; usage: Usage; outcome?: 'pass' | 'fail' }
+  | { type: 'warning'; message: string }
   | { type: 'error'; message: string }
 ) & { raw?: unknown };

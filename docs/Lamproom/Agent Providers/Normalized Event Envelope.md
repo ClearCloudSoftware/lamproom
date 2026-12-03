@@ -8,17 +8,18 @@ module: Agent Providers
 *"The universal seam — already half-present in `run_events.type`. Each adapter parses its native stream (`stream-json` for Claude; Codex's own event format) into exactly these seven kinds. The viewer, cost ledger, and engine never see provider JSON."* (`01-ports.md`, *The normalized event envelope*)
 
 > [!warning] The shipped code differs
-> - There are eight kinds: `usage` was added on 2026-10-18 ([[Agent Providers Open Questions]] #9), and any event may carry `raw`.
+> - There are nine kinds: `usage` was added on 2026-10-18 ([[Agent Providers Open Questions]] #9), `warning` after it, and any event may carry `raw`.
 > - No adapter parses lines. Claude iterates the typed messages that the Agent SDK's `query()` yields (the SDK reads the CLI's `stream-json` itself). OpenCode reads its server's SSE events.
 > - There is no `seq` and no `run_events` table: both belong to the runner, which is not built. `lr-run-agent` writes each event, `raw` included, as an `event` line in `runs/<stamp>-<adapter>.jsonl`.
 > - Tool events keep each provider's own names and shapes (see *Tool events stay provider-shaped*).
 
-## The eight kinds
+## The nine kinds
 
 ```ts
 /**
- * The eight normalized event kinds. `usage` carries running totals for the run
- * so far, emitted mid-run so the live view shows a running number. `raw`
+ * The nine normalized event kinds. `usage` carries running totals for the run
+ * so far, emitted mid-run so the live view shows a running number. `warning`
+ * says something went on past a problem (an effort dropped, a provider retry); it never fails the run. `raw`
  * carries the native message the event came from, for `run_events.raw`; an
  * error the adapter raises with no native message behind it (a thrown
  * exception, a limit it enforces) has none.
@@ -31,6 +32,7 @@ export type NormalizedEvent = (
   | { type: 'system'; sessionId?: string }
   | { type: 'usage'; usage: Usage }
   | { type: 'result'; usage: Usage; outcome?: 'pass' | 'fail' }
+  | { type: 'warning'; message: string }
   | { type: 'error'; message: string }
 ) & { raw?: unknown };
 ```
@@ -50,6 +52,7 @@ The *Consumed by* column below is inferred from those four consumers and the fie
 | `system` | `sessionId?` | `AgentRun.sessionId` |
 | `usage` | `usage`, the running totals | Live viewer's running number; `RunResult.usage` for a run that ends before its result |
 | `result` | `usage`, `outcome?` | Cost ledger, `RunResult` |
+| `warning` | `message` | Viewer |
 | `error` | `message` | Viewer, run error |
 
 PRD §5's `run_events.type` lists the first seven: *"normalised: 'assistant_text'|'thinking'|'tool_use'|'tool_result'|'system'|'result'|'error'"*.
@@ -64,9 +67,10 @@ Where each kind comes from:
 | `system` | the first `system/init` only | made by the adapter from the session create, fork or resume |
 | `usage` | `message_start` and `message_delta` stream events | each `step-finish` part |
 | `result` | the `result` message | the root session's `session.idle` |
+| `warning` | none | an effort the model has no variant for (the adapter, before the prompt); a root-session `retry` status (`retry 2: <message>; next try in 4 s`) |
 | `error` | an `is_error` result, emitted just after `result`; an assistant message error (`assistant error: rate_limit`); a thrown SDK error; a plugin that did not load | an assistant-message error or `session.error` in any of the run's sessions, except `ContextOverflowError`; the adapter's `max_turns:` and `max_budget:`, before `result`; a failure of the adapter's own, such as a server that would not start, a guard plugin that did not load, or a server that ended the run early |
 
-OpenCode counts a subagent's session as the run's own. Both adapters emit nothing for a native message they do not map, such as hook, status and rate-limit records ([[Agent Providers Open Questions]] #7; [[Stream Parsing And Normalization]]).
+OpenCode counts a subagent's session as the run's own. Both adapters emit nothing for a native message they do not map, such as hook, other status and rate-limit records ([[Agent Providers Open Questions]] #7; [[Stream Parsing And Normalization]]).
 
 The [[Replay Provider]] emits its scripted events unchanged, and reads them as a real provider would. A scripted `error` fails the run, `usage` events set the totals a stop keeps, and the session id comes from `script.sessionId` or the first `system` event. Before 2026-10-22, a scripted `error` still ended the run with exit 0 and no `error`. This was decided on 2026-10-22 and is open to Alex's review ([[Agent Providers Open Questions]] #20).
 

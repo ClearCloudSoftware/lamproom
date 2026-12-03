@@ -49,6 +49,8 @@ export function lineOf(l: Record<string, unknown>): Line | null {
           const text = `${Math.round((u.input ?? 0) / 1000)}k in · ${((u.output ?? 0) / 1000).toFixed(1)}k out · ${u.numTurns ?? 0} turns${money(u.costUsd)}`;
           return { at, type: e.type, text: e.outcome ? `${e.outcome} · ${text}` : text, tone: 'cost' };
         }
+        case 'warning':
+          return { at, type: 'warning', text: short(e.message, 400) };
         case 'error':
           return { at, type: 'error', text: short(e.message, 400), tone: 'bad' };
       }

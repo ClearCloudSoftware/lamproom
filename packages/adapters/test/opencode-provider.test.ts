@@ -107,6 +107,15 @@ test('passes effort as a variant the model has', async () => {
   assert.equal(requests().find((r) => r.path === '/session/ses_fake1/prompt_async')!.body.variant, 'high');
 });
 
+test('an effort the model has no variant for runs without it, with a warning', async () => {
+  const { spec, provider, requests } = setup([idle]);
+  const events = await drain(provider().launch({ ...spec, effort: 'low' }).events);
+  const warnings = events.filter((e) => e.type === 'warning');
+  assert.equal(warnings.length, 1);
+  assert.match((warnings[0] as { message: string }).message, /no low variant/);
+  assert.equal('variant' in requests().find((r) => r.path === '/session/ses_fake1/prompt_async')!.body, false);
+});
+
 test('answers permission requests per mode', async () => {
   const child = { type: 'session.created', properties: { sessionID: 'ses_child', info: { id: 'ses_child', parentID: '$SESSION' } } };
   const script = [child, asked('per_1', '$SESSION', 'bash'), asked('per_2', 'ses_child', 'edit'), idle];

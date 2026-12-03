@@ -83,6 +83,14 @@ export function createNormalizer(rootSessionID: string): (event: Event) => Norma
         if (event.properties.error?.name === 'ContextOverflowError') return [];
         return [{ type: 'error', message: describe(event.properties.error), raw }];
 
+      case 'session.status': {
+        const s = event.properties.status;
+        // `next` is the time of the next try, in ms since the epoch
+        return s.type === 'retry'
+          ? [{ type: 'warning', message: `retry ${s.attempt}: ${s.message}; next try in ${Math.max(0, Math.round((s.next - Date.now()) / 1000))} s`, raw }]
+          : [];
+      }
+
       case 'session.idle':
         return event.properties.sessionID === rootSessionID ? [{ type: 'result', usage: { ...usage }, raw }] : [];
 

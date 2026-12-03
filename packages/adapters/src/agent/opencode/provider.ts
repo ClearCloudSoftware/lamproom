@@ -207,6 +207,10 @@ export class OpencodeProvider implements AgentProvider {
         sessionID = session.id;
         emit({ type: 'system', sessionId: session.id, raw: session });
 
+        if (spec.effort && !pickVariant(spec.effort, variants)) {
+          emit({ type: 'warning', message: `${model} has no ${spec.effort} variant; running without effort` });
+        }
+
         // OpenCode logs a plugin that fails to load and carries on; never run unguarded while claiming tool_hooks.
         const marker = join(configHome, 'lamproom-guard.loaded');
         if (spec.guards && !(await (exec.exists?.(marker) ?? Promise.resolve(existsSync(marker))))) throw new Error('guard plugin not loaded');
