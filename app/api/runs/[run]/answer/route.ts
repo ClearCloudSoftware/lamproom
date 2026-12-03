@@ -14,6 +14,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ run
   if (!input.success) return Response.json({ error: 'send { id, answers }' }, { status: 400 });
   const why = answerAsk(runsDir(), run, input.data.id, input.data.answers);
   if (why) return Response.json({ error: why === 'already answered' ? (closedText(dataDir(), runsDir(), run, input.data.id) ?? 'Already answered in Lamproom.') : why }, { status: 409 });
-  void noteAnswered(dataDir(), runsDir(), run, input.data.id, input.data.answers, 'Lamproom').catch((e) => console.error(`-- escalation: ${(e as Error).message}`));
+  void noteAnswered(dataDir(), runsDir(), run, input.data.id, input.data.answers, 'Lamproom');
   return Response.json({ ok: true });
 }

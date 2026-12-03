@@ -138,10 +138,12 @@ export async function escalationTick(dataDir: string, runsDir: string, o: TickOp
       return;
     }
     posts++;
+    update(dataDir, (s) => void (s.asks[key] = entry)); // before the post: an answer landing meanwhile finds it, and keeps its source
     const res = await post(bot, ctx.escalation.channel, askMessage({ project: ctx.project, run: r.name, ask, address: ctx.address }), o.base);
     if (!res.ok) log(`-- escalation: ${ctx.project}: could not post to ${ctx.escalation.channel}: ${res.error}`);
     update(dataDir, (s) => {
-      s.asks[key] = { ...entry, ...(res.ok ? { slackChannel: String(res.channel), ts: String(res.ts) } : { error: res.error }) };
+      const closed = s.asks[key]?.closed; // answered meanwhile: now there is a message to repaint, unless the post failed
+      s.asks[key] = { ...entry, ...(res.ok ? { slackChannel: String(res.channel), ts: String(res.ts) } : { error: res.error }), ...(closed && { closed: { ...closed, painted: !res.ok } }) };
       noteProblem(s, ctx.escalation.channel, res.ok ? undefined : res.error);
     });
   };
@@ -223,15 +225,19 @@ async function budgetTick(dataDir: string, runs: ReturnType<typeof listRuns>, no
 /** The page (or Slack) answered `<run>/<id>`: if it was escalated, its message says so now. */
 export async function noteAnswered(dataDir: string, runsDir: string, run: string, id: string, answers: Record<string, unknown>, by: 'Lamproom' | 'Slack', o: { slackUser?: string; base?: string } = {}): Promise<void> {
   const key = `${run}/${id}`;
-  let e: Escalated | undefined;
-  update(dataDir, (s) => {
-    const x = s.asks[key];
-    if (!x || x.closed) return;
-    const picked: Answers = Object.fromEntries(x.ask.questions.map((q) => [q.id, (answers[q.id] === '' ? null : (answers[q.id] ?? null)) as Answers[string]]));
-    x.closed = { by, at: new Date().toISOString(), answers: picked, ...(o.slackUser && { slackUser: o.slackUser }), painted: !x.ts };
-    e = x;
-  });
-  if (e?.ts) await paint(dataDir, key, e, o.base);
+  try {
+    let e: Escalated | undefined;
+    update(dataDir, (s) => {
+      const x = s.asks[key];
+      if (!x || x.closed) return;
+      const picked: Answers = Object.fromEntries(x.ask.questions.map((q) => [q.id, (answers[q.id] === '' ? null : (answers[q.id] ?? null)) as Answers[string]]));
+      x.closed = { by, at: new Date().toISOString(), answers: picked, ...(o.slackUser && { slackUser: o.slackUser }), painted: !x.ts };
+      e = x;
+    });
+    if (e?.ts) await paint(dataDir, key, e, o.base);
+  } catch (err) {
+    console.error(`-- escalation: ${(err as Error).message}`); // the answer is already written; only the note failed
+  }
 }
 
 /** Why `<run>/<id>` can no longer be answered, or undefined while it still can: its host is alive and the ask is there. */
