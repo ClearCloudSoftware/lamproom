@@ -75,7 +75,7 @@ export class OpencodeProvider implements AgentProvider {
     return id;
   }
 
-  async listModels(): Promise<ProviderModel[]> {
+  async listModels(signal?: AbortSignal): Promise<ProviderModel[]> {
     const configHome = await mkdtemp(join(tmpdir(), 'lr-oc-'));
     const password = randomBytes(24).toString('hex');
     let server: StartedServer | undefined;
@@ -92,7 +92,7 @@ export class OpencodeProvider implements AgentProvider {
         throwOnError: true,
         headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
       });
-      const { data } = await client.config.providers();
+      const { data } = await client.config.providers(undefined, { signal });
       if (!data) throw new Error('empty response from the opencode server');
       return modelsFromProviders(data.providers);
     } finally {

@@ -46,12 +46,12 @@ test('a list that throws, or never answers, keeps the old file and says why', as
   const ok = await refreshAgentModels(data, 'claude-code', undefined, async () => [m('sonnet')], T0);
   const bad = await refreshAgentModels(data, 'claude-code', 0, async () => { throw new Error('not signed in'); }, T0);
   assert.deepEqual(bad, { list: ok.list, error: "could not list claude-code's models: not signed in" });
-  const hung = await refreshAgentModels(data, 'claude-code', 0, () => new Promise(() => {}), T0, 20);
+  const hung = await refreshAgentModels(data, 'claude-code', 0, (_c, _p, signal) => new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))), T0, 20);
   assert.deepEqual(hung, { list: ok.list, error: "could not list claude-code's models: no answer in 0.02 s" });
   assert.deepEqual(readAgentModels(data, 'claude-code'), ok.list);
 });
 
-test('one list per CLI at a time: concurrent refreshes share it, and a hung one is not started again until it settles', async () => {
+test('one list per CLI at a time: concurrent refreshes share it, and a hung one is stopped by the timeout, so the next can start', async () => {
   const data = temp();
   let calls = 0;
   let answer!: (ms: ProviderModel[]) => void;
@@ -61,11 +61,11 @@ test('one list per CLI at a time: concurrent refreshes share it, and a hung one 
   answer([m('sonnet')]);
   const [a, b] = await both;
   assert.deepEqual([calls, a, b], [1, { list: { fetchedAt: T0.toISOString(), models: [m('sonnet')] } }, a]);
-  // hung: each caller still gets the timeout, but no second process starts
-  const hung: ListFn = () => (calls++, new Promise(() => {}));
+  // hung: the timeout aborts the listing, so the next caller starts a fresh one
+  const hung: ListFn = (_cli, _path, signal) => (calls++, new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))));
   const late = await refreshAgentModels(data, 'opencode', 0, hung, T0, 10);
   const later = await refreshAgentModels(data, 'opencode', 0, hung, T0, 10);
-  assert.deepEqual([calls, late.error, later.error], [2, "could not list opencode's models: no answer in 0.01 s", "could not list opencode's models: no answer in 0.01 s"]);
+  assert.deepEqual([calls, late.error, later.error], [3, "could not list opencode's models: no answer in 0.01 s", "could not list opencode's models: no answer in 0.01 s"]);
 });
 
 test("OpenCode's cell offers the approved ids of its list, and Ollama's approved models with no efforts; null before the first list", async () => {

@@ -235,6 +235,13 @@ test('listModels lists the server\'s models, then stops it and removes its confi
   assert.throws(() => process.kill(serverPid()!, 0), 'the server is gone');
 });
 
+test('an aborted listing stops the server that holds it', async () => {
+  const { provider, envLine, serverPid } = setup([], { FAKE_HOLD_PROVIDERS: '1' });
+  await assert.rejects(provider().listModels(AbortSignal.timeout(500)), { name: 'TimeoutError' });
+  assert.throws(() => process.kill(serverPid()!, 0), 'the server is gone');
+  assert.equal(existsSync(envLine().XDG_CONFIG_HOME!), false);
+});
+
 test('two concurrent runs get separate servers', async () => {
   const a = setup([text, idle]);
   const b = setup([text, idle]);

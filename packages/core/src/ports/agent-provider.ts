@@ -236,8 +236,8 @@ export interface AgentProvider {
   readonly capabilities: ReadonlySet<Capability>;
   /** Map a logical model id to this provider's native id, e.g. 'reasoning-high' -> 'opus' | 'o3'. */
   resolveModel(logical: string): string;
-  /** The models this CLI can run on this machine, with the efforts each takes. Starts the CLI; sends no prompt. */
-  listModels(): Promise<ProviderModel[]>;
+  /** The models this CLI can run on this machine, with the efforts each takes. Starts the CLI; sends no prompt. An aborted `signal` stops the CLI and rejects. */
+  listModels(signal?: AbortSignal): Promise<ProviderModel[]>;
   /** Launch one attempt. Non-blocking: returns a handle whose promises settle as the run proceeds. */
   launch(spec: RunSpec): AgentRun;
 }

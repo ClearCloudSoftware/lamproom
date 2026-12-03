@@ -177,6 +177,12 @@ describe('listModels', () => {
     assert.deepEqual([options?.env, options?.settingSources, options?.cwd, options?.pathToClaudeCodeExecutable], [{ PATH: '/bin' }, [], tmpdir(), '/x/claude']);
   });
 
+  test('an aborted listing rejects and closes the query, even when the CLI never answers', async () => {
+    const { calls, provider } = fakeList(() => new Promise(() => {}));
+    await assert.rejects(provider.listModels(AbortSignal.timeout(10)), { name: 'TimeoutError' });
+    assert.equal(calls.close, 1);
+  });
+
   test('closes the query when supportedModels rejects', async () => {
     const { calls, provider } = fakeList(() => Promise.reject(new Error('no login')));
     await assert.rejects(provider.listModels(), /no login/);

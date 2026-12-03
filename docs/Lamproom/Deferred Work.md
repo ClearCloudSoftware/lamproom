@@ -363,7 +363,7 @@ Lamproom is under Apache-2.0 since 2026-11-19: `LICENSE` is the apache.org text,
 
 Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]], with its departures listed there. Left open:
 
-2. **App-start listing.** A CLI that times out after 60 s is abandoned, not killed, since `listModels` takes no abort signal; one listing per CLI at a time is shared by every caller, so at most one process per CLI is left hanging. A CLI whose listing never settles also blocks every later listing of it, "List again" included, until the app restarts. The fix is an abort signal on `listModels`. `harnessStatus` runs outside the timeout, and the listings run one after another.
+2. **App-start listing.** The listings run one CLI at a time, and `harnessStatus` (up to about 2 x 20 s) runs outside the 60 s list timeout, so a slow check delays the later CLIs; a `ponytail:` comment in `listAllAgentModels` names it. Run the CLIs in parallel, with `harnessStatus` under the timeout, if that is felt.
 3. **Missing tests.** Nothing covers `GET /api/agents/models` or the default list path (real providers, `applySavedKey`).
 4. **Model classes page, accessibility.** The CLI tabs use `role="tab"` without a tabpanel or arrow-key movement.
 5. **Model classes page, wording and keys.** "N cells need an effort level" does not say which CLI tab holds them. The mockup's `[`, `]` and Escape keys are not built.

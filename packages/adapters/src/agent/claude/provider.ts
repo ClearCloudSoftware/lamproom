@@ -58,21 +58,30 @@ export class ClaudeCodeProvider implements AgentProvider {
     return logical;
   }
 
-  async listModels(): Promise<ProviderModel[]> {
+  async listModels(signal?: AbortSignal): Promise<ProviderModel[]> {
     // An input stream that never yields keeps the CLI waiting for a prompt, so nothing is sent or billed.
     const idle = (async function* (): AsyncGenerator<SDKUserMessage> {
       await new Promise(() => {});
     })();
     // As a launch starts it: its own login and no settings files (hooks, MCP servers, plugins), outside the app's folder.
     const q = this.listQuery({ prompt: idle, options: { pathToClaudeCodeExecutable: this.claudePath, env: cliEnv(this.env), settingSources: [], cwd: tmpdir() } });
+    let onAbort: (() => void) | undefined;
     try {
-      return (await q.supportedModels()).map((m) => ({
+      // The abort only rejects; the `finally` closes the query, which ends the CLI.
+      const aborted = new Promise<never>((_, no) => {
+        if (!signal) return;
+        onAbort = () => no(signal.reason);
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      });
+      return (await Promise.race([q.supportedModels(), aborted])).map((m) => ({
         id: m.value,
         name: m.displayName,
         ...(m.resolvedModel && m.resolvedModel !== m.value && { resolvesTo: m.resolvedModel }),
         efforts: m.supportsEffort === false ? [] : effortsFrom(m.supportedEffortLevels ?? []),
       }));
     } finally {
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
       q.close();
     }
   }

@@ -2,6 +2,7 @@
 // A stand-in for `opencode serve`: just the HTTP + SSE surface OpencodeProvider uses.
 // FAKE_OPENCODE_SCRIPT: JSON array of events streamed after prompt_async ("$SESSION" is replaced;
 //   a permission.asked waits for its reply; { "hold": true } waits for an abort).
+// FAKE_HOLD_PROVIDERS: GET /config/providers never answers.
 // FAKE_OPENCODE_LOG: JSONL of the startup env and every request.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -79,6 +80,7 @@ createServer(async (req, res) => {
     connected();
     req.on('close', () => clients.delete(res));
   } else if (req.method === 'GET' && path === '/config/providers') {
+    if (env.FAKE_HOLD_PROVIDERS) return;
     json(res, { providers: [{ id: 'fake', models: { m1: { id: 'm1', providerID: 'fake', variants: { high: {} } } } }], default: {} });
   } else if (req.method === 'POST' && path === '/session') {
     json(res, { id: 'ses_fake1', directory: new URL(req.url, 'http://x').searchParams.get('directory') });

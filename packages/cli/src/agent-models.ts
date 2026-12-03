@@ -15,18 +15,15 @@ import { applySavedKey, CATALOGUE_MAX_AGE_MS } from './openrouter.ts';
 import { HARNESSES, type Harness, isLocal } from './settings.ts';
 
 export interface AgentModels { fetchedAt: string; models: ProviderModel[] }
-/** Lists one CLI's models, run from `path` (null for its name on PATH). */
-export type ListFn = (cli: Harness, path: string | null) => Promise<ProviderModel[]>;
+/** Lists one CLI's models, run from `path` (null for its name on PATH). Aborting `signal` stops the CLI and rejects. */
+export type ListFn = (cli: Harness, path: string | null, signal: AbortSignal) => Promise<ProviderModel[]>;
 
-/** How long one CLI may take to list: a CLI that hangs (installed, not signed in) must not stall the rest. */
+/** How long one CLI may take to list before it is stopped: a CLI that hangs (installed, not signed in) must not stall the rest. */
 const LIST_TIMEOUT_MS = 60_000;
 
 const fileOf = (dataDir: string, cli: Harness) => join(dataDir, 'agent-models', `${cli}.json`);
 
-/**
- * The list being asked for now, per data folder and CLI, kept until it settles (not just until the timeout): callers
- * meanwhile share it, so a hung CLI holds at most one process per CLI.
- */
+/** The list being asked for now, per data folder and CLI: callers meanwhile share it, so a CLI is never listed twice at once. */
 const inFlight = new Map<string, Promise<ProviderModel[]>>();
 
 /** The list as last saved, or null before the first. */
@@ -41,36 +38,33 @@ export function readAgentModels(dataDir: string, cli: Harness): AgentModels | nu
 }
 
 /** Asks the CLI itself. OpenCode first gets the saved OpenRouter key, so its OpenRouter models appear. */
-const defaultList = (dataDir: string): ListFn => (cli, path) => {
-  if (cli === 'claude-code') return new ClaudeCodeProvider({ ...(path && { claudePath: path }) }).listModels();
+const defaultList = (dataDir: string): ListFn => (cli, path, signal) => {
+  if (cli === 'claude-code') return new ClaudeCodeProvider({ ...(path && { claudePath: path }) }).listModels(signal);
   applySavedKey(dataDir);
-  return new OpencodeProvider({ models: {}, ...(path && { opencodePath: path }) }).listModels();
+  return new OpencodeProvider({ models: {}, ...(path && { opencodePath: path }) }).listModels(signal);
 };
 
 /**
  * The list, asked of the CLI again when the saved one is older than `maxAgeMs` (0: always). A failed or timed-out
- * list keeps the saved one and says why.
+ * list (stopped at the timeout) keeps the saved one and says why.
  */
 export async function refreshAgentModels(dataDir: string, cli: Harness, maxAgeMs = CATALOGUE_MAX_AGE_MS, list: ListFn = defaultList(dataDir), now = new Date(), timeoutMs = LIST_TIMEOUT_MS): Promise<{ list: AgentModels | null; error?: string }> {
   const saved = readAgentModels(dataDir, cli);
   if (saved && maxAgeMs > 0 && now.getTime() - Date.parse(saved.fetchedAt) < maxAgeMs) return { list: saved };
-  let timer: NodeJS.Timeout | undefined;
   try {
-    const timeout = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`no answer in ${timeoutMs / 1000} s`)), timeoutMs); });
     const key = `${dataDir}\0${cli}`;
     let pending = inFlight.get(key);
     if (!pending) {
-      pending = list(cli, readAppSettings(dataDir).agents[cli].path);
+      const signal = AbortSignal.timeout(timeoutMs);
+      pending = list(cli, readAppSettings(dataDir).agents[cli].path, signal).catch((e) => { throw signal.aborted ? new Error(`no answer in ${timeoutMs / 1000} s`) : e; });
       inFlight.set(key, pending);
       pending.finally(() => inFlight.delete(key)).catch(() => {}); // the callers see the error
     }
-    const fresh: AgentModels = { fetchedAt: now.toISOString(), models: await Promise.race([pending, timeout]) };
+    const fresh: AgentModels = { fetchedAt: now.toISOString(), models: await pending };
     writeJsonFile(fileOf(dataDir, cli), fresh);
     return { list: fresh };
   } catch (e) {
     return { list: saved, error: `could not list ${cli}'s models: ${(e as Error).message}` };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -95,7 +89,7 @@ export async function listAllAgentModels(dataDir: string, list?: ListFn, log: (l
     const problem = appSettingsProblem(dataDir);
     if (problem) return log(`could not list the agent CLIs' models: ${problem}`); // the defaults would list CLIs the file may have moved
     const { agents, opencodeModels } = readAppSettings(dataDir);
-    // ponytail: one at a time, and harnessStatus (up to ~2 x 20 s) is outside the 60 s list timeout; it only delays the later CLIs. Run them in parallel if that is felt.
+    // ponytail: one at a time, and harnessStatus (up to ~2 x 20 s) is outside the 60 s list timeout; it only delays the later CLIs. Run them in parallel and put harnessStatus under the timeout if that is felt.
     for (const cli of Object.keys(HARNESSES) as Harness[]) {
       if (!(await harnessStatus(cli, agents[cli].path)).installed) continue;
       const { error } = await refreshAgentModels(dataDir, cli, 0, list);
