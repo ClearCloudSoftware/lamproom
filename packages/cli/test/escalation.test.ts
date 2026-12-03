@@ -113,6 +113,25 @@ test('a paused or ended run does not escalate', () =>
     assert.equal(posts(slack).length, 0);
   }));
 
+test("a refused bot token is the connection's problem, tried once a minute", () =>
+  withSlack(async (slack) => {
+    const { data, runs, repo } = setup();
+    makeRun(runs, '2026-11-15T10-30-00-delivery', repo, { asks: [{ ...GATE, id: '1800-0' }] });
+    saveSlackTokens(data, { bot: BOT });
+    slack.reply['chat.postMessage'] = () => ({ ok: false, error: 'invalid_auth' });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    assert.equal(posts(slack).length, 1); // the second ask does not try a token Slack just refused
+    assert.deepEqual(slackProblems(data, '#lamproom'), ['Slack: the bot token: Slack refused it (invalid_auth)']);
+    assert.deepEqual(Object.keys(readEscalations(data).problems), ['the bot token']);
+    await escalationTick(data, runs, { now: AT + 5 * MIN + 30_000, base: slack.base, log });
+    assert.equal(posts(slack).length, 1);
+    await escalationTick(data, runs, { now: AT + 6 * MIN + 1000, base: slack.base, log });
+    assert.equal(posts(slack).length, 2); // a minute on, one try
+    slack.reply['chat.postMessage'] = () => ({ ok: true, channel: 'C1', ts: '1.1' });
+    await escalationTick(data, runs, { now: AT + 7 * MIN + 2000, base: slack.base, log });
+    assert.deepEqual(slackProblems(data, '#lamproom'), []);
+  }));
+
 test('Slack down or not_in_channel: a problem recorded, retried a minute later, never thrown', async () => {
   const slack = await fakeSlack();
   const { data, runs } = setup();
