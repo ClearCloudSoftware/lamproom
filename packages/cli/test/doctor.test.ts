@@ -7,6 +7,7 @@ import type { Sandbox } from '../src/flow-config.ts';
 import type { Knowledge, Trust } from '../src/settings.ts';
 import { doctorNeeds, readSetup, type FlowNeed, type Setup } from '../src/doctor-needs.ts';
 import { type Check, CHECK_IDS, type DoctorReport, type Probes, realProbes, runDoctor } from '../src/doctor.ts';
+import { OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
 import { doctorCli, renderReport } from '../src/doctor-cli.ts';
 import { summaryLine } from '../src/doctor-view.ts';
 
@@ -417,4 +418,27 @@ test('summaryLine: the CLI summary, shared with the page', () => {
   assert.equal(summaryLine({ ok: 5, warn: 0, fail: 0, skip: 0, ready: true }), 'Ready.');
   assert.equal(summaryLine({ ok: 5, warn: 1, fail: 0, skip: 0, ready: true }), 'Ready: 1 warning.');
   assert.equal(summaryLine({ ok: 1, warn: 2, fail: 2, skip: 0, ready: false }), 'Not ready: 2 problems stop runs, 2 warnings.');
+});
+
+/** A flows folder with one OpenSandbox flow that runs in `image`. */
+const osbFlows = (image: string) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-flows-'));
+  writeFileSync(join(dir, 'do.md'), 'Do it.\n');
+  writeFileSync(join(dir, 'f.yaml'), `budget_usd: 1\ndefaults: { adapter: claude-code, model: sonnet }\nsandbox: { runtime: opensandbox, image: ${image} }\nsteps:\n  s0: { prompt: do.md }\n`);
+  return dir;
+};
+
+test("runDoctor: OpenSandbox is probed at the box's default address", async () => {
+  let seen = '';
+  await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: osbFlows('my:osb'), env: {}, probes: fakeProbes({ reach: async (u) => ((seen = u), true) }) });
+  assert.equal(seen, `http://${OPENSANDBOX_DEFAULT_DOMAIN}/`);
+});
+
+test('runDoctor: OpenSandbox names each missing image and skips while Docker is down', async () => {
+  const missing = await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: osbFlows('my:osb'), env: {}, probes: fakeProbes({ image: async () => null }) });
+  assert.equal(byId(missing, 'opensandbox').status, 'fail');
+  assert.match(byId(missing, 'opensandbox').fix!, /build or pull my:osb/);
+  assert.doesNotMatch(byId(missing, 'opensandbox').fix!, /lamproom:sandbox/);
+  const down = await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: osbFlows('my:osb'), env: {}, probes: fakeProbes({ docker: async () => ({ up: false, error: 'Docker is not running' }) }) });
+  assert.equal(byId(down, 'opensandbox').status, 'skip');
 });

@@ -67,8 +67,11 @@ const KNOWN: Record<string, { host: string; fake: string }> = {
   OPENROUTER_API_KEY: { host: 'openrouter.ai', fake: `sk-or-v1-${'0'.repeat(64)}` },
 };
 
+/** Where the box looks for the OpenSandbox server when OPENSANDBOX_DOMAIN is not set; the doctor probes the same address. */
+export const OPENSANDBOX_DEFAULT_DOMAIN = '127.0.0.1:8080';
+
 const connectionConfig = () => ({
-  domain: process.env.OPENSANDBOX_DOMAIN ?? '127.0.0.1:8080',
+  domain: process.env.OPENSANDBOX_DOMAIN ?? OPENSANDBOX_DEFAULT_DOMAIN,
   apiKey: process.env.OPENSANDBOX_API_KEY,
   protocol: 'http' as const,
   requestTimeoutSeconds: 120, // the first create pulls the egress image; the SDK's 30 s gives up first

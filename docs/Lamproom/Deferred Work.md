@@ -180,29 +180,18 @@ None of these blocks merging. Each names the file, what's wrong, and a fix. Line
      is keyed by adapter, so the two are inconsistent.
    - **Fix:** in `readSetup`, also record each flow's adapters (`st.run.adapter`). Key `opencode` on the adapter, and
      `openrouter`/`ollama` on the model.
-3. **The OpenSandbox default address is a second copy.**
-   - **Where:** `doctor.ts:348`, copied from `packages/adapters/src/exec/opensandbox/box.ts:71`.
-   - **What's wrong:** `'127.0.0.1:8080'` appears in both files. If one changes, the doctor probes the wrong address.
-   - **Fix:** export the default (for example `OPENSANDBOX_DEFAULT_DOMAIN`) from `box.ts` through `@lamproom/adapters`
-     and import it.
-4. **The OpenSandbox fix line is wrong in two cases.**
-   - **Where:** `doctor.ts:351`.
-   - **What's wrong:** the fix always says to build `lamproom:sandbox`, whichever image is missing. With Docker down,
-     the missing images read as "not built".
-   - **Fix:** build the fix line per missing image, as the `docker.image` check does. Check `dockerDown()` first and
-     skip with its reason.
-5. **A Docker check that timed out reads as "Docker is not running".**
+3. **A Docker check that timed out reads as "Docker is not running".**
    - **Where:** `doctor.ts:199-201`.
    - **What's wrong:** `dockerDown` maps anything that isn't ok or "not installed" to "Docker is not running". The
      image and gVisor checks then repeat that, though Docker may be up but slow.
    - **Fix:** pass the Docker check's own detail through, for example "Docker did not answer in 30 s".
-6. **Ollama is probed when nothing needs it, and that creates `data/`.**
+4. **Ollama is probed when nothing needs it, and that creates `data/`.**
    - **Where:** `doctor.ts:316`.
    - **What's wrong:** on a fresh clone with Ollama running, the `refreshOllama` cache write creates the data folder,
      while the `data` check in the same report says "no data folder yet".
    - **Fix:** skip the Ollama probe when its need is `no`, as `opensandbox` does. Or run the `data` check before the
      others.
-7. **The header can print a long relative path.**
+5. **The header can print a long relative path.**
    - **Where:** `doctor-cli.ts:28`.
    - **What's wrong:** `relative(process.cwd(), dataDir)` prints `../../..` chains when the data folder is outside the
      current folder.

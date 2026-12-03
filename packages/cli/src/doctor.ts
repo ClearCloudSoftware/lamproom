@@ -9,6 +9,7 @@ import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
 import { defaultDataDir } from './app-settings.ts';
 import { defaultFlowsDir, doctorNeeds, type FlowNeed, type Need, readSetup } from './doctor-needs.ts';
 import { type GhStatus, ghStatusAsync } from './github.ts';
@@ -345,10 +346,15 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
       group: 'connections', label: 'OpenSandbox', need: needs.opensandbox, why: needs.why.opensandbox,
       run: async () => {
         if (needs.opensandbox === 'no') return notNeeded('opensandbox');
-        const domain = env.OPENSANDBOX_DOMAIN ?? '127.0.0.1:8080';
+        const down = await dockerDown();
+        if (down) return skip(down);
+        const domain = env.OPENSANDBOX_DOMAIN ?? OPENSANDBOX_DEFAULT_DOMAIN;
         if (!(await p.reach(`http://${domain}/`))) return broken(`no answer on ${domain}`, 'start the OpenSandbox server (config in ~/.config/lamproom/opensandbox/)');
         const missing = (await Promise.all(needs.opensandboxImages.map(async (i) => ((await p.image(i)) ? [] : [i])))).flat();
-        if (missing.length) return broken(`${missing.join(', ')} not built`, 'docker build -f docker/Dockerfile.opensandbox -t lamproom:sandbox .');
+        if (missing.length) {
+          const fix = missing.map((m) => (m === 'lamproom:sandbox' ? 'docker build -f docker/Dockerfile.opensandbox -t lamproom:sandbox .' : `build or pull ${m}`)).join('; ');
+          return broken(`${missing.join(', ')} not built`, fix);
+        }
         return ok(`answers on ${domain}`);
       },
     },
