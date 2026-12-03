@@ -234,12 +234,12 @@ export async function noteAnswered(dataDir: string, runsDir: string, run: string
   if (e?.ts) await paint(dataDir, key, e, o.base);
 }
 
-/** Why `<run>/<id>` can no longer be answered, or undefined while it still can. */
-function closedText(dataDir: string, runsDir: string, run: string, id: string): string | undefined {
-  const by = readEscalations(dataDir).asks[`${run}/${id}`]?.closed?.by;
-  if (by) return `Already answered in ${by}.`;
-  const open = readRun(runsDir, run)?.asks.some((a) => a.id === id);
-  return open ? undefined : 'No longer waiting.';
+/** Why `<run>/<id>` can no longer be answered, or undefined while it still can: its host is alive and the ask is there. */
+export function closedText(dataDir: string, runsDir: string, run: string, id: string): string | undefined {
+  const c = readEscalations(dataDir).asks[`${run}/${id}`]?.closed;
+  if (c) return c.by ? `Already answered in ${c.by}.` : 'No longer waiting.';
+  const r = readRun(runsDir, run);
+  return r?.page && r.asks.some((a) => a.id === id) ? undefined : 'No longer waiting.';
 }
 
 /**

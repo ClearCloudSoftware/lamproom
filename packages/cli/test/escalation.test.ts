@@ -157,6 +157,19 @@ test('Answer opens the modal; a submission writes the answer and repaints; a sec
     assert.match(texts(again.view.blocks), /Already answered in Slack\./);
   }));
 
+test("a paused run's leftover ask says no longer waiting", () =>
+  withSlack(async (slack) => {
+    const { data, runs } = setup();
+    saveSlackTokens(data, { bot: BOT });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    writeFileSync(join(runs, RUN, 'host.json'), JSON.stringify({ pid: 999999, page: true })); // paused: the host is gone, the ask file stays
+    await escalationTick(data, runs, { now: AT + 6 * MIN, base: slack.base, log });
+    await onInteraction(data, runs, action(RUN, '1700-0'), slack.base);
+    const v = await until(() => slack.of('views.open')[0]);
+    assert.equal(v.body.view.submit, undefined);
+    assert.match(texts(v.body.view.blocks), /No longer waiting\./);
+  }));
+
 test('a number that is not a number keeps the modal open, and nothing is written', () =>
   withSlack(async (slack) => {
     const ask: PageAsk = { ...GATE, heading: '-- build asks:', questions: [{ id: 'n', kind: 'number', prompt: 'How many?' }] };

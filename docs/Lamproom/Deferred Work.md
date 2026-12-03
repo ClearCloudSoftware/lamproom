@@ -156,13 +156,11 @@ From [[Slack Escalation Handoff]].
 - **Agents' questions in runs started without `--page`** (a terminal-only `pnpm lr-run-flow`) have no asks file and never escalate.
 
 - **Minors from the review, not fixed:**
-  - **m1:** a paused run with a leftover ask file can still open the modal before the repaint: `closedText` treats `closed.by === null` as open, so the answer is written to a dead run. Fix: `if (closed) return by ? … : 'No longer waiting.'`.
   - **m2:** an answer that arrives while `chat.postMessage` is awaiting is credited to the terminal, because the post's update overwrites `closed` (against ruling 6).
   - **m3:** `void noteAnswered(...)` in `onInteraction` has no `.catch`, so a full disk (ENOSPC) can surface as an unhandled rejection.
   - **m4:** an ask with more than 99 questions dead-ends in the modal when a question past the 99th is required.
   - **m5:** a select with no options makes Slack refuse `views.open`, which is only logged.
   - **m6:** a bad bot token (`invalid_auth`, `token_revoked`) is filed as a channel problem and retried each minute per ask, not shown as a connection problem.
-  - **m7:** the page's 409 says only *already answered*, not by whom; PRD §10 wants *"already answered by <channel>"*.
 
 ## Machine doctor
 
