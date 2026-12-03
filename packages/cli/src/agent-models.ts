@@ -80,6 +80,12 @@ export function offeredModels(dataDir: string, cli: Harness): ProviderModel[] | 
   return [...saved.models, ...local].filter((x) => approved.has(x.id));
 }
 
+/** What `GET /api/agents/models` answers: the models a settings cell may hold (`offeredModels`), listed again when the saved list is over an hour old or `refresh`; a failed list falls back to the saved one with an `error`. */
+export async function modelsView(dataDir: string, cli: Harness, refresh: boolean, list?: ListFn): Promise<{ fetchedAt: string | null; models: ProviderModel[]; error?: string }> {
+  const { list: saved, error } = await refreshAgentModels(dataDir, cli, refresh ? 0 : undefined, list);
+  return { fetchedAt: saved?.fetchedAt ?? null, models: offeredModels(dataDir, cli) ?? [], ...(error && { error }) };
+}
+
 /**
  * App start: every installed CLI, listed now, one at a time; then Ollama when an approved model is local (the gate
  * `prepareRun` uses). Errors are logged, never thrown.
