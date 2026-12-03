@@ -23,7 +23,8 @@ const CAP_REFUSED = 4; // lr-run-flow's exit code for a cap the flag lifts; its 
 const refusedWith = (r: { said: string; code: number | null }): Refused => ({ ok: false, error: r.said, ...(r.code === CAP_REFUSED && { askOver: true as const }) });
 
 const FLOW_MAIN = resolve(dirname(fileURLToPath(import.meta.url)), 'flow-main.ts');
-const WAIT_MS = 20_000;
+// A start's setup comes first: the OpenRouter catalogue fetch (15 s when stale), Docker probes and `git worktree add`.
+const WAIT_MS = 60_000;
 
 export async function startRun(runsDir: string, flowsDir: string, input: StartInput, dataDir?: string, waitMs = WAIT_MS): Promise<Started> {
   if (!FLOW_NAME.test(input.flow)) return { ok: false, error: `"${input.flow}": not a flow name` };
