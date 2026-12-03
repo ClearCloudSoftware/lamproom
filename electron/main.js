@@ -10,6 +10,8 @@ import { fullPath } from './path.js';
 
 // Before anything spawns: the server, and every run it starts, inherit this PATH.
 process.env.PATH = fullPath();
+// Runs the app starts carry this pid, and stop as the page's Stop would once the app is gone.
+process.env.LAMPROOM_APP_PID = String(process.pid);
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.argv.includes('--dev') ? 'dev' : 'start';
@@ -69,7 +71,7 @@ function open(url) {
   win.loadURL(url);
 }
 
-app.on('window-all-closed', () => app.quit()); // ponytail: quits on macOS too; the server dies with the window
+app.on('window-all-closed', () => app.quit()); // ponytail: quits on macOS too; the server dies with the window, and the app's runs stop within a second (`watchStop`)
 app.on('will-quit', () => {
   if (!server) return;
   server.removeAllListeners('exit');

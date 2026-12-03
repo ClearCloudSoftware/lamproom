@@ -86,14 +86,31 @@ export function either(a: (q: Question[], s: AbortSignal, h?: string) => Promise
   };
 }
 
-/** Calls `onStop` once `<runDir>/stop` appears (the file is taken away); returns the function that stops watching. */
-export function watchStop(runDir: string, onStop: () => void): () => void {
+/**
+ * Calls `onStop` once `<runDir>/stop` appears (the file is taken away), and once when the app that started the run
+ * (`LAMPROOM_APP_PID`, set by the desktop shell) is gone; returns the function that stops watching.
+ */
+export function watchStop(runDir: string, onStop: () => void, appPid = Number(process.env.LAMPROOM_APP_PID) || undefined): () => void {
   const file = join(runDir, 'stop');
   const timer = setInterval(() => {
+    if (appPid && !alive(appPid)) {
+      appPid = undefined; // ponytail: a 400 ms poll; a reused pid keeps the run going until its own end or a Stop
+      onStop();
+    }
     if (!existsSync(file)) return;
     rmSync(file, { force: true });
     onStop();
   }, POLL_MS);
   timer.unref?.();
   return () => clearInterval(timer);
+}
+
+/** False only when the process is gone; `EPERM` means it exists but isn't ours. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }

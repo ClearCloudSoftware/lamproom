@@ -302,6 +302,15 @@ test('with --page, a stop file from the runs page stops the flow so --resume can
   assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
 });
 
+test('a run started by the app stops as a Stop would once the app is gone', async (t) => {
+  const app = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
+  t.after(() => app.kill());
+  withEnv(t, 'LAMPROOM_APP_PID', String(app.pid));
+  const { out, deps } = setup(GATE, { review: ['none'] });
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
+  assert.ok(out.includes('-- stopping'), out.join('\n'));
+});
+
 test('with --page, a second stop file is a repeat, never the quit-at-once second Ctrl+C', async () => {
   const { out, deps, runDir, exits } = setup(SHELL_ONLY.replace("shell: 'exit 0'", 'prompt: prompts/build.md'), { build: ['hang'] });
   const make = deps.makeProvider!;
