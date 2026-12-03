@@ -212,34 +212,17 @@ The app's own shell, `electron/`, is written for Windows. The rest of Lamproom a
 
 ### Agent steps fail at setup
 
-#### Temp folders are made under `/tmp`
+#### Temp folders were made under `/tmp`. Fixed in 9.2, unconfirmed on Windows
 
-| Where | Code |
-|---|---|
-| `packages/cli/src/flow-exec.ts:287` | `realpathSync(mkdtempSync('/tmp/lr-'))` for each agent step |
-| `packages/cli/src/flow-exec.ts:294` | `mkdtempSync('/tmp/lr-h-')` for OpenSandbox runs |
-| `packages/cli/src/run.ts:204` | the same, for `lr-run-agent` |
+`runTemp` in `packages/cli/src/ask/broker.ts` makes each agent step's folder (`flow-exec.ts`, and `run.ts` for `lr-run-agent`): `/tmp` on macOS and Linux, `os.tmpdir()` on Windows. The unit test passes `'win32'` as the platform and passes.
 
-On Windows `/tmp/lr-` is `\tmp\lr-` on the current drive, so `mkdtempSync` fails with `ENOENT` unless `C:\tmp` happens to exist. The path is fixed on purpose: a Unix socket path is limited to about 104 characters, and macOS's `os.tmpdir()` is long.
+**Confirm on Windows:** an agent step makes its folder under `%TEMP%`, and clean-up with `rmSync` doesn't fail with `EBUSY` while a child still holds a file (add `maxRetries` if it does).
 
-**Fix:** keep `/tmp` on macOS and Linux and use `os.tmpdir()` on Windows. The socket below must move to a named pipe as well, so the length limit no longer applies there.
+#### The ask broker listened on a Unix socket. Fixed in 9.2, unconfirmed on Windows
 
-#### The ask broker listens on a Unix socket
+`askAddress` in the same file gives the broker's address: `<dir>/ask.sock` on macOS and Linux, `\\.\pipe\<folder name>` on Windows. `flow-exec.ts` and `run.ts` pass it to the broker and the `ask_user` shim, which reads it unchanged. The path inside an OpenSandbox box stays `<tmp>/ask.sock`; boxes are refused on Windows (Task 9.7). The unit test passes `'win32'` as the platform and passes.
 
-| Where | Code |
-|---|---|
-| `packages/cli/src/ask/broker.ts:124` | `server.listen(listen)` with `<tmp>/ask.sock` |
-| `packages/cli/src/flow-exec.ts:295`, `:309`, `:317` | the socket path handed to the broker and the `ask_user` shim |
-| `packages/ask-user/src/broker-client.ts:11` | `createConnection(address)` from the shim |
-
-On Windows, Node listens on a path only when it is a named pipe (`\\.\pipe\<name>`). Any other path fails, so an agent step fails while it is being set up, before the agent starts.
-
-**Fix:** either:
-
-- on Windows, pass `\\.\pipe\lr-<random>` instead of `<tmp>/ask.sock`, which `server.listen` and `createConnection` both accept unchanged; or
-- use the TCP mode with a token that containers already use (`startBroker({ token })`, `LAMPROOM_ASK_TOKEN`).
-
-The pipe is the smaller change.
+**Confirm on Windows:** the shim connects on the pipe, and an agent step gets past setup to its first question and answer.
 
 #### npm-installed CLIs are `.cmd` files
 

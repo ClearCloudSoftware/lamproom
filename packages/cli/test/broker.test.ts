@@ -1,11 +1,12 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { askBroker } from '@lamproom/ask-user';
 import type { Answers, Question } from '@lamproom/core';
-import { startBroker } from '../src/ask/broker.ts';
+import { askAddress, runTemp, startBroker } from '../src/ask/broker.ts';
 import type { Answerer, BrokerEvents } from '../src/ask/broker.ts';
 
 /** Temp folders made by this file's tests, removed once they are done. */
@@ -162,4 +163,17 @@ test('a TCP broker answers a request with its token and drops one without', asyn
     delete process.env.LAMPROOM_ASK_TOKEN;
     await broker.close();
   }
+});
+
+test('runTemp keeps /tmp on POSIX and uses the temp folder on Windows', () => {
+  const posix = runTemp('lr-', 'darwin');
+  const win = runTemp('lr-', 'win32');
+  temps.push(posix, win);
+  assert.ok(posix.startsWith(realpathSync('/tmp')));
+  assert.ok(win.startsWith(realpathSync(tmpdir())));
+});
+
+test('askAddress is a named pipe on Windows and ask.sock elsewhere', () => {
+  assert.equal(askAddress('C:\\Users\\a\\AppData\\Local\\Temp\\lr-Ab12Cd', 'win32'), '\\\\.\\pipe\\lr-Ab12Cd');
+  assert.equal(askAddress('/tmp/lr-x', 'darwin'), '/tmp/lr-x/ask.sock');
 });

@@ -3,13 +3,13 @@
  * with a RunEnd for the engine and never rejects.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, ApprovalCall, ExecHost, Outcome, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
-import { startBroker } from './ask/broker.ts';
+import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import { inside } from './flow-config.ts';
 import type { Answerer } from './ask/broker.ts';
 import type { Adapter, RunConfig } from './config.ts';
@@ -288,16 +288,15 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
       let spec: RunSpec;
       try {
         logger = runLog(ctx, run);
-        // Short and real: a Unix socket path is limited to about 104 characters, and /tmp is a link on macOS.
-        tmp = realpathSync(mkdtempSync('/tmp/lr-'));
+        tmp = runTemp('lr-');
         ctx.temps?.add(tmp);
         // In a sandbox the shim reaches the broker over TCP: a Unix socket cannot cross Docker Desktop's VM.
         // In an OpenSandbox box it reaches it through the relay's tunnel: the box cannot dial this machine at all.
         const token = ctx.sandbox && !ctx.pull && randomBytes(24).toString('hex');
         // A container sees the run folder read-only: the verdict is written in tmp and kept in the run folder after.
         if (token) outcomeFile = join(tmp, 'outcome.json');
-        if (ctx.pull) hostDir = realpathSync(mkdtempSync('/tmp/lr-h-')); // apart from tmp, which is copied into the box
-        broker = await startBroker(token ? { token } : join(hostDir ?? tmp, 'ask.sock'), ctx.answer, {
+        if (ctx.pull) hostDir = runTemp('lr-h-'); // apart from tmp, which is copied into the box
+        broker = await startBroker(token ? { token } : askAddress(hostDir ?? tmp), ctx.answer, {
           onQuestion: (questions, batch) => quietly('question', { batch, questions }),
           onAnswer: (answers, batch) => quietly('answer', { batch, answers }),
           onWithdrawn: (batch, shown) => {
@@ -314,12 +313,13 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
           spec = await withAsking(config, join(tmp, 'ask.sock'), tmp, outcome, 'node', shim);
           const plugins = (spec.capabilities ?? []).flatMap((c) => (c.mount.kind === 'plugin_dir' && !inside(tmp!, c.mount.path) ? [c.mount.path] : []));
           const exec = ctx.sandbox!({ online: true, tmpDir: tmp, mounts: plugins });
-          tunnel = await exec.tunnel!(join(tmp, 'ask.sock'), join(hostDir!, 'ask.sock'));
+          // The box's own path (a Linux box, so POSIX); Task 9.7 refuses boxes on Windows.
+          tunnel = await exec.tunnel!(join(tmp, 'ask.sock'), askAddress(hostDir!));
           spec.exec = exec;
         } else if (token) {
           spec = await withAsking(config, `host.docker.internal:${broker.port}`, tmp, { ...outcome, LAMPROOM_ASK_TOKEN: token }, 'node');
         } else {
-          spec = await withAsking(config, join(tmp, 'ask.sock'), tmp, outcome);
+          spec = await withAsking(config, askAddress(tmp), tmp, outcome);
         }
         if (ctx.sandbox && !ctx.pull) {
           // Lamproom's own code (the ask_user shim, OpenCode's guard plugin) and the step's plugins, at their host paths.
