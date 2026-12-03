@@ -6,10 +6,10 @@
  */
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { killTree } from '@lamproom/adapters';
+import { expandHome } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 
 /** `overProjectBudget`: `--over-project-budget`, a start past an *ask me first* project's monthly cap. */
@@ -28,7 +28,7 @@ const WAIT_MS = 20_000;
 export async function startRun(runsDir: string, flowsDir: string, input: StartInput, dataDir?: string, waitMs = WAIT_MS): Promise<Started> {
   if (!FLOW_NAME.test(input.flow)) return { ok: false, error: `"${input.flow}": not a flow name` };
   if (!input.task.trim()) return { ok: false, error: 'the task is empty' };
-  const folder = input.folder.startsWith('~/') ? join(homedir(), input.folder.slice(2)) : input.folder;
+  const folder = expandHome(input.folder);
   if (!isAbsolute(folder)) return { ok: false, error: 'the folder must be an absolute path, or start with ~/' };
   // The task and lr-run-flow's own output, kept beside the runs; a dot folder, so it is never listed as a run.
   const scratch = join(runsDir, '.started');

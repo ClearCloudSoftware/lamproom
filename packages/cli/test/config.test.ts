@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DEFAULT_DENY_COMMANDS } from '@lamproom/core';
-import { CLOSING, configFromObject, loadConfig, type ModelRules, readYaml } from '../src/config.ts';
+import { CLOSING, configFromObject, expandHome, loadConfig, type ModelRules, readYaml, toAbs } from '../src/config.ts';
 
 /** Temp folders made by this file's tests, removed once they are done. */
 const temps: string[] = [];
@@ -445,4 +445,13 @@ test('configFromObject checks a parsed mapping the way loadConfig checks a file'
 test('readYaml reports file problems with the path as typed', () => {
   const base = project(MINIMAL);
   assert.deepEqual(readYaml('nope.yaml', base), { ok: false, errors: ['nope.yaml: file: not found'] });
+});
+
+test('expandHome and toAbs read ~, ~/x and ~\\x as the home folder', () => {
+  assert.equal(expandHome('~'), homedir());
+  assert.equal(expandHome('~/x'), join(homedir(), 'x'));
+  assert.equal(expandHome('~\\x'), join(homedir(), 'x'));
+  assert.equal(toAbs('~\\x', '/base'), join(homedir(), 'x'));
+  assert.equal(expandHome('~x'), '~x'); // another user's home is not ours to expand
+  assert.equal(expandHome('/a/~/b'), '/a/~/b');
 });

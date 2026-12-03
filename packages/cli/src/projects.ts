@@ -8,13 +8,12 @@ import { spawnSync } from 'node:child_process';
 import { excludeLamproom, hostGit } from '@lamproom/adapters';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
 import { budgetState, monthName, monthOf } from './budget.ts';
-import { isDir, isFile, writeJsonFile } from './config.ts';
+import { expandHome, isDir, isFile, writeJsonFile } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
 import { projectSlug } from './slug.ts';
@@ -91,7 +90,7 @@ export function setKnowledgeBuild(dataDir: string, id: string, build: { run: str
 
 /** The git repo holding `path` (absolute, or from `~/`): its top folder, as a real path. */
 export function repoRoot(path: string): Result<string> {
-  const p = path.trim().startsWith('~/') ? join(homedir(), path.trim().slice(2)) : path.trim();
+  const p = expandHome(path.trim());
   if (!isAbsolute(p)) return fail(400, 'the repo folder must be an absolute path, or start with ~/');
   if (!isDir(p)) return fail(400, `${p}: no such folder`);
   // Plain git: registering trusts the repo the person names (createProject refuses one inside a project's repo, which a box

@@ -80,10 +80,15 @@ export const RunSchema = z.strictObject({
     .optional(),
 });
 
-/** `~` and `~/x` go to the home dir; other relative paths resolve against `baseDir`. */
+/** `~`, `~/x` and `~\x` go to the home dir; anything else is returned as given. The one place that rule lives. */
+export function expandHome(p: string): string {
+  return p === '~' ? homedir() : p.startsWith('~/') || p.startsWith('~\\') ? join(homedir(), p.slice(2)) : p;
+}
+
+/** `~` paths go to the home dir; other relative paths resolve against `baseDir`. */
 export function toAbs(p: string, baseDir: string): string {
-  if (p === '~' || p.startsWith('~/')) return join(homedir(), p.slice(1));
-  return resolve(baseDir, p);
+  const h = expandHome(p);
+  return h === p ? resolve(baseDir, p) : h;
 }
 
 export const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
