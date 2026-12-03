@@ -152,6 +152,8 @@ From [[Slack Escalation Handoff]].
 
 From [[Machine Doctor Handoff]] (`pnpm lr-doctor`, merged into dev 1988916) and the System status page (`/settings/status`, branch `feature/doctor-page`, 2026-11-17). Paths are under the repo root; bare file names such as `doctor.ts` are in `packages/cli/src/`. The calls made while building `lr-doctor` itself are in [[Machine Doctor Handoff#Calls made without asking]].
 
+- **Packaging the Electron app** (unbuilt; option 2 of the doctor design) would drop `node` and `pnpm` from the doctor's list.
+
 ### System status page minor issues
 
 Found by the page's final review and left unfixed. None blocks merging.

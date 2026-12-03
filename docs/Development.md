@@ -35,7 +35,7 @@ pnpm electron:dev        # the app in a window, on `next dev`
 pnpm build && pnpm electron   # the same, on the production build
 ```
 
-`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Before the window loads its first page, it sets the `lamproom_key` cookie from `<data>/api-key`, so the desktop app needs no link. Links to other sites open in your browser. Closing the window quits the app and stops the server. Electron downloads its binary the first time it runs. The app is not packaged yet: it runs from a checkout, so it needs `node` and `pnpm` on the machine. A packaged app (option 2 in the doctor's design) would drop both from the doctor's list.
+`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Before the window loads its first page, it sets the `lamproom_key` cookie from `<data>/api-key`, so the desktop app needs no link. Links to other sites open in your browser. Closing the window quits the app and stops the server. Electron downloads its binary the first time it runs. The app is not packaged yet.
 
 Opened from Finder or Explorer, an app does not get your terminal's PATH, so `electron/path.js` rebuilds it before the server starts: on macOS and Linux from a login shell (`$SHELL -ilc`, so nvm and Homebrew are found), on Windows from the registry, then the usual install folders that exist. `node --test electron/path.test.js` checks it.
 

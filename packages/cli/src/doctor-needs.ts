@@ -127,7 +127,7 @@ export function doctorNeeds(s: Setup, image = boxImage()): Needs {
   const dockerFlows = s.flows.filter((f) => f.sandbox?.runtime === 'docker');
   const osbFlows = s.flows.filter((f) => f.sandbox?.runtime === 'opensandbox');
   // Draft mode runs every AI step on OpenCode and OpenRouter's free router, so with a draft project each flow that has an agent step needs both.
-  // ponytail: not told per project, and an OpenCode step with no resolvable cell lists no need, so it is missed; per-project needs if a draft project and a boxed one are told apart
+  // ponytail: not told per project, and an OpenCode step with no resolvable cell lists no need, so it is missed; claude steps still count token.claude and claude under draft; per-project needs if a draft project and a boxed one are told apart
   const draft = s.projects.some((p) => p.draft);
   const needing = (n: FlowNeed) => s.flows.filter((f) => f.needs.includes(n) || (draft && n === 'openrouter' && f.needs.length));
   const uses = (n: FlowNeed) => needing(n).length > 0;
