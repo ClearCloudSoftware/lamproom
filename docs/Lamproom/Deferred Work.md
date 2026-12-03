@@ -202,7 +202,6 @@ Spec: `docs/superpowers/specs/2026-11-17-doctor-page-design.md`; plan: `docs/sup
 | 10 | A corrupt `secrets.json` makes the page show its error line and **Check again**, not a red data check (`savedKey` and `slackTokens` parse outside the timed checks). | The spec kept what the doctor checks unchanged. | It reads as "the check failed" instead of naming the file. |
 | 11 | The page leaves out the CLI's `Projects: … · new projects: …` line. | Each group's `needed:` line gives the reason. | A little less context. |
 | 12 | Two open tabs each run their own checks, and leaving the page doesn't cancel a check in progress. | Harmless: a few child processes until their timeouts. | Some extra work. |
-| 13 | Status icons carry lucide's `aria-label` but no `role="img"`. | The detail text beside each icon says the same. | A small accessibility gap. |
 | 14 | The app type check (`tsc --noEmit -p .`) shows one error, `LayoutProps` in `app/layout.tsx`, a type `next typegen` makes. It is not in the page's files; the dev server compiled and served them. | Not this work's to fix. | None. |
 
 ### System status page minor issues
@@ -216,11 +215,6 @@ Found by the page's final review and left unfixed. None blocks merging. Line num
    - Line 10 still says the page reflects the notes "as of 2026-11-13"; *Check your machine* is from 2026-11-17.
    - Line 123 lists each check's fields as always including `fix`; `fix` appears only when there is one, and the
      optional `version` is left out.
-3. **Copying a fix can fail silently.**
-   - **Where:** `app/settings/status.tsx:27`.
-   - **What's wrong:** `navigator.clipboard.writeText` isn't caught; a denied clipboard is an unhandled rejection with
-     no feedback.
-   - **Fix:** catch it, and show "Couldn't copy" in place of the check mark.
 
 ### Found outside the doctor
 

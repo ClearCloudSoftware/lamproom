@@ -22,17 +22,27 @@ const MARK: Record<Status, { icon: LucideIcon; tone: string; name: string }> = {
 
 /** The fix's command or step, with a button that copies it. */
 function Fix({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'ok' | 'failed' | null>(null);
   const copy = async () => {
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    // a denied clipboard rejects; say so instead of leaving an unhandled rejection
+    try {
+      await navigator.clipboard.writeText(text); // also throws when there is no clipboard (an insecure origin)
+      setCopied('ok');
+    } catch {
+      setCopied('failed');
+    }
+    setTimeout(() => setCopied(null), 1500);
   };
   return (
     <div className="flex items-start gap-1.5">
       <code className="min-w-0 flex-1 bg-secondary px-2 py-1 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</code>
-      <Button variant="ghost" size="icon-xs" onClick={copy} aria-label={copied ? 'Copied' : 'Copy the fix'} title={copied ? 'Copied' : 'Copy'}>
-        {copied ? <Copied className="text-run" /> : <Copy />}
+      {copied === 'failed' && (
+        <span role="status" className="py-0.5 font-sans text-xs text-fail">
+          Couldn’t copy
+        </span>
+      )}
+      <Button variant="ghost" size="icon-xs" onClick={copy} aria-label={copied === 'ok' ? 'Copied' : 'Copy the fix'} title={copied === 'ok' ? 'Copied' : 'Copy'}>
+        {copied === 'ok' ? <Copied className="text-run" /> : <Copy />}
       </Button>
     </div>
   );
@@ -42,7 +52,7 @@ function Row({ c }: { c: Check }) {
   const { icon: Icon, tone, name } = MARK[c.status];
   return (
     <li className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 gap-y-1 px-4 py-2.5 sm:grid-cols-[18px_120px_minmax(0,1fr)]">
-      <Icon aria-label={name} className={`mt-px size-4 ${tone}`} strokeWidth={1.75} />
+      <Icon role="img" aria-label={name} className={`mt-px size-4 ${tone}`} strokeWidth={1.75} />
       <span className="font-sans font-medium">{c.label}</span>
       <div className="col-start-2 grid min-w-0 gap-1.5 sm:col-start-3">
         <p className={`m-0 [overflow-wrap:anywhere] ${c.status === 'skip' ? 'text-muted-foreground' : ''}`}>{c.detail}</p>
