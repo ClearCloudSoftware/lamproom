@@ -340,9 +340,7 @@ Windows 10 and later ship bsdtar as `tar.exe`, which accepts these options. The 
 
 | Gap | Where | Effect | Fix |
 |---|---|---|---|
-| Failure fingerprints see only POSIX paths | `packages/core/src/flow/fingerprint.ts:4` (`ABSOLUTE_PATH`) | `C:\…` paths are not cut to their last segment, so the same failure in two checkouts gets two fingerprints, and repeat failures go unnoticed | Also match `[A-Za-z]:\\[^\s'"…]+` and cut at `\` as well as `/` |
 | File modes are ignored | `packages/cli/src/openrouter.ts:44` (`secrets.json`, `0o600`), `packages/cli/src/flow-run.ts:304` (`sandbox.json`) | The files take the folder's permissions. The user's profile is private by default, so this is acceptable unless the data folder is moved somewhere shared | Note it in the settings docs; no code change unless the data folder can live outside the profile |
-| Env assignments in `package.json` scripts | `package.json` `test:packages`, `test:live` (`LAMPROOM_LIVE= node …`) | pnpm runs scripts with `cmd.exe` on Windows, which can't read `NAME=value command` | Read the switch from an argument, or set pnpm's `script-shell` to Git Bash |
 | The keychain message names macOS only | `packages/cli/src/flow-run.ts:377` | Only the wording: Claude Code on Windows keeps its login in `%USERPROFILE%\.claude\.credentials.json`, which a container can't read either | Reword it so it holds on every platform |
 | `nvm` is not a fallback folder | `electron/path.js` (both platforms) | If the shell or registry read fails, a `node` from nvm or nvm-windows is not found | Bundle Node with the packaged app, which also removes the need for `node` on PATH |
 

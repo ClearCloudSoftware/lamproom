@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
-/** A slash that starts a path (not one inside `src/a.ts`), up to a space, quote, bracket or comma. */
-const ABSOLUTE_PATH = /(?<![\w.])\/[^\s'"()[\]{}<>,;]+/g;
+/** A slash or a drive (`C:\`) that starts a path (not one inside `src/a.ts`), up to a space, quote, bracket or comma. */
+const ABSOLUTE_PATH = /(?<![\w.])(?:[A-Za-z]:[\\/]|\/)[^\s'"()[\]{}<>,;]+/g;
 /** 7+ hex characters with at least one digit: commit ids, object ids. */
 const HEX_ID = /\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b/gi;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
@@ -24,7 +24,7 @@ export function fingerprint(output: string): string {
     .slice(-20)
     .map((l) =>
       l
-        .replace(ABSOLUTE_PATH, (p) => p.split('/').filter(Boolean).at(-1) ?? '')
+        .replace(ABSOLUTE_PATH, (p) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? '')
         .replace(UUID, '')
         .replace(HEX_ID, '')
         .replace(DURATION, '')
