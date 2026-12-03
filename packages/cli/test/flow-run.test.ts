@@ -1217,6 +1217,18 @@ test("a docker box never sees Lamproom's data folder, where its API key and secr
   assert.deepEqual(tmpfs(dockerArgs(box({}).profile!, 'sh', [], '/work', [])), ['/tmp']);
 });
 
+test("a data folder named in another letter case than on disk is still hidden from a box", (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lr-root-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'data'));
+  const typed = join(root, 'DATA');
+  if (!existsSync(typed)) return t.skip('this disk is case-sensitive');
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), typed);
+  const tmpfs = (args: string[]) => args.flatMap((a, i) => (a === '--tmpfs' ? [args[i + 1]] : []));
+  // the mount of Lamproom's own code is on-disk case (import.meta.url), as is this one
+  assert.ok(tmpfs(dockerArgs(box({ online: true, mounts: [root] }).profile!, 'claude', [], '/work', [])).includes(join(root, 'data')));
+});
+
 test("a project's .lamproom.yaml sets every box's memory and CPUs, and the run pins them", async () => {
   const s = setup(BOXED(LINEAR));
   writeFileSync(join(s.base, 'proj', '.lamproom.yaml'), 'sandbox: { memory_mb: 3072, cpus: 1.5 }\n');

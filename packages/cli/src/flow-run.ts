@@ -805,7 +805,7 @@ const BOX_SECONDS = 86_400;
 export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
-  const hide = [...new Set([dataDir, existsSync(dataDir) ? realpathSync(dataDir) : dataDir])];
+  const hide = [...new Set([dataDir, existsSync(dataDir) ? realpathSync.native(dataDir) : dataDir])]; // native: on-disk case, as mounts are
   return ({ online, tmpDir, mounts = [] }) => dockerExecHost(
     {
       tier: sb.gvisor ? 'gvisor' : 'container',
