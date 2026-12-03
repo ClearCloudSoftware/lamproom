@@ -1325,7 +1325,7 @@ test('normal refuses a box without the login its agents need', async (t) => {
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 2);
   assert.deepEqual(err, [
     "CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. Run `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs",
-    "OPENROUTER_API_KEY is not set: a container cannot use this machine's login. Set OPENROUTER_API_KEY where Lamproom runs",
+    "OPENROUTER_API_KEY is not set: a container cannot use this machine's login. Save the key in Settings → LLM Provider → OpenRouter, or set OPENROUTER_API_KEY where Lamproom runs",
   ]);
   assert.equal(existsSync(join(base, 'runs')), false);
 });
@@ -1931,6 +1931,18 @@ test('a project in draft mode runs every ai step on OpenCode and the free router
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
   assert.deepEqual(s.script.specs.map((x) => [x.model, x.effort]), [[DRAFT_MODEL, undefined]]);
+});
+
+test('--check and --mermaid ignore draft mode: the router is neither resolved nor printed (DM-04)', async () => {
+  const s = setup(DRAFTED);
+  draftProject(s.base);
+  // An empty approved list would refuse DRAFT_MODEL in a run; a check or a diagram must not even look.
+  assert.ok(updateAppSettings(join(s.base, 'data'), { opencodeModels: [] }).ok);
+  for (const flag of ['--check', '--mermaid']) {
+    s.out.length = 0;
+    assert.equal(await runFlow([flag, ...RUN, 'flow.yaml'], s.deps), 0, `${flag}: ${s.err.join('\n')}`);
+    assert.ok(!s.out.concat(s.err).join('\n').includes(DRAFT_MODEL), flag);
+  }
 });
 
 test("--workspace keeps draft mode in the task's worktree", async () => {

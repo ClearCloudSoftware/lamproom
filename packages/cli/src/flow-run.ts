@@ -429,7 +429,7 @@ function isolate(project: Project, flowSandbox: Sandbox | undefined, steps: Flow
     const why = docker.notReady(r.sandbox.image);
     if (why) return { refused: [why] };
     // A container cannot read the macOS keychain, where the claude login is: it needs a token.
-    const how = (k: string) => (k === NEEDS.claude.credential ? `Run \`claude setup-token\` and set ${k}` : `Set ${k}`);
+    const how = (k: string) => (k === NEEDS.claude.credential ? `Run \`claude setup-token\` and set ${k}` : k === NEEDS.openrouter.credential ? `Save the key in Settings → LLM Provider → OpenRouter, or set ${k}` : `Set ${k}`);
     const unset = needs.filter((k) => !process.env[k]).map((k) => `${k} is not set: a container cannot use this machine's login. ${how(k)} where Lamproom runs`);
     if (unset.length) return { refused: unset };
   }

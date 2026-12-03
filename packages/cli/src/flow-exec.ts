@@ -16,7 +16,7 @@ import type { Adapter, RunConfig } from './config.ts';
 import { SECRET_NAME } from './secrets.ts';
 import { openLog, streamRun, summaryLines, withAsking, WITHDRAWN, WITHDRAWN_QUEUED } from './run.ts';
 import type { Log } from './run.ts';
-import { isLocal } from './settings.ts';
+import { DRAFT_MODEL, isLocal } from './settings.ts';
 
 /** How much of a shell step's output its artifact keeps: the end, where failures are. */
 export const OUTPUT_TAIL = 20_000;
@@ -378,9 +378,12 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
       const { usage } = result;
       const tokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
       const costUsd = usage.costUsd ?? (tokens ? null : 0);
-      // OpenCode reports 0 for a model it has no price for, so limits.budget_usd can never stop it. A local model is really free.
-      if (config.adapter === 'opencode' && costUsd === 0 && tokens)
-        ctx.show(isLocal(config.spec.model) ? `-- ${run.step}: ${config.spec.model} runs locally at $0, so only limits.max_turns or a timeout stops it` : `-- ${run.step}: no price for ${config.spec.model}: its cost shows as $0, and limits.budget_usd cannot stop it`);
+      // OpenCode reports 0 for a model it has no price for, so limits.budget_usd can never stop it. A local or :free model is really free; the free router is draft mode's, and the launch line says so.
+      const model = config.spec.model;
+      if (config.adapter === 'opencode' && costUsd === 0 && tokens && model !== DRAFT_MODEL)
+        ctx.show(isLocal(model) ? `-- ${run.step}: ${model} runs locally at $0, so only limits.max_turns or a timeout stops it`
+          : model.endsWith(':free') ? `-- ${run.step}: ${model} is free, $0, so only limits.max_turns or a timeout stops it`
+          : `-- ${run.step}: no price for ${model}: its cost shows as $0, and limits.budget_usd cannot stop it`);
       const error = stopReason ?? result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
       if (error) return { costUsd, error };
       const end: RunEnd = { costUsd };

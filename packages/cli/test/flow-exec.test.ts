@@ -13,6 +13,7 @@ import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
 import { artifactPath, execAi, execShell, OUTPUT_TAIL, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
+import { DRAFT_MODEL } from '../src/settings.ts';
 
 const RUN: RunCommand = { type: 'run', run: 7, step: 'check', attempt: 1, inputs: [] };
 const tmp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `lr-${name}-`))); // macOS's temp folder is a link
@@ -323,6 +324,26 @@ test('a local model really costs $0: said once, with what can stop it, instead o
   const s = stepSetup({ makeProvider: () => provider, show: (l) => shown.push(l) });
   await execAi(opencodeOn(s.folder, 'ollama/gemma4:26b-64k'), PLAN, ['plan'], s.ctx).ended;
   assert.deepEqual(shown.filter((l) => l.includes('$0')), ['-- plan: ollama/gemma4:26b-64k runs locally at $0, so only limits.max_turns or a timeout stops it']);
+});
+
+/** What `execAi` shows for an OpenCode step on `model` that used 900 tokens and was priced at $0. */
+async function shownFor(model: string): Promise<string[]> {
+  const { provider } = agent({ write: ['plan'] });
+  const launch = provider.launch.bind(provider);
+  provider.launch = (spec) => ({ ...launch(spec), result: Promise.resolve({ usage: { ...ZERO_USAGE, input: 900, costUsd: 0 }, exitCode: 0 }) });
+  const shown: string[] = [];
+  const s = stepSetup({ makeProvider: () => provider, show: (l) => shown.push(l) });
+  await execAi(opencodeOn(s.folder, model), PLAN, ['plan'], s.ctx).ended;
+  return shown;
+}
+
+test('the free router prints no "no price" line: the launch line already says draft mode', async () => {
+  assert.deepEqual((await shownFor(DRAFT_MODEL)).filter((l) => l.includes('no price for')), []);
+});
+
+test('a :free model costs $0 and says what can stop it, instead of "no price"', async () => {
+  const lines = (await shownFor('openrouter/x/y:free')).filter((l) => l.includes('$0'));
+  assert.deepEqual(lines, ['-- plan: openrouter/x/y:free is free, $0, so only limits.max_turns or a timeout stops it']);
 });
 
 test("a step's model gets the OpenCode config it needs, for where the step runs: the sandbox's name for this machine", async () => {
