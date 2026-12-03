@@ -209,7 +209,7 @@ test('characters a person cannot see keep a note out, and a run leaves at most 5
   assert.equal(flood[0].text, 'bullet number 0 of a flooding review');
 });
 
-const mem = (text: string, n: number): Memory => ({ id: `m${n}`, text, source: { run: 'r' }, at: at(n).toISOString() });
+const mem = (text: string, n: number): Memory => ({ id: `m${n}`, text, source: { run: `r${n}` }, at: at(n).toISOString() });
 
 test('recall ranks by shared words, then the newest, under a label and within 6,000 characters', () => {
   const ms = [mem('Tests use vitest and live beside the code', 1), mem('The auth module is tested with vitest mocks', 2), mem('Deploys go through the staging box first', 3), mem('Run vitest with --run in CI', 4), mem('Snapshots of vitest are kept in a folder', 5)];
@@ -226,6 +226,13 @@ test('recall ranks by shared words, then the newest, under a label and within 6,
   assert.ok(capped.count < 40 && capped.count > 0);
   assert.equal(recall(ms, 'the and for with of', 'untrusted'), undefined);
   assert.equal(recall([], 'vitest', 'untrusted'), undefined);
+});
+
+test('one run\'s notes cannot crowd out the rest of a recall', () => {
+  const evil = Array.from({ length: 13 }, (_, i): Memory => ({ id: `e${i}`, text: `vitest auth module ${'x'.repeat(470)} ${i}`, source: { run: 'evil' }, at: at(100 + i).toISOString() }));
+  const r = recall([...evil, mem('Tests use vitest', 1)], 'Add vitest tests for the auth module', 'untrusted')!;
+  assert.ok(r.text.includes('- Tests use vitest'));
+  assert.equal(r.count, 4);
 });
 
 test('a question batch in the log that is not one lr-run-flow would ask is left out, as the page leaves out a bad ask', () => {
@@ -273,7 +280,7 @@ test('a step log that cannot be read loses only itself, not the commit', () => {
 });
 
 test('a note is recalled only into runs at its tier or a stricter one; a note with no tier only into Untrusted runs', () => {
-  const at = (trust: 'trusted' | 'normal' | 'untrusted' | undefined, n: number): Memory => ({ id: `t${n}`, text: `vitest note written at ${trust ?? 'no'} tier`, source: { run: 'r', ...(trust && { trust }) }, at: new Date(Date.UTC(2026, 10, 1, 0, 0, n)).toISOString() });
+  const at = (trust: 'trusted' | 'normal' | 'untrusted' | undefined, n: number): Memory => ({ id: `t${n}`, text: `vitest note written at ${trust ?? 'no'} tier`, source: { run: `r${n}`, ...(trust && { trust }) }, at: new Date(Date.UTC(2026, 10, 1, 0, 0, n)).toISOString() });
   const ms = [at('trusted', 1), at('normal', 2), at('untrusted', 3), at(undefined, 4)];
   const got = (trust: 'trusted' | 'normal' | 'untrusted') => recall(ms, 'vitest', trust)?.text.split('\n').slice(1);
   assert.deepEqual(got('trusted'), ['- vitest note written at trusted tier']);

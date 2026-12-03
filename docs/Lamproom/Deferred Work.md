@@ -137,7 +137,7 @@ Minor problems the review found and that were left unfixed.
 
 From [[Project Memory Handoff]]. m-numbers refer to its *Review*.
 
-- **Keyword stuffing wins recall** (m3): ranking is a raw count of shared words, so a hostile note listing many common words outranks real ones.
+- **Keyword stuffing wins recall** (m3): ranking is a raw count of shared words, so a hostile note listing many common words still ranks first. A recall takes at most three notes from one run, so one run can no longer crowd the rest out; bm25 ranking waits for FTS5.
 - **Forged answers** (m5): a Trusted agent's shell can write its step logs, so a forged question and choice is saved as *your answer*.
 - **Keyword recall is crude.** No stemming (`test` and `tests` are different words), no synonyms, and a long preamble matches broadly. Fine for 500 short notes; Mem0 or FTS5 is the upgrade, and FTS5 is now one table away: the notes are rows of `memories` in `lamproom.db`.
 - **There's no measure of whether memory pays** (Measuring Memory Payoff): no inbox-repeats meter, and part 7's tokens are billed inside the run.
