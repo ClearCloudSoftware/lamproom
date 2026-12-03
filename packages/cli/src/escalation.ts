@@ -90,6 +90,16 @@ const tokenHeld = (dataDir: string, now: number) => {
   return !!at && now - Date.parse(at) < RETRY_MS;
 };
 
+/** Forgets Slack's refusal of the bot token, and its hold on posting: the token was replaced or removed. */
+export function forgetTokenRefusal(dataDir: string): void {
+  const { problems, tokenRefusedAt } = readEscalations(dataDir);
+  if (problems[TOKEN] === undefined && tokenRefusedAt === undefined) return; // no file made for nothing
+  update(dataDir, (s) => {
+    delete s.problems[TOKEN];
+    delete s.tokenRefusedAt;
+  });
+}
+
 /** The project page's lines about the connection and the channel it escalates to, when Slack last refused either. */
 export function slackProblems(dataDir: string, channel: string): string[] {
   const { problems } = readEscalations(dataDir);

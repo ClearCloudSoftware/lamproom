@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PageAsk } from '../src/ask/page.ts';
 import { answerAsk } from '../src/flow-logs.ts';
-import { escalationHost, escalationTick, noteAnswered, onInteraction, readEscalations, slackProblems, startEscalation } from '../src/escalation.ts';
+import { escalationHost, escalationTick, forgetTokenRefusal, noteAnswered, onInteraction, readEscalations, slackProblems, startEscalation } from '../src/escalation.ts';
 import { removeSlack, saveSlackTokens } from '../src/slack.ts';
 import { fakeSlack, type FakeSlack, until } from './fake-slack.ts';
 
@@ -130,6 +130,18 @@ test("a refused bot token is the connection's problem, tried once a minute", () 
     slack.reply['chat.postMessage'] = () => ({ ok: true, channel: 'C1', ts: '1.1' });
     await escalationTick(data, runs, { now: AT + 7 * MIN + 2000, base: slack.base, log });
     assert.deepEqual(slackProblems(data, '#lamproom'), []);
+  }));
+
+test('a new or removed bot token forgets the refusal of the old one and its hold', () =>
+  withSlack(async (slack) => {
+    const { data, runs } = setup();
+    saveSlackTokens(data, { bot: BOT });
+    slack.reply['chat.postMessage'] = () => ({ ok: false, error: 'invalid_auth' });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    assert.equal(readEscalations(data).problems['the bot token'], 'Slack refused it (invalid_auth)');
+    forgetTokenRefusal(data); // as PUT and DELETE /api/slack do
+    assert.deepEqual(slackProblems(data, '#lamproom'), []);
+    assert.equal(readEscalations(data).tokenRefusedAt, undefined); // the minute's hold is lifted
   }));
 
 test('Slack down or not_in_channel: a problem recorded, retried a minute later, never thrown', async () => {

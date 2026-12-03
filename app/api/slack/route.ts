@@ -1,7 +1,7 @@
 import { connection } from 'next/server';
 import { z } from 'zod';
 import { readAppSettings } from '../../../packages/cli/src/app-settings.ts';
-import { escalationHost, readEscalations } from '../../../packages/cli/src/escalation.ts';
+import { escalationHost, forgetTokenRefusal, readEscalations } from '../../../packages/cli/src/escalation.ts';
 import { removeSlack, saveSlackTokens, slackTokens, testSlack } from '../../../packages/cli/src/slack.ts';
 import { body, dataDir, refused } from '../flows/local.ts';
 
@@ -32,6 +32,7 @@ export async function PUT(request: Request) {
   if (!input.success) return Response.json({ error: 'send { bot?, app? }' }, { status: 400 });
   const r = saveSlackTokens(dataDir(), input.data);
   if (!r.ok) return Response.json({ error: r.error }, { status: 400 });
+  if (input.data.bot?.trim()) forgetTokenRefusal(dataDir()); // a new token is tried at once
   escalationHost()?.refresh();
   return Response.json(view());
 }
@@ -41,6 +42,7 @@ export async function DELETE(request: Request) {
   const no = refused(request);
   if (no) return no;
   removeSlack(dataDir());
+  forgetTokenRefusal(dataDir());
   escalationHost()?.refresh();
   return Response.json(view());
 }
