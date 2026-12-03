@@ -16,7 +16,7 @@ import { type GhStatus, ghStatusAsync } from './github.ts';
 import { type HarnessStatus, harnessStatus } from './harnesses.ts';
 import { boxImage } from './isolation.ts';
 import { type OllamaState, refreshOllama } from './ollama.ts';
-import { keyView, type KeyTest, savedKey, testKey } from './openrouter.ts';
+import { keyView, type KeyTest, savedClaudeToken, savedKey, TOKEN_VAR, testKey } from './openrouter.ts';
 import { dockerDefaultMemoryMbAsync, dockerHasGvisorAsync, dockerNotReadyAsync, NOT_RUNNING } from './project.ts';
 import type { Harness, Trust } from './settings.ts';
 import { type SlackAnswer, slackCall, slackTokens } from './slack.ts';
@@ -272,11 +272,12 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
       group: 'container', label: 'Claude token', need: needs.tokenClaude, why: needs.why['token.claude'],
       run: async () => {
         if (needs.tokenClaude === 'no') return notNeeded('token.claude');
-        const t = env.CLAUDE_CODE_OAUTH_TOKEN;
-        const fix = 'claude setup-token, then export CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs';
-        if (!t) return broken(`CLAUDE_CODE_OAUTH_TOKEN is not set${terminalNote}`, fix);
-        if (!t.startsWith('sk-ant-oat01-')) return broken(`CLAUDE_CODE_OAUTH_TOKEN is set but is not a claude setup-token token${terminalNote}`, fix);
-        return ok(`set${terminalNote}`);
+        const t = env[TOKEN_VAR] || savedClaudeToken(dataDir);
+        const fix = `claude setup-token, then save it in Settings → Agents, or export ${TOKEN_VAR} where Lamproom runs`;
+        if (!t) return broken(`${TOKEN_VAR} is not set${terminalNote}`, fix);
+        const where = env[TOKEN_VAR] ? terminalNote : ' (saved in Lamproom)';
+        if (!t.startsWith('sk-ant-oat01-')) return broken(`${TOKEN_VAR} is set but is not a claude setup-token token${where}`, fix);
+        return ok(env[TOKEN_VAR] ? `set${terminalNote}` : 'saved in Lamproom');
       },
     },
     claude: {

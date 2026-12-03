@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { modelRules } from '../src/models.ts';
-import { keyView, readCatalogue, refreshCatalogue, removeKey, saveKey, savedKey, toCatalogue, applySavedKey } from '../src/openrouter.ts';
+import { keyView, readCatalogue, refreshCatalogue, removeKey, saveKey, savedKey, toCatalogue, applySavedKey, claudeTokenView, removeClaudeToken, saveClaudeToken } from '../src/openrouter.ts';
 import { type ApprovedModel, type Catalogue, FREE_WARNING, modelProblem } from '../src/settings.ts';
 import { DELIVERY, flowProject, RUN_IN } from './fixtures/flow.ts';
 
@@ -68,6 +68,27 @@ test('the key: saved owner-only and never shown, an exported one wins, a bad one
   assert.ok(!readFileSync(join(data, 'settings.json'), 'utf8').includes('sk-or-'));
   removeKey(data);
   assert.equal(savedKey(data), undefined);
+});
+test('the Claude token: saved beside the key, copied to CLAUDE_CODE_OAUTH_TOKEN unless exported, a bad one refused', () => {
+  const data = temp();
+  const TOKEN = `sk-ant-oat01-${'b'.repeat(40)}cafe`;
+  assert.deepEqual(claudeTokenView(data, {}), { source: null, last4: null });
+  assert.deepEqual(saveClaudeToken(data, KEY), { ok: false, error: 'not a Claude token: claude setup-token makes one that starts with sk-ant-oat01-' });
+  assert.deepEqual(saveKey(data, KEY), { ok: true });
+  assert.deepEqual(saveClaudeToken(data, `  ${TOKEN}\n`), { ok: true });
+  assert.equal(savedKey(data), KEY); // each keeps the other
+  assert.deepEqual(claudeTokenView(data, {}), { source: 'saved', last4: 'cafe' });
+  assert.deepEqual(claudeTokenView(data, { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-exported1234' }), { source: 'env', last4: '1234' });
+  const env: NodeJS.ProcessEnv = {};
+  applySavedKey(data, env);
+  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+  assert.equal(env.OPENROUTER_API_KEY, KEY);
+  const exported: NodeJS.ProcessEnv = { CLAUDE_CODE_OAUTH_TOKEN: 'mine' };
+  applySavedKey(data, exported);
+  assert.equal(exported.CLAUDE_CODE_OAUTH_TOKEN, 'mine');
+  removeClaudeToken(data);
+  assert.deepEqual(claudeTokenView(data, {}), { source: null, last4: null });
+  assert.equal(savedKey(data), KEY);
 });
 test('the model list is fetched when stale, kept when fresh, and the saved one serves when OpenRouter cannot be reached', async () => {
   const data = temp();

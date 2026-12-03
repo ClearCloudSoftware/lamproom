@@ -178,6 +178,11 @@ export const saveOpenRouterKey = (key: string) => call<KeyView>('/api/openrouter
 export const removeOpenRouterKey = () => call<KeyView>('/api/openrouter/key', { method: 'DELETE', body: '{}' });
 export const testOpenRouterKey = () => call<KeyTest>('/api/openrouter/key', { method: 'POST', body: '{}' });
 
+/** Which Claude token runs would use (`source`, last four), never the token. */
+export const claudeTokenQuery = queryOptions({ queryKey: ['claude-token'], queryFn: () => call<KeyView>('/api/claude/token') });
+export const saveClaudeToken = (token: string) => call<KeyView>('/api/claude/token', { method: 'PUT', body: JSON.stringify({ token }) });
+export const removeClaudeToken = () => call<KeyView>('/api/claude/token', { method: 'DELETE', body: '{}' });
+
 /** Whether a Jira credential is configured (used to decide if the "Import from Jira" button is enabled). */
 export const jiraStatusQuery = queryOptions({ queryKey: ['jira', 'auth-status'], queryFn: () => call<JiraStatus>('/api/jira/auth/status'), refetchInterval: 30_000 });
 

@@ -229,6 +229,15 @@ test('runDoctor: token check notes the terminal', async () => {
   assert.doesNotMatch(byId(r, 'token.claude').detail, /abcdef/);
 });
 
+test('runDoctor: a saved Claude token counts', async () => {
+  const dir = data([pj('api', 'normal')]);
+  writeFileSync(join(dir, 'secrets.json'), JSON.stringify({ claudeToken: 'sk-ant-oat01-x' }));
+  const r = await runDoctor({ runner: 'terminal', dataDir: dir, flowsDir: flows(['claude']), env: {}, probes: fakeProbes() });
+  assert.equal(byId(r, 'token.claude').status, 'ok');
+  assert.match(byId(r, 'token.claude').detail, /saved in Lamproom/);
+  assert.doesNotMatch(byId(r, 'token.claude').detail, /oat01/);
+});
+
 test('runDoctor: openrouter shows source, last 4 and credit, never the key', async () => {
   const env = { OPENROUTER_API_KEY: 'sk-or-v1-SECRETSECRET9z9z' };
   const r = await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: flows(['openrouter']), env, probes: fakeProbes() });

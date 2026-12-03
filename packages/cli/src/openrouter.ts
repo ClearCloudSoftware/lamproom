@@ -48,10 +48,37 @@ export function keyView(dataDir: string, env: NodeJS.ProcessEnv = process.env): 
   return { source: env[KEY_VAR] ? 'env' : key ? 'saved' : null, last4: key ? key.slice(-4) : null };
 }
 
-/** Puts the saved key in `env` for OpenCode and the sandboxes to pick up, unless one is exported already. */
+/** The saved Claude token, or undefined. */
+export const savedClaudeToken = (dataDir: string): string | undefined => readSecret(dataDir, 'claudeToken');
+
+export const TOKEN_VAR = 'CLAUDE_CODE_OAUTH_TOKEN';
+/** What `claude setup-token` makes: `sk-ant-oat01-` and no spaces. Claude says whether it works, when a run uses it. */
+export const TOKEN_RE = /^sk-ant-oat01-\S+$/;
+
+export function saveClaudeToken(dataDir: string, token: string): { ok: true } | { ok: false; error: string } {
+  const t = token.trim();
+  if (!TOKEN_RE.test(t)) return { ok: false, error: 'not a Claude token: claude setup-token makes one that starts with sk-ant-oat01-' };
+  setSecret(dataDir, 'claudeToken', t);
+  return { ok: true };
+}
+
+export const removeClaudeToken = (dataDir: string) => setSecret(dataDir, 'claudeToken', null);
+
+/** Which token runs would use, never the token itself: the same shape as `keyView`. */
+export function claudeTokenView(dataDir: string, env: NodeJS.ProcessEnv = process.env): KeyView {
+  const token = env[TOKEN_VAR] || savedClaudeToken(dataDir);
+  return { source: env[TOKEN_VAR] ? 'env' : token ? 'saved' : null, last4: token ? token.slice(-4) : null };
+}
+
+/**
+ * Puts each saved secret in `env` for OpenCode, Claude and the sandboxes to pick up, unless the variable is exported
+ * already. The server's own `process.env` keeps it until a restart, so a removed token still reads as exported then.
+ */
 export function applySavedKey(dataDir: string, env: NodeJS.ProcessEnv = process.env) {
-  const key = savedKey(dataDir);
-  if (key && !env[KEY_VAR]) env[KEY_VAR] = key;
+  for (const [name, variable] of [['openrouter', KEY_VAR], ['claudeToken', TOKEN_VAR]] as const) {
+    const value = readSecret(dataDir, name);
+    if (value && !env[variable]) env[variable] = value;
+  }
 }
 
 /** What OpenRouter says of the key: its name, credit limit (null for none) and what it has spent, in dollars. */

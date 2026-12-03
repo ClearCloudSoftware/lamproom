@@ -24,8 +24,8 @@ const SECRET_TEXT = new RegExp(
 );
 export const looksSecret = (text: string) => SECRET_TEXT.test(text);
 
-/** `openrouter`: OpenCode's key; `slackBot` (`xoxb-`) and `slackApp` (`xapp-`, Socket Mode): Slack escalation's. */
-export type SecretName = 'openrouter' | 'slackBot' | 'slackApp';
+/** `openrouter`: OpenCode's key; `claudeToken`: Claude's `claude setup-token` token; `slackBot` (`xoxb-`) and `slackApp` (`xapp-`, Socket Mode): Slack escalation's. */
+export type SecretName = 'openrouter' | 'claudeToken' | 'slackBot' | 'slackApp';
 
 const fileOf = (dataDir: string) => join(dataDir, 'secrets.json');
 const readAll = (dataDir: string): Record<string, unknown> => {

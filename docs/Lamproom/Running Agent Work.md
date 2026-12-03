@@ -68,7 +68,7 @@ Before you run a flow, check that this machine has what your projects need. `lr-
 
 The doctor first works out what your setup needs, from what Lamproom already knows:
 
-- **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and `CLAUDE_CODE_OAUTH_TOKEN`. An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
+- **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and a Claude token (`CLAUDE_CODE_OAUTH_TOKEN`, or one saved in Settings → Agents). An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
 - **The trust a new project gets.** What only that would need is a warning.
 - **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped.
 
@@ -81,7 +81,7 @@ Then it runs 16 checks, each through the function the runs or the Settings pages
 | Containers | `docker` | Docker is installed and its daemon answers; shows Docker's memory. |
 | Containers | `docker.image` | Each image a run would use exists: `lamproom:cli` (or `LAMPROOM_IMAGE`) and any image a flow's `sandbox:` names. |
 | Containers | `docker.gvisor` | Docker has the `runsc` runtime. Never on macOS. |
-| Containers | `token.claude` | `CLAUDE_CODE_OAUTH_TOKEN` is set and has the shape `claude setup-token` makes. Never shown. |
+| Containers | `token.claude` | `CLAUDE_CODE_OAUTH_TOKEN` is set, or a token is saved in Settings → Agents, and it has the shape `claude setup-token` makes. Never shown. |
 | Agents on this machine | `claude` | Installed and logged in (`claude auth status`). |
 | Agents on this machine | `opencode` | Installed. Its own login is shown but doesn't decide the status, because runs give it the OpenRouter key. |
 | Agents on this machine | `uv` | Installed. Trusted projects build their knowledge assets with `uvx`. |
@@ -109,7 +109,7 @@ Containers                                  needed: api is Normal: its steps run
   ✓ Image        lamproom:cli, built 2026-11-16, 2.11 GB
   – gVisor       not needed: no Untrusted project
   ✗ Claude token CLAUDE_CODE_OAUTH_TOKEN is not set; checked in this terminal: the app opened from Finder or Explorer may not have it
-                 → claude setup-token, then export CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs
+                 → claude setup-token, then save it in Settings → Agents, or export CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs
 ```
 
 It exits `0` when the machine is ready, `1` when a needed check fails, and `2` for a bad argument or a crash, so a script can gate on it.
@@ -122,7 +122,7 @@ pnpm -s lr-doctor --json | jq '.summary'
 
 The report has `schema: 1`, the context it worked from (projects, the trust for new projects, what the flows use), a summary, and every check in a fixed order. Each check has `id`, `group`, `label`, `status`, `needed`, `why`, `detail`, `fix` and `ms`.
 
-To check from the app, open **Settings → System status**. The page runs the checks when it opens; click **Check again** to run them again, and the copy button beside a fix to copy it. The app checks its own environment, which can differ from your terminal's. The desktop app opened from Finder or Explorer gets your shell's `PATH` but not its other variables, so a `CLAUDE_CODE_OAUTH_TOKEN` you exported in `.zshrc` shows as set in the terminal and missing in the app. The page is the one that matches the app's runs.
+To check from the app, open **Settings → System status**. The page runs the checks when it opens; click **Check again** to run them again, and the copy button beside a fix to copy it. The app checks its own environment, which can differ from your terminal's. The desktop app opened from Finder or Explorer gets your shell's `PATH` but not its other variables, so a `CLAUDE_CODE_OAUTH_TOKEN` you exported in `.zshrc` shows as set in the terminal and missing in the app. Save the token under **Settings → Agents → Claude token** instead: Lamproom keeps it in `secrets.json` in its data folder, as it keeps the OpenRouter key, and an exported variable still wins over it. The page is the one that matches the app's runs.
 
 ### Limits and status
 

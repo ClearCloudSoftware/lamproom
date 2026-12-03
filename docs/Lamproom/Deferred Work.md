@@ -154,10 +154,8 @@ From [[Machine Doctor Handoff]] (`pnpm lr-doctor`, merged into dev 1988916) and 
 
 ### Doctor next steps
 
-1. **The token gap** (in [[#Found outside the doctor]]), so the app and the terminal agree. The System status page
-   already shows it: the page checks the app's environment, so it says whether the app has the token.
-2. **Packaging the Electron app** (option 2 in the design), which drops `node` and `pnpm` from the list.
-3. **The minor issues below**, the doctor's and the page's, in any order.
+1. **Packaging the Electron app** (option 2 in the design), which drops `node` and `pnpm` from the list.
+2. **The minor issues below**, the doctor's and the page's, in any order.
 
 The UI page, the first next step until 2026-11-17, is built: **Settings → System status** at `/settings/status`,
 from `GET /api/doctor`, with non-blocking Docker and `gh` probes.
@@ -226,14 +224,10 @@ Found by the page's final review and left unfixed. None blocks merging. Line num
 
 ### Found outside the doctor
 
-- **The app doesn't get the Claude token from your shell.**
-  - **What happens:** `electron/path.js` copies only `PATH` from your login shell. A `CLAUDE_CODE_OAUTH_TOKEN`
-    exported in `.zshrc` reaches terminal runs, but not the app opened from Finder or Explorer. The terminal doctor
-    says the token is set while the app's Normal runs are refused.
-  - **What the doctor does:** the report records which environment it checked (`runner`), and the token line says
-    "checked in this terminal".
-  - **Proposed fix:** keep the token in `secrets.json` like the OpenRouter key: cross-platform, no keychain (see the
-    project's CLAUDE.md).
+- **A removed Claude token stays in the running server until a restart.** A run copies the token saved in Settings →
+  Agents into the server's own `process.env` (`applySavedKey`), so afterwards it reads as exported and **Remove**
+  takes effect only after Lamproom restarts. The OpenRouter key works the same way. The app still takes nothing but
+  `PATH` from your shell (`electron/path.js`); saving the token in Settings is how it gets one.
 - **Some existing tests are flaky under load.** These files time out or hang when the whole suite runs at full
   parallelism, and pass when run alone:
   - `packages/adapters/test/opensandbox-relay.test.ts`
