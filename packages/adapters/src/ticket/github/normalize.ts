@@ -45,7 +45,7 @@ export interface GithubIssueNode {
   labels: { nodes: GithubLabelNode[] };
   assignees: { nodes: GithubUserNode[] };
   issueType?: { name: string } | null;
-  parent?: { number: number } | null;
+  parent?: { number: number; url: string } | null;
 }
 
 export interface GithubIssuesPayload {
@@ -93,7 +93,9 @@ export function normalizeIssueNode(node: GithubIssueNode, sourceId: SourceId, se
     },
     type: githubType(node),
   };
-  if (node.parent) {
+  // A parent in another repository has a number from that repo's sequence: linking it would match the wrong issue here.
+  const repoPrefix = (url: string) => url.slice(0, url.lastIndexOf('/issues/'));
+  if (node.parent && repoPrefix(node.parent.url) === repoPrefix(node.url)) {
     task.parentKey = deriveImportKey(sourceId, { upstream: String(node.parent.number), titleSlug: '' }, POLICY_NUMERIC, new Set());
   }
   if (node.body !== null && node.body !== '') task.body = node.body;

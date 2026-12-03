@@ -91,6 +91,12 @@ test('maps issueType and parent into type and parentKey', async () => {
   assert.equal(child.parentKey, bugTask.importKey);
 });
 
+test('a parent in another repository is not linked', async () => {
+  const [, feature] = (await loadFixture()).repository.issues.nodes;
+  const other = { ...feature!, parent: { number: 42, url: 'https://github.com/other/repo/issues/42' } };
+  assert.equal(normalizeIssueNode(other, 'github', new Set()).parentKey, undefined);
+});
+
 test('github type mapping: Task, Epic, Story, labelled Feature, null', async () => {
   const base = (await loadFixture()).repository.issues.nodes[0]!;
   const typeOf = (issueType: { name: string } | null, labels: string[] = []) =>

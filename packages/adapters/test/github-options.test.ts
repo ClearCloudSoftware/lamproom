@@ -41,5 +41,5 @@ test('refuses non-positive pageSize', () => {
 test('query asks for issueType and parent', () => {
   const { query } = buildIssuesQuery({}, { owner: 'octokit', repo: 'octokit.js' });
   assert.ok(query.includes('issueType { name }'));
-  assert.ok(query.includes('parent { number }'));
+  assert.ok(query.includes('parent { number url }'));
 });
