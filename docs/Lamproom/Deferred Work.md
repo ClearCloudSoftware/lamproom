@@ -312,7 +312,6 @@ What `feature/board-task-types` (2026-11-27) left unfixed. It built task types, 
 | Issue | Effect | Where |
 |---|---|---|
 | Moves aren't written back to the provider | A move stays in Lamproom. Jira, GitHub and the markdown file never hear of it | `moveTask` in `packages/cli/src/storage.ts` |
-| The board loads at most 500 tasks, newest `updatedAt` first | With grouping, a parent or child past the cut shows as a loose card, and the board's column for a container can differ from the server's. A move bumps `updatedAt`, which changes which rows load. The server stays authoritative: a wrong move gets a 409 with the reason | `projectTasksQuery` in `app/projects/api.ts` (`limit=500`) and the list route's cap |
 
 ## Desktop app on Windows
 

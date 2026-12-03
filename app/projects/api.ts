@@ -52,15 +52,23 @@ export interface TaskRow {
   updatedAt: string;
 }
 
-/** List tasks stored for a project; polled lightly so a running import refreshes. */
+const PAGE = 500;
+
+/** Every task stored for a project, read 500 at a time until a page comes back short; polled lightly so a running import refreshes. */
 export const projectTasksQuery = (projectId: string, sourceId?: string) =>
   queryOptions({
     queryKey: ['project-tasks', projectId, sourceId ?? 'all'] as const,
-    queryFn: () => {
-      const params = new URLSearchParams();
-      if (sourceId !== undefined) params.set('source', sourceId);
-      params.set('limit', '500');
-      return call<{ tasks: TaskRow[]; offset: number; limit: number }>(`/api/projects/${projectId}/tasks?${params.toString()}`);
+    queryFn: async () => {
+      const tasks: TaskRow[] = [];
+      for (let offset = 0; ; offset += PAGE) {
+        const params = new URLSearchParams();
+        if (sourceId !== undefined) params.set('source', sourceId);
+        params.set('limit', String(PAGE));
+        params.set('offset', String(offset));
+        const page = await call<{ tasks: TaskRow[] }>(`/api/projects/${projectId}/tasks?${params.toString()}`);
+        tasks.push(...page.tasks);
+        if (page.tasks.length < PAGE) return { tasks };
+      }
     },
     refetchInterval: 10_000,
   });
