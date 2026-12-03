@@ -125,17 +125,3 @@ test('an epic of stories says stories; a mix says items', () => {
   const mix = indexTasks([t('e', 'epic', 'backlog'), t('s', 'story', 'backlog', 'e'), t('a', 'task', 'backlog', 'e')]);
   assert.equal(kidsWord(countedKids(mix.byId.get('md:e')!, mix)), 'items');
 });
-
-test('an epic counts its direct tasks', () => {
-  const ep = indexTasks([t('e', 'epic', 'backlog'), t('a', 'task', 'done', 'e'), t('b', 'task', 'backlog', 'e')]);
-  const g = groupColumn('backlog', ep, { type: 'all', epic: '' }, new Set()).epics[0];
-  assert.deepEqual([g.done, g.total], [1, 2]);
-  assert.equal(kidsWord(countedKids(g.head, ep)), 'tasks');
-});
-
-test('an epic of stories says stories; a mix says items', () => {
-  const only = indexTasks([t('e', 'epic', 'backlog'), t('s', 'story', 'backlog', 'e')]);
-  assert.equal(kidsWord(countedKids(only.byId.get('md:e')!, only)), 'stories');
-  const mix = indexTasks([t('e', 'epic', 'backlog'), t('s', 'story', 'backlog', 'e'), t('a', 'task', 'backlog', 'e')]);
-  assert.equal(kidsWord(countedKids(mix.byId.get('md:e')!, mix)), 'items');
-});
