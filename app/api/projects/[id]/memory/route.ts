@@ -21,12 +21,16 @@ export async function GET(request: Request, { params }: Params) {
   }
 }
 
-/** Forgets every memory of the project. */
+/** Forgets every memory of the project; 500 with why when its store cannot be written. */
 export async function DELETE(request: Request, { params }: Params) {
   const { id } = await params;
   const no = refused(request);
   if (no) return no;
   if (!project(id)) return Response.json({ error: `no project ${id}` }, { status: 404 });
-  forgetAll(dataDir(), id);
+  try {
+    forgetAll(dataDir(), id);
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 500 });
+  }
   return Response.json({ ok: true });
 }

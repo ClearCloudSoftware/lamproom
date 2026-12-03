@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import type { RunSummary } from '../src/flow-logs.ts';
 import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
+import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
 import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, seedOnce, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
@@ -82,6 +83,13 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
   assert.equal(existsSync(join(fresh, '.lamproom.yaml')), false); // made for the command, gone with it
 
   addMemories(data, p.id, [{ text: 'Tests use vitest, run with pnpm test', source: { run: 'r1' } }]);
+  // A memory store that cannot be written: the project stays, with its notes, rather than leave them orphaned.
+  const db = new Database(join(data, 'lamproom.db'));
+  db.exec("CREATE TRIGGER refuse BEFORE DELETE ON memories BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  assert.throws(() => removeProject(data, p.id), /disk full/);
+  assert.ok(readProjects(data).some((x) => x.id === p.id));
+  db.exec('DROP TRIGGER refuse');
+  db.close();
   assert.equal(removeProject(data, p.id), true);
   assert.deepEqual(readMemories(data, p.id), []); // a re-added repo is a new project: its memory would be an orphan
   assert.equal(removeProject(data, p.id), false);

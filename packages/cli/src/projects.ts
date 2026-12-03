@@ -273,13 +273,16 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
   return { ok: true, value: projects[at] };
 }
 
-/** Forgets the project and its memory; its repo, runs and `.lamproom.yaml` stay where they are. */
+/**
+ * Forgets the project and its memory; its repo, runs and `.lamproom.yaml` stay where they are. The memory goes first:
+ * a store that cannot be written leaves the project in place, not its notes orphaned.
+ */
 export function removeProject(dataDir: string, id: string): boolean {
   const projects = readProjects(dataDir);
   const kept = projects.filter((p) => p.id !== id);
   if (kept.length === projects.length) return false;
-  writeProjects(dataDir, kept);
   forgetAll(dataDir, id);
+  writeProjects(dataDir, kept);
   return true;
 }
 

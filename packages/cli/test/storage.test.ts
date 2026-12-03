@@ -1,8 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { ParsedTask } from '@lamproom/core';
 import {
   deleteTasks,
@@ -177,6 +183,39 @@ test('openDb is idempotent for the same path', async () => {
   const a = openDb(p);
   const b = openDb(p);
   assert.equal(a, b);
+});
+
+test('two processes opening a db one migration behind at the same moment both open it', { timeout: 30_000 }, async () => {
+  for (let round = 0; round < 4; round++) {
+    const dir = await mkdtemp(join(tmpdir(), 'lr-'));
+    const path = join(dir, 'lamproom.db');
+    // Every migration but the newest, as a db from the release before has them.
+    const behind = join(dir, 'drizzle');
+    cpSync(fileURLToPath(new URL('../drizzle', import.meta.url)), behind, { recursive: true });
+    const journal = join(behind, 'meta', '_journal.json');
+    const j = JSON.parse(readFileSync(journal, 'utf8'));
+    j.entries.pop();
+    writeFileSync(journal, JSON.stringify(j));
+    const raw = new Database(path);
+    raw.pragma('journal_mode = WAL');
+    migrate(drizzle(raw), { migrationsFolder: behind });
+    raw.close();
+    // Both children load first, then are released together.
+    const children = [0, 1].map(() => {
+      const code = `import { openDb } from ${JSON.stringify(new URL('../src/db.ts', import.meta.url).href)};
+process.stdin.once('data', () => { openDb(${JSON.stringify(path)}); process.exit(0); });
+console.log('ready');`;
+      const c = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let err = '';
+      c.stderr.on('data', (b) => (err += b));
+      const ready = new Promise<void>((ok) => c.stdout.once('data', () => ok()));
+      const done = new Promise<string>((ok) => c.on('close', (status) => ok(status === 0 ? '' : err || `exit ${status}`)));
+      return { c, ready, done };
+    });
+    await Promise.all(children.map((k) => k.ready));
+    for (const k of children) k.c.stdin.end('go');
+    assert.deepEqual(await Promise.all(children.map((k) => k.done)), ['', ''], `round ${round}`);
+  }
 });
 
 const base = (key: string): ParsedTask => task(key.toLowerCase(), key, { _hint: { upstream: key, titleSlug: key.toLowerCase() } });

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { openDb } from '../src/db.ts';
 import { addMemories, forgetAll, forgetMemory, memoryFile, notesOf, readMemories, recall, RECALL_HEAD, RECALL_MAX_CHARS, runNotes } from '../src/memory.ts';
 import type { Memory } from '../src/memory.ts';
@@ -82,6 +83,20 @@ test('a JSON store from before is imported once', () => {
   assert.equal(readMemories(d, 'p-2').length, 0);
 });
 
+test('the JSON file from before is renamed only after its rows are committed', () => {
+  const d = temp();
+  openDb(join(d, 'lamproom.db'));
+  const db = new Database(join(d, 'lamproom.db')); // a second handle, to make the insert fail
+  db.exec("CREATE TRIGGER refuse BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  legacy(d, 'p-1', [{ id: '11111111-1111-4111-8111-111111111111', text: 'Tests use vitest, run with pnpm test', source: { run: 'r1' }, at: at(1).toISOString() }]);
+  assert.throws(() => readMemories(d, 'p-1'), /disk full/);
+  assert.deepEqual(readdirSync(join(d, 'memory')), ['p-1.json']); // the notes are still in the file
+  db.exec('DROP TRIGGER refuse');
+  db.close();
+  assert.equal(readMemories(d, 'p-1').length, 1);
+  assert.deepEqual(readdirSync(join(d, 'memory')), ['p-1.json.imported']);
+});
+
 test('a JSON store from before that does not parse is kept aside as .corrupt, said, and imports nothing', (t) => {
   const said = t.mock.method(console, 'error', () => {});
   for (const bad of ['{oops', JSON.stringify({ version: 2, memories: [] })]) {
@@ -98,7 +113,7 @@ test('a JSON store from before that does not parse is kept aside as .corrupt, sa
   assert.match(String(said.mock.calls[0].arguments[0]), /p-1\.json.*\.corrupt/);
 });
 
-test('two processes committing at once keep every note', async () => {
+test('two processes committing at once keep every note', { timeout: 30_000 }, async () => {
   const d = temp();
   openDb(join(d, 'lamproom.db')); // migrations applied before the children race
   const child = (name: string) => {
