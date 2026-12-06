@@ -44,7 +44,7 @@ export const boxImage = () => process.env.LAMPROOM_IMAGE || 'lamproom:cli';
 export function findProject(dataDir: string, folder: string): Project | undefined {
   let real: string;
   try {
-    real = realpathSync(folder);
+    real = realpathSync.native(folder);
   } catch {
     return undefined; // gone
   }
@@ -53,7 +53,8 @@ export function findProject(dataDir: string, folder: string): Project | undefine
 
 /**
  * The sandbox a run gets at `trust` for a flow asking for `flow`, or why it may not run. `needs`: the credential
- * variables the flow's agents need, which a box made for it passes in; `gvisor`: Docker here has runsc.
+ * variables the flow's agents need, which a box made for it passes in; `gvisor`: Docker here has runsc. On Windows no
+ * box is made: every path crossing into one is the host's `C:\…`, which Linux cannot read, and nothing translates them.
  */
 export function isolationFor(
   trust: Trust,
@@ -61,10 +62,13 @@ export function isolationFor(
   needs: string[],
   gvisor: boolean,
   hosts: string[] = [],
+  platform: NodeJS.Platform = process.platform,
 ): { sandbox?: Sandbox; tier: Isolation['tier']; approvals: boolean } | { refused: string } {
   // A runtime neither of these is no box at all: the run's steps would work on this machine.
   const runtime: string | undefined = flow?.runtime;
   if (runtime !== undefined && runtime !== 'docker' && runtime !== 'opensandbox') return { refused: `sandbox: no runtime ${runtime}; a run works in docker or opensandbox` };
+  if (platform === 'win32' && flow) return { refused: 'sandboxes need Linux paths: this flow runs in its own sandbox, which Windows cannot give; run Lamproom inside WSL2' };
+  if (platform === 'win32' && trust !== 'trusted') return { refused: 'sandboxes need Linux paths: on Windows run this project as Trusted, or run Lamproom inside WSL2' };
   // The project's own hosts (the repo analyst's, accepted) join an OpenSandbox box's egress; a docker box is online.
   const own = (sb: Sandbox) =>
     sb.runtime === 'docker'

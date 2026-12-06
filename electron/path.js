@@ -32,6 +32,7 @@ export function fallbackFolders(platform = process.platform, env = process.env, 
     return [
       join(pf, 'nodejs'), // the Node installer, and nvm-windows' link
       join(pf, 'Git', 'cmd'),
+      join(pf, 'Git', 'bin'), // sh.exe, for shell steps
       join(pf, 'GitHub CLI'),
       join(pf, 'Docker', 'Docker', 'resources', 'bin'),
       join(home, '.local', 'bin'), // Claude Code's installer

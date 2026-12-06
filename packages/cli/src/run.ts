@@ -2,7 +2,7 @@
  * `pnpm lr-run-agent <task.yaml>`: launch the configured provider, print its
  * events live and append them to runs/<stamp>-<adapter>.jsonl as they come.
  */
-import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ import type { AgentProvider, AgentRun, RunResult, RunSpec } from '@lamproom/core
 import { ClaudeCodeProvider, OpencodeProvider } from '@lamproom/adapters';
 import type { connectBox, openBox } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
-import { startBroker } from './ask/broker.ts';
+import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import type { Answerer } from './ask/broker.ts';
 import { noTerminal, terminalAnswerer } from './ask/terminal.ts';
 import { loadConfig, SKILLS_PLUGIN } from './config.ts';
@@ -199,9 +199,8 @@ export async function runAgent(args: string[], deps: RunDeps): Promise<number> {
   try {
     let spec: RunSpec;
     try {
-      // Short and real: a Unix socket path is limited to about 104 characters, and /tmp is a link on macOS.
-      tmp = realpathSync(mkdtempSync('/tmp/lr-'));
-      broker = await startBroker(join(tmp, 'ask.sock'), deps.answer ?? (process.stdin.isTTY ? terminalAnswerer(undefined, print) : noTerminal), {
+      tmp = runTemp('lr-');
+      broker = await startBroker(askAddress(tmp), deps.answer ?? (process.stdin.isTTY ? terminalAnswerer(undefined, print) : noTerminal), {
         onQuestion: (questions, batch) => {
           asking = true; // a batch is on screen, or queued behind one
           log('question', { batch, questions });
@@ -217,7 +216,7 @@ export async function runAgent(args: string[], deps: RunDeps): Promise<number> {
         },
         onInterrupt,
       });
-      spec = await withAsking(loaded.config, join(tmp, 'ask.sock'), tmp);
+      spec = await withAsking(loaded.config, askAddress(tmp), tmp);
       // lr-run-agent runs on this machine: a local model's provider points at Ollama's own address.
       const native = adapter === 'opencode' && deps.dataDir !== undefined && opencodeConfigFor(deps.dataDir)(spec.model);
       if (native) spec.capabilities = [...(spec.capabilities ?? []), { id: 'ollama', provider: 'opencode', mount: { kind: 'native', config: native } }];

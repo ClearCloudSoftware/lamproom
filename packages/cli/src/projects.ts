@@ -8,13 +8,12 @@ import { spawnSync } from 'node:child_process';
 import { excludeLamproom, hostGit } from '@lamproom/adapters';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
 import { budgetState, monthName, monthOf } from './budget.ts';
-import { isDir, isFile, writeJsonFile } from './config.ts';
+import { expandHome, isDir, isFile, writeJsonFile } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
 import { projectSlug } from './slug.ts';
@@ -68,7 +67,7 @@ export function readProjects(dataDir: string): Project[] {
   return projects.map((p) => ({ ...p, type: p.type ?? 'software', source: p.source ?? { kind: 'local' }, overrides: p.overrides ?? {} }) as Project);
 }
 
-// ponytail: read, change, write with no lock; one person's browser is the only writer
+// ponytail: read, change, write with no lock; the app, lr-run-flow (addApproval) and the knowledge scheduler all write, so a rare simultaneous write could be lost
 const writeProjects = (dataDir: string, projects: Project[]) => writeJsonFile(fileOf(dataDir), projects);
 
 /** Keeps `run` as the project's latest repo analysis; nothing when the project is gone. */
@@ -91,12 +90,12 @@ export function setKnowledgeBuild(dataDir: string, id: string, build: { run: str
 
 /** The git repo holding `path` (absolute, or from `~/`): its top folder, as a real path. */
 export function repoRoot(path: string): Result<string> {
-  const p = path.trim().startsWith('~/') ? join(homedir(), path.trim().slice(2)) : path.trim();
+  const p = expandHome(path.trim());
   if (!isAbsolute(p)) return fail(400, 'the repo folder must be an absolute path, or start with ~/');
   if (!isDir(p)) return fail(400, `${p}: no such folder`);
   // Plain git: registering trusts the repo the person names (createProject refuses one inside a project's repo, which a box
   // may have made); from then on Lamproom's git uses only its .git (hostGit).
-  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, encoding: 'utf8' });
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, encoding: 'utf8', windowsHide: true });
   if (git.error || git.status !== 0) return fail(400, `${p}: not in a git repository; run git init there first`);
   // A .git a box wrote can name any work tree (core.worktree) or git dir: the folder must be in the one, and git's
   // dir the repo's own.
@@ -226,10 +225,12 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
   if (badOverrides) return badOverrides;
   const approvals = edit.approvals !== undefined ? z.array(ApprovalRuleSchema).safeParse(edit.approvals) : undefined;
   if (approvals && !approvals.success) return fail(400, BAD_APPROVAL);
+  // Host names are not case-sensitive: a stored `PyPI.org` and an accepted `pypi.org` are one entry.
+  const hosts = edit.networkHosts && [...new Set(edit.networkHosts.map((h) => h.toLowerCase()))].sort();
   if (edit.networkHosts !== undefined) {
     const bad = edit.networkHosts.find((h) => !HOST.test(h));
     if (bad !== undefined) return fail(400, `network hosts: ${bad} is not a host name`);
-    if (new Set(edit.networkHosts).size > MAX_HOSTS) return fail(400, `network hosts: at most ${MAX_HOSTS}`);
+    if (hosts!.length > MAX_HOSTS) return fail(400, `network hosts: at most ${MAX_HOSTS}`);
   }
   const branch = edit.baseBranch?.trim();
   if (branch && gitOut(projects[at].repoPath, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`) === undefined && branch !== currentBranch(projects[at].repoPath)) {
@@ -250,7 +251,7 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     ...(edit.baseBranch !== undefined && { baseBranch: branch || null }),
     ...(edit.overrides !== undefined && { overrides: edit.overrides }),
     ...(approvals?.success && { approvals: approvals.data }),
-    ...(edit.networkHosts !== undefined && { networkHosts: [...new Set(edit.networkHosts)].sort() }),
+    ...(hosts && { networkHosts: hosts }),
   };
   projects[at] = p;
   writeProjects(dataDir, projects);
@@ -271,18 +272,21 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
   return { ok: true, value: projects[at] };
 }
 
-/** Forgets the project and its memory; its repo, runs and `.lamproom.yaml` stay where they are. */
+/**
+ * Forgets the project and its memory; its repo, runs and `.lamproom.yaml` stay where they are. The memory goes first:
+ * a store that cannot be written leaves the project in place, not its notes orphaned.
+ */
 export function removeProject(dataDir: string, id: string): boolean {
   const projects = readProjects(dataDir);
   const kept = projects.filter((p) => p.id !== id);
   if (kept.length === projects.length) return false;
-  writeProjects(dataDir, kept);
   forgetAll(dataDir, id);
+  writeProjects(dataDir, kept);
   return true;
 }
 
 // Plain git: the scratch repo is one Lamproom makes here, before any run.
-const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=Lamproom', '-c', 'user.email=lamproom@localhost', ...args], { cwd, encoding: 'utf8' });
+const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=Lamproom', '-c', 'user.email=lamproom@localhost', ...args], { cwd, encoding: 'utf8', windowsHide: true });
 
 /**
  * The first time Lamproom looks for projects, it makes one so there is something to run: a scratch repo in the
@@ -359,7 +363,8 @@ export function projectSpendUsd(runs: RunSummary[], projects: Pick<Project, 'id'
 
 /**
  * What in the repo's checkout stops or misleads a run: lr-run-flow refuses uncommitted changes, a worktree needs a commit
- * to branch from, and work should start from the base branch. `.lamproom/` is Lamproom's own, so it is left out.
+ * to branch from, and work should start from the base branch. `.lamproom/` is Lamproom's own, so it is left out. An uncommitted `.lamproom.yaml` only
+ * misleads (display only, nothing refuses a run for it).
  */
 // ponytail: one git status per project per poll of the list; cache by the index's mtime if many repos make it slow
 export function repoProblems(p: Pick<Project, 'repoPath' | 'baseBranch'>): string[] {
@@ -373,6 +378,10 @@ export function repoProblems(p: Pick<Project, 'repoPath' | 'baseBranch'>): strin
   if (!branch) problems.push(`HEAD is detached${p.baseBranch ? `; check out ${p.baseBranch}` : ''}`);
   else if (p.baseBranch && branch !== p.baseBranch) problems.push(`${branch} is checked out, not the base branch ${p.baseBranch}`);
   if (changed.length) problems.push(`${changed.length} uncommitted change${changed.length === 1 ? '' : 's'}; a run will not start until they are committed or stashed`);
+  // A task worktree is cut from a commit, so an uncommitted .lamproom.yaml (untracked, or edited) is missing there: no check command, default sandbox limits.
+  const file = hostGit(p.repoPath, p.repoPath, ['status', '--porcelain=v1', '--untracked-files=normal', '--', '.lamproom.yaml']);
+  if ('refused' in file || file.status !== 0) return problems; // the first status already reported what is wrong with the repo
+  if (file.stdout.trim()) problems.push(".lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits");
   return problems;
 }
 
@@ -394,7 +403,7 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
 // ponytail: "this week" is the last seven days, and a run's whole cost counts on the day it started (Projects OQ 11)
 export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt): ProjectView[] {
   return projects.map((p) => {
-    const mine = runs.filter((r) => owns(p, r.folder));
+    const mine = runs.filter((r) => ownerOf(projects, realOr(r.folder))?.id === p.id); // the innermost project owns a run, as projectSpendUsd counts it
     const counts: ProjectView['runs'] = {};
     for (const r of mine) counts[r.status] = (counts[r.status] ?? 0) + 1;
     const weekSpendUsd = mine.filter((r) => now - startOf(r.name) < WEEK_MS).reduce((n, r) => n + r.spentUsd, 0);
@@ -412,13 +421,14 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
     const problems = needsCheck.length
       ? [`${p.defaultFlow}'s ${needsCheck.join(', ')} run${needsCheck.length === 1 ? 's' : ''} the project's check command, and none is set; set one, or a run will be refused`]
       : [];
+    const typeProblem = Object.hasOwn(PROJECT_TYPES, p.type) ? [] : [`the project's type "${p.type}" is not one Lamproom knows; its settings are the app's`];
     return {
       ...p,
       baseBranch: p.baseBranch ?? null, // a record from before base branches has none
       checkCommand,
       limits: settings.ok ? settings.settings.limits : {},
       settings: resolved,
-      problems: [...(settings.ok ? [] : settings.errors), ...problems, ...budget, ...(isDir(p.repoPath) ? repoProblems(p) : [])],
+      problems: [...typeProblem, ...(settings.ok ? [] : settings.errors), ...problems, ...budget, ...(isDir(p.repoPath) ? repoProblems(p) : [])],
       runs: counts,
       weekSpendUsd,
       monthSpendUsd,

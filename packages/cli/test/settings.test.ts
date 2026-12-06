@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readAppSettings, updateAppSettings } from '../src/app-settings.ts';
+import { appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
 import type { ProviderModel } from '@lamproom/core';
-import { APP_DEFAULTS, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, resolveSettings } from '../src/settings.ts';
+import { APP_DEFAULTS, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-settings-')));
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
@@ -21,6 +21,23 @@ test('app settings: defaults with no file, an edit is kept, a bad value is refus
   assert.deepEqual(updateAppSettings(data, { projectsFolder: 'code' }), { ok: false, status: 400, error: 'a folder path: absolute, or starting with ~/' });
   value(updateAppSettings(data, { projectsFolder: null }));
   assert.equal(readAppSettings(data).projectsFolder, null);
+});
+
+test('a settings.json that does not parse reads as the defaults and is named', () => {
+  const data = temp();
+  writeFileSync(join(data, 'settings.json'), '{ "trust": ');
+  assert.deepEqual(readAppSettings(data), APP_DEFAULTS);
+  assert.match(appSettingsProblem(data)!, /does not parse/);
+});
+
+test('a save never overwrites a settings.json that does not pass', () => {
+  const data = temp();
+  const file = join(data, 'settings.json');
+  writeFileSync(file, '{ "trust": "trusted", "projectsFolder": "~/code", "someOldKey": 1 }');
+  const r = updateAppSettings(data, { draft: true });
+  assert.ok(!r.ok && r.status === 409);
+  assert.match(r.error, /someOldKey/);
+  assert.equal(readFileSync(file, 'utf8'), '{ "trust": "trusted", "projectsFolder": "~/code", "someOldKey": 1 }');
 });
 
 test('precedence: app, then the type, then the project; each value says where it came from', () => {
@@ -134,4 +151,10 @@ test('a settings.json holding null, or a list, falls back to the defaults', () =
     writeFileSync(join(data, 'settings.json'), raw);
     assert.deepEqual(readAppSettings(data), APP_DEFAULTS);
   }
+});
+
+test("settings resolve on the app's values with no type, or one PROJECT_TYPES does not own", () => {
+  assert.ok(Object.values(resolveSettings(APP_DEFAULTS, null, {})).every((s) => s.from === 'app'));
+  assert.ok(Object.values(resolveSettings(APP_DEFAULTS, 'bogus' as ProjectTypeId, {})).every((s) => s.from === 'app'));
+  assert.ok(Object.values(resolveSettings(APP_DEFAULTS, 'toString' as ProjectTypeId, {})).every((s) => s.from === 'app')); // an inherited key is not a type
 });

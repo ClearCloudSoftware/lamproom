@@ -1,8 +1,82 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import type { ExecHost } from '@lamproom/core';
+
+const RUNNABLE = ['.com', '.exe', '.bat', '.cmd'];
+// cmd.exe's special characters, plus `:`, so no `%NAME:…%` can name a variable: each `%` then follows `^^^`.
+const CMD_META = /([()\][%!^"`<>&|;, *?:])/g;
+
+/**
+ * One argument for a `.cmd` shim, as node.exe's argv will read it. cmd.exe parses it twice: once for `/c`, and once
+ * more when npm's shim passes `%*` on, so every special character gets `^` twice (`^^^`).
+ */
+function shimArg(arg: string): string {
+  if (/[\r\n\0]/.test(arg)) throw new Error('an argument for a .cmd program holds a line break, and cmd.exe would cut the command there');
+  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+  return quoted.replace(CMD_META, '^^^$1');
+}
+
+const envGet = (env: NodeJS.ProcessEnv, key: string) => Object.entries(env).find(([k]) => k.toUpperCase() === key)?.[1] ?? '';
+// A relative PATH entry is the cwd's: a worktree's, which may hold a planted program.
+const absoluteDirs = (env: NodeJS.ProcessEnv) => envGet(env, 'PATH').split(';').map((d) => d.replace(/"/g, '')).filter((d) => path.win32.isAbsolute(d));
+
+/**
+ * The `sh` that runs a shell step. Off Windows, `sh`. On Windows, Git for Windows' `sh.exe` as an absolute path (a bare
+ * name would be looked up in the spawn's cwd first): `bin\sh.exe` beside the `git.exe` found on PATH (it puts `usr\bin`
+ * on PATH, so `tail` and `date` are found), then `%ProgramFiles%\Git\bin\sh.exe`, then any `sh.exe` on PATH.
+ * Nothing found: undefined.
+ */
+export function posixShell(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, isFile: (p: string) => boolean = existsSync): string | undefined {
+  if (platform !== 'win32') return 'sh';
+  const { join, dirname, isAbsolute } = path.win32;
+  const dirs = absoluteDirs(env);
+  const onPath = (name: string) => dirs.map((d) => join(d, name)).find(isFile);
+  const git = onPath('git.exe');
+  const pf = envGet(env, 'PROGRAMFILES');
+  const candidates = [git && join(dirname(dirname(git)), 'bin', 'sh.exe'), join(isAbsolute(pf) ? pf : 'C:\\Program Files', 'Git', 'bin', 'sh.exe')];
+  return candidates.find((c) => c && isFile(c)) || onPath('sh.exe');
+}
+
+/**
+ * What to spawn for `command`. Off Windows, the input. On Windows, the first `.com`/`.exe`/`.bat`/`.cmd` on PATH ×
+ * PATHEXT: an `.exe` as its path, and a `.cmd` or `.bat` (npm's shims) through the system's `cmd.exe` (`ComSpec`),
+ * since Node refuses to spawn those without a shell. Not found: the input, so ENOENT stays ENOENT.
+ */
+// ponytail: the shim's own path goes in quotes unescaped, so a folder on PATH named like %VAR% would expand; no real install has one
+export function hostCommand(
+  command: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  isFile: (p: string) => boolean = existsSync,
+): { command: string; args: string[]; windowsVerbatimArguments?: true } {
+  if (platform !== 'win32') return { command, args };
+  const get = (key: string) => envGet(env, key);
+  const exts = (get('PATHEXT') || RUNNABLE.join(';')).toLowerCase().split(';').filter((e) => RUNNABLE.includes(e));
+  const dirs = /[\\/]/.test(command) ? [''] : absoluteDirs(env);
+  const names = path.win32.extname(command) ? [command] : exts.map((e) => command + e);
+  for (const dir of dirs) {
+    for (const name of names) {
+      const file = path.win32.join(dir, name);
+      const ext = path.win32.extname(file).toLowerCase();
+      if (!RUNNABLE.includes(ext) || !isFile(file)) continue;
+      if (ext !== '.cmd' && ext !== '.bat') return { command: file, args };
+      // An absolute cmd.exe: a bare name is looked up in the spawn's cwd first, a worktree that may hold a planted cmd.exe.
+      const abs = (p: string) => (path.win32.isAbsolute(p) ? p : '');
+      const cmd = abs(get('COMSPEC')) || path.win32.join(abs(get('SYSTEMROOT')) || 'C:\\Windows', 'System32', 'cmd.exe');
+      // `/v:off`: delayed expansion can be on from the registry, and would expand `!VAR!` in an argument.
+      return { command: cmd, args: ['/d', '/v:off', '/s', '/c', `""${file}" ${args.map(shimArg).join(' ')}"`], windowsVerbatimArguments: true };
+    }
+  }
+  return { command, args };
+}
 
 /** The `host` tier: a plain child process on this machine, no sandbox. */
 export const hostExecHost: ExecHost = {
   id: 'host',
-  spawn: (command, args, { cwd, env }) => spawn(command, args, { cwd, env, stdio: 'pipe' }),
+  spawn: (command, args, { cwd, env }) => {
+    const { command: file, args: argv, ...verbatim } = hostCommand(command, args, process.platform, env);
+    return spawn(file, argv, { cwd, env, stdio: 'pipe', windowsHide: true, ...verbatim });
+  },
 };

@@ -3,7 +3,7 @@
  * installed `claude` login: Lamproom keeps no token of its own. Every call runs `gh` with its arguments as a list,
  * never through a shell, and a name from a request is checked before it becomes one of them.
  */
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 
 export type GhStatus =
   | { state: 'connected'; login: string; accounts: string[] }
@@ -24,16 +24,18 @@ export const loginOk = (name: string) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(
 const badLogin = (name: string) => `not a GitHub account name: ${name}`;
 
 const GH_ENV = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' });
-/** What a `gh` call said, as spawnSync reports it: `error` only when gh could not run or did not finish. */
+/** What a `gh` call said, in `spawnSync`'s shape: `error` only when gh could not run or did not finish; a death by a signal is a null status. */
 type Ran = { status: number | null; stdout: string; stderr: string; error?: Error };
-const run = (gh: string, args: string[], timeout = 30_000): Ran => spawnSync(gh, args, { encoding: 'utf8', timeout, env: GH_ENV() });
-/** `run` without blocking, in the same shape: a non-zero exit is a status, not an error. */
+/** Runs `gh` without blocking the server: a non-zero exit is a status, not an error. */
 const runAsync = (gh: string, args: string[], timeout = 30_000): Promise<Ran> =>
   new Promise((done) =>
-    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV() }, (err, stdout, stderr) => {
-      const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
-      const ranAndExited = e && typeof e.code === 'number' && !e.killed;
-      done({ status: e ? (ranAndExited ? (e.code as unknown as number) : null) : 0, stdout, stderr, ...(e && !ranAndExited && { error: e }) });
+    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV(), windowsHide: true }, (err, stdout, stderr) => {
+      const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
+      if (!e) return done({ status: 0, stdout, stderr });
+      if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${timeout / 1000} s`) });
+      if (typeof e.code === 'number') return done({ status: e.code, stdout, stderr });
+      if (e.signal) return done({ status: null, stdout, stderr });
+      done({ status: null, stdout, stderr, error: e });
     }),
   );
 /** What went wrong, in gh's words: the last line it wrote that says anything. */
@@ -43,10 +45,6 @@ const why = (r: Ran) => (r.error ? r.error.message : (r.stderr || r.stdout).trim
 const AUTH = /\b401\b|bad credentials|token|unauthori[sz]ed/i;
 
 /** Who `gh` is logged in as on github.com, and every account it holds there. */
-export function ghStatus(gh = 'gh', timeoutMs = 30_000): GhStatus {
-  return statusOf(run(gh, STATUS, timeoutMs));
-}
-/** `ghStatus` without blocking: what a page's server calls. */
 export async function ghStatusAsync(gh = 'gh', timeoutMs = 30_000): Promise<GhStatus> {
   return statusOf(await runAsync(gh, STATUS, timeoutMs));
 }
@@ -71,10 +69,10 @@ function statusOf(r: Ran): GhStatus {
 }
 
 /** The logged-in account, then the organizations it is an active member of. */
-export function ghOwners(gh = 'gh'): { ok: true; owners: string[] } | { ok: false; error: string } {
-  const me = run(gh, ['api', 'user', '--jq', '.login']);
+export async function ghOwners(gh = 'gh'): Promise<{ ok: true; owners: string[] } | { ok: false; error: string }> {
+  const me = await runAsync(gh, ['api', 'user', '--jq', '.login']);
   if (me.error || me.status !== 0) return { ok: false, error: why(me) };
-  const orgs = run(gh, ['api', 'user/memberships/orgs?state=active', '--paginate', '--jq', '.[].organization.login']);
+  const orgs = await runAsync(gh, ['api', 'user/memberships/orgs?state=active', '--paginate', '--jq', '.[].organization.login']);
   if (orgs.error || orgs.status !== 0) return { ok: false, error: why(orgs) };
   return { ok: true, owners: [me.stdout.trim(), ...orgs.stdout.split('\n').filter(Boolean)] };
 }
@@ -86,12 +84,12 @@ interface Row { name: string; description: string | null; primaryLanguage: { nam
  * refuses gh until an owner approves it there.
  */
 // ponytail: the first 1000 repos; an owner with more needs a search box that asks GitHub, not a filter over a list
-export function ghRepos(owner: string, gh = 'gh'): { ok: true; repos: GhRepo[] } | { ok: false; reason: 'restricted' | 'error'; error: string } {
+export async function ghRepos(owner: string, gh = 'gh'): Promise<{ ok: true; repos: GhRepo[] } | { ok: false; reason: 'restricted' | 'error'; error: string }> {
   if (!loginOk(owner)) return { ok: false, reason: 'error', error: badLogin(owner) };
-  const r = run(gh, ['repo', 'list', owner, '--limit', '1000', '--json', 'name,description,primaryLanguage,pushedAt,isPrivate,defaultBranchRef,diskUsage']);
+  const r = await runAsync(gh, ['repo', 'list', owner, '--limit', '1000', '--json', 'name,description,primaryLanguage,pushedAt,isPrivate,defaultBranchRef,diskUsage']);
   if (r.error || r.status !== 0) {
-    const error = why(r);
-    return { ok: false, reason: /OAuth App access restrictions/i.test(error) ? 'restricted' : 'error', error };
+    // the restriction may be on any line of what gh said; `error` stays the last one, for display
+    return { ok: false, reason: /OAuth App access restrictions/i.test(`${r.stderr}\n${r.stdout}`) ? 'restricted' : 'error', error: why(r) };
   }
   return {
     ok: true,
@@ -109,8 +107,8 @@ export function ghRepos(owner: string, gh = 'gh'): { ok: true; repos: GhRepo[] }
 }
 
 /** Makes another account gh already holds for github.com the active one. */
-export function ghSwitch(login: string, gh = 'gh'): { ok: true } | { ok: false; error: string } {
+export async function ghSwitch(login: string, gh = 'gh'): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!loginOk(login)) return { ok: false, error: badLogin(login) };
-  const r = run(gh, ['auth', 'switch', '--hostname', 'github.com', '--user', login]);
+  const r = await runAsync(gh, ['auth', 'switch', '--hostname', 'github.com', '--user', login]);
   return r.error || r.status !== 0 ? { ok: false, error: why(r) } : { ok: true };
 }

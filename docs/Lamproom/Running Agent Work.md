@@ -7,7 +7,7 @@ tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design
 This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
 
 > [!note] Design versus build
-> Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. This page reflects the notes as of 2026-11-13. Where a note and the code disagree, the code-checked note wins.
+> Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. This page reflects the notes as of 2026-11-30. Where a note and the code disagree, the code-checked note wins.
 
 ## How the parts fit together
 
@@ -68,7 +68,7 @@ Before you run a flow, check that this machine has what your projects need. `lr-
 
 The doctor first works out what your setup needs, from what Lamproom already knows:
 
-- **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and `CLAUDE_CODE_OAUTH_TOKEN`. An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
+- **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and a Claude token (`CLAUDE_CODE_OAUTH_TOKEN`, or one saved in Settings → Agents). An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
 - **The trust a new project gets.** What only that would need is a warning.
 - **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped.
 
@@ -81,7 +81,7 @@ Then it runs 16 checks, each through the function the runs or the Settings pages
 | Containers | `docker` | Docker is installed and its daemon answers; shows Docker's memory. |
 | Containers | `docker.image` | Each image a run would use exists: `lamproom:cli` (or `LAMPROOM_IMAGE`) and any image a flow's `sandbox:` names. |
 | Containers | `docker.gvisor` | Docker has the `runsc` runtime. Never on macOS. |
-| Containers | `token.claude` | `CLAUDE_CODE_OAUTH_TOKEN` is set and has the shape `claude setup-token` makes. Never shown. |
+| Containers | `token.claude` | `CLAUDE_CODE_OAUTH_TOKEN` is set, or a token is saved in Settings → Agents, and it has the shape `claude setup-token` makes. Never shown. |
 | Agents on this machine | `claude` | Installed and logged in (`claude auth status`). |
 | Agents on this machine | `opencode` | Installed. Its own login is shown but doesn't decide the status, because runs give it the OpenRouter key. |
 | Agents on this machine | `uv` | Installed. Trusted projects build their knowledge assets with `uvx`. |
@@ -109,7 +109,7 @@ Containers                                  needed: api is Normal: its steps run
   ✓ Image        lamproom:cli, built 2026-11-16, 2.11 GB
   – gVisor       not needed: no Untrusted project
   ✗ Claude token CLAUDE_CODE_OAUTH_TOKEN is not set; checked in this terminal: the app opened from Finder or Explorer may not have it
-                 → claude setup-token, then export CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs
+                 → claude setup-token, then save it in Settings → Agents, or export CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs
 ```
 
 It exits `0` when the machine is ready, `1` when a needed check fails, and `2` for a bad argument or a crash, so a script can gate on it.
@@ -120,15 +120,15 @@ To get the report as JSON, add `--json` and run pnpm silently, so its own banner
 pnpm -s lr-doctor --json | jq '.summary'
 ```
 
-The report has `schema: 1`, the context it worked from (projects, the trust for new projects, what the flows use), a summary, and every check in a fixed order. Each check has `id`, `group`, `label`, `status`, `needed`, `why`, `detail`, `fix` and `ms`.
+The report has `schema: 1`, the context it worked from (projects, the trust for new projects, what the flows use), a summary, and every check in a fixed order. Each check has `id`, `group`, `label`, `status`, `needed`, `why`, `detail` and `ms`, plus `fix` and `version` when there is one.
 
-To check from the app, open **Settings → System status**. The page runs the checks when it opens; click **Check again** to run them again, and the copy button beside a fix to copy it. The app checks its own environment, which can differ from your terminal's. The desktop app opened from Finder or Explorer gets your shell's `PATH` but not its other variables, so a `CLAUDE_CODE_OAUTH_TOKEN` you exported in `.zshrc` shows as set in the terminal and missing in the app. The page is the one that matches the app's runs.
+To check from the app, open **Settings → System status**. The page runs the checks when it opens; click **Check again** to run them again, and the copy button beside a fix to copy it. The app checks its own environment, which can differ from your terminal's. The desktop app opened from Finder or Explorer gets your shell's `PATH` but not its other variables, so a `CLAUDE_CODE_OAUTH_TOKEN` you exported in `.zshrc` shows as set in the terminal and missing in the app. Save the token under **Settings → Agents → Claude token** instead: Lamproom keeps it in `secrets.json` in its data folder, as it keeps the OpenRouter key, and an exported variable still wins over it. The page is the one that matches the app's runs.
 
 ### Limits and status
 
 - **Built 2026-11-17:** `lr-doctor` with `--json`, and the System status page (`/settings/status`, from `GET /api/doctor`). The Docker and GitHub probes don't block, so the page never freezes the app while it checks.
 - **Not checked:** whether the app server is up, whether the image is older than its Dockerfile, egress, and Codex (no adapter yet).
-- **Known small gaps,** listed with fixes in [[Deferred Work#Machine doctor]]: for example, a Normal project requires `lamproom:cli` even when every flow brings its own image.
+- **Known small gaps** are in [[Deferred Work#Machine doctor]].
 
 ### Related notes
 
@@ -365,7 +365,7 @@ Agent Providers is the layer that lets Lamproom drive different AI coding CLIs t
 | `RunSpec` | Everything needed to launch one attempt of one step: `prompt` (a six-part `PromptParts`), `model`, `effort`, `toolPolicy`, `tools`, `capabilities`, `cwd`, `exec`, `resume`, `limits`, `permissionMode`, `systemPrompt`, and `guards`. |
 | `AgentRun` | The live handle that `launch()` returns without blocking: `sessionId` and `pid` (both promises), `events`, `result`, and `stop()`. |
 | `RunResult` | `{ usage, exitCode, outcome?, error? }`. A set `error` means the run failed, even at exit code `0`. An unset `outcome` is never a pass. |
-| `NormalizedEvent` | One of eight kinds: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, and `error`. Each event can carry the native message as `raw`. |
+| `NormalizedEvent` | One of nine kinds: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `warning`, and `error`. Each event can carry the native message as `raw`. |
 | Provider capability | One of eleven flags, such as `effort`, `resume_fork`, `mcp_tools`, `native_cost`, and `tool_hooks`, that says what a CLI supports. |
 | Logical model id | A provider-neutral model name that `resolveModel` maps to a native id. As built, there is no shared vocabulary (see *Limits and status*). |
 | Approved model | An OpenCode model you approved under **Settings → Agents → OpenCode models**. An OpenCode step runs only on one, free or paid. |
@@ -476,7 +476,7 @@ To add a provider, follow the acceptance test from the design:
 - **Guards have gaps.** Only file-edit tools and recursive `rm` are checked against paths. Any other permitted shell command can write anywhere, and a script, `eval`, or `git clean` gets around the `rm` rule.
 - **Sandboxing.** The provider notes (2026-10-22) predate the sandbox runtimes and say only the host `ExecHost` tier exists. Since 2026-10-24, `lr-run-flow` sets `RunSpec.exec` from a flow-level `sandbox` key (`runtime: docker` or `opensandbox`); see [Sandboxing](#sandboxing).
 - **Codex is designed, not built.** `codex` is only a name in `ProviderId`. Whether OpenCode is in v1, and whether Codex is still next, is undecided (open question #38).
-- **Exit classification is crude.** Neither adapter emits rate-limit or retry records, and a signal kill shows as exit code `1`, so a future runner has to match `error` text to classify failures.
+- **Exit classification is crude.** Claude emits no rate-limit or retry records; OpenCode's retry status is surfaced as a `warning` event, but no adapter classifies the failure. A signal kill shows as exit code `1`, so a future runner has to match `error` text to classify failures.
 
 ### Related notes
 
@@ -484,7 +484,7 @@ To add a provider, follow the acceptance test from the design:
 - [[AgentProvider Port|The port's four members and an adapter's two jobs]]
 - [[Run Spec|Every RunSpec field, tool policy, and guard rule]]
 - [[Agent Run Handle And Result|How a run is stopped, settles, and fails]]
-- [[Normalized Event Envelope|The eight event kinds and where each comes from]]
+- [[Normalized Event Envelope|The nine event kinds and where each comes from]]
 - [[Capability Negotiation|Designed graceful degradation per missing capability]]
 - [[Run Config Reference|Every field of the lr-run-agent YAML file]]
 - [[OpenCode Models|Approved OpenCode models from OpenRouter and Ollama, their warnings, and the saved key]]

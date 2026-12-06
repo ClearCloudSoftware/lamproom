@@ -10,6 +10,7 @@ import {
   conditionOf,
   edgesOf,
   flowDef,
+  effortText,
   fromFlowValues,
   fromValues,
   modelText,
@@ -18,6 +19,7 @@ import {
   reworked,
   setCondition,
   setStep,
+  stepNameError,
   stepsOf,
   target,
   toFlowValues,
@@ -170,7 +172,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
   });
   const names = Object.keys(stepsOf(draft));
   const rename = (to: string) => {
-    if (to !== id && NAME.test(to) && !names.includes(to)) editor.actions.rename(id, to);
+    if (to !== id && !stepNameError(to) && !names.includes(to)) editor.actions.rename(id, to);
   };
   const defaults = draft.defaults ?? {};
   const inherited = (v: unknown, none = 'not set') => (v === undefined ? none : `${String(v)} (flow default)`);
@@ -271,7 +273,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
           <form.Field
             name="name"
             validators={{
-              onChange: ({ value }) => (!NAME.test(value) ? 'lowercase letters, digits, - and _ only' : value !== id && names.includes(value) ? 'another step has that name' : undefined),
+              onChange: ({ value }) => (stepNameError(value) ?? (value !== id && names.includes(value) ? 'another step has that name' : undefined)),
             }}
           >
             {(f) => (
@@ -329,7 +331,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
               {group(
                 'agent',
                 'Agent',
-                (v) => [or(v.adapter, defaults.adapter) || 'no adapter', modelText(draft, fromValues(v, step)), or(v.effort, defaults.effort)].filter(Boolean).join(' · '),
+                (v) => [or(v.adapter, defaults.adapter) || 'no adapter', modelText(draft, fromValues(v, step)), effortText(draft, fromValues(v, step))].filter(Boolean).join(' · '),
                 <>
                   <div className="in-f">
                     {select('adapter', 'Adapter', ADAPTERS, inherited(defaults.adapter))}
@@ -344,7 +346,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
                     ) : (
                       input('model', 'Model', { placeholder: modelUnset, list: 'claude-models' })
                     )}
-                    {select('effort', 'Effort', EFFORTS, inherited(defaults.effort, "the model's own"))}
+                    {select('effort', 'Effort', EFFORTS, inherited(effortText(draft, { ...step, effort: undefined }), "the model's own"))}
                   </div>
                   <datalist id="claude-models">
                     {CLAUDE_MODELS.map((m) => (
@@ -521,9 +523,10 @@ function RoutePanel({ index, draft }: { index: number; draft: Draft }) {
 }
 
 function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
+  const [opened] = useState(draft.defaults);
   const form = useForm({
     defaultValues: toFlowValues(draft),
-    listeners: { onChange: ({ formApi }) => editor.actions.edit((d) => fromFlowValues(formApi.state.values, d)) },
+    listeners: { onChange: ({ formApi }) => editor.actions.edit((d) => fromFlowValues(formApi.state.values, d, opened)) },
   });
   const steps = Object.keys(stepsOf(draft));
   const starts = entries({ ...flowDef(draft), entry: undefined });

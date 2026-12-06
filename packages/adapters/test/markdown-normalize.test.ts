@@ -47,6 +47,20 @@ test('# and #### headings do not open a task', () => {
   assert.equal(tasks[0]?.title, 'only');
 });
 
+test('a file with no ## takes ### as its tasks', () => {
+  assert.deepEqual(parseMarkdown('### a\n\nx.\n\n### b\n', 'markdown').map((t) => t.title), ['a', 'b']);
+});
+
+test('with no ##, a #### Acceptance criteria section belongs to its ### task', () => {
+  const [t] = parseMarkdown('### a\n\nx.\n\n#### Acceptance criteria\n\n- one\n', 'markdown');
+  assert.equal(t!.body, 'x.');
+  assert.deepEqual(t!.acceptanceCriteria, ['one']);
+});
+
+test('### sections under a ## are still not tasks', () => {
+  assert.deepEqual(parseMarkdown('## a\n\n### b\n\nx.\n', 'markdown').map((t) => t.title), ['a']);
+});
+
 test('prose before the first ## is dropped', () => {
   const content = 'preamble\n\n## first\n\nbody.\n';
   const tasks = parseMarkdown(content, 'markdown');

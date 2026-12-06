@@ -43,6 +43,10 @@ export async function DELETE(request: Request, { params }: Params) {
   if (!project) return Response.json({ error: 'no such project' }, { status: 404 });
   const live = listRuns(runsDir()).filter((r) => LIVE.has(r.status) && owns(project, r.folder));
   if (live.length) return Response.json({ error: `${live.length} of its runs ${live.length === 1 ? 'is' : 'are'} still going; stop ${live.length === 1 ? 'it' : 'them'} first` }, { status: 409 });
-  removeProject(dataDir(), id);
+  try {
+    removeProject(dataDir(), id);
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 500 }); // its memory could not be forgotten: the project stays
+  }
   return Response.json({ ok: true });
 }

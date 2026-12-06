@@ -1,0 +1,154 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { hostCommand, posixShell } from '../src/exec/host.ts';
+
+const NPM = 'C:\\Users\\a\\AppData\\Roaming\\npm';
+const OPENCODE = 'C:\\Users\\a\\.opencode\\bin';
+// Windows' own spelling of the keys: `Path`, not `PATH`.
+const env = { Path: `C:\\Windows\\system32;${OPENCODE};${NPM}`, PathExt: '.COM;.EXE;.BAT;.CMD;.VBS;.JS', APPDATA: 'C:\\Users\\a\\AppData\\Roaming', ComSpec: 'C:\\Windows\\system32\\cmd.exe' };
+// npm puts a `claude` sh script beside `claude.cmd`: it must not be picked.
+const files = new Set([`${NPM}\\claude`, `${NPM}\\claude.cmd`, `${NPM}\\opencode.cmd`, `${OPENCODE}\\opencode.exe`, 'C:\\Windows\\system32\\cmd.exe'].map((f) => f.toLowerCase()));
+const isFile = (p: string) => files.has(p.toLowerCase());
+
+/** cmd.exe's special-character pass: outside quotes `^x` is x, and a bare & | < > ( ) would be an operator. */
+function caretPass(line: string): string {
+  let out = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') quoted = !quoted;
+    else if (!quoted && c === '^') {
+      out += line[++i];
+      continue;
+    } else if (!quoted && '&|<>()'.includes(c)) throw new Error(`cmd would read ${c} as an operator in ${line}`);
+    out += c;
+  }
+  return out;
+}
+
+/** cmd.exe's percent pass at the command line expands a defined %NAME% or %NAME:…%, from any `%` to the next. */
+function assertNoExpansion(line: string) {
+  const defined = new Set(Object.keys(env).map((k) => k.toUpperCase()));
+  for (const [, name] of line.matchAll(/(?=%([^%]*)%)/g)) assert.ok(!defined.has(name.split(':')[0].toUpperCase()), `cmd would expand %${name}% in ${line}`);
+}
+
+/** How node.exe splits its command line into argv (the C runtime's rules). */
+function argv(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inArg = false;
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '\\') {
+      let n = 0;
+      for (; line[i] === '\\'; i++) n++;
+      if (line[i] === '"') {
+        cur += '\\'.repeat(n >> 1);
+        if (n % 2) cur += '"';
+        else quoted = !quoted;
+      } else {
+        cur += '\\'.repeat(n);
+        i--;
+      }
+    } else if (c === '"') quoted = !quoted;
+    else if (!quoted && (c === ' ' || c === '\t')) {
+      if (inArg) out.push(cur);
+      cur = '';
+      inArg = false;
+      continue;
+    } else cur += c;
+    inArg = true;
+  }
+  if (inArg) out.push(cur);
+  return out;
+}
+
+describe('hostCommand', () => {
+  const mcp = JSON.stringify({ mcpServers: { lr: { command: 'node', args: ['C:\\a b\\ask.js', 'x,y'], env: { Q: '"1" & 2' } } } });
+  const args = ['--mcp-config', mcp, 'a "quoted" & b, c', '%PATH%', '%Path:~0,5%', '%APPDATA%\\x', '%%', 'x^y^', 'a|b<c>d', '(e) )', 'tail\\', 'mid\\"q', '', '!PATH!', 'semi;colon=eq', 'tab\there'];
+
+  test('runs an npm .cmd shim through cmd.exe, every " & and , escaped twice, and the arguments arrive intact', () => {
+    const r = hostCommand('claude', args, 'win32', env, isFile);
+    assert.equal(r.command, 'C:\\Windows\\system32\\cmd.exe');
+    assert.deepEqual(r.args.slice(0, 4), ['/d', '/v:off', '/s', '/c']);
+    assert.equal(r.windowsVerbatimArguments, true);
+    assert.equal(r.args.length, 5);
+    // `/s`: cmd drops the first and last quote and runs the rest.
+    const line = r.args[4];
+    assert.ok(line.startsWith('"') && line.endsWith('"'));
+    const inner = line.slice(1, -1);
+    const file = `"${NPM}\\claude.cmd" `;
+    assert.ok(inner.startsWith(file), inner);
+    const rest = inner.slice(file.length);
+    assert.doesNotMatch(rest, /(?<!\^\^\^)["&,]/);
+    // Pass 1: cmd /c runs the line; pass 2: the shim's `%*` hands the same text through cmd again.
+    assertNoExpansion(inner);
+    const once = caretPass(inner).slice(file.length);
+    assert.deepEqual(argv(caretPass(once)), args);
+  });
+
+  test('the cmd.exe is always an absolute path, so one planted in the cwd (a worktree) is never run', () => {
+    const bare: Record<string, string> = { ...env };
+    delete bare.ComSpec;
+    const cmd = (extra: Record<string, string>) => hostCommand('claude', [], 'win32', { ...bare, ...extra }, isFile).command;
+    assert.equal(cmd({ COMSPEC: 'D:\\Win\\System32\\cmd.exe' }), 'D:\\Win\\System32\\cmd.exe');
+    assert.equal(cmd({ SystemRoot: 'D:\\Win' }), 'D:\\Win\\System32\\cmd.exe');
+    assert.equal(cmd({ ComSpec: 'cmd.exe', SystemRoot: '.' }), 'C:\\Windows\\System32\\cmd.exe');
+    assert.equal(cmd({}), 'C:\\Windows\\System32\\cmd.exe');
+  });
+
+  test('a relative PATH entry (the cwd\'s) is never searched', () => {
+    // `.` joins to a bare `nope.cmd`: a file a worktree could plant, which only the filter keeps out.
+    const planted = (p: string) => p === 'nope.cmd';
+    assert.deepEqual(hostCommand('nope', [], 'win32', { ...env, Path: `.;${env.Path}` }, planted), { command: 'nope', args: [] });
+  });
+
+  test('an .exe on PATH comes back as its path', () => {
+    assert.deepEqual(hostCommand('opencode', ['serve'], 'win32', env, isFile), { command: `${OPENCODE}\\opencode.exe`, args: ['serve'] });
+  });
+
+  test('a command not on PATH comes back unchanged, so ENOENT stays ENOENT', () => {
+    assert.deepEqual(hostCommand('nope', ['a'], 'win32', env, isFile), { command: 'nope', args: ['a'] });
+  });
+
+  test('off Windows the command comes back unchanged', () => {
+    assert.deepEqual(hostCommand('claude', args, 'darwin', env, isFile), { command: 'claude', args });
+  });
+
+  test('a line break in an argument is refused, since cmd would cut the line there', () => {
+    assert.throws(() => hostCommand('claude', ['a\nb'], 'win32', env, isFile), /line break/);
+  });
+});
+
+describe('posixShell', () => {
+  const GIT = 'C:\\Program Files\\Git';
+  const SH = `${GIT}\\bin\\sh.exe`;
+  const has = (...fs: string[]) => (p: string) => fs.map((f) => f.toLowerCase()).includes(p.toLowerCase());
+
+  test('on Windows it is bin\\sh.exe beside the git found on PATH', () => {
+    assert.equal(posixShell('win32', { Path: `${GIT}\\cmd` }, has(`${GIT}\\cmd\\git.exe`, SH)), SH);
+  });
+
+  test('without a git on PATH it tries ProgramFiles\\Git\\bin\\sh.exe', () => {
+    assert.equal(posixShell('win32', { Path: 'C:\\Windows', ProgramFiles: 'D:\\Apps' }, has('D:\\Apps\\Git\\bin\\sh.exe')), 'D:\\Apps\\Git\\bin\\sh.exe');
+    assert.equal(posixShell('win32', { Path: 'C:\\Windows' }, has(SH)), SH);
+  });
+
+  test('last it is the sh.exe on PATH, as an absolute path', () => {
+    assert.equal(posixShell('win32', { Path: 'C:\\msys\\usr\\bin' }, has('C:\\msys\\usr\\bin\\sh.exe')), 'C:\\msys\\usr\\bin\\sh.exe');
+  });
+
+  test('a relative PATH entry (the cwd\'s) is never searched for sh.exe', () => {
+    assert.equal(posixShell('win32', { Path: '.;..\\bin' }, (p) => p === 'sh.exe' || p === '..\\bin\\sh.exe' || p === 'git.exe'), undefined);
+  });
+
+  test('nothing found is undefined', () => {
+    assert.equal(posixShell('win32', { Path: 'C:\\Windows' }, () => false), undefined);
+  });
+
+  test('off Windows it is sh', () => {
+    assert.equal(posixShell('linux', {}, () => false), 'sh');
+    assert.equal(posixShell('darwin'), 'sh');
+  });
+});

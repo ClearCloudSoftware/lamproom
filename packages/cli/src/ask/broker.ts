@@ -5,9 +5,25 @@
  *
  * See docs/Lamproom/Human In The Loop/Ask User MCP Server.md.
  */
+import { mkdtempSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, win32 } from 'node:path';
 import type { AddressInfo, Socket } from 'node:net';
 import type { Answers, AskReply, AskRequest, Question } from '@lamproom/core';
+
+/**
+ * A fresh folder for one run. Short and real: a Unix socket path is limited to about 104 characters, and /tmp is a
+ * link on macOS, so POSIX keeps /tmp. Windows has no /tmp, and its ask address is a pipe, which has no length limit.
+ */
+export function runTemp(prefix: string, platform: NodeJS.Platform = process.platform): string {
+  return realpathSync(mkdtempSync(join(platform === 'win32' ? tmpdir() : '/tmp', prefix)));
+}
+
+/** Where the run's ask broker listens: a Unix socket in `dir`, or on Windows a named pipe named after `dir`. */
+export function askAddress(dir: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? `\\\\.\\pipe\\${win32.basename(dir)}` : join(dir, 'ask.sock');
+}
 
 /** Answers one batch; rejects with an error named 'ExitPromptError' when the owner pressed Ctrl+C. Must stop when `signal` aborts. */
 export type Answerer = (questions: Question[], signal: AbortSignal) => Promise<Answers>;

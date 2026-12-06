@@ -41,10 +41,15 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
   const p = projects.data?.find((x) => x.id === projectId);
   if (!p) return null;
   const a = p.analysed;
+  // A click during the knowledge build is refused by the folder lock (422), so the button waits it out.
+  const building = p.knowledge.status === 'building';
   const again = (label: string) => (
-    <Button size="sm" variant="outline" disabled={start.isPending} onClick={() => start.mutate()}>
-      {start.isPending ? 'Starting…' : label}
-    </Button>
+    <>
+      <Button size="sm" variant="outline" disabled={start.isPending || building} onClick={() => start.mutate()}>
+        {start.isPending ? 'Starting…' : label}
+      </Button>
+      {building && <span className={small}>after the knowledge build{p.source.kind === 'github' ? '; starts on its own' : ''}</span>}
+    </>
   );
   const errors = [start.error, accept.error].filter(Boolean).map((e) => (
     <pre key={e!.message} role="alert" className="m-0 border-l-2 border-fail bg-[var(--fail-soft)] px-3 py-2 text-xs whitespace-pre-wrap text-fail">
@@ -87,7 +92,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
   } else {
     const pr = a.proposal!;
     const done = analysisAccepted(p);
-    const row = (key: Key, title: string, value: React.ReactNode, why: React.ReactNode) =>
+    const row = (key: Key, title: string, value: React.ReactNode, why: React.ReactNode, label = 'Accept') =>
       later.includes(key) ? null : (
         <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b border-border px-3 py-2.5 last:border-b-0">
           <div className="grid min-w-0 gap-1">
@@ -105,7 +110,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
                 </Button>
               )}
               <Button size="sm" disabled={accept.isPending} onClick={() => accept.mutate({ p, key })}>
-                Accept
+                {label}
               </Button>
             </span>
           )}
@@ -117,6 +122,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
         <small className={`block ${small}`}>nothing to go on{pr.notes ? `: ${pr.notes}` : ''}. Set one in the project settings.</small>
       </div>
     );
+    const replaces = !!p.checkCommand && p.checkCommand !== pr.checkCommand;
     const custom = pr.networkHosts?.filter((h) => h.custom) ?? [];
     body = (
       <div className="grid gap-2">
@@ -131,7 +137,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
         )}
         <div className="border border-border">
           {pr.checkCommand
-            ? row('checkCommand', 'Check command', <code className="font-mono text-xs [overflow-wrap:anywhere]">{pr.checkCommand}</code>, `from ${pr.evidence.checkCommand.join(', ') || 'the repo'}; written to the repo’s .lamproom.yaml`)
+            ? row('checkCommand', 'Check command', <code className="font-mono text-xs [overflow-wrap:anywhere]">{pr.checkCommand}</code>, `from ${pr.evidence.checkCommand.join(', ') || 'the repo'}${replaces ? `; replaces \`${p.checkCommand}\`` : ''}; written to the repo’s .lamproom.yaml; commit it`, replaces ? 'Replace' : 'Accept')
             : nothing('Check command')}
           {pr.networkHosts?.length
             ? row(

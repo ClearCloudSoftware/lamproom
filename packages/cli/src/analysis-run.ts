@@ -6,7 +6,8 @@ import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type AnalysisView, parseProposal } from './analysis.ts';
 import { readAppSettings } from './app-settings.ts';
-import { readArtifact, readRun } from './flow-logs.ts';
+import { readPlain } from './config.ts';
+import { ARTIFACT_MAX_BYTES, readRun } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { internalFlowText } from './internal-steps.ts';
 import { type Project, setAnalysisRun } from './projects.ts';
@@ -25,7 +26,7 @@ export function analysisView(runsDir: string, run: string): AnalysisView {
   const file = r.artifacts.find((a) => a.type === 'proposal');
   if (!file) return { ...base, status: 'failed', error: 'the analyst wrote no proposal' };
   if (statSync(file.file).size > MAX_BYTES) return { ...base, status: 'failed', error: `the proposal is larger than ${MAX_BYTES / 1024} KB` };
-  const p = parseProposal(readArtifact(runsDir, run, 'proposal') ?? '');
+  const p = parseProposal(readPlain(file.file, ARTIFACT_MAX_BYTES) ?? '');
   return p.ok ? { ...base, status: 'done', proposal: p.proposal } : { ...base, status: 'failed', error: p.error };
 }
 

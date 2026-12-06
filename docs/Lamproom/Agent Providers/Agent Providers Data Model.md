@@ -24,7 +24,7 @@ The port's types live in code, in `core/src/ports/`; the database stores what th
 | `SpecTransform` | design: `06` §15 | [[Draft Mode And Spec Transforms]] |
 | `PricingService` | design: `06` §12 | [[Pricing Service]] |
 
-`PermissionMode` is Claude Code's six modes; other adapters map them. `GuardRules` holds `writeRoots`, `denyPaths` and `denyCommands`. `NormalizedEvent` has eight kinds: the eighth, `usage`, carries the run's running totals mid-run, and every kind may carry `raw`, the native message it came from. `ExecHost.spawn` returns Node's `ChildProcessWithoutNullStreams`; the reference port's `ChildHandle` is gone.
+`PermissionMode` is Claude Code's six modes; other adapters map them. `GuardRules` holds `writeRoots`, `denyPaths` and `denyCommands`. `NormalizedEvent` has nine kinds: `usage` carries the run's running totals mid-run, `warning` a problem the run went on past, and every kind may carry `raw`, the native message it came from. `ExecHost.spawn` returns Node's `ChildProcessWithoutNullStreams`; the reference port's `ChildHandle` is gone.
 
 `Usage` holds `input`, `output`, `cacheRead`, `cacheWrite`, `numTurns` and an optional `costUsd`:
 

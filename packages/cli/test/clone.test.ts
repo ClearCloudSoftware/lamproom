@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cloneJob, cloneTarget, recentParents, startClone, type CloneJob, type CloneInput } from '../src/clone.ts';
 import type { Project } from '../src/projects.ts';
-import { readProjects } from '../src/projects.ts';
+import { createProject, readProjects } from '../src/projects.ts';
 import { readAppSettings } from '../src/app-settings.ts';
 import { fakeGh } from './fake-gh.ts';
 
@@ -14,10 +14,11 @@ const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-clone-')));
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
 /** A bare repo on `main` with one commit, as GitHub would serve it. */
-const remote = () => {
+const remote = (files: Record<string, string> = {}) => {
   const work = temp();
   git(work, 'init', '-q', '-b', 'main');
   writeFileSync(join(work, 'README.md'), '# api\n');
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(work, name), text);
   git(work, 'add', '.');
   git(work, 'commit', '-q', '-m', 'init');
   const bare = join(temp(), 'api.git');
@@ -73,6 +74,7 @@ test('a clone registers the project when git is done, with its overrides, and ca
   assert.deepEqual([done.project!.source, done.project!.overrides, done.project!.baseBranch, done.project!.slug], [{ kind: 'github', repo: 'lamproom/api' }, { draft: true }, 'main', 'api']);
   assert.equal(done.pct, 100);
   assert.equal(readAppSettings(data).projectsFolder, parent);
+  assert.equal(done.projectFile, 'new');
   assert.equal(readProjects(data).length, 1);
   assert.ok(done.lines.includes('Receiving objects: 100% (2/2), done.'), done.lines.join('\n')); // progress replaces itself
   assert.ok(!done.lines.some((l) => l.includes(' 50%')), done.lines.join('\n')); // even with git's remote: lines between
@@ -90,10 +92,25 @@ test('refused before cloning: a repo already a project, one being cloned, a bad 
   await finished(first);
   assert.deepEqual(startClone(data, flows(), input(temp()), gh), { ok: false, status: 409, error: 'lamproom/api is already the project api' });
   assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'a/--upload-pack=x' }), gh), { ok: false, status: 400, error: 'not a GitHub repository: a/--upload-pack=x' });
+  assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/..' }), gh), { ok: false, status: 400, error: 'not a GitHub repository: lamproom/..' });
+  assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/.' }), gh), { ok: false, status: 400, error: 'not a GitHub repository: lamproom/.' });
   assert.deepEqual(startClone(data, flows(), input('code', { repo: 'lamproom/web' }), gh), { ok: false, status: 400, error: 'a folder path: absolute, or starting with ~/' });
   assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/web', overrides: { budget: { capUsd: 0, alertAt: 80, onLimit: 'pause' } } }), gh), { ok: false, status: 400, error: 'a dollar amount above 0' });
   assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/web', limits: { memoryMb: 10 } }), gh), { ok: false, status: 400, error: 'a whole number of MB, 64 or more' });
   assert.deepEqual(startClone(data, flows(), input(parent, { repo: 'lamproom/web', type: 'data' }), gh), { ok: false, status: 400, error: 'Data projects are coming soon' });
+});
+
+test('refused before cloning: a folder inside a registered repo, one that does not exist yet too', () => {
+  const data = temp();
+  const r = temp();
+  git(r, 'init', '-q', '-b', 'main');
+  git(r, 'commit', '-q', '--allow-empty', '-m', 'init');
+  value(createProject(data, flows(), { type: 'software', name: 'web', repoPath: r }));
+  for (const parent of [join(r, 'vendor'), join(r, 'a', 'b'), r]) {
+    const refused = startClone(data, flows(), input(parent, { repo: 'lamproom/web' }), 'gh-never-run');
+    assert.ok(!refused.ok && refused.status === 409 && /inside project .*'s repo/.test(refused.error), JSON.stringify(refused));
+  }
+  assert.deepEqual(readProjects(data).length, 1);
 });
 
 test('a failed clone says why and registers nothing', async () => {
@@ -117,11 +134,18 @@ test('a repo whose .lamproom.yaml does not pass is still registered; the limits 
   assert.equal(done.phase, 'done', done.error);
   assert.ok(done.lines.includes('-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why'), done.lines.join('\n'));
   assert.equal(readProjects(data).length, 1);
+  assert.equal(done.projectFile, undefined);
+});
+
+test('a clone into a repo with a .lamproom.yaml says it was changed, not made', async () => {
+  const gh = ghCloning('lamproom/api', remote({ '.lamproom.yaml': 'check_command: node --test\n' }));
+  const done = await finished(value(startClone(temp(), flows(), input(temp(), { limits: { memoryMb: 1024 } }), gh)));
+  assert.equal(done.phase, 'done', done.error);
+  assert.equal(done.projectFile, 'changed');
 });
 
 test('a clone that goes quiet is stopped and fails, so the repo can be tried again', async () => {
   const data = temp();
-  // not `sleep 30`: opensandbox-relay.test.ts pkills that, and the files run side by side
   const gh = fakeGh({ 'repo clone lamproom/stuck *': "echo 'Cloning into stuck...' >&2; sleep 25" });
   const started = Date.now();
   const done = await finished(value(startClone(data, flows(), input(temp(), { repo: 'lamproom/stuck' }), gh, 300)));

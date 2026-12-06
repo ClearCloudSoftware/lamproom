@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PageAsk } from '../src/ask/page.ts';
-import { escalationHost, escalationTick, noteAnswered, onInteraction, readEscalations, slackProblems, startEscalation } from '../src/escalation.ts';
+import { answerAsk } from '../src/flow-logs.ts';
+import { escalationHost, escalationTick, forgetTokenRefusal, noteAnswered, onInteraction, readEscalations, slackProblems, startEscalation } from '../src/escalation.ts';
 import { removeSlack, saveSlackTokens } from '../src/slack.ts';
 import { fakeSlack, type FakeSlack, until } from './fake-slack.ts';
 
@@ -112,6 +113,37 @@ test('a paused or ended run does not escalate', () =>
     assert.equal(posts(slack).length, 0);
   }));
 
+test("a refused bot token is the connection's problem, tried once a minute", () =>
+  withSlack(async (slack) => {
+    const { data, runs, repo } = setup();
+    makeRun(runs, '2026-11-15T10-30-00-delivery', repo, { asks: [{ ...GATE, id: '1800-0' }] });
+    saveSlackTokens(data, { bot: BOT });
+    slack.reply['chat.postMessage'] = () => ({ ok: false, error: 'invalid_auth' });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    assert.equal(posts(slack).length, 1); // the second ask does not try a token Slack just refused
+    assert.deepEqual(slackProblems(data, '#lamproom'), ['Slack: the bot token: Slack refused it (invalid_auth)']);
+    assert.deepEqual(Object.keys(readEscalations(data).problems), ['the bot token']);
+    await escalationTick(data, runs, { now: AT + 5 * MIN + 30_000, base: slack.base, log });
+    assert.equal(posts(slack).length, 1);
+    await escalationTick(data, runs, { now: AT + 6 * MIN + 1000, base: slack.base, log });
+    assert.equal(posts(slack).length, 2); // a minute on, one try
+    slack.reply['chat.postMessage'] = () => ({ ok: true, channel: 'C1', ts: '1.1' });
+    await escalationTick(data, runs, { now: AT + 7 * MIN + 2000, base: slack.base, log });
+    assert.deepEqual(slackProblems(data, '#lamproom'), []);
+  }));
+
+test('a new or removed bot token forgets the refusal of the old one and its hold', () =>
+  withSlack(async (slack) => {
+    const { data, runs } = setup();
+    saveSlackTokens(data, { bot: BOT });
+    slack.reply['chat.postMessage'] = () => ({ ok: false, error: 'invalid_auth' });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    assert.equal(readEscalations(data).problems['the bot token'], 'Slack refused it (invalid_auth)');
+    forgetTokenRefusal(data); // as PUT and DELETE /api/slack do
+    assert.deepEqual(slackProblems(data, '#lamproom'), []);
+    assert.equal(readEscalations(data).tokenRefusedAt, undefined); // the minute's hold is lifted
+  }));
+
 test('Slack down or not_in_channel: a problem recorded, retried a minute later, never thrown', async () => {
   const slack = await fakeSlack();
   const { data, runs } = setup();
@@ -157,6 +189,19 @@ test('Answer opens the modal; a submission writes the answer and repaints; a sec
     assert.match(texts(again.view.blocks), /Already answered in Slack\./);
   }));
 
+test("a paused run's leftover ask says no longer waiting", () =>
+  withSlack(async (slack) => {
+    const { data, runs } = setup();
+    saveSlackTokens(data, { bot: BOT });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    writeFileSync(join(runs, RUN, 'host.json'), JSON.stringify({ pid: 999999, page: true })); // paused: the host is gone, the ask file stays
+    await escalationTick(data, runs, { now: AT + 6 * MIN, base: slack.base, log });
+    await onInteraction(data, runs, action(RUN, '1700-0'), slack.base);
+    const v = await until(() => slack.of('views.open')[0]);
+    assert.equal(v.body.view.submit, undefined);
+    assert.match(texts(v.body.view.blocks), /No longer waiting\./);
+  }));
+
 test('a number that is not a number keeps the modal open, and nothing is written', () =>
   withSlack(async (slack) => {
     const ask: PageAsk = { ...GATE, heading: '-- build asks:', questions: [{ id: 'n', kind: 'number', prompt: 'How many?' }] };
@@ -183,6 +228,41 @@ test("the page's answer repaints the message; a late Answer click says so", () =
     assert.equal(v.body.view.submit, undefined);
     await escalationTick(data, runs, { now: AT + 7 * MIN, base: slack.base, log });
     assert.equal(slack.of('chat.update').length, 1); // painted once
+  }));
+
+test('an answer that lands while the post is in flight keeps its source', () =>
+  withSlack(async (slack) => {
+    const { data, runs } = setup();
+    saveSlackTokens(data, { bot: BOT });
+    slack.reply['chat.postMessage'] = () => {
+      answerAsk(runs, RUN, '1700-0', { decision: 'retry', note: '' });
+      void noteAnswered(data, runs, RUN, '1700-0', { decision: 'retry', note: '' }, 'Lamproom', { base: slack.base });
+      return { ok: true, channel: 'C1', ts: '1.1' };
+    };
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    rmSync(join(runs, RUN, 'asks', '1700-0.json')); // the host took the answer away
+    await escalationTick(data, runs, { now: AT + 6 * MIN, base: slack.base, log });
+    const upd = await until(() => slack.of('chat.update')[0]);
+    assert.match(texts(upd.body.blocks), /Answered in Lamproom/);
+  }));
+
+test('a write failure while noting a Slack answer is logged, not thrown', { skip: process.getuid?.() === 0 }, () =>
+  withSlack(async (slack) => {
+    const { data, runs } = setup();
+    saveSlackTokens(data, { bot: BOT });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    const errors: string[] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a.join(' '));
+    chmodSync(data, 0o500); // the data folder can no longer be written
+    try {
+      await onInteraction(data, runs, submission(RUN, '1700-0', APPROVE), slack.base);
+      await new Promise((r) => setTimeout(r, 100));
+    } finally {
+      chmodSync(data, 0o700);
+      console.error = orig;
+    }
+    assert.equal(errors.filter((l) => /^-- escalation: /.test(l)).length, 1, errors.join('\n'));
   }));
 
 test('a gone ask repaints: the terminal while the run lives, no longer waiting once it ended', () =>

@@ -209,8 +209,8 @@ function Inherited({ p, page }: { p: ProjectView; page: PageId }) {
   });
   const def = SETTING_PAGES.find((x) => x.id === page)!;
   if (!app.data) return <Loader />;
-  const type = PROJECT_TYPES[p.type];
-  const ctx = { base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type.name, flows: type.flows, repo: { name: p.name, branch: p.baseBranch } };
+  const type = Object.hasOwn(PROJECT_TYPES, p.type) ? PROJECT_TYPES[p.type] : null; // a hand-edited record can name a type that does not exist
+  const ctx = { base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type?.name ?? p.type, flows: type?.flows ?? [], repo: { name: p.name, branch: p.baseBranch } };
   const dirty = JSON.stringify(toOverrides(draft)) !== JSON.stringify(p.overrides) || JSON.stringify(toLimits(draft)) !== JSON.stringify(p.limits);
   const ok = problems(draft, ctx).ok;
   return (
@@ -235,6 +235,7 @@ function Inherited({ p, page }: { p: ProjectView; page: PageId }) {
         </>
       )}
       {page === 'sandbox' && !!p.approvals?.length && <Approvals p={p} />}
+      {page === 'network' && !!p.networkHosts?.length && <Hosts p={p} />}
     </>
   );
 }
@@ -254,6 +255,31 @@ function Approvals({ p }: { p: ProjectView }) {
           <li key={ruleText(r)} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 last:border-b-0">
             <span>{ruleText(r)}</span>
             <Button variant="ghost" size="icon-sm" aria-label={`Remove ${ruleText(r)}`} disabled={drop.isPending} onClick={() => drop.mutate(i)}>
+              <X aria-hidden />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <ErrorLine error={drop.error} />
+    </Field>
+  );
+}
+
+/** The hosts the project's sandboxes may reach, accepted from the analysis; at most 20, so a full list blocks Accept until one is removed. */
+function Hosts({ p }: { p: ProjectView }) {
+  const queryClient = useQueryClient();
+  const hosts = p.networkHosts ?? [];
+  const drop = useMutation({
+    mutationFn: (host: string) => updateProject(p.id, { networkHosts: hosts.filter((h) => h !== host) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  });
+  return (
+    <Field title="Accepted hosts" text="Sandboxes in this project may reach these, besides the AI service. Removing one closes it; the analysis can propose it again.">
+      <ul className={ul}>
+        {hosts.map((h) => (
+          <li key={h} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 last:border-b-0">
+            <span className="font-mono">{h}</span>
+            <Button variant="ghost" size="icon-sm" aria-label={`Remove ${h}`} disabled={drop.isPending} onClick={() => drop.mutate(h)}>
               <X aria-hidden />
             </Button>
           </li>

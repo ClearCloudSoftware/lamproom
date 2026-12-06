@@ -52,15 +52,23 @@ export interface TaskRow {
   updatedAt: string;
 }
 
-/** List tasks stored for a project; polled lightly so a running import refreshes. */
+const PAGE = 500;
+
+/** Every task stored for a project, read 500 at a time until a page comes back short; polled lightly so a running import refreshes. */
 export const projectTasksQuery = (projectId: string, sourceId?: string) =>
   queryOptions({
     queryKey: ['project-tasks', projectId, sourceId ?? 'all'] as const,
-    queryFn: () => {
-      const params = new URLSearchParams();
-      if (sourceId !== undefined) params.set('source', sourceId);
-      params.set('limit', '500');
-      return call<{ tasks: TaskRow[]; offset: number; limit: number }>(`/api/projects/${projectId}/tasks?${params.toString()}`);
+    queryFn: async () => {
+      const tasks: TaskRow[] = [];
+      for (let offset = 0; ; offset += PAGE) {
+        const params = new URLSearchParams();
+        if (sourceId !== undefined) params.set('source', sourceId);
+        params.set('limit', String(PAGE));
+        params.set('offset', String(offset));
+        const page = await call<{ tasks: TaskRow[] }>(`/api/projects/${projectId}/tasks?${params.toString()}`);
+        tasks.push(...page.tasks);
+        if (page.tasks.length < PAGE) return { tasks };
+      }
     },
     refetchInterval: 10_000,
   });
@@ -109,8 +117,11 @@ export const forgetMemory = (id: string, memoryId: string) => call<{ ok: true }>
 export const forgetAllMemory = (id: string) => call<{ ok: true }>(`/api/projects/${id}/memory`, { method: 'DELETE', body: '{}' });
 export const removeProject = (id: string) => call<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE', body: '{}' });
 
-/** The run's folder is the project's repo or inside it (`owns` on the server, which this page cannot import). */
-export const inProject = (repoPath: string, folder: string) => folder === repoPath || folder.startsWith(`${repoPath}/`);
+/** The run's folder is the project's repo or inside it (`owns` on the server, which this page cannot import), with either path separator. */
+export const inProject = (repoPath: string, folder: string) => {
+  const [repo, at] = [repoPath, folder].map((x) => x.replaceAll('\\', '/')); // a Windows path has \\
+  return at === repo || at.startsWith(`${repo}/`);
+};
 
 /** `/runs` with the New run sheet open on this flow and folder. */
 export const newRunHref = (p: Project) => `/runs?new=${encodeURIComponent(p.defaultFlow ?? '')}&folder=${encodeURIComponent(p.repoPath)}`;
@@ -118,7 +129,7 @@ export const newRunHref = (p: Project) => `/runs?new=${encodeURIComponent(p.defa
 export const usd = (n: number) => `$${n.toFixed(2)}`;
 
 /** The app's settings and what the pages need around them (`/api/settings`). */
-export interface AppView { app: AppSettings; defaultFolder: string; machine: { os: string }; github: GhStatus; recentFolders: string[] }
+export interface AppView { app: AppSettings; problem?: string; defaultFolder: string; machine: { os: string }; github: GhStatus; recentFolders: string[] }
 export const appSettingsQuery = queryOptions({ queryKey: ['settings'], queryFn: () => call<AppView>('/api/settings') });
 export const updateAppSettings = (edit: Partial<AppSettings>) => call<AppSettings>('/api/settings', { method: 'PATCH', body: JSON.stringify(edit) });
 
@@ -166,6 +177,11 @@ export const refreshModels = () => call<ModelsView>('/api/models?refresh=1');
 export const saveOpenRouterKey = (key: string) => call<KeyView>('/api/openrouter/key', { method: 'PUT', body: JSON.stringify({ key }) });
 export const removeOpenRouterKey = () => call<KeyView>('/api/openrouter/key', { method: 'DELETE', body: '{}' });
 export const testOpenRouterKey = () => call<KeyTest>('/api/openrouter/key', { method: 'POST', body: '{}' });
+
+/** Which Claude token runs would use (`source`, last four), never the token. */
+export const claudeTokenQuery = queryOptions({ queryKey: ['claude-token'], queryFn: () => call<KeyView>('/api/claude/token') });
+export const saveClaudeToken = (token: string) => call<KeyView>('/api/claude/token', { method: 'PUT', body: JSON.stringify({ token }) });
+export const removeClaudeToken = () => call<KeyView>('/api/claude/token', { method: 'DELETE', body: '{}' });
 
 /** Whether a Jira credential is configured (used to decide if the "Import from Jira" button is enabled). */
 export const jiraStatusQuery = queryOptions({ queryKey: ['jira', 'auth-status'], queryFn: () => call<JiraStatus>('/api/jira/auth/status'), refetchInterval: 30_000 });

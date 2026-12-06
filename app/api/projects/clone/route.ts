@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   const parent = q.get('parent') ?? '';
   const name = q.get('name') ?? '';
   if (!FOLDER_RE.test(parent.trim())) return Response.json({ error: FOLDER }, { status: 400 });
-  if (!/^[A-Za-z0-9._-]+$/.test(name)) return Response.json({ error: 'send ?parent=&name=' }, { status: 400 });
+  if (!/^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(name)) return Response.json({ error: 'send ?parent=&name=' }, { status: 400 });
   return Response.json({ folder: cloneTarget(parent, name) });
 }
 

@@ -1,11 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { ParsedTask } from '@lamproom/core';
 import {
   deleteTasks,
+  failRunningImports,
   finishImport,
   findRunningImport,
   getImport,
@@ -107,6 +114,15 @@ test('listTasks orders by updatedAt descending', async () => {
   assert.equal(rows[1]?.importKey, 'older');
 });
 
+test('listTasks pages through tasks of one import, which share updatedAt, each once and in a fixed order', async () => {
+  const db = await freshDb();
+  const now = new Date();
+  upsertTasks(db, 'p', 'jira', [task('c', 'C'), task('a', 'A'), task('b', 'B')], now);
+  upsertTasks(db, 'p', 'github', [task('a', 'GA')], now);
+  const paged = [0, 1, 2, 3].map((offset) => listTasks(db, 'p', { limit: 1, offset })[0]).map((r) => `${r?.sourceId}/${r?.importKey}`);
+  assert.deepEqual(paged, ['github/a', 'jira/a', 'jira/b', 'jira/c']);
+});
+
 test('deleteTasks clears a (project, source) pair but not others', async () => {
   const db = await freshDb();
   const now = new Date();
@@ -153,6 +169,20 @@ test('finishImport state=failed carries the redacted error', async () => {
   assert.equal(after?.error, 'boom [redacted]');
 });
 
+test('an import a restart cut off ends as failed with the reason; finished ones keep theirs', async () => {
+  const db = await freshDb();
+  const cut = recordImport(db, 'p', 'markdown', new Date());
+  const finished = recordImport(db, 'p', 'jira', new Date());
+  finishImport(db, finished.id, 'done');
+  const why = 'Lamproom restarted during the import; import again';
+  assert.equal(failRunningImports(db, why), 1);
+  assert.equal(getImport(db, cut.id)?.state, 'failed');
+  assert.equal(getImport(db, cut.id)?.error, why);
+  assert.ok(getImport(db, cut.id)?.endedAt);
+  assert.equal(getImport(db, finished.id)?.state, 'done');
+  assert.equal(failRunningImports(db, why), 0);
+});
+
 test('findRunningImport returns the single running row for a (project, source) pair', async () => {
   const db = await freshDb();
   assert.equal(findRunningImport(db, 'p', 'jira'), undefined);
@@ -177,6 +207,39 @@ test('openDb is idempotent for the same path', async () => {
   const a = openDb(p);
   const b = openDb(p);
   assert.equal(a, b);
+});
+
+test('two processes opening a db one migration behind at the same moment both open it', { timeout: 30_000 }, async () => {
+  for (let round = 0; round < 4; round++) {
+    const dir = await mkdtemp(join(tmpdir(), 'lr-'));
+    const path = join(dir, 'lamproom.db');
+    // Every migration but the newest, as a db from the release before has them.
+    const behind = join(dir, 'drizzle');
+    cpSync(fileURLToPath(new URL('../drizzle', import.meta.url)), behind, { recursive: true });
+    const journal = join(behind, 'meta', '_journal.json');
+    const j = JSON.parse(readFileSync(journal, 'utf8'));
+    j.entries.pop();
+    writeFileSync(journal, JSON.stringify(j));
+    const raw = new Database(path);
+    raw.pragma('journal_mode = WAL');
+    migrate(drizzle(raw), { migrationsFolder: behind });
+    raw.close();
+    // Both children load first, then are released together.
+    const children = [0, 1].map(() => {
+      const code = `import { openDb } from ${JSON.stringify(new URL('../src/db.ts', import.meta.url).href)};
+process.stdin.once('data', () => { openDb(${JSON.stringify(path)}); process.exit(0); });
+console.log('ready');`;
+      const c = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let err = '';
+      c.stderr.on('data', (b) => (err += b));
+      const ready = new Promise<void>((ok) => c.stdout.once('data', () => ok()));
+      const done = new Promise<string>((ok) => c.on('close', (status) => ok(status === 0 ? '' : err || `exit ${status}`)));
+      return { c, ready, done };
+    });
+    await Promise.all(children.map((k) => k.ready));
+    for (const k of children) k.c.stdin.end('go');
+    assert.deepEqual(await Promise.all(children.map((k) => k.done)), ['', ''], `round ${round}`);
+  }
 });
 
 const base = (key: string): ParsedTask => task(key.toLowerCase(), key, { _hint: { upstream: key, titleSlug: key.toLowerCase() } });

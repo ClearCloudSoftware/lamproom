@@ -15,7 +15,7 @@ pnpm -s lr-doctor --json   # the same report as JSON (-s: without pnpm's own ban
 pnpm dev
 ```
 
-Then open [http://localhost:3000/flows](http://localhost:3000/flows).
+The first time, open the link it prints, `Lamproom: open http://localhost:3000/?key=<key>`. After that, open [http://localhost:3000/flows](http://localhost:3000/flows).
 
 The designer edits the recipes in `flows/`, the YAML files that `pnpm lr-run-flow` runs. Set `LAMPROOM_FLOWS_DIR` to edit another folder.
 
@@ -26,7 +26,7 @@ The designer edits the recipes in `flows/`, the YAML files that `pnpm lr-run-flo
 
 Save writes the file in place and changes only the lines whose meaning changed, so comments and alignment written by hand survive. It is refused if the file changed on disk since it was opened. A run already started keeps its own copy of the flow.
 
-The flows API answers only on `localhost`. Notes: [Flow Design Screen](Lamproom/Flow%20Design/Flow%20Design%20Screen.md).
+The API answers only on `localhost`, and a write (anything but `GET` and `HEAD`) also needs this install's key. The key is 32 random bytes in `<data>/api-key` (`LAMPROOM_DATA_DIR`, else `data/`), readable only by you. The server makes it as it starts and prints a link that carries it. Opening the link sets the `lamproom_key` cookie (HttpOnly, SameSite=Strict, for a year) and takes you to `/`. Without the cookie, reads still work and a write gets a 403 that says to open the link. A sandboxed step can reach this machine through `host.docker.internal`, but no box sees the key. A Docker box gets an empty folder over the data folder, and an OpenSandbox box gets only the repo's committed files. A Trusted project's steps run on this machine, so they could read the key, as they could anything else of yours. Browsers don't scope cookies by port, so the browser also sends the key cookie to every other server on `localhost`. `pnpm start` prints the same link. On Windows, keep Lamproom, or `LAMPROOM_DATA_DIR`, under `%USERPROFILE%`: the default data folder is the app's own `data/`, and `api-key`, `secrets.json`, `jira.json` and `sandbox.json` take that folder's permissions, because their `0600` is ignored there. To get the cookie again, for example in another browser, open the link again; `cat data/api-key` shows the key if the link has scrolled away. Notes: [Flow Design Screen](Lamproom/Flow%20Design/Flow%20Design%20Screen.md).
 
 ## The desktop app
 
@@ -35,7 +35,7 @@ pnpm electron:dev        # the app in a window, on `next dev`
 pnpm build && pnpm electron   # the same, on the production build
 ```
 
-`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Links to other sites open in your browser. Closing the window quits the app and stops the server. Electron downloads its binary the first time it runs.
+`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Before the window loads its first page, it sets the `lamproom_key` cookie from `<data>/api-key`, so the desktop app needs no link. Links to other sites open in your browser. Closing the window quits the app, stops the server, and stops the runs the app started; `--resume` continues them. Electron downloads its binary the first time it runs. The app is not packaged yet.
 
 Opened from Finder or Explorer, an app does not get your terminal's PATH, so `electron/path.js` rebuilds it before the server starts: on macOS and Linux from a login shell (`$SHELL -ilc`, so nvm and Homebrew are found), on Windows from the registry, then the usual install folders that exist. `node --test electron/path.test.js` checks it.
 
@@ -45,11 +45,28 @@ Opened from Finder or Explorer, an app does not get your terminal's PATH, so `el
 pnpm test:app            # the designer's draft model
 pnpm test:packages       # the packages; no live runs
 pnpm typecheck:packages
+pnpm typecheck:app      # the app's types (runs `next typegen` first, so a fresh clone has `LayoutProps`)
 pnpm lint
 pnpm build               # also typechecks the app
 ```
 
 `pnpm test:live` runs real agents and costs money.
+
+### Testing a route
+
+Route tests sit beside the route (`app/api/doctor/route.test.ts`) and run under `pnpm test:app`, not `node --test <file>` over a `[run]`-style folder, which Node reads as a glob. Three things to know:
+
+- **Point the data folder at a temp folder before importing the route**: set `process.env.LAMPROOM_DATA_DIR` to a `mkdtempSync` folder, then `await import('./route.ts')`. A static import runs first, so a module that reads the env when it loads would see it too late; a module that reads it per call needs no dynamic import. Routes that touch runs also need `LAMPROOM_RUNS_DIR` set to a temp folder.
+- **A write needs the install key.** Send `host: localhost:3000` and `cookie: lamproom_key=<key>` with `apiKey()` from `app/api/flows/key.ts` (see `app/api/claude/token/route.test.ts`). A request without the cookie gets 403. A `GET` needs no key, but a foreign `Host` is refused (`host: evil.example` gets 403).
+- **A route that imports `next/server` needs a resolve hook.** `next` has no `exports` map, so plain Node can't resolve `next/server`, though `next/server.js` loads. Register the hook first and import the route dynamically:
+
+  ```ts
+  import { registerHooks } from 'node:module';
+  registerHooks({ resolve: (s, c, n) => n(s === 'next/server' ? 'next/server.js' : s, c) });
+  const { GET } = await import('./route.ts');
+  ```
+
+  `connection()` throws outside a request, so only the code before it can be tested: a route that refuses before `await connection()` can be tested for the refusal.
 
 ## Renamed from FlowBoard
 

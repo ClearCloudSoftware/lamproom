@@ -28,7 +28,7 @@ export interface KnowledgeView { status: 'off' | 'never' | 'building' | 'built' 
 /** The build step's last line when one asked-for map failed; the pages show what follows it. */
 export const FAILED = '-- knowledge build failed: ';
 
-const q = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+export const q = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
 /**
  * The build's shell script, run in the repo's top folder. `host`: on this machine, with Lamproom's Serena home;
@@ -40,12 +40,13 @@ const q = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
  * write its own, or use a `.serena/` the repo ships.
  */
 export function buildCommand(kn: { graphify: boolean; serena: boolean }, commit: string | null, host?: { serenaHome: string }): string {
-  const graphify = host ? `uvx -q --from ${GRAPHIFY_FROM} graphify` : 'graphify';
-  const serena = host ? `SERENA_HOME=${q(host.serenaHome)} uvx -q --from ${SERENA_FROM} serena` : 'lr-serena';
+  const graphify = host ? `UV_NO_CONFIG=1 uvx -q --no-config --from ${GRAPHIFY_FROM} graphify` : 'graphify';
+  const serena = host ? `UV_NO_CONFIG=1 SERENA_HOME=${q(host.serenaHome)} uvx -q --no-config --from ${SERENA_FROM} serena` : 'lr-serena';
   const K = KNOWLEDGE_DIR;
-  // Runs `cmd` with its output in a log, shown after; a failure adds the tool and its last line to $failed.
-  const step = (id: string, cmd: string, then: string) => [
-    `if ${cmd} > "${K}/${id}.log" 2>&1; then ${then}; else failed="$failed; ${id}: $(tail -n 1 "${K}/${id}.log")"; fi`,
+  // Runs `cmd` with its output in a log, shown after; a failure adds the tool and its last line to $failed,
+  // unless the log matches `benign` (an outcome that is not a failure, with nothing made).
+  const step = (id: string, cmd: string, then: string, benign?: string) => [
+    `if ${cmd} > "${K}/${id}.log" 2>&1; then ${then};${benign ? ` elif grep -q '${benign}' "${K}/${id}.log"; then :;` : ''} else failed="$failed; ${id}: $(tail -n 1 "${K}/${id}.log")"; fi`,
     `cat "${K}/${id}.log"`,
   ];
   return [
@@ -54,7 +55,7 @@ export function buildCommand(kn: { graphify: boolean; serena: boolean }, commit:
     `mkdir -p "${K}"`,
     'failed=""; graphify=false; serena=false',
     // From inside the knowledge folder: graphify writes its manifest into ./graphify-out whatever GRAPHIFY_OUT says
-    ...(kn.graphify ? step('graphify', `(repo="$PWD"; cd "${K}" && GRAPHIFY_OUT="$repo/${K}/graphify-out" GRAPHIFY_FORCE=1 ${graphify} update "$repo")`, 'graphify=true') : []),
+    ...(kn.graphify ? step('graphify', `(repo="$PWD"; cd "${K}" && GRAPHIFY_OUT="$repo/${K}/graphify-out" GRAPHIFY_FORCE=1 ${graphify} update "$repo")`, 'graphify=true', 'No code files found') : []),
     ...(kn.serena
       ? [
           `mkdir -p "${K}/serena"`,
@@ -79,7 +80,7 @@ export const SERENA_SERVE = (repoPath: string) => ['start-mcp-server', '--projec
  */
 export function serenaTool(where: 'host' | 'box', repoPath: string, serenaHome: string, env: { PATH?: string; HOME?: string } = {}): ToolServer {
   return where === 'host'
-    ? { name: 'serena', command: 'uvx', args: ['-q', '--from', SERENA_FROM, 'serena', ...SERENA_SERVE(repoPath)], env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', SERENA_HOME: serenaHome } }
+    ? { name: 'serena', command: 'uvx', args: ['-q', '--no-config', '--from', SERENA_FROM, 'serena', ...SERENA_SERVE(repoPath)], env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', SERENA_HOME: serenaHome, UV_NO_CONFIG: '1' } }
     : { name: 'serena', command: '/usr/local/bin/lr-serena', args: SERENA_SERVE(repoPath), env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp' } };
 }
 

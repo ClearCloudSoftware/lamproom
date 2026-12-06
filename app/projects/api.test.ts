@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../flows/api.ts';
-import { cloneJobQuery, cloneLost, doctorQuery, moveTaskMutation } from './api.ts';
+import { cloneJobQuery, cloneLost, doctorQuery, inProject, moveTaskMutation, projectTasksQuery } from './api.ts';
 
 test('a clone is polled until it ends, through a passing error; only a 404 means Lamproom forgot it', () => {
   const q = cloneJobQuery('j');
@@ -26,4 +26,29 @@ test('moveTaskMutation: whatever the outcome, the project\'s tasks are refreshed
   const m = moveTaskMutation('p', { invalidateQueries: (f) => { calls.push(f); return Promise.resolve(); } });
   await (m.onSettled as () => Promise<void>)();
   assert.deepEqual(calls, [{ queryKey: ['project-tasks', 'p'] }]);
+});
+
+test('inProject reads both path separators', () => {
+  assert.equal(inProject('C:\\r', 'C:\\r\\.lamproom\\worktrees\\task-1'), true);
+  assert.equal(inProject('/r', '/r/.lamproom/worktrees/task-1'), true);
+  assert.equal(inProject('C:\\r', 'C:\\r-other\\x'), false);
+});
+
+test('the board reads every page of tasks', async () => {
+  const realFetch = globalThis.fetch;
+  const urls: string[] = [];
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ importKey: `k${i}` }));
+  globalThis.fetch = (async (url: string) => {
+    urls.push(url);
+    const offset = Number(new URL(url, 'http://x').searchParams.get('offset'));
+    return Response.json({ tasks: rows(offset === 0 ? 500 : 3), offset, limit: 500 });
+  }) as typeof fetch;
+  try {
+    const q = projectTasksQuery('p');
+    const out = await (q.queryFn as (c: unknown) => Promise<{ tasks: unknown[] }>)({});
+    assert.equal(out.tasks.length, 503);
+    assert.equal(urls.length, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

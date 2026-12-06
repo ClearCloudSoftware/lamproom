@@ -38,7 +38,7 @@ Story 3.2 adds the live numbers it depends on: *"persist `num_turns` per assista
 
 ## What it shows
 
-Each row is a stored `run_events` row, with partial deltas folded (backlog 3.2: *"fold partial deltas"*): its `type` and a one-line `summary` *"for the viewer (e.g. `Read src/auth/session.ts`, `Bash: pnpm test`)"* (PRD §7). The eight types are `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `error`; `usage`, the running totals, was added on 2026-10-18. As built, only `tool_use` carries a `summary` ([[Monitor Open Questions]] #39), and text arrives whole, one event per text block on Claude and per part on OpenCode, so the adapters leave no deltas to fold. See [[Event Stream And SSE]].
+Each row is a stored `run_events` row, with partial deltas folded (backlog 3.2: *"fold partial deltas"*): its `type` and a one-line `summary` *"for the viewer (e.g. `Read src/auth/session.ts`, `Bash: pnpm test`)"* (PRD §7). The nine types are `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `warning`, `error`; `usage`, the running totals, was added on 2026-10-18, and `warning` after it. As built, only `tool_use` carries a `summary` ([[Monitor Open Questions]] #39), and text arrives whole, one event per text block on Claude and per part on OpenCode, so the adapters leave no deltas to fold. See [[Event Stream And SSE]].
 
 ## Milestone
 

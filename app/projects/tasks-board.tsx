@@ -24,8 +24,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { STATUSES, TASK_TYPES, type StatusDef, type TaskType } from '../../packages/core/src/board.ts';
 import { Topbar } from './topbar.tsx';
 import { projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
-import { effectiveFilters, groupColumn, indexTasks, taskId, type BoardIndex, type Filters } from './board-model.ts';
-import { countedKids, GroupBox, KidBar, TypeTag } from './board-group.tsx';
+import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, taskId, type BoardIndex, type Filters } from './board-model.ts';
+import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
 import { shownKey, sourceBadge, statusName, TaskSheet } from './task-sheet.tsx';
 
 const ALL_EPICS = 'all'; // a Select item can't have an empty value
@@ -45,6 +45,8 @@ export function TasksBoard() {
   const ix = useMemo(() => indexTasks(tasks.data?.tasks ?? []), [tasks.data]);
   const epics = useMemo(() => [...ix.byId.values()].filter((t) => t.type === 'epic').toSorted(byKey), [ix]);
   const epic = effectiveFilters(filters, ix).epic;
+  // A vanished epic must not filter again if it comes back.
+  if (epic !== filters.epic) setFilters((f) => ({ ...f, epic: '' }));
   const fold = (key: string) =>
     setExpanded((s) => {
       const next = new Set(s);
@@ -93,7 +95,7 @@ export function TasksBoard() {
           </div>
         )}
       </Topbar>
-      <main className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-6">
+      <main className="flex w-full flex-col gap-4 px-4 py-6">
         {projects.isPending && <Loader />}
         {projects.data && !p && (
           <p>
@@ -238,7 +240,7 @@ function TaskCard({ row, ix, onOpen }: { row: TaskRow; ix: BoardIndex; onOpen: (
           <KidBar kids={kids} ix={ix} />
           <span className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
             <Layers aria-hidden className="size-3" />
-            {done} of {kids.length} {row.type === 'epic' ? 'stories' : 'tasks'} done
+            {done} of {kids.length} {kidsWord(kids)} done
           </span>
         </>
       )}

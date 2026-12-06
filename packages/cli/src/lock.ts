@@ -1,5 +1,15 @@
 /** lr-run-flow's folder lock, as other readers see it: `<folder>/.lamproom/lock` holds the pid of the lr-run-flow working there. */
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
+
+/** Why a run may not use `dir` (a `.lamproom` or its `worktrees`), when it is a link: a run writes and deletes through it. */
+export function linkRefusal(dir: string): string | undefined {
+  try {
+    if (lstatSync(dir).isSymbolicLink()) return `${dir} is a link; remove it: Lamproom keeps its lock, artifacts and maps there`;
+  } catch {
+    // absent: a run makes it
+  }
+  return undefined;
+}
 
 /** The pid of the live lr-run-flow holding the lock at `path`; undefined when there is none. */
 export function heldBy(path: string): number | undefined {

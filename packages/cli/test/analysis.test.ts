@@ -144,6 +144,7 @@ test('a proposal is accepted once the project holds it: the same check command, 
   assert.deepEqual(analysisAccepted(view(null)), { checkCommand: false, networkHosts: false });
   assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['npm.internal.example.com', 'pypi.org', 'registry.npmjs.org'])), { checkCommand: true, networkHosts: true });
   assert.deepEqual(analysisAccepted(view('pnpm test', ['registry.npmjs.org'])), { checkCommand: false, networkHosts: false });
+  assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['NPM.internal.example.com', 'Registry.npmjs.org'])), { checkCommand: true, networkHosts: true });
 });
 
 test("Lamproom decides which hosts are custom, from the skill's registry table, whatever the agent says", () => {
@@ -154,7 +155,19 @@ test("Lamproom decides which hosts are custom, from the skill's registry table, 
     { host: 'PyPI.org', evidence: ['uv.lock'] },
   ] } }));
   assert.ok(r.ok, JSON.stringify(r));
-  assert.deepEqual(r.proposal.networkHosts!.map((h) => [h.host, h.custom]), [['registry.npmjs.org', false], ['exfil.attacker.com', true], ['registry-npmjs.org', true], ['PyPI.org', false]]);
+  assert.deepEqual(r.proposal.networkHosts!.map((h) => [h.host, h.custom]), [['registry.npmjs.org', false], ['exfil.attacker.com', true], ['registry-npmjs.org', true], ['pypi.org', false]]);
+});
+
+test('a stack entry or host listed twice is kept once', () => {
+  const r = parseProposal(JSON.stringify({ ...EXAMPLE, stack: { value: ['TypeScript', 'TypeScript'] }, network_hosts: { value: [
+    { host: 'registry.npmjs.org', evidence: ['a'] },
+    { host: 'Registry.NPMJS.org', evidence: ['b'] },
+  ] } }));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(r.proposal.stack, ['TypeScript']);
+  assert.deepEqual(r.proposal.networkHosts!.map((h) => h.host), ['registry.npmjs.org']);
+  const many = parseProposal(JSON.stringify({ ...EXAMPLE, network_hosts: { value: Array.from({ length: 30 }, (_, i) => ({ host: `H${i % 20}.example.com`, evidence: [] })) } }));
+  assert.ok(many.ok, 'repeats do not use up the 20-host limit');
 });
 
 test('a check command with invisible or reordering characters, or only spaces, is refused; one with spaces around it is trimmed', () => {

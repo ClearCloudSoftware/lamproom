@@ -33,6 +33,8 @@ test('errors: every field rule, in the words the mockup uses', () => {
   assert.deepEqual(e({ memMb: '63' }), { memMb: 'a whole number of MB, 64 or more' });
   assert.deepEqual(e({ cpus: '0' }), { cpus: 'more than 0; 1.5 is a CPU and a half' });
   assert.deepEqual(e({ cap: '' }, { budget: true }), { cap: 'a dollar amount above 0' });
+  assert.deepEqual(e({ cpus: 'Infinity' }), { cpus: 'more than 0; 1.5 is a CPU and a half' });
+  assert.deepEqual(e({ cap: '1e400' }, { budget: true }), { cap: 'a dollar amount above 0' });
   assert.deepEqual(e({ cap: '10', alertAt: '0' }, { budget: true }), { alertAt: 'alert at 1 to 100 percent' });
   assert.deepEqual(e({ channel: 'general' }, { escalation: true }), { channel: 'a Slack channel, like #billing-alerts' });
   assert.deepEqual(e({ nudge: '200' }, { escalation: true }), { nudge: '1 to 120 minutes' });

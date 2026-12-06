@@ -22,6 +22,12 @@ const step = (sessionID: string) =>
     sessionID,
   );
 
+test('a retry status of a session the run owns is a warning', () => {
+  const retry = ev('session.status', { sessionID: ROOT, status: { type: 'retry', attempt: 2, message: 'Rate limited', next: Date.now() + 4000 } });
+  assert.deepEqual(strip(createNormalizer(ROOT)(retry)), [{ type: 'warning', message: 'retry 2: Rate limited; next try in 4 s' }]);
+  assert.deepEqual(createNormalizer(ROOT)(ev('session.status', { sessionID: ROOT, status: { type: 'busy' } })), []);
+});
+
 test('normalizes the captured read run', () => {
   const lines = readFileSync(new URL('./fixtures/opencode-read.jsonl', import.meta.url), 'utf8')
     .trim()

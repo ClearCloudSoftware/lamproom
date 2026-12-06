@@ -27,7 +27,7 @@ pnpm typecheck:packages
 pnpm test:packages
 ```
 
-Expect no type errors, and 356 tests: 341 pass, `fail 0`, and 15 skipped (the live ones), as on 2026-10-23. Nothing here spends anything: `test:packages` empties `LAMPROOM_LIVE`, so the live tests skip even when your shell sets it. The suite covers:
+Expect no type errors, and 356 tests: 341 pass, `fail 0`, and 15 skipped (the live ones), as on 2026-10-23. Nothing here spends anything: `test:packages` never loads a `*-live` file, so the live tests stay out even when your shell sets `LAMPROOM_LIVE`. The suite covers:
 - the flow file, a recipe: its keys, `budget_usd`, paths relative to the flow file, and the `--folder` and `--task` a run gives it;
 - the flow validator (the entry and `entry:`, rework routes, joins behind conditional routes) and the engine's routes, joins, rework, escalation, notes, queued runs and resume;
 - output fingerprints, and `set_outcome`, offered only where the verdict is read;

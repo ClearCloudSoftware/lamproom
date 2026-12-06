@@ -37,7 +37,7 @@ The architecture README's open decision 2: *"**ACP + Codex spike before the port
 
 - `capabilities` *"likely without `native_cost`, maybe without `plugins`"* (`06`).
 - Flags: *"For Codex: its own equivalents. All of that lives *inside the adapter*."* (`03` §5).
-- Stream: *"Codex's own event format"* parsed into the seven kinds (`01-ports.md`). The shipped port has eight: it added `usage` ([[Agent Providers Open Questions]] #9).
+- Stream: *"Codex's own event format"* parsed into the seven kinds (`01-ports.md`). The shipped port has nine: it added `usage` ([[Agent Providers Open Questions]] #9) and `warning`.
 - Cost: *"Codex leaves it absent for PricingService."* (`03` §5); *"Codex reports tokens only, so the same service prices it from a `(provider, model) → rates` table."* (`06` §12).
 - Packs: *"Codex-format `CapabilityPack`s for any skills used by flows targeting it"* (`06`).
 - Sandbox: Codex has its own OS sandbox, network off by default (`08`). Its credential injection is not described ([[Sandboxing Open Questions]] #28). See [[Providers And Sandboxing]].

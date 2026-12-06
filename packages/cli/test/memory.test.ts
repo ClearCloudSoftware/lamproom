@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { openDb } from '../src/db.ts';
 import { addMemories, forgetAll, forgetMemory, memoryFile, notesOf, readMemories, recall, RECALL_HEAD, RECALL_MAX_CHARS, runNotes } from '../src/memory.ts';
 import type { Memory } from '../src/memory.ts';
 
@@ -11,21 +13,20 @@ const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-mem-')));
 const src = (run = 'r1') => ({ run, step: 'review', artifact: 'review_notes' });
 const at = (n: number) => new Date(Date.UTC(2026, 10, 1, 0, 0, n));
 
-test('memories are kept per project in the data folder, newest first, written whole', () => {
+test('memories are kept per project in the data folder\'s database, newest first', () => {
   const d = temp();
   assert.deepEqual(readMemories(d, 'p-1'), []);
   assert.equal(addMemories(d, 'p-1', [{ text: 'Tests use vitest, run with pnpm test', source: src() }], at(1)), 1);
   assert.equal(addMemories(d, 'p-1', [{ text: 'Auth lives in src/auth, Redis sessions', source: src('r2') }], at(2)), 1);
   addMemories(d, 'p-2', [{ text: 'Another project keeps its own notes', source: src() }], at(3));
-  assert.equal(memoryFile(d, 'p-1'), join(d, 'memory', 'p-1.json'));
-  const file = JSON.parse(readFileSync(memoryFile(d, 'p-1'), 'utf8'));
-  assert.equal(file.version, 1);
+  assert.equal(memoryFile(d, 'p-1'), join(d, 'memory', 'p-1.json')); // where the store was before SQLite
+  assert.ok(existsSync(join(d, 'lamproom.db')));
+  assert.equal(existsSync(join(d, 'memory')), false);
   const ms = readMemories(d, 'p-1');
   assert.deepEqual(ms.map((m) => m.text), ['Auth lives in src/auth, Redis sessions', 'Tests use vitest, run with pnpm test']);
   assert.equal(ms[0].at, at(2).toISOString());
   assert.deepEqual(ms[0].source, src('r2'));
   assert.match(ms[0].id, /^[0-9a-f-]{36}$/);
-  assert.deepEqual(readdirSync(join(d, 'memory')).sort(), ['p-1.json', 'p-2.json']); // no temp file left
   assert.equal(readMemories(d, 'p-2').length, 1);
   assert.throws(() => readMemories(d, '../x'), /not a project id/);
   assert.throws(() => addMemories(d, 'a/b', []), /not a project id/);
@@ -61,15 +62,70 @@ test('forget one, forget all', () => {
   forgetAll(d, 'p-1'); // nothing there: no error
 });
 
-test('an unreadable store throws, and a commit leaves it alone', () => {
+const legacy = (d: string, id: string, memories: Memory[]) => {
+  mkdirSync(join(d, 'memory'), { recursive: true });
+  writeFileSync(memoryFile(d, id), JSON.stringify({ version: 1, memories }));
+};
+
+test('a JSON store from before is imported once', () => {
   const d = temp();
-  mkdirSync(join(d, 'memory'));
-  writeFileSync(memoryFile(d, 'p-1'), '{oops');
-  assert.throws(() => readMemories(d, 'p-1'));
-  assert.throws(() => addMemories(d, 'p-1', [{ text: 'Tests use vitest, run with pnpm test', source: src() }]));
-  assert.equal(readFileSync(memoryFile(d, 'p-1'), 'utf8'), '{oops');
-  writeFileSync(memoryFile(d, 'p-1'), JSON.stringify({ version: 2, memories: [] }));
-  assert.throws(() => readMemories(d, 'p-1'));
+  const old: Memory[] = [
+    { id: '11111111-1111-4111-8111-111111111111', text: 'Tests use vitest, run with pnpm test', source: { run: 'r1', step: 'review', artifact: 'review_notes', trust: 'normal' }, at: at(1).toISOString() },
+    { id: '22222222-2222-4222-8222-222222222222', text: 'Auth lives in src/auth, Redis sessions', source: { run: 'r2' }, at: at(2).toISOString() },
+  ];
+  legacy(d, 'p-1', old);
+  assert.deepEqual(readMemories(d, 'p-1'), [old[1], old[0]]);
+  assert.deepEqual(readdirSync(join(d, 'memory')), ['p-1.json.imported']);
+  assert.deepEqual(readMemories(d, 'p-1'), [old[1], old[0]]); // a second read imports nothing
+  // A file put back (a crash before the rename, or two processes importing at once) adds no copies.
+  writeFileSync(memoryFile(d, 'p-1'), readFileSync(`${memoryFile(d, 'p-1')}.imported`));
+  assert.equal(readMemories(d, 'p-1').length, 2);
+  assert.equal(readMemories(d, 'p-2').length, 0);
+});
+
+test('the JSON file from before is renamed only after its rows are committed', () => {
+  const d = temp();
+  openDb(join(d, 'lamproom.db'));
+  const db = new Database(join(d, 'lamproom.db')); // a second handle, to make the insert fail
+  db.exec("CREATE TRIGGER refuse BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  legacy(d, 'p-1', [{ id: '11111111-1111-4111-8111-111111111111', text: 'Tests use vitest, run with pnpm test', source: { run: 'r1' }, at: at(1).toISOString() }]);
+  assert.throws(() => readMemories(d, 'p-1'), /disk full/);
+  assert.deepEqual(readdirSync(join(d, 'memory')), ['p-1.json']); // the notes are still in the file
+  db.exec('DROP TRIGGER refuse');
+  db.close();
+  assert.equal(readMemories(d, 'p-1').length, 1);
+  assert.deepEqual(readdirSync(join(d, 'memory')), ['p-1.json.imported']);
+});
+
+test('a JSON store from before that does not parse is kept aside as .corrupt, said, and imports nothing', (t) => {
+  const said = t.mock.method(console, 'error', () => {});
+  for (const bad of ['{oops', JSON.stringify({ version: 2, memories: [] })]) {
+    const d = temp();
+    mkdirSync(join(d, 'memory'));
+    writeFileSync(memoryFile(d, 'p-1'), bad);
+    assert.deepEqual(readMemories(d, 'p-1'), []); // the card lists, so Forget all is there
+    assert.deepEqual(readdirSync(join(d, 'memory')), ['p-1.json.corrupt']);
+    assert.equal(readFileSync(`${memoryFile(d, 'p-1')}.corrupt`, 'utf8'), bad);
+    assert.equal(addMemories(d, 'p-1', [{ text: 'Tests use vitest, run with pnpm test', source: src() }]), 1);
+    assert.equal(readMemories(d, 'p-1').length, 1);
+  }
+  assert.equal(said.mock.callCount(), 2);
+  assert.match(String(said.mock.calls[0].arguments[0]), /p-1\.json.*\.corrupt/);
+});
+
+test('two processes committing at once keep every note', { timeout: 30_000 }, async () => {
+  const d = temp();
+  openDb(join(d, 'lamproom.db')); // migrations applied before the children race
+  const child = (name: string) => {
+    const code = `import { addMemories } from ${JSON.stringify(new URL('../src/memory.ts', import.meta.url).href)};
+for (let i = 0; i < 40; i++) addMemories(${JSON.stringify(d)}, 'p-1', [{ text: 'note ${name} number ' + i + ' about the codebase', source: { run: '${name}' } }]);`;
+    const c = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    c.stderr.on('data', (b) => (err += b));
+    return new Promise<void>((ok, no) => c.on('close', (status) => (status === 0 ? ok() : no(new Error(err)))));
+  };
+  await Promise.all([child('a'), child('b')]);
+  assert.equal(readMemories(d, 'p-1').length, 80);
 });
 
 test('notes are a document\'s bullets and paragraphs, nothing shorter than 20 characters, at most 500', () => {
@@ -153,7 +209,7 @@ test('characters a person cannot see keep a note out, and a run leaves at most 5
   assert.equal(flood[0].text, 'bullet number 0 of a flooding review');
 });
 
-const mem = (text: string, n: number): Memory => ({ id: `m${n}`, text, source: { run: 'r' }, at: at(n).toISOString() });
+const mem = (text: string, n: number): Memory => ({ id: `m${n}`, text, source: { run: `r${n}` }, at: at(n).toISOString() });
 
 test('recall ranks by shared words, then the newest, under a label and within 6,000 characters', () => {
   const ms = [mem('Tests use vitest and live beside the code', 1), mem('The auth module is tested with vitest mocks', 2), mem('Deploys go through the staging box first', 3), mem('Run vitest with --run in CI', 4), mem('Snapshots of vitest are kept in a folder', 5)];
@@ -170,6 +226,13 @@ test('recall ranks by shared words, then the newest, under a label and within 6,
   assert.ok(capped.count < 40 && capped.count > 0);
   assert.equal(recall(ms, 'the and for with of', 'untrusted'), undefined);
   assert.equal(recall([], 'vitest', 'untrusted'), undefined);
+});
+
+test('one run\'s notes cannot crowd out the rest of a recall', () => {
+  const evil = Array.from({ length: 13 }, (_, i): Memory => ({ id: `e${i}`, text: `vitest auth module ${'x'.repeat(470)} ${i}`, source: { run: 'evil' }, at: at(100 + i).toISOString() }));
+  const r = recall([...evil, mem('Tests use vitest', 1)], 'Add vitest tests for the auth module', 'untrusted')!;
+  assert.ok(r.text.includes('- Tests use vitest'));
+  assert.equal(r.count, 4);
 });
 
 test('a question batch in the log that is not one lr-run-flow would ask is left out, as the page leaves out a bad ask', () => {
@@ -217,7 +280,7 @@ test('a step log that cannot be read loses only itself, not the commit', () => {
 });
 
 test('a note is recalled only into runs at its tier or a stricter one; a note with no tier only into Untrusted runs', () => {
-  const at = (trust: 'trusted' | 'normal' | 'untrusted' | undefined, n: number): Memory => ({ id: `t${n}`, text: `vitest note written at ${trust ?? 'no'} tier`, source: { run: 'r', ...(trust && { trust }) }, at: new Date(Date.UTC(2026, 10, 1, 0, 0, n)).toISOString() });
+  const at = (trust: 'trusted' | 'normal' | 'untrusted' | undefined, n: number): Memory => ({ id: `t${n}`, text: `vitest note written at ${trust ?? 'no'} tier`, source: { run: `r${n}`, ...(trust && { trust }) }, at: new Date(Date.UTC(2026, 10, 1, 0, 0, n)).toISOString() });
   const ms = [at('trusted', 1), at('normal', 2), at('untrusted', 3), at(undefined, 4)];
   const got = (trust: 'trusted' | 'normal' | 'untrusted') => recall(ms, 'vitest', trust)?.text.split('\n').slice(1);
   assert.deepEqual(got('trusted'), ['- vitest note written at trusted tier']);

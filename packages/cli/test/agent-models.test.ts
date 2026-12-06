@@ -3,17 +3,20 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ProviderModel } from '@lamproom/core';
-import { listAllAgentModels, offeredModels, readAgentModels, refreshAgentModels, type ListFn } from '../src/agent-models.ts';
+import { listAllAgentModels, modelsView, offeredModels, readAgentModels, refreshAgentModels, type ListFn } from '../src/agent-models.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { writeJsonFile } from '../src/config.ts';
 import { readOllamaList } from '../src/ollama.ts';
+import { saveKey } from '../src/openrouter.ts';
 import type { ApprovedModel } from '../src/settings.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-agent-models-')));
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
 const m = (id: string, efforts: ProviderModel['efforts'] = ['low', 'high']): ProviderModel => ({ id, name: id, efforts });
 const approved = (id: string, local?: true): ApprovedModel => ({ id, free: true, price: { in: 0, out: 0 }, approvedAt: '2026-11-27T00:00:00.000Z', ...(local && { local }) });
+const KEY = `sk-or-v1-${'a'.repeat(60)}beef`;
 const T0 = new Date('2026-11-27T10:00:00Z');
 
 /** A stand-in for each CLI: answers `--version` and `auth status`, so `harnessStatus` finds it installed. */
@@ -46,12 +49,12 @@ test('a list that throws, or never answers, keeps the old file and says why', as
   const ok = await refreshAgentModels(data, 'claude-code', undefined, async () => [m('sonnet')], T0);
   const bad = await refreshAgentModels(data, 'claude-code', 0, async () => { throw new Error('not signed in'); }, T0);
   assert.deepEqual(bad, { list: ok.list, error: "could not list claude-code's models: not signed in" });
-  const hung = await refreshAgentModels(data, 'claude-code', 0, () => new Promise(() => {}), T0, 20);
+  const hung = await refreshAgentModels(data, 'claude-code', 0, (_c, _p, signal) => new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))), T0, 20);
   assert.deepEqual(hung, { list: ok.list, error: "could not list claude-code's models: no answer in 0.02 s" });
   assert.deepEqual(readAgentModels(data, 'claude-code'), ok.list);
 });
 
-test('one list per CLI at a time: concurrent refreshes share it, and a hung one is not started again until it settles', async () => {
+test('one list per CLI at a time: concurrent refreshes share it, and a hung one is stopped by the timeout, so the next can start', async () => {
   const data = temp();
   let calls = 0;
   let answer!: (ms: ProviderModel[]) => void;
@@ -61,11 +64,11 @@ test('one list per CLI at a time: concurrent refreshes share it, and a hung one 
   answer([m('sonnet')]);
   const [a, b] = await both;
   assert.deepEqual([calls, a, b], [1, { list: { fetchedAt: T0.toISOString(), models: [m('sonnet')] } }, a]);
-  // hung: each caller still gets the timeout, but no second process starts
-  const hung: ListFn = () => (calls++, new Promise(() => {}));
+  // hung: the timeout aborts the listing, so the next caller starts a fresh one
+  const hung: ListFn = (_cli, _path, signal) => (calls++, new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))));
   const late = await refreshAgentModels(data, 'opencode', 0, hung, T0, 10);
   const later = await refreshAgentModels(data, 'opencode', 0, hung, T0, 10);
-  assert.deepEqual([calls, late.error, later.error], [2, "could not list opencode's models: no answer in 0.01 s", "could not list opencode's models: no answer in 0.01 s"]);
+  assert.deepEqual([calls, late.error, later.error], [3, "could not list opencode's models: no answer in 0.01 s", "could not list opencode's models: no answer in 0.01 s"]);
 });
 
 test("OpenCode's cell offers the approved ids of its list, and Ollama's approved models with no efforts; null before the first list", async () => {
@@ -146,4 +149,37 @@ test('app start: a settings.json that does not parse is logged, not thrown', asy
   await listAllAgentModels(data, async () => assert.fail('listed with no settings'), (l) => lines.push(l));
   assert.equal(lines.length, 1);
   assert.match(lines[0], /could not list the agent CLIs' models/);
+});
+
+test('the models route lists approved ids for OpenCode, falls back to the saved list with an error, and has no fetchedAt before the first list', async () => {
+  const data = temp();
+  const down: ListFn = async () => { throw new Error('not signed in'); };
+  assert.deepEqual(await modelsView(data, 'opencode', false, down), { fetchedAt: null, models: [], error: "could not list opencode's models: not signed in" });
+  const list: ListFn = async () => [m('openrouter/a/x'), m('openrouter/b/y')];
+  value(updateAppSettings(data, { opencodeModels: [approved('openrouter/a/x')] }));
+  assert.deepEqual(await modelsView(data, 'opencode', true, list), { fetchedAt: readAgentModels(data, 'opencode')!.fetchedAt, models: [m('openrouter/a/x')] });
+  const view = await modelsView(data, 'opencode', true, down); // a failed refresh keeps the saved list
+  assert.deepEqual([view.models, view.error], [[m('openrouter/a/x')], "could not list opencode's models: not signed in"]);
+  assert.equal(view.fetchedAt, readAgentModels(data, 'opencode')!.fetchedAt);
+});
+
+test("OpenCode's default list asks the fake server, with the saved key applied", async () => {
+  const data = temp();
+  const fake = fileURLToPath(new URL('../../adapters/test/fixtures/fake-opencode.mjs', import.meta.url));
+  writeFileSync(join(data, 'script.json'), '[]');
+  value(updateAppSettings(data, { agents: { 'claude-code': { path: null }, opencode: { path: fake } } }));
+  assert.ok(saveKey(data, KEY).ok);
+  const names = ['OPENROUTER_API_KEY', 'FAKE_OPENCODE_SCRIPT', 'FAKE_OPENCODE_LOG'];
+  const before = names.map((n) => process.env[n]);
+  delete process.env.OPENROUTER_API_KEY;
+  process.env.FAKE_OPENCODE_SCRIPT = join(data, 'script.json');
+  process.env.FAKE_OPENCODE_LOG = join(data, 'log.jsonl');
+  try {
+    const { list, error } = await refreshAgentModels(data, 'opencode', 0);
+    assert.equal(error, undefined);
+    assert.deepEqual(list?.models, [{ id: 'fake/m1', name: undefined, efforts: ['high'] }]);
+    assert.equal(process.env.OPENROUTER_API_KEY, KEY);
+  } finally {
+    names.forEach((n, i) => (before[i] === undefined ? delete process.env[n] : (process.env[n] = before[i])));
+  }
 });

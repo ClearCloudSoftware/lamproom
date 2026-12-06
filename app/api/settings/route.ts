@@ -1,8 +1,8 @@
 import { platform } from 'node:os';
 import { connection } from 'next/server';
-import { readAppSettings, updateAppSettings } from '../../../packages/cli/src/app-settings.ts';
+import { appSettingsProblem, readAppSettings, updateAppSettings } from '../../../packages/cli/src/app-settings.ts';
 import { recentParents } from '../../../packages/cli/src/clone.ts';
-import { ghStatus } from '../../../packages/cli/src/github.ts';
+import { ghStatusAsync } from '../../../packages/cli/src/github.ts';
 import { readProjects } from '../../../packages/cli/src/projects.ts';
 import { DEFAULT_PROJECTS_FOLDER } from '../../../packages/cli/src/settings.ts';
 import { body, dataDir, refused } from '../flows/local.ts';
@@ -18,9 +18,10 @@ export async function GET(request: Request) {
   const app = readAppSettings(dataDir());
   return Response.json({
     app,
+    problem: appSettingsProblem(dataDir()),
     defaultFolder: DEFAULT_PROJECTS_FOLDER,
     machine: { os: platform() },
-    github: ghStatus(),
+    github: await ghStatusAsync(),
     recentFolders: recentParents(readProjects(dataDir()), app.projectsFolder ?? DEFAULT_PROJECTS_FOLDER),
   });
 }

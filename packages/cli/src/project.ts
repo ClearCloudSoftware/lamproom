@@ -68,10 +68,10 @@ export const LimitsSchema = z.strictObject({
   cpus: z.number({ error: CPUS }).positive({ error: CPUS }).optional(),
 });
 
-/** Sets `sandbox.memory_mb` and `sandbox.cpus` to the limits given, removing those left out, and `sandbox:` once empty. */
 /** What is wrong with the limits, in the words the pages use; undefined when nothing is. */
 export const limitsError = (limits: Limits) => LimitsSchema.safeParse(limits).error?.issues[0].message;
 
+/** Sets `sandbox.memory_mb` and `sandbox.cpus` to the limits given, removing those left out, and `sandbox:` once empty. */
 export function setLimits(folder: string, limits: Limits): { ok: true } | { ok: false; errors: string[] } {
   const bad = limitsError(limits);
   if (bad) return { ok: false, errors: [bad] };
@@ -106,31 +106,41 @@ export async function dockerHasGvisorAsync(docker = 'docker'): Promise<boolean> 
 }
 
 /** Why a step cannot run in `image` yet, or undefined when Docker is up and has the image. */
-export function dockerNotReady(image: string, docker = 'docker'): string | undefined {
-  if (runSync(docker, ['image', 'inspect', image]).status === 0) return undefined;
-  return runSync(docker, ['info']).status === 0 ? noImage(image) : NOT_RUNNING;
+export function dockerNotReady(image: string, docker = 'docker', timeoutMs = DOCKER_TIMEOUT_MS): string | undefined {
+  const inspect = runSync(docker, ['image', 'inspect', image], timeoutMs);
+  if (inspect.status === 0) return undefined;
+  if (inspect.timedOut) return noAnswer(timeoutMs);
+  const info = runSync(docker, ['info'], timeoutMs);
+  return info.status === 0 ? noImage(image) : info.timedOut ? noAnswer(timeoutMs) : NOT_RUNNING;
 }
 /** `dockerNotReady` without blocking: what a page's server calls. */
-export async function dockerNotReadyAsync(image: string, docker = 'docker'): Promise<string | undefined> {
-  if ((await runAsync(docker, ['image', 'inspect', image])).status === 0) return undefined;
-  return (await runAsync(docker, ['info'])).status === 0 ? noImage(image) : NOT_RUNNING;
+export async function dockerNotReadyAsync(image: string, docker = 'docker', timeoutMs = DOCKER_TIMEOUT_MS): Promise<string | undefined> {
+  const inspect = await runAsync(docker, ['image', 'inspect', image], timeoutMs);
+  if (inspect.status === 0) return undefined;
+  if (inspect.timedOut) return noAnswer(timeoutMs);
+  const info = await runAsync(docker, ['info'], timeoutMs);
+  return info.status === 0 ? noImage(image) : info.timedOut ? noAnswer(timeoutMs) : NOT_RUNNING;
 }
 
 // --- each docker probe runs sync (a run starting) or async (a page's server) over one parser ----------------------
 
-/** What a `docker` call said: its exit status (null when it could not run) and its stdout. */
-type Ran = { status: number | null; stdout: string };
+/** What a `docker` call said: its exit status (null when it could not run), whether it ran out of time, and its stdout. */
+type Ran = { status: number | null; timedOut?: boolean; stdout: string };
 const DOCKER_TIMEOUT_MS = 10_000;
-const runSync = (docker: string, args: string[]): Ran => {
-  const r = spawnSync(docker, args, { encoding: 'utf8', timeout: DOCKER_TIMEOUT_MS });
-  return { status: r.status, stdout: r.stdout ?? '' };
+const runSync = (docker: string, args: string[], timeoutMs = DOCKER_TIMEOUT_MS): Ran => {
+  const r = spawnSync(docker, args, { encoding: 'utf8', timeout: timeoutMs, windowsHide: true });
+  return { status: r.status, timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT', stdout: r.stdout ?? '' };
 };
-const runAsync = (docker: string, args: string[]): Promise<Ran> =>
-  new Promise((done) => execFile(docker, args, { encoding: 'utf8', timeout: DOCKER_TIMEOUT_MS }, (err, stdout) => done({ status: err ? null : 0, stdout: stdout ?? '' })));
+const runAsync = (docker: string, args: string[], timeoutMs = DOCKER_TIMEOUT_MS): Promise<Ran> =>
+  new Promise((done) =>
+    execFile(docker, args, { encoding: 'utf8', timeout: timeoutMs, windowsHide: true }, (err, stdout) => done({ status: err ? null : 0, timedOut: err?.killed === true, stdout: stdout ?? '' })),
+  );
 
 const MEM_TOTAL = ['info', '--format', '{{.MemTotal}}'];
 const RUNTIMES = ['info', '--format', '{{json .Runtimes}}'];
-const NOT_RUNNING = 'Docker is not running';
+export const NOT_RUNNING = 'Docker is not running';
+/** A Docker that hung is not a Docker that is off: the fix differs. */
+export const noAnswer = (ms: number) => `Docker did not answer in ${ms / 1000} s`;
 const noImage = (image: string) => `no image ${image}; build it from the repo root: docker build -f docker/Dockerfile -t ${image} .`;
 
 function memoryOf(r: Ran): number | undefined {

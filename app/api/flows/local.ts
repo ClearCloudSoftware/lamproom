@@ -1,6 +1,9 @@
 /** What the flows routes share: where the recipes are, and who may reach them. */
 import { join, resolve } from 'node:path';
 import { FLOW_NAME } from '../../../packages/cli/src/flow-files.ts';
+import { isKey } from './key.ts';
+
+export { dataDir } from './key.ts';
 
 /** `LAMPROOM_FLOWS_DIR`, else `flows/` in the app's folder. */
 export const flowsDir = () => (process.env.LAMPROOM_FLOWS_DIR ? resolve(process.env.LAMPROOM_FLOWS_DIR) : join(process.cwd(), 'flows'));
@@ -8,17 +11,18 @@ export const flowsDir = () => (process.env.LAMPROOM_FLOWS_DIR ? resolve(process.
 /** `LAMPROOM_RUNS_DIR`, else `runs/` in the app's folder, where `pnpm lr-run-flow` run there puts its run folders. */
 export const runsDir = () => (process.env.LAMPROOM_RUNS_DIR ? resolve(process.env.LAMPROOM_RUNS_DIR) : join(process.cwd(), 'runs'));
 
-/** `LAMPROOM_DATA_DIR`, else `data/` in the app's folder: the project list, and the seeded scratch repo. */
-export const dataDir = () => (process.env.LAMPROOM_DATA_DIR ? resolve(process.env.LAMPROOM_DATA_DIR) : join(process.cwd(), 'data'));
-
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
  * These routes read and write files on this machine, so they answer only requests addressed to it by name: a page
  * elsewhere that points its own name at 127.0.0.1 (DNS rebinding) is refused, and so is the network address. A write
  * must also come from Lamproom's own pages: a browser sends a site's plain-text POST to localhost without asking
- * first, so one with another `Origin`, or that the browser marks as from another site, is refused (CSRF). Tools such
- * as curl send neither header.
+ * first, so one with another `Origin`, or that the browser marks as from another site, is refused (CSRF). And a write
+ * must carry this install's key in the `lamproom_key` cookie: a sandboxed step reaches this machine through
+ * `host.docker.internal` and can send any `Host`, but no box sees `<data>/api-key`. A Docker box gets an empty tmpfs
+ * over the data folder (`sandboxFor` in flow-run.ts), and an OpenSandbox box gets only the repo's committed files.
+ * A Trusted project's steps run on this machine and could read it, as they could anything else of yours. Reads need
+ * no key, so a page can still load and show the refusal.
  */
 export function refused(request: Request): Response | undefined {
   const h = request.headers;
@@ -28,7 +32,9 @@ export function refused(request: Request): Response | undefined {
   const site = h.get('sec-fetch-site');
   const origin = h.get('origin');
   const foreign = (site !== null && site !== 'same-origin' && site !== 'none') || (origin !== null && origin !== `http://${host}` && origin !== `https://${host}`);
-  return foreign ? Response.json({ error: 'only Lamproom’s own pages may change things here' }, { status: 403 }) : undefined;
+  if (foreign) return Response.json({ error: 'only Lamproom’s own pages may change things here' }, { status: 403 });
+  const given = h.get('cookie')?.match(/(?:^|;\s*)lamproom_key=([^;]*)/)?.[1];
+  return isKey(given) ? undefined : Response.json({ error: "this request lacks Lamproom's key: open the link Lamproom printed when it started" }, { status: 403 });
 }
 
 export const badName = (name: string) =>

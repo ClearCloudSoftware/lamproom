@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { GhFix } from '../../settings/github.tsx';
+import { ErrorLine } from '../../settings/settings.tsx';
 import { type GhRepo, type GitHubView, reposQuery, type ReposView, switchAccount } from '../api.ts';
 import { Loader } from '@/components/loader';
 
@@ -76,13 +77,19 @@ function Restricted({ owner, url, onCheck, checking }: { owner: string; url: str
   );
 }
 
-export function RepoStep({ gh, owner, onOwner, picked, onPick }: { gh: GitHubView; owner: string; onOwner: (o: string) => void; picked?: GhRepo; onPick: (r: GhRepo) => void }) {
+export function RepoStep({ gh, owner, onOwner, picked, onPick, onSwitched }: { gh: GitHubView; owner: string; onOwner: (o: string) => void; picked?: GhRepo; onPick: (r: GhRepo) => void; onSwitched: () => void }) {
   const queryClient = useQueryClient();
   const [q, setQ] = useState('');
   const [help, setHelp] = useState(false);
   const [another, setAnother] = useState(false);
   const repos = useQuery({ ...reposQuery(owner), enabled: !!owner });
-  const sw = useMutation({ mutationFn: switchAccount, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['github'] }) });
+  const sw = useMutation({
+    mutationFn: switchAccount,
+    onSuccess: () => {
+      onSwitched();
+      return queryClient.invalidateQueries({ queryKey: ['github'] });
+    },
+  });
   if (gh.status.state !== 'connected') return null;
   const login = gh.status.login;
   const owners = gh.owners ?? [login];
@@ -96,6 +103,17 @@ export function RepoStep({ gh, owner, onOwner, picked, onPick }: { gh: GitHubVie
 
   return (
     <div>
+      {gh.error && (
+        <div className="mb-2.5 grid gap-1.5">
+          <ErrorLine error={new Error(gh.error)} />
+          <p className="m-0 font-sans text-xs text-muted-foreground">
+            The list of organizations did not load.{' '}
+            <button type="button" className="underline underline-offset-[3px] hover:text-foreground" onClick={() => void queryClient.invalidateQueries({ queryKey: ['github'] })}>
+              reload the list
+            </button>
+          </p>
+        </div>
+      )}
       <div className="mb-2.5 flex flex-wrap items-center gap-2">
         <Check className="size-3.5 text-run" aria-hidden />
         <span>
@@ -148,6 +166,7 @@ export function RepoStep({ gh, owner, onOwner, picked, onPick }: { gh: GitHubVie
           )}
         </p>
       )}
+      <ErrorLine error={sw.error} />
       <p className="mt-0 mb-2 font-sans text-xs text-muted-foreground">
         <button type="button" className="underline underline-offset-[3px] hover:text-foreground" aria-expanded={help} onClick={() => setHelp(!help)}>
           Don&apos;t see an organization?

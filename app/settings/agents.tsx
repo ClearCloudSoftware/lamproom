@@ -4,13 +4,14 @@
  * machine's CLI says about itself (`/api/agents`) and how Lamproom should run it (the app's `agents` setting).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useForm } from '@tanstack/react-form';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { HarnessStatus } from '../../packages/cli/src/harnesses.ts';
 import { HARNESS_SCHEMAS, HARNESSES, type Harness, type HarnessConfig } from '../../packages/cli/src/settings.ts';
-import { agentsQuery, type AppView, appSettingsQuery, updateAppSettings } from '../projects/api.ts';
-import { ErrorLine, Head } from './settings.tsx';
+import { agentsQuery, type AppView, appSettingsQuery, claudeTokenQuery, removeClaudeToken, saveClaudeToken, updateAppSettings } from '../projects/api.ts';
+import { ErrorLine, Field, Head } from './settings.tsx';
 import { Loader } from '@/components/loader';
 
 const blank = (s: string) => s.trim() || null;
@@ -74,6 +75,57 @@ function Agent({ id, view, status }: { id: Harness; view: AppView; status: Harne
   );
 }
 
+/** The token `claude setup-token` makes, for runs in containers and for the app opened without a shell. */
+function ClaudeToken() {
+  const queryClient = useQueryClient();
+  const view = useQuery(claudeTokenQuery);
+  const done = () => queryClient.invalidateQueries({ queryKey: ['claude-token'] });
+  const save = useMutation({ mutationFn: saveClaudeToken, onSuccess: () => (form.reset(), done()) });
+  const remove = useMutation({ mutationFn: removeClaudeToken, onSuccess: done });
+  const form = useForm({ defaultValues: { token: '' }, onSubmit: ({ value }) => save.mutate(value.token) });
+  const source = view.data?.source;
+  return (
+    <section aria-label="Claude token" className="grid gap-3 border border-border bg-card px-4 py-3">
+      <Field
+        title="Claude token"
+        htmlFor="claude-token"
+        text={<>From <code>claude setup-token</code>. Saved in <code>secrets.json</code> in Lamproom&rsquo;s data folder, so the app has it without a shell. A <code>CLAUDE_CODE_OAUTH_TOKEN</code> exported where Lamproom runs wins. A removed token reaches runs until Lamproom restarts.</>}
+      >
+        <p className={`m-0 text-xs ${source ? '' : 'text-wait'}`}>
+          {source === 'env' ? 'From CLAUDE_CODE_OAUTH_TOKEN in Lamproom’s environment' : source === 'saved' ? 'Saved' : view.data ? 'No token. Runs in containers are refused.' : 'Checking…'}
+          {view.data?.last4 && <> · ends <code className="font-mono">…{view.data.last4}</code></>}
+        </p>
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void form.handleSubmit();
+          }}
+        >
+          <form.Field name="token">
+            {(field) => (
+              <Input id="claude-token" type="password" value={field.state.value} onChange={(e) => field.handleChange(e.target.value)} placeholder={source === 'saved' ? 'a new token, to replace it' : 'sk-ant-oat01-…'} autoComplete="off" spellCheck={false} className="h-8 max-w-sm font-mono text-[13px]" />
+            )}
+          </form.Field>
+          <form.Subscribe selector={(s) => s.values.token}>
+            {(token) => (
+              <Button size="sm" type="submit" disabled={!token.trim() || save.isPending}>
+                {save.isPending ? 'Saving…' : 'Save'}
+              </Button>
+            )}
+          </form.Subscribe>
+          {source === 'saved' && (
+            <Button size="sm" type="button" variant="outline" disabled={remove.isPending} onClick={() => remove.mutate()}>
+              Remove
+            </Button>
+          )}
+        </form>
+        <ErrorLine error={view.error ?? save.error ?? remove.error} />
+      </Field>
+    </section>
+  );
+}
+
 export function AgentsPage() {
   const view = useQuery(appSettingsQuery);
   const agents = useQuery(agentsQuery);
@@ -87,6 +139,7 @@ export function AgentsPage() {
           {(Object.keys(HARNESSES) as Harness[]).map((id) => (
             <Agent key={`${id}:${JSON.stringify(view.data.app.agents[id])}`} id={id} view={view.data} status={agents.data?.[id]} />
           ))}
+          <ClaudeToken />
           <div className="flex flex-wrap items-center gap-3">
             <Button size="sm" variant="outline" disabled={agents.isFetching} onClick={() => void agents.refetch()}>
               {agents.isFetching ? 'Checking…' : 'Check again'}

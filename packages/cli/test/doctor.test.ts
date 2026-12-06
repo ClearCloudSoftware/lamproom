@@ -1,19 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Sandbox } from '../src/flow-config.ts';
-import type { Knowledge, Trust } from '../src/settings.ts';
+import { updateAppSettings } from '../src/app-settings.ts';
+import { APP_DEFAULTS, type Knowledge, type Trust } from '../src/settings.ts';
 import { doctorNeeds, readSetup, type FlowNeed, type Setup } from '../src/doctor-needs.ts';
 import { type Check, CHECK_IDS, type DoctorReport, type Probes, realProbes, runDoctor } from '../src/doctor.ts';
+import { OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
 import { doctorCli, renderReport } from '../src/doctor-cli.ts';
 import { summaryLine } from '../src/doctor-view.ts';
 
 // --- needs --------------------------------------------------------------------------------------------------------
 
 const KN: Knowledge = { serena: true, graphify: true, rebuild: 'push' };
-const proj = (name: string, trust: Trust, knowledge = KN) => ({ id: name, name, trust, knowledge });
+const proj = (name: string, trust: Trust, knowledge = KN) => ({ id: name, name, trust, knowledge, draft: false });
 const flow = (name: string, needs: FlowNeed[], sandbox?: Sandbox) => ({ name, needs, ...(sandbox && { sandbox }) });
 const setup = (over: Partial<Setup> = {}): Setup => ({
   projects: [],
@@ -79,7 +81,7 @@ test('doctorNeeds: opensandbox only when a flow uses it, with its images', () =>
 test('readSetup: missing data and flows folders are empty, not errors', () => {
   const s = readSetup('/no/such/data', '/no/such/flows');
   assert.deepEqual(s.projects, []);
-  assert.deepEqual(s.flows, []);
+  assert.deepEqual(s.flows.map((f) => f.name), ['repo-analyst', 'backlog-importer']); // the internal steps, with no flows folder
   assert.deepEqual(s.unreadableFlows, []);
   assert.equal(s.newProject.trust, 'normal');
 });
@@ -92,7 +94,7 @@ test('readSetup: a flow that does not load is listed, others still count', () =>
   const s = readSetup('/no/such/data', dir);
   assert.deepEqual(s.unreadableFlows, ['bad']);
   assert.deepEqual(
-    s.flows.map((f) => [f.name, f.needs]),
+    s.flows.filter((f) => f.name === 'good').map((f) => [f.name, f.needs]),
     [['good', ['claude']]],
   );
 });
@@ -106,6 +108,48 @@ test('readSetup: projects come with their resolved trust', () => {
     s.projects.map((p) => [p.name, p.trust]),
     [['api', 'normal'], ['Scratch', 'trusted']],
   );
+});
+
+const writeProjects = (dir: string, ...overrides: object[]) => {
+  const base = { slug: 'x', repoPath: '/r', defaultFlow: null, baseBranch: null, createdAt: '2026-11-17T00:00:00Z', source: { kind: 'local' }, type: 'software' };
+  writeFileSync(join(dir, 'projects.json'), JSON.stringify(overrides.map((o, i) => ({ ...base, id: `p${i}`, name: `p${i}`, overrides: o }))));
+};
+
+test('a Normal project with no flows needs the Claude token: the analyst runs after every clone', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
+  writeProjects(dir, {});
+  const s = readSetup(dir, mkdtempSync(join(tmpdir(), 'lr-doctor-flows-')));
+  assert.equal(doctorNeeds(s).tokenClaude, 'yes');
+  assert.match(doctorNeeds(s).why['token.claude'], /repo-analyst/);
+});
+
+test('an internal step on OpenCode counts as what its class resolves to', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
+  const { modelClasses, internal } = APP_DEFAULTS;
+  const profiles = structuredClone(modelClasses.profiles);
+  profiles.balanced.standard.opencode = { model: 'openrouter/qwen/qwen3-coder', effort: null };
+  assert.ok(updateAppSettings(dir, { modelClasses: { ...modelClasses, profiles }, internal: { ...internal, 'repo-analyst': { ...internal['repo-analyst'], adapter: 'opencode' } } }).ok);
+  const s = readSetup(dir, mkdtempSync(join(tmpdir(), 'lr-doctor-flows-')));
+  assert.deepEqual(s.flows.map((f) => [f.name, f.needs]), [['repo-analyst', ['openrouter']], ['backlog-importer', ['claude']]]);
+});
+
+test('a class flow with an empty or stale cell is counted', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
+  mkdirSync(join(dir, 'agent-models'));
+  writeFileSync(join(dir, 'agent-models', 'claude-code.json'), JSON.stringify({ fetchedAt: '2026-11-17T00:00:00Z', models: [{ id: 'opus', name: 'Opus', efforts: ['high'] }] }));
+  const flows = mkdtempSync(join(tmpdir(), 'lr-doctor-flows-'));
+  writeFileSync(join(flows, 'do.md'), 'Do it.\n');
+  writeFileSync(join(flows, 'k.yaml'), 'budget_usd: 1\ndefaults: { adapter: claude-code }\nsteps:\n  one: { prompt: do.md }\n');
+  const s = readSetup(dir, flows);
+  assert.deepEqual(s.unreadableFlows, []);
+  assert.deepEqual(s.flows.find((f) => f.name === 'k')?.needs, ['claude']);
+});
+
+test('a draft project needs OpenCode and OpenRouter', () => {
+  const n = doctorNeeds(setup({ projects: [{ ...proj('s', 'trusted'), draft: true }], flows: [flow('a', ['claude'])] }), 'lamproom:cli');
+  assert.equal(n.openrouter, 'yes');
+  assert.equal(n.opencode, 'yes');
+  assert.equal(doctorNeeds(setup({ projects: [proj('s', 'trusted')], flows: [flow('a', ['claude'])] })).openrouter, 'no');
 });
 
 // --- checks and the report ----------------------------------------------------------------------------------------
@@ -183,10 +227,12 @@ test('runDoctor: optional broken is warn, never fail', async () => {
 
 test('runDoctor: skips with a reason when not needed', async () => {
   const r = await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: flows(), env: {}, probes: fakeProbes() });
-  for (const id of ['docker.gvisor', 'token.claude', 'opensandbox', 'slack', 'openrouter']) {
+  for (const id of ['docker.gvisor', 'opensandbox', 'slack', 'openrouter', 'ollama']) {
     assert.equal(byId(r, id).status, 'skip', id);
     assert.ok(byId(r, id).detail, id);
   }
+  // The internal steps use claude, and a new project runs in a container: the token only warns (needed for new projects).
+  assert.equal(byId(r, 'token.claude').status, 'warn');
 });
 
 test('runDoctor: docker down skips the image and gVisor checks that depend on it', async () => {
@@ -228,6 +274,15 @@ test('runDoctor: token check notes the terminal', async () => {
   assert.doesNotMatch(byId(r, 'token.claude').detail, /abcdef/);
 });
 
+test('runDoctor: a saved Claude token counts', async () => {
+  const dir = data([pj('api', 'normal')]);
+  writeFileSync(join(dir, 'secrets.json'), JSON.stringify({ claudeToken: 'sk-ant-oat01-x' }));
+  const r = await runDoctor({ runner: 'terminal', dataDir: dir, flowsDir: flows(['claude']), env: {}, probes: fakeProbes() });
+  assert.equal(byId(r, 'token.claude').status, 'ok');
+  assert.match(byId(r, 'token.claude').detail, /saved in Lamproom/);
+  assert.doesNotMatch(byId(r, 'token.claude').detail, /oat01/);
+});
+
 test('runDoctor: openrouter shows source, last 4 and credit, never the key', async () => {
   const env = { OPENROUTER_API_KEY: 'sk-or-v1-SECRETSECRET9z9z' };
   const r = await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: flows(['openrouter']), env, probes: fakeProbes() });
@@ -250,6 +305,7 @@ test('runDoctor: a hung probe times out, the rest still report', async () => {
   const r = await runDoctor({ runner: 'terminal', dataDir: data([pj('api', 'normal')]), flowsDir: flows(), env: {}, timeoutMs: 50, probes: fakeProbes({ docker: () => new Promise(() => {}) }) });
   assert.equal(byId(r, 'docker').status, 'fail');
   assert.match(byId(r, 'docker').detail, /did not answer/);
+  assert.match(byId(r, 'docker.image').detail, /did not answer/);
   assert.equal(byId(r, 'git').status, 'ok');
 });
 
@@ -292,6 +348,10 @@ test('renderReport: groups, marks and summary as in the spec sample', () => {
   assert.match(t, /^ {2}– gVisor/m);
   assert.match(t, /^ {2}! opencode/m);
   assert.match(t, /^Not ready: 1 problem stops runs, 1 warning\.$/m);
+});
+
+test('renderReport: a data folder outside this one prints in full', () => {
+  assert.match(renderReport(sampleReport(), false), /· data \/d$/m);
 });
 
 test('renderReport: ready summaries', () => {
@@ -417,4 +477,27 @@ test('summaryLine: the CLI summary, shared with the page', () => {
   assert.equal(summaryLine({ ok: 5, warn: 0, fail: 0, skip: 0, ready: true }), 'Ready.');
   assert.equal(summaryLine({ ok: 5, warn: 1, fail: 0, skip: 0, ready: true }), 'Ready: 1 warning.');
   assert.equal(summaryLine({ ok: 1, warn: 2, fail: 2, skip: 0, ready: false }), 'Not ready: 2 problems stop runs, 2 warnings.');
+});
+
+/** A flows folder with one OpenSandbox flow that runs in `image`. */
+const osbFlows = (image: string) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-flows-'));
+  writeFileSync(join(dir, 'do.md'), 'Do it.\n');
+  writeFileSync(join(dir, 'f.yaml'), `budget_usd: 1\ndefaults: { adapter: claude-code, model: sonnet }\nsandbox: { runtime: opensandbox, image: ${image} }\nsteps:\n  s0: { prompt: do.md }\n`);
+  return dir;
+};
+
+test("runDoctor: OpenSandbox is probed at the box's default address", async () => {
+  let seen = '';
+  await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: osbFlows('my:osb'), env: {}, probes: fakeProbes({ reach: async (u) => ((seen = u), true) }) });
+  assert.equal(seen, `http://${OPENSANDBOX_DEFAULT_DOMAIN}/`);
+});
+
+test('runDoctor: OpenSandbox names each missing image and skips while Docker is down', async () => {
+  const missing = await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: osbFlows('my:osb'), env: {}, probes: fakeProbes({ image: async () => null }) });
+  assert.equal(byId(missing, 'opensandbox').status, 'fail');
+  assert.match(byId(missing, 'opensandbox').fix!, /build or pull my:osb/);
+  assert.doesNotMatch(byId(missing, 'opensandbox').fix!, /lamproom:sandbox/);
+  const down = await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: osbFlows('my:osb'), env: {}, probes: fakeProbes({ docker: async () => ({ up: false, error: 'Docker is not running' }) }) });
+  assert.equal(byId(down, 'opensandbox').status, 'skip');
 });

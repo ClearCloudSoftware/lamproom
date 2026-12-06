@@ -10,8 +10,10 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import type { ProviderModel } from '../../packages/core/src/ports/agent-provider.ts';
 import { CLASSES, HARNESSES, type Harness, INTERNAL_STEP_SCHEMA, INTERNAL_STEPS, type InternalStep, type InternalStepConfig, type ModelClass } from '../../packages/cli/src/settings.ts';
-import { type AppView, appSettingsQuery, updateAppSettings } from '../projects/api.ts';
+import { agentModelsQuery, type AppView, appSettingsQuery, updateAppSettings } from '../projects/api.ts';
+import { resolution } from './classes-model.ts';
 import { ErrorLine, Head } from './settings.tsx';
 import { Loader } from '@/components/loader';
 
@@ -30,9 +32,12 @@ function Step({ id, view }: { id: InternalStep; view: AppView }) {
     mutationFn: () => updateAppSettings({ internal: { ...view.app.internal, [id]: cfg } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settings'] }),
   });
-  // What the class gives under the profile in use, as a run would resolve it (`modelRules().resolveClass`).
+  // What a run would do with the class: the saved cell checked against the CLI's list, as `resolveClass` does.
+  // fetchedAt null: never listed, so only the shape is checked (the server skips the checks too).
+  const list = useQuery(agentModelsQuery(f.adapter)).data;
+  const offered: ProviderModel[] | null = list?.fetchedAt ? list.models : null;
+  const got = resolution(view.app.modelClasses, f.class, f.adapter, offered, view.app.opencodeModels.map((m) => m.id));
   const profile = view.app.modelClasses.inUse;
-  const got = view.app.modelClasses.profiles[profile][f.class][f.adapter];
   const err = (k: string) => errors[k] && <em className="text-[11px] text-fail not-italic">{errors[k]}</em>;
   return (
     <section aria-label={s.name} className="grid border border-border bg-card">
@@ -83,18 +88,16 @@ function Step({ id, view }: { id: InternalStep; view: AppView }) {
           </label>
         </div>
         <p className="m-0 font-mono text-xs">
-          {got ? (
+          {'error' in got ? (
+            <span className="text-fail">{got.error}</span>
+          ) : (
             <>
               {f.class} → {got.model}
               {got.effort && ` · ${got.effort}`}
             </>
-          ) : (
-            <span className="text-fail">
-              no {f.adapter} model for {f.class} in {profile}
-            </span>
           )}
           <span className="font-sans text-muted-foreground">
-            {got ? ` under ${profile}, the profile in use; ` : '; '}
+            {'error' in got ? '; ' : ` under ${profile}, the profile in use; `}
             set in{' '}
             <Link href="/settings/agents/classes" className="underline">
               Model classes
@@ -121,7 +124,6 @@ export function InternalPage() {
       <ErrorLine error={view.error} />
       {view.data &&
         (Object.keys(INTERNAL_STEPS) as InternalStep[]).map((id) => <Step key={`${id}:${JSON.stringify(view.data.app.internal[id])}`} id={id} view={view.data} />)}
-      {view.data && <p className="m-0 text-xs text-muted-foreground">Saved here; nothing launches these yet. The new-project wizard and backlog import will.</p>}
     </>
   );
 }

@@ -146,8 +146,8 @@ export async function startBacklogImport(
     save(tasks, `read by the parser: ${why}`);
   };
 
-  // ponytail: the run is watched from this server's memory, so a restart mid-run leaves the row `running`.
-  // Apply it from lr-run-flow when the run ends if that matters.
+  // ponytail: the run is watched from this server's memory, so a restart mid-run drops it; the next server start
+  // marks the row failed (`failRunningImports`), and the user imports again.
   const finished = (async () => {
     try {
       const dir = join(dataDir, 'internal');

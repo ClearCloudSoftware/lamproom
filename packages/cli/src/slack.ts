@@ -55,7 +55,8 @@ export function removeSlack(dataDir: string): void {
   setSecret(dataDir, 'slackApp', null);
 }
 
-const REFUSED = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'account_inactive', 'token_expired']);
+/** Slack's codes for a token it will not accept. */
+export const REFUSED = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'account_inactive', 'token_expired']);
 
 /** `auth.test` with the bot token: the workspace and the bot's name. */
 export async function testSlack(dataDir: string, base = slackBase()): Promise<{ ok: true; team: string; teamId: string; bot: string } | { ok: false; error: string }> {

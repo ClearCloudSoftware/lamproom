@@ -2,7 +2,7 @@
  * One YAML file -> one validated RunSpec. See
  * docs/superpowers/specs/2026-10-18-yaml-run-config-design.md.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parse } from 'yaml';
@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { allowsAnyShell } from '@lamproom/adapters';
 import { DEFAULT_DENY_COMMANDS } from '@lamproom/core';
 import type { RunSpec } from '@lamproom/core';
-import type { Effort, Harness, ModelClass, Profile } from './settings.ts';
+import { cellProblem, type Effort, type Harness, type ModelClass, type Profile } from './settings.ts';
 
 export type Adapter = 'claude-code' | 'opencode';
 
@@ -80,14 +80,37 @@ export const RunSchema = z.strictObject({
     .optional(),
 });
 
-/** `~` and `~/x` go to the home dir; other relative paths resolve against `baseDir`. */
+/** `~`, `~/x` and `~\x` go to the home dir; anything else is returned as given. The one place that rule lives. */
+export function expandHome(p: string): string {
+  return p === '~' ? homedir() : p.startsWith('~/') || p.startsWith('~\\') ? join(homedir(), p.slice(2)) : p;
+}
+
+/** `~` paths go to the home dir; other relative paths resolve against `baseDir`. */
 export function toAbs(p: string, baseDir: string): string {
-  if (p === '~' || p.startsWith('~/')) return join(homedir(), p.slice(1));
-  return resolve(baseDir, p);
+  const h = expandHome(p);
+  return h === p ? resolve(baseDir, p) : h;
 }
 
 export const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
 export const isFile = (p: string) => existsSync(p) && statSync(p).isFile();
+
+/**
+ * The file's text, up to `max` bytes, only when it is a regular file. Agents can write the folders it reads: a link
+ * they planted is never followed, and a FIFO is opened without waiting for a writer (it is no regular file).
+ */
+export function readPlain(path: string, max: number): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (!fstatSync(fd).isFile()) return undefined;
+    const buf = Buffer.alloc(max);
+    return buf.subarray(0, readSync(fd, buf, 0, max, 0)).toString('utf8');
+  } catch {
+    return undefined; // missing, a link, unreadable: nothing to remember
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /** Writes `value` as JSON to a temp file beside `file`, then renames it over, so a reader never sees half of it. */
 export function writeJsonFile(file: string, value: unknown, mode?: number) {
@@ -267,6 +290,10 @@ export function configFromObject(
     const problem = models.problem(y.model);
     if (problem) errors.push(`model: ${problem}`);
   }
+  // An effort the model does not take is refused here, so lr-run-agent says so up front instead of the adapter dropping it.
+  const levels = y.effort && models?.efforts?.(y.adapter, y.model);
+  const effortProblem = y.effort && levels && cellProblem(y.adapter, { model: y.model, effort: y.effort }, [{ id: y.model, name: y.model, efforts: levels }]);
+  if (effortProblem) errors.push(`effort: ${effortProblem}`);
   (y.guards?.deny_commands ?? []).forEach((src, i) => {
     try {
       new RegExp(src);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
 import type { TaskRow } from './api.ts';
-import { effectiveFilters, groupColumn, indexTasks } from './board-model.ts';
+import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord } from './board-model.ts';
 
 const t = (key: string, type: TaskType, status: StatusId, parent?: string): TaskRow => ({
   projectId: 'p',
@@ -110,4 +110,18 @@ test('a picked id that exists but is not an epic falls back to all epics, and gr
   assert.equal(effectiveFilters({ type: 'all', epic: 'md:x' }, ix).epic, '');
   assert.equal(groupColumn('backlog', ix, { type: 'all', epic: 'md:gone' }, new Set()).count, 4);
   assert.equal(groupColumn('backlog', ix, { type: 'all', epic: 'md:s1' }, new Set()).epics.length, 2);
+});
+
+test('an epic counts its direct tasks', () => {
+  const ep = indexTasks([t('e', 'epic', 'backlog'), t('a', 'task', 'done', 'e'), t('b', 'task', 'backlog', 'e')]);
+  const g = groupColumn('backlog', ep, { type: 'all', epic: '' }, new Set()).epics[0];
+  assert.deepEqual([g.done, g.total], [1, 2]);
+  assert.equal(kidsWord(countedKids(g.head, ep)), 'tasks');
+});
+
+test('an epic of stories says stories; a mix says items', () => {
+  const only = indexTasks([t('e', 'epic', 'backlog'), t('s', 'story', 'backlog', 'e')]);
+  assert.equal(kidsWord(countedKids(only.byId.get('md:e')!, only)), 'stories');
+  const mix = indexTasks([t('e', 'epic', 'backlog'), t('s', 'story', 'backlog', 'e'), t('a', 'task', 'backlog', 'e')]);
+  assert.equal(kidsWord(countedKids(mix.byId.get('md:e')!, mix)), 'items');
 });

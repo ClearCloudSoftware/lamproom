@@ -141,7 +141,7 @@ export function ProjectPage() {
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
               <h1 className="font-sans text-lg font-semibold">{p.name}</h1>
               <span className="text-muted-foreground">
-                {PROJECT_TYPES[p.type].name}
+                {PROJECT_TYPES[p.type]?.name ?? p.type}
                 {p.source.kind === 'github' && <> · github.com/{p.source.repo}</>}
                 <span className="px-[0.45em] text-input">·</span>
                 {p.defaultFlow ? `starts on ${p.defaultFlow}` : 'no default flow'}

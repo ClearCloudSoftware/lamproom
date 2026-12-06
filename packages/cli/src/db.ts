@@ -7,8 +7,10 @@
  *
  * On first open for a path:
  *   - the parent directory is created (recursive)
- *   - WAL journal mode + 5s busy_timeout + foreign_keys ON are set
+ *   - 5s busy_timeout + WAL journal mode + foreign_keys ON are set
  *   - migrations under packages/cli/drizzle/ are applied
+ *   - both run once more if the first pass lost a race with another process
+ *     opening it; a handle that still fails is closed
  *
  * See docs/superpowers/plans/2026-11-19-task-storage-and-intake.md Task 3.
  */
@@ -39,15 +41,29 @@ export function openDb(path: string): LamproomDb {
 
   mkdirSync(dirname(abs), { recursive: true });
   const raw = new Database(abs);
-  raw.pragma('journal_mode = WAL');
-  raw.pragma('busy_timeout = 5000');
-  raw.pragma('foreign_keys = ON');
+  try {
+    const db = drizzle(raw);
+    const setUp = () => {
+      raw.pragma('busy_timeout = 5000');
+      raw.pragma('journal_mode = WAL');
+      raw.pragma('foreign_keys = ON');
+      migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+    };
+    try {
+      setUp();
+    } catch {
+      // Another process opening the db at the same moment won: SQLite refuses the second switch to WAL at once
+      // (no wait, to avoid a deadlock), and drizzle reads which migrations ran before its transaction, so this one's copy
+      // fails (table exists, or locked). The second pass waits for the winner and finds it all done.
+      setUp();
+    }
 
-  const db = drizzle(raw);
-  migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
-
-  cache.set(abs, db);
-  return db;
+    cache.set(abs, db);
+    return db;
+  } catch (e) {
+    raw.close();
+    throw e;
+  }
 }
 
 /** Test-only: forget a cached handle so the next open re-runs migrations. */

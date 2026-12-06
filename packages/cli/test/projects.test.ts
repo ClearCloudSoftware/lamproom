@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunSummary } from '../src/flow-logs.ts';
 import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
-import { APP_DEFAULTS } from '../src/settings.ts';
-import { addMemories, memoryFile } from '../src/memory.ts';
+import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
+import Database from 'better-sqlite3';
+import { addMemories, readMemories } from '../src/memory.ts';
 import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, seedOnce, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
@@ -24,6 +25,7 @@ const flows = () => {
   writeFileSync(join(dir, 'delivery.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
   return dir;
 };
+const NOT_COMMITTED = ".lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits";
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
 
 test('a project is a git repo: its top folder is stored, and a path that is not one is refused with why', () => {
@@ -72,7 +74,7 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
   const bad = updateProject(data, lib, p.id, { checkCommand: 'pnpm lint' });
   assert.ok(!bad.ok && bad.status === 400 && bad.error.includes('check'), JSON.stringify(bad));
   assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'check: oops\n'); // a broken file is not written over
-  assert.equal(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems.length, 1);
+  assert.equal(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems.length, 2); // the file's error, and that it is not committed
 
   const fresh = repo();
   const q = value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: fresh, checkCommand: 'pnpm test' }));
@@ -81,8 +83,15 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
   assert.equal(existsSync(join(fresh, '.lamproom.yaml')), false); // made for the command, gone with it
 
   addMemories(data, p.id, [{ text: 'Tests use vitest, run with pnpm test', source: { run: 'r1' } }]);
+  // A memory store that cannot be written: the project stays, with its notes, rather than leave them orphaned.
+  const db = new Database(join(data, 'lamproom.db'));
+  db.exec("CREATE TRIGGER refuse BEFORE DELETE ON memories BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  assert.throws(() => removeProject(data, p.id), /disk full/);
+  assert.ok(readProjects(data).some((x) => x.id === p.id));
+  db.exec('DROP TRIGGER refuse');
+  db.close();
   assert.equal(removeProject(data, p.id), true);
-  assert.equal(existsSync(memoryFile(data, p.id)), false); // a re-added repo is a new project: its memory would be an orphan
+  assert.deepEqual(readMemories(data, p.id), []); // a re-added repo is a new project: its memory would be an orphan
   assert.equal(removeProject(data, p.id), false);
 });
 
@@ -101,6 +110,13 @@ test('the first look seeds a scratch project with a commit and a passing check, 
   assert.deepEqual(readProjects(data), []); // removing the seed does not bring it back
 });
 
+test("a record with an unknown type is listed with a problem, on the app's settings", () => {
+  const p = value(createProject(temp(), flows(), { type: 'software', name: 'Api', repoPath: repo() }));
+  const [view] = viewProjects([{ ...p, type: 'bogus' as ProjectTypeId }], [], temp(), APP_DEFAULTS);
+  assert.equal(view.settings.trust.from, 'app');
+  assert.ok(view.problems.some((x) => x.includes('bogus')));
+});
+
 test("a card counts the runs in the project's repo by status, and what the last seven days' runs cost", () => {
   const data = temp();
   const r = repo();
@@ -115,6 +131,19 @@ test("a card counts the runs in the project's repo by status, and what the last 
   ], temp(), APP_DEFAULTS, now);
   assert.deepEqual(view.runs, { running: 1, done: 2 });
   assert.equal(view.weekSpendUsd, 3.5);
+});
+
+test("a nested project's runs count only for it", () => {
+  const fake = (id: string, repoPath: string): Project => ({ id, name: id, slug: id, repoPath, defaultFlow: null, baseBranch: null, createdAt: '', type: 'software', source: { kind: 'local' }, overrides: {} });
+  const outer = fake('outer', join(tmpdir(), 'lr-no-such', 'outer'));
+  const inner = fake('inner', join(outer.repoPath, 'vendor', 'lib')); // neither folder exists
+  const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
+  const runs: RunSummary[] = [{ name: '2026-11-10T09-00-00-delivery', flow: 'delivery', folder: inner.repoPath, status: 'done', spentUsd: 3 }];
+  const [o, i] = viewProjects([outer, inner], runs, temp(), APP_DEFAULTS, now);
+  assert.deepEqual(o.runs, {});
+  assert.equal(o.weekSpendUsd, 0);
+  assert.deepEqual(i.runs, { done: 1 });
+  assert.equal(i.weekSpendUsd, 3);
 });
 
 test('registering keeps .lamproom/ out of commits and records the branch checked out as the base branch', () => {
@@ -148,6 +177,15 @@ test("a repo's checkout is checked against what a run needs", () => {
   assert.deepEqual(repoProblems({ repoPath: repo(true), baseBranch: 'main' }), ['the repo has no commits yet; commit once so work has something to branch from']);
 });
 
+test('an uncommitted .lamproom.yaml is a problem: a task worktree would not see it', () => {
+  const r = repo();
+  setCheckCommand(r, 'node --test');
+  assert.deepEqual(repoProblems({ repoPath: r, baseBranch: 'main' }), [NOT_COMMITTED]);
+  git(r, 'add', '.lamproom.yaml');
+  git(r, 'commit', '-q', '-m', 'settings');
+  assert.deepEqual(repoProblems({ repoPath: r, baseBranch: 'main' }), []);
+});
+
 test("a project whose default flow runs the check command, in a repo that sets none, is told so before a run", () => {
   const data = temp();
   const lib = flows();
@@ -156,7 +194,7 @@ test("a project whose default flow runs the check command, in a repo that sets n
   const p = value(updateProject(data, lib, value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r })).id, { defaultFlow: 'checked' }));
   assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].problems, ["checked's lint, test run the project's check command, and none is set; set one, or a run will be refused"]);
   value(updateProject(data, lib, p.id, { checkCommand: 'make test' }));
-  assert.deepEqual(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems, []); // the new .lamproom.yaml is untracked: not a change
+  assert.deepEqual(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems, [NOT_COMMITTED]);
 });
 
 const asResult = (r: { ok: true } | { ok: false; errors: string[] }) => (r.ok ? { ok: true as const, value: true } : { ok: false as const, error: r.errors.join('\n') });
@@ -379,6 +417,17 @@ test("a project's analysis is on its view, read by the reader it is given; none 
   assert.equal(viewProjects([proj], [], lib, APP_DEFAULTS, Date.now(), read)[0].analysed, null);
   const analysed = { ...proj, analysis: { run: '2026-11-13T10-00-00-repo-analyst' } };
   assert.deepEqual(viewProjects([analysed], [], lib, APP_DEFAULTS, Date.now(), read)[0].analysed, { run: '2026-11-13T10-00-00-repo-analyst', status: 'running', spentUsd: 0 });
+});
+
+test("network hosts: a stored PyPI.org and an accepted pypi.org are one entry, in lower case", () => {
+  const r = repo();
+  const data = temp();
+  const lib = flows();
+  const proj = value(createProject(data, lib, { name: 'p', repoPath: r, type: 'software' }));
+  assert.deepEqual(value(updateProject(data, lib, proj.id, { networkHosts: ['PyPI.org', 'pypi.org', 'Files.PythonHosted.org'] })).networkHosts, ['files.pythonhosted.org', 'pypi.org']);
+  // 20 hosts that differ only in case are 10 hosts, not 20 distinct ones: the cap counts them once.
+  const twice = Array.from({ length: 10 }, (_, i) => [`h${i}.example.com`, `H${i}.Example.com`]).flat();
+  assert.equal(updateProject(data, lib, proj.id, { networkHosts: [...twice, ...Array.from({ length: 10 }, (_, i) => `x${i}.example.com`)] }).ok, true);
 });
 
 test("network hosts: saved sorted and once each on the record; anything but a host name is refused; an invalid .lamproom.yaml refuses a check command", () => {

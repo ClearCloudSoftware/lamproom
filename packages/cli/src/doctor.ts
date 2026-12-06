@@ -9,14 +9,15 @@ import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { hostCommand, OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
 import { defaultDataDir } from './app-settings.ts';
 import { defaultFlowsDir, doctorNeeds, type FlowNeed, type Need, readSetup } from './doctor-needs.ts';
 import { type GhStatus, ghStatusAsync } from './github.ts';
 import { type HarnessStatus, harnessStatus } from './harnesses.ts';
 import { boxImage } from './isolation.ts';
 import { type OllamaState, refreshOllama } from './ollama.ts';
-import { keyView, type KeyTest, savedKey, testKey } from './openrouter.ts';
-import { dockerDefaultMemoryMbAsync, dockerHasGvisorAsync, dockerNotReadyAsync } from './project.ts';
+import { keyView, type KeyTest, savedClaudeToken, savedKey, TOKEN_VAR, testKey } from './openrouter.ts';
+import { dockerDefaultMemoryMbAsync, dockerHasGvisorAsync, dockerNotReadyAsync, NOT_RUNNING } from './project.ts';
 import type { Harness, Trust } from './settings.ts';
 import { type SlackAnswer, slackCall, slackTokens } from './slack.ts';
 
@@ -78,13 +79,13 @@ export interface Probes {
 
 const exec = promisify(execFile);
 const VERSION = /\d+\.\d+(?:\.\d+)?/;
-const NOT_RUNNING = 'Docker is not running';
 
 // The docker and gh probes are the async twins of the run's own checks, so a page's server never blocks on them.
 export const realProbes: Probes = {
   async version(bin) {
     try {
-      const r = await exec(bin, ['--version'], { timeout: 10_000, env: { ...process.env, NO_COLOR: '1' } });
+      const { command, args, ...verbatim } = hostCommand(bin, ['--version']); // pnpm is an npm `.cmd` on Windows
+      const r = await exec(command, args, { timeout: 10_000, env: { ...process.env, NO_COLOR: '1' }, windowsHide: true, ...verbatim });
       const m = VERSION.exec(`${r.stdout} ${r.stderr}`);
       return m ? { ok: true, version: m[0] } : { ok: false, missing: false, error: `${bin} --version printed no version` };
     } catch (e) {
@@ -93,13 +94,14 @@ export const realProbes: Probes = {
     }
   },
   async docker() {
-    if ((await dockerNotReadyAsync(boxImage())) === NOT_RUNNING) return { up: false, error: NOT_RUNNING };
+    const why = await dockerNotReadyAsync(boxImage());
+    if (why === NOT_RUNNING || why?.startsWith('Docker did not answer')) return { up: false, error: why };
     const quarter = await dockerDefaultMemoryMbAsync(); // a step's default limit: a quarter of Docker's memory
     return { up: true, ...(quarter && { memoryMb: quarter * 4 }) };
   },
   async image(name) {
     try {
-      const r = await exec('docker', ['image', 'inspect', '--format', '{{.Created}} {{.Size}}', name], { timeout: 10_000 });
+      const r = await exec('docker', ['image', 'inspect', '--format', '{{.Created}} {{.Size}}', name], { timeout: 10_000, windowsHide: true });
       const [created, size] = r.stdout.trim().split(' ');
       return { created, sizeBytes: Number(size) };
     } catch {
@@ -198,7 +200,8 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
   /** Why a check that needs Docker cannot run, or undefined when Docker is up. */
   const dockerDown = async () => {
     const { out } = await dockerRun;
-    return out.health === 'ok' ? undefined : out.detail === 'not installed' ? 'Docker is not installed' : NOT_RUNNING;
+    if (out.health === 'ok') return undefined;
+    return out.detail === 'not installed' ? 'Docker is not installed' : out.detail.startsWith('did not answer') ? `Docker ${out.detail}` : out.detail;
   };
 
   // One opencode probe for both its own check and the OpenRouter key's fallback.
@@ -270,11 +273,12 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
       group: 'container', label: 'Claude token', need: needs.tokenClaude, why: needs.why['token.claude'],
       run: async () => {
         if (needs.tokenClaude === 'no') return notNeeded('token.claude');
-        const t = env.CLAUDE_CODE_OAUTH_TOKEN;
-        const fix = 'claude setup-token, then export CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs';
-        if (!t) return broken(`CLAUDE_CODE_OAUTH_TOKEN is not set${terminalNote}`, fix);
-        if (!t.startsWith('sk-ant-oat01-')) return broken(`CLAUDE_CODE_OAUTH_TOKEN is set but is not a claude setup-token token${terminalNote}`, fix);
-        return ok(`set${terminalNote}`);
+        const t = env[TOKEN_VAR] || savedClaudeToken(dataDir);
+        const fix = `claude setup-token, then save it in Settings → Agents, or export ${TOKEN_VAR} where Lamproom runs`;
+        if (!t) return broken(`${TOKEN_VAR} is not set${terminalNote}`, fix);
+        const where = env[TOKEN_VAR] ? terminalNote : ' (saved in Lamproom)';
+        if (!t.startsWith('sk-ant-oat01-')) return broken(`${TOKEN_VAR} is set but is not a claude setup-token token${where}`, fix);
+        return ok(env[TOKEN_VAR] ? `set${terminalNote}` : 'saved in Lamproom');
       },
     },
     claude: {
@@ -316,6 +320,7 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
     ollama: {
       group: 'models', label: 'Ollama', need: needs.ollama, why: needs.why.ollama,
       run: async () => {
+        if (needs.ollama === 'no') return notNeeded('ollama');
         const s = await p.ollama(dataDir);
         if (s.error || !s.models) return broken(s.error ?? `Ollama does not answer on ${s.address}`, 'start Ollama');
         return ok(`${s.version ?? 'unknown version'}, ${plural(s.models.length, 'model')} on ${s.address}`, s.version ?? undefined);
@@ -345,10 +350,15 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
       group: 'connections', label: 'OpenSandbox', need: needs.opensandbox, why: needs.why.opensandbox,
       run: async () => {
         if (needs.opensandbox === 'no') return notNeeded('opensandbox');
-        const domain = env.OPENSANDBOX_DOMAIN ?? '127.0.0.1:8080';
+        const down = await dockerDown();
+        if (down) return skip(down);
+        const domain = env.OPENSANDBOX_DOMAIN ?? OPENSANDBOX_DEFAULT_DOMAIN;
         if (!(await p.reach(`http://${domain}/`))) return broken(`no answer on ${domain}`, 'start the OpenSandbox server (config in ~/.config/lamproom/opensandbox/)');
         const missing = (await Promise.all(needs.opensandboxImages.map(async (i) => ((await p.image(i)) ? [] : [i])))).flat();
-        if (missing.length) return broken(`${missing.join(', ')} not built`, 'docker build -f docker/Dockerfile.opensandbox -t lamproom:sandbox .');
+        if (missing.length) {
+          const fix = missing.map((m) => (m === 'lamproom:sandbox' ? 'docker build -f docker/Dockerfile.opensandbox -t lamproom:sandbox .' : `build or pull ${m}`)).join('; ');
+          return broken(`${missing.join(', ')} not built`, fix);
+        }
         return ok(`answers on ${domain}`);
       },
     },
@@ -356,6 +366,8 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
 
   // Docker, gVisor and gh first, one after another: an injected probe that blocks (a sync one) then cannot expire the
   // other probes' timers. The real ones are async; this keeps the guarantee whatever is passed in.
+  // ponytail: with Docker stuck this holds every other check back for about 20 s, plus gh's own time. Drop the phase,
+  // and its test, once no blocking probe can be passed in.
   const first = new Map<CheckId, Awaited<typeof dockerRun>>([['docker', await dockerRun]]);
   for (const id of ['docker.gvisor', 'github'] as const) first.set(id, await timed(specs[id].run));
   const results = await Promise.all(CHECK_IDS.map((id) => first.get(id) ?? timed(specs[id].run)));

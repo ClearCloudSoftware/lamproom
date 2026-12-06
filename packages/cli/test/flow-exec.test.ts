@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
@@ -11,8 +11,9 @@ import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, execShell, OUTPUT_TAIL, shellEnv } from '../src/flow-exec.ts';
+import { artifactPath, execAi, execShell, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
+import { DRAFT_MODEL } from '../src/settings.ts';
 
 const RUN: RunCommand = { type: 'run', run: 7, step: 'check', attempt: 1, inputs: [] };
 const tmp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `lr-${name}-`))); // macOS's temp folder is a link
@@ -32,6 +33,19 @@ function stepSetup(ctx: Partial<ExecContext> = {}) {
   };
   return { folder, ctx: full, artifact: (type: string) => readFileSync(artifactPath(full.artifactsDir, type), 'utf8') };
 }
+
+/** Resolves once `done()` holds, or fails saying `what` after 2 s: under load, a process takes a while to start or end. */
+async function waitFor(done: () => boolean, what: string) {
+  for (const until = Date.now() + 2000; !done(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > until) assert.fail(what);
+}
+
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 
 /** Runs `command` as the check step, which writes check_output. */
 function check(command: string) {
@@ -72,16 +86,14 @@ test('a check ends when its shell exits, and a background command it left is sto
   assert.ok(Date.now() - at < 2000, `took ${Date.now() - at} ms`);
   assert.equal(artifact('check_output'), 'started\n');
   const pid = Number(readFileSync(join(folder, 'bg.pid'), 'utf8'));
-  await new Promise((r) => setTimeout(r, 100));
-  assert.throws(() => process.kill(pid, 0), 'the background sleep is still running');
+  await waitFor(() => !alive(pid), 'the background sleep is still running');
 });
 
 test('a background command that redirected its output is stopped too', async () => {
   const { run, folder } = check('sleep 5 > /dev/null 2>&1 & echo $! > bg.pid; echo started');
   assert.deepEqual(await run.ended, { costUsd: 0, outcome: 'pass' });
   const pid = Number(readFileSync(join(folder, 'bg.pid'), 'utf8'));
-  await new Promise((r) => setTimeout(r, 100));
-  assert.throws(() => process.kill(pid, 0), 'the background sleep is still running');
+  await waitFor(() => !alive(pid), 'the background sleep is still running');
 });
 
 test('a shell that cannot run its command, or dies by a signal, is a setup failure, not a fail', async () => {
@@ -118,8 +130,8 @@ test('a check says its last line of output, and its log keeps the tail, with or 
 });
 
 test('a stopped check keeps the output it had, and ends with the reason it was stopped for', async () => {
-  const { run, artifact } = check('echo partial; sleep 30');
-  await new Promise((r) => setTimeout(r, 200));
+  const { run, artifact, folder } = check('echo partial; touch started; sleep 30');
+  await waitFor(() => existsSync(join(folder, 'started')), 'the check never started');
   run.stop('timed out after 0.1 minutes');
   assert.deepEqual(await run.ended, { costUsd: 0, error: 'timed out after 0.1 minutes' });
   assert.equal(artifact('check_output'), 'partial\n');
@@ -314,6 +326,26 @@ test('a local model really costs $0: said once, with what can stop it, instead o
   assert.deepEqual(shown.filter((l) => l.includes('$0')), ['-- plan: ollama/gemma4:26b-64k runs locally at $0, so only limits.max_turns or a timeout stops it']);
 });
 
+/** What `execAi` shows for an OpenCode step on `model` that used 900 tokens and was priced at $0. */
+async function shownFor(model: string): Promise<string[]> {
+  const { provider } = agent({ write: ['plan'] });
+  const launch = provider.launch.bind(provider);
+  provider.launch = (spec) => ({ ...launch(spec), result: Promise.resolve({ usage: { ...ZERO_USAGE, input: 900, costUsd: 0 }, exitCode: 0 }) });
+  const shown: string[] = [];
+  const s = stepSetup({ makeProvider: () => provider, show: (l) => shown.push(l) });
+  await execAi(opencodeOn(s.folder, model), PLAN, ['plan'], s.ctx).ended;
+  return shown;
+}
+
+test('the free router prints no "no price" line: the launch line already says draft mode', async () => {
+  assert.deepEqual((await shownFor(DRAFT_MODEL)).filter((l) => l.includes('no price for')), []);
+});
+
+test('a :free model costs $0 and says what can stop it, instead of "no price"', async () => {
+  const lines = (await shownFor('openrouter/x/y:free')).filter((l) => l.includes('$0'));
+  assert.deepEqual(lines, ['-- plan: openrouter/x/y:free is free, $0, so only limits.max_turns or a timeout stops it']);
+});
+
 test("a step's model gets the OpenCode config it needs, for where the step runs: the sandbox's name for this machine", async () => {
   const { provider, specs } = agent({ write: ['plan'] });
   const asked: [string, string | undefined][] = [];
@@ -469,4 +501,24 @@ test('kill() of an agent with no host pid stops it through its provider', async 
   run.kill();
   await run.ended;
   assert.equal(stopped, 1);
+});
+
+test('processStart reads a start time with PowerShell on Windows, and ps elsewhere', () => {
+  const seen: unknown[][] = [];
+  const fake = (status: number, stdout: string) => ((...call: unknown[]) => (seen.push(call), { status, stdout })) as unknown as typeof spawnSync;
+  assert.equal(processStart(4242, 'win32', fake(0, '2026-12-03T09:05:07.1234567+01:00\r\n')), '2026-12-03T09:05:07.1234567+01:00');
+  assert.deepEqual(seen[0].slice(0, 2), ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "(Get-Process -Id 4242).StartTime.ToString('o')"]]);
+  assert.equal((seen[0][2] as { windowsHide?: boolean }).windowsHide, true);
+  assert.equal(processStart(4242, 'win32', fake(1, '')), undefined);
+  assert.equal(processStart(4242, 'linux', fake(0, 'Wed Dec  3 09:05:07 2026\n')), 'Wed Dec  3 09:05:07 2026');
+  assert.deepEqual(seen[2].slice(0, 2), ['ps', ['-o', 'lstart=', '-p', '4242']]);
+  assert.equal((seen[2][2] as { windowsHide?: boolean }).windowsHide, undefined);
+});
+
+test('processStart gives each probe a few seconds, and a probe that timed out reads as unknown', () => {
+  const seen: { timeout?: number }[] = [];
+  // spawnSync past its timeout: killed, no exit status, whatever it printed so far
+  const stalled = ((_cmd: string, _args: string[], o: { timeout?: number }) => (seen.push(o), { status: null, signal: 'SIGTERM', stdout: '2026-12-03', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) })) as unknown as typeof spawnSync;
+  for (const platform of ['win32', 'darwin'] as const) assert.equal(processStart(4242, platform, stalled), undefined);
+  for (const o of seen) assert.ok(o.timeout && o.timeout >= 1000 && o.timeout <= 10_000, JSON.stringify(o));
 });

@@ -4,13 +4,14 @@
  * every command is one a person could type, and the pages show it.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { hostGit, repoGitDirs, TASK_ID, worktreeWorkspace } from '@lamproom/adapters';
+import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import type { RunStatus } from './flow-logs.ts';
 import { findProject } from './isolation.ts';
 import { heldBy } from './lock.ts';
+import { owns } from './projects.ts';
 
 export const ID_RULE = 'use letters, digits, - and _, starting with a letter or digit';
 
@@ -35,7 +36,7 @@ export function repoOf(folder: string, dataDir: string): { root: string; sub: st
   if (!project) return { error: `${folder} is not in a Lamproom project; create one for its repo first` };
   const dirs = repoGitDirs(project.repoPath, project.repoPath);
   if ('error' in dirs) return { error: dirs.noRepo ? `${folder} is not in a git repository` : dirs.error };
-  return { root: dirs.workTree, sub: relative(dirs.workTree, realpathSync(folder)) };
+  return { root: dirs.workTree, sub: relative(dirs.workTree, realpathSync.native(folder)) };
 }
 
 /** A repo as the pages see it: its top folder, the branch it is on (the base every task branch lands in), and that branch's tip. */
@@ -43,7 +44,7 @@ export interface Repo { root: string; sub: string; base: string; head: string }
 
 /** `~/` and absolute paths only: the pages run in a server whose own folder means nothing to the person typing. */
 export function openRepo(input: string, dataDir: string): Repo | { error: string } {
-  const folder = input.startsWith('~/') ? join(homedir(), input.slice(2)) : input;
+  const folder = expandHome(input);
   if (!isAbsolute(folder)) return { error: 'the folder must be an absolute path, or start with ~/' };
   const r = repoOf(folder, dataDir);
   if ('error' in r) return r;
@@ -151,7 +152,7 @@ function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: 
     const [sha, subject, when] = git(repo.root, 'log', '-1', '--format=%h%x1f%s%x1f%cr', branch).out.trim().split('\x1f');
     if (sha) row.lastCommit = { sha, subject, when };
   }
-  const last = runs.find((r) => r.folder === path || r.folder.startsWith(path + '/'));
+  const last = runs.find((r) => owns({ repoPath: path }, r.folder));
   if (last) row.lastRun = { name: last.name, flow: last.flow, status: last.status };
   row.state = row.problem ? 'broken'
     : row.pid !== undefined || (last && LIVE.has(last.status)) ? 'running'

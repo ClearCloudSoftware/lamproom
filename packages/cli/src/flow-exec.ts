@@ -3,20 +3,21 @@
  * with a RunEnd for the engine and never rejects.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
+import { killTree, posixShell } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, ApprovalCall, ExecHost, Outcome, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
-import { startBroker } from './ask/broker.ts';
+import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import { inside } from './flow-config.ts';
 import type { Answerer } from './ask/broker.ts';
 import type { Adapter, RunConfig } from './config.ts';
 import { SECRET_NAME } from './secrets.ts';
 import { openLog, streamRun, summaryLines, withAsking, WITHDRAWN, WITHDRAWN_QUEUED } from './run.ts';
 import type { Log } from './run.ts';
-import { isLocal } from './settings.ts';
+import { DRAFT_MODEL, isLocal } from './settings.ts';
 
 /** How much of a shell step's output its artifact keeps: the end, where failures are. */
 export const OUTPUT_TAIL = 20_000;
@@ -73,12 +74,17 @@ export function shellEnv(env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; remo
 }
 
 /**
- * When process `pid` started, as `ps` prints it; undefined when it has gone or `ps` cannot say. With the pid it
- * tells a run's process from a later one given the same pid.
+ * When process `pid` started: as `ps` prints it, or on Windows as PowerShell's ISO 8601 `StartTime`; undefined when
+ * it has gone or the tool cannot say. With the pid it tells a run's process from a later one given the same pid.
  */
-export function processStart(pid: number): string | undefined {
+export function processStart(pid: number, platform: NodeJS.Platform = process.platform, run = spawnSync): string | undefined {
   if (!(pid > 0)) return undefined;
-  const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  // A probe that stalls would block lr-run-flow, Stop included; past the timeout it has no status: unknown.
+  const timeout = 5000;
+  const ps =
+    platform === 'win32'
+      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).StartTime.ToString('o')`], { encoding: 'utf8', windowsHide: true, timeout })
+      : run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout });
   return (ps.status === 0 && ps.stdout.trim()) || undefined;
 }
 
@@ -132,14 +138,21 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   }
   const { log, close } = logger;
   missingInputs(run, ctx);
-  // On the host, `detached` makes the command and everything it starts one group, so stop() reaches all.
+  // On the host, `detached` makes the command and everything it starts one group, so stop() reaches all. Windows has no
+  // groups: there stop() reaches the tree through the shell, and a child left attached dies with lr-run-flow.
   // In a sandbox, the container is the group: it ends with the shell, and stopping `docker` stops it.
   // stdin is /dev/null (or closed): a check never waits for input. A person's note reaches it as LAMPROOM_NOTE.
   const env = { ...shellEnv(process.env).env, LAMPROOM_ARTIFACTS: ctx.artifactsDir, ...(run.note !== undefined && { LAMPROOM_NOTE: run.note }) };
   const exec = ctx.sandbox?.({});
+  // A sandbox runs Linux's `sh`; the host runs this machine's (Git for Windows' on Windows).
+  const sh = exec ? 'sh' : posixShell(process.platform, env);
+  if (!sh) {
+    close();
+    return { ended: Promise.resolve({ costUsd: 0, error: "shell steps need Git for Windows' sh.exe" }), stop: () => {}, kill: () => {} };
+  }
   const child = exec
-    ? exec.spawn('sh', ['-c', command], { cwd: folder, env })
-    : spawn('sh', ['-c', command], { cwd: folder, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    ? exec.spawn(sh, ['-c', command], { cwd: folder, env })
+    : spawn(sh, ['-c', command], { cwd: folder, env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdin?.end();
   try {
     // The group to stop, should this host die with the check still running; `started` tells it from a later one.
@@ -206,10 +219,9 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
 
   /** False when the group has already gone. */
   const signal = (sig: NodeJS.Signals): boolean => {
+    if (!exec) return child.pid !== undefined && killTree(child.pid, sig, true);
     try {
-      if (exec) return child.kill(sig);
-      if (child.pid) process.kill(-child.pid, sig);
-      return child.pid !== undefined;
+      return child.kill(sig);
     } catch {
       return false;
     }
@@ -288,16 +300,15 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
       let spec: RunSpec;
       try {
         logger = runLog(ctx, run);
-        // Short and real: a Unix socket path is limited to about 104 characters, and /tmp is a link on macOS.
-        tmp = realpathSync(mkdtempSync('/tmp/lr-'));
+        tmp = runTemp('lr-');
         ctx.temps?.add(tmp);
         // In a sandbox the shim reaches the broker over TCP: a Unix socket cannot cross Docker Desktop's VM.
         // In an OpenSandbox box it reaches it through the relay's tunnel: the box cannot dial this machine at all.
         const token = ctx.sandbox && !ctx.pull && randomBytes(24).toString('hex');
         // A container sees the run folder read-only: the verdict is written in tmp and kept in the run folder after.
         if (token) outcomeFile = join(tmp, 'outcome.json');
-        if (ctx.pull) hostDir = realpathSync(mkdtempSync('/tmp/lr-h-')); // apart from tmp, which is copied into the box
-        broker = await startBroker(token ? { token } : join(hostDir ?? tmp, 'ask.sock'), ctx.answer, {
+        if (ctx.pull) hostDir = runTemp('lr-h-'); // apart from tmp, which is copied into the box
+        broker = await startBroker(token ? { token } : askAddress(hostDir ?? tmp), ctx.answer, {
           onQuestion: (questions, batch) => quietly('question', { batch, questions }),
           onAnswer: (answers, batch) => quietly('answer', { batch, answers }),
           onWithdrawn: (batch, shown) => {
@@ -314,12 +325,13 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
           spec = await withAsking(config, join(tmp, 'ask.sock'), tmp, outcome, 'node', shim);
           const plugins = (spec.capabilities ?? []).flatMap((c) => (c.mount.kind === 'plugin_dir' && !inside(tmp!, c.mount.path) ? [c.mount.path] : []));
           const exec = ctx.sandbox!({ online: true, tmpDir: tmp, mounts: plugins });
-          tunnel = await exec.tunnel!(join(tmp, 'ask.sock'), join(hostDir!, 'ask.sock'));
+          // The box's own path (a Linux box, so POSIX); Task 9.7 refuses boxes on Windows.
+          tunnel = await exec.tunnel!(join(tmp, 'ask.sock'), askAddress(hostDir!));
           spec.exec = exec;
         } else if (token) {
           spec = await withAsking(config, `host.docker.internal:${broker.port}`, tmp, { ...outcome, LAMPROOM_ASK_TOKEN: token }, 'node');
         } else {
-          spec = await withAsking(config, join(tmp, 'ask.sock'), tmp, outcome);
+          spec = await withAsking(config, askAddress(tmp), tmp, outcome);
         }
         if (ctx.sandbox && !ctx.pull) {
           // Lamproom's own code (the ask_user shim, OpenCode's guard plugin) and the step's plugins, at their host paths.
@@ -378,9 +390,12 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
       const { usage } = result;
       const tokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
       const costUsd = usage.costUsd ?? (tokens ? null : 0);
-      // OpenCode reports 0 for a model it has no price for, so limits.budget_usd can never stop it. A local model is really free.
-      if (config.adapter === 'opencode' && costUsd === 0 && tokens)
-        ctx.show(isLocal(config.spec.model) ? `-- ${run.step}: ${config.spec.model} runs locally at $0, so only limits.max_turns or a timeout stops it` : `-- ${run.step}: no price for ${config.spec.model}: its cost shows as $0, and limits.budget_usd cannot stop it`);
+      // OpenCode reports 0 for a model it has no price for, so limits.budget_usd can never stop it. A local or :free model is really free; the free router is draft mode's, and the launch line says so.
+      const model = config.spec.model;
+      if (config.adapter === 'opencode' && costUsd === 0 && tokens && model !== DRAFT_MODEL)
+        ctx.show(isLocal(model) ? `-- ${run.step}: ${model} runs locally at $0, so only limits.max_turns or a timeout stops it`
+          : model.endsWith(':free') ? `-- ${run.step}: ${model} is free, $0, so only limits.max_turns or a timeout stops it`
+          : `-- ${run.step}: no price for ${model}: its cost shows as $0, and limits.budget_usd cannot stop it`);
       const error = stopReason ?? result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
       if (error) return { costUsd, error };
       const end: RunEnd = { costUsd };
@@ -416,11 +431,7 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
     kill() {
       // No pid here: the agent runs in a box, which only its provider can reach.
       if (agentPid === undefined || agentPid <= 0) return agent?.stop();
-      try {
-        process.kill(agentPid, 'SIGKILL');
-      } catch {
-        // already gone
-      }
+      killTree(agentPid, 'SIGKILL');
     },
   };
 }

@@ -53,7 +53,7 @@ interface Usage {
 ```
 
 > [!warning] The shipped code differs
-> `core/src/ports/events.ts` (2026-10-18) has eight kinds, not the seven quoted here and in the *Seam* line above: `{ type: 'usage'; usage: Usage }` carries the run's running totals mid-run, and every event may carry `raw`, the native message. Tool events keep each provider's own tool names and inputs (`Read` with `file_path` on Claude, `read` with `filePath` on OpenCode), so a viewer that shows a tool's input has to know the provider. `costUsd` is the provider's own figure, Claude's only on the result and OpenCode's on every event; absent still means price it from tokens, and PricingService is not built. See [[Normalized Event Envelope]].
+> `core/src/ports/events.ts` (2026-10-18) has nine kinds, not the seven quoted here and in the *Seam* line above: `{ type: 'usage'; usage: Usage }` carries the run's running totals mid-run, `{ type: 'warning'; message: string }` reports a problem the run went on past (an effort dropped, a provider retry), and every event may carry `raw`, the native message. Tool events keep each provider's own tool names and inputs (`Read` with `file_path` on Claude, `read` with `filePath` on OpenCode), so a viewer that shows a tool's input has to know the provider. `costUsd` is the provider's own figure, Claude's only on the result and OpenCode's on every event; absent still means price it from tokens, and PricingService is not built. See [[Normalized Event Envelope]].
 
 ## Rules
 

@@ -6,6 +6,7 @@ import {
   addStep,
   connect,
   edgesOf,
+  effortText,
   fromFlowValues,
   fromValues,
   layout,
@@ -16,6 +17,7 @@ import {
   reworked,
   setCondition,
   shape,
+  stepNameError,
   stepsOf,
   target,
   toDraft,
@@ -34,6 +36,13 @@ test('a parsed flow file becomes a draft, or the reason the canvas cannot draw i
     ['- a', 'steps: [a]', 'steps: { a: 1 }', 'edges: {}', 'edges: [{ from: a, to: [b, c] }]'].map((y) => toDraft(parse(y))),
     ['the file is not a mapping of keys', 'steps: not a mapping of step names', 'steps.a: not a mapping of keys', 'edges: not a list', 'edges.0: needs one from step and one to step'],
   );
+});
+
+test('a step name needs a letter, as the loader says', () => {
+  assert.equal(stepNameError('step-6'), undefined);
+  assert.equal(stepNameError('7a'), undefined);
+  assert.equal(stepNameError('7'), 'a step name needs a letter; JavaScript would move it to the front');
+  assert.equal(stepNameError('Plan'), 'lowercase letters, digits, - and _ only');
 });
 
 test('steps are added, renamed and removed with their routes and entry', () => {
@@ -162,4 +171,14 @@ test('class: what picks the model is shown, a model typed in removes the class o
   assert.deepEqual(fromFlowValues({ ...toFlowValues(d), model: 'sonnet' }, d).defaults, { adapter: 'claude-code', model: 'sonnet' });
   // a shell step takes no class
   assert.deepEqual(fromValues({ ...toValues('b', b), kind: 'shell', shell: 'true' }, b), { shell: 'true' });
+});
+
+test("the defaults form keeps the flow's class when a model is typed and cleared; a step's class drops the defaults' effort", () => {
+  const d: Draft = { defaults: { adapter: 'claude-code', class: 'deep', effort: 'high' }, steps: { a: { prompt: 'a.md' } } };
+  const v = toFlowValues(d);
+  const d1 = fromFlowValues({ ...v, model: 'opus' }, d);
+  assert.deepEqual(fromFlowValues(v, d1, d.defaults).defaults, d.defaults);
+  assert.equal(effortText(d, { class: 'fast' }), undefined);
+  assert.equal(effortText(d, {}), 'high');
+  assert.equal(effortText(d, { class: 'fast', effort: 'low' }), 'low');
 });

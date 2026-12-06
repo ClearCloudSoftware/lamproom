@@ -6,20 +6,19 @@
 import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readAppSettings } from './app-settings.ts';
+import { appSettingsProblem, readAppSettings } from './app-settings.ts';
 import { isDir, type ModelRules } from './config.ts';
 import { agentNeeds, loadFlow, NEEDS, type Sandbox } from './flow-config.ts';
 import { boxImage } from './isolation.ts';
-import { modelRules } from './models.ts';
 import { readProjects } from './projects.ts';
-import { APP_DEFAULTS, type AppSettings, isLocal, type Knowledge, resolveSettings, TRUST, type Trust } from './settings.ts';
+import { type AppSettings, isLocal, type Knowledge, resolveCell, resolveSettings, TRUST, type Trust } from './settings.ts';
 
 /** `new`: only the tier a new project gets needs it, so a broken one warns and never fails. */
 export type Need = 'yes' | 'new' | 'no';
 export type FlowNeed = keyof typeof NEEDS;
 
 export interface Setup {
-  projects: { id: string; name: string; trust: Trust; knowledge: Knowledge }[];
+  projects: { id: string; name: string; trust: Trust; knowledge: Knowledge; draft: boolean }[];
   newProject: { trust: Trust; knowledge: Knowledge };
   flows: { name: string; needs: FlowNeed[]; sandbox?: Sandbox }[];
   unreadableFlows: string[];
@@ -66,18 +65,22 @@ export function readSetup(dataDir: string, flowsDir: string): Setup {
       return fallback;
     }
   };
-  const app = read('settings.json', () => readAppSettings(dataDir), APP_DEFAULTS);
+  dataError = appSettingsProblem(dataDir);
+  const app = readAppSettings(dataDir);
   const projects = read('projects.json', () => readProjects(dataDir), []).map((p) => {
     const r = resolveSettings(app, p.type, p.overrides);
-    return { id: p.id, name: p.name, trust: r.trust.value, knowledge: r.knowledge.value };
+    return { id: p.id, name: p.name, trust: r.trust.value, knowledge: r.knowledge.value, draft: r.draft.value };
   });
   const fresh = resolveSettings(app, 'software', {}); // the New Project wizard's default type
   const flows: Setup['flows'] = [];
   const unreadableFlows: string[] = [];
   const names = isDir(flowsDir) ? readdirSync(flowsDir).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -'.yaml'.length)).sort() : [];
-  // Classes resolve through the table, so a flow that names no model still says what it reaches; whether a model may run is the run's check, not this one's.
-  const table = read('settings.json', () => modelRules(dataDir), undefined);
-  const rules: ModelRules | undefined = table && { problem: () => undefined, warning: () => undefined, resolveClass: table.resolveClass };
+  // Classes resolve through the saved table and nothing else: whether a cell's model may run is the run's check (`cellProblem`), not this one's, so a stale or unlisted cell still says what the flow reaches.
+  const rules: ModelRules = {
+    problem: () => undefined,
+    warning: () => undefined,
+    resolveClass: (cls, cli) => resolveCell(app.modelClasses, cls, cli, null, []), // offered null: no cell check
+  };
   for (const name of names) {
     const r = loadFlow(`${name}.yaml`, flowsDir, undefined, undefined, rules);
     if (!r.ok) {
@@ -87,6 +90,12 @@ export function readSetup(dataDir: string, flowsDir: string): Setup {
     const used = agentNeeds(r.config.steps);
     const needs = FLOW_NEEDS.filter(([, n]) => used.includes(n)).map(([k]) => k);
     flows.push({ name, needs, ...(r.config.sandbox && { sandbox: r.config.sandbox }) });
+  }
+  // The steps Lamproom runs itself (repo analyst after every clone, backlog importer) run on the project's tier like any flow, whether or not a flows folder exists.
+  for (const [id, cfg] of Object.entries(app.internal)) {
+    const cell = cfg.adapter === 'opencode' ? rules.resolveClass!(cfg.class, 'opencode') : undefined;
+    const need = cfg.adapter === 'claude-code' ? 'claude' : cell && 'model' in cell ? (cell.model.startsWith('openrouter/') ? 'openrouter' : isLocal(cell.model) ? 'ollama' : undefined) : undefined;
+    flows.push({ name: id, needs: need ? [need] : [] });
   }
   return {
     projects,
@@ -113,8 +122,12 @@ export function doctorNeeds(s: Setup, image = boxImage()): Needs {
   const untrusted = s.projects.filter((p) => p.trust === 'untrusted');
   const dockerFlows = s.flows.filter((f) => f.sandbox?.runtime === 'docker');
   const osbFlows = s.flows.filter((f) => f.sandbox?.runtime === 'opensandbox');
-  const uses = (n: FlowNeed) => s.flows.some((f) => f.needs.includes(n));
-  const by = (n: FlowNeed) => s.flows.filter((f) => f.needs.includes(n)).map((f) => f.name).join(', ');
+  // Draft mode runs every AI step on OpenCode and OpenRouter's free router, so with a draft project each flow that has an agent step needs both.
+  // ponytail: not told per project, and an OpenCode step with no resolvable cell lists no need, so it is missed; claude steps still count token.claude and claude under draft; per-project needs if a draft project and a boxed one are told apart
+  const draft = s.projects.some((p) => p.draft);
+  const needing = (n: FlowNeed) => s.flows.filter((f) => f.needs.includes(n) || (draft && n === 'openrouter' && f.needs.length));
+  const uses = (n: FlowNeed) => needing(n).length > 0;
+  const by = (n: FlowNeed) => needing(n).map((f) => f.name).join(', ');
   const why: Record<string, string> = {};
 
   const container: Need = boxed.length || dockerFlows.length ? 'yes' : newT !== 'trusted' ? 'new' : 'no';

@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DEFAULT_DENY_COMMANDS } from '@lamproom/core';
-import { CLOSING, configFromObject, loadConfig, readYaml } from '../src/config.ts';
+import { CLOSING, configFromObject, expandHome, loadConfig, type ModelRules, readYaml, toAbs } from '../src/config.ts';
 
 /** Temp folders made by this file's tests, removed once they are done. */
 const temps: string[] = [];
@@ -278,6 +278,22 @@ test('"Bash(pnpm *)" needs no opt-in', () => {
 
 const OPENCODE = MINIMAL.replace('adapter: claude-code\nmodel: sonnet', 'adapter: opencode\nmodel: openrouter/x/y');
 
+/** Rules whose only opinion is the levels a model takes: openrouter/x/y takes low and high. */
+const rulesWithEfforts: ModelRules = {
+  problem: () => undefined,
+  warning: () => undefined,
+  efforts: (cli, model) => (cli === 'opencode' && model === 'openrouter/x/y' ? ['low', 'high'] : undefined),
+};
+
+test('an effort the model does not take is refused, naming the levels it takes', () => {
+  const r = loadConfig('task.yaml', project(OPENCODE + 'effort: medium\n'), rulesWithEfforts);
+  assert.ok(!r.ok, JSON.stringify(r));
+  assert.deepEqual(r.errors, ['task.yaml: effort: openrouter/x/y has no medium effort; it takes low, high']);
+  assert.ok(loadConfig('task.yaml', project(OPENCODE + 'effort: high\n'), rulesWithEfforts).ok);
+  assert.ok(loadConfig('task.yaml', project(OPENCODE), rulesWithEfforts).ok); // none set: nothing to refuse
+  assert.ok(loadConfig('task.yaml', project(OPENCODE + 'effort: medium\n')).ok); // no rules, as in tests: unchecked
+});
+
 test('on OpenCode, an allow entry that globs to any shell command needs the opt-in', () => {
   // OpenCode globs both the tool name and the command, and lowercases names it does not know.
   for (const entry of ['*', 'b*', 'ba?h', 'B*', 'Bash(?*)', 'Bash(??*)', '*(*)']) {
@@ -429,4 +445,13 @@ test('configFromObject checks a parsed mapping the way loadConfig checks a file'
 test('readYaml reports file problems with the path as typed', () => {
   const base = project(MINIMAL);
   assert.deepEqual(readYaml('nope.yaml', base), { ok: false, errors: ['nope.yaml: file: not found'] });
+});
+
+test('expandHome and toAbs read ~, ~/x and ~\\x as the home folder', () => {
+  assert.equal(expandHome('~'), homedir());
+  assert.equal(expandHome('~/x'), join(homedir(), 'x'));
+  assert.equal(expandHome('~\\x'), join(homedir(), 'x'));
+  assert.equal(toAbs('~\\x', '/base'), join(homedir(), 'x'));
+  assert.equal(expandHome('~x'), '~x'); // another user's home is not ours to expand
+  assert.equal(expandHome('/a/~/b'), '/a/~/b');
 });

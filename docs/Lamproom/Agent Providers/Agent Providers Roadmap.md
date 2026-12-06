@@ -16,7 +16,7 @@ The plan, with what exists on `dev` as of 2026-10-22.
 |---|---|---|
 | The `AgentProvider` port in `packages/core/ports` | PRD §3 | Built 2026-10-18 in `core/src/ports/` ([[AgentProvider Port]]) |
 | The Claude Code adapter (`claude -p`, stream-json, flags as PRD §7) | PRD §7; M3 in PRD §14 | Built 2026-10-18 on the Claude Agent SDK, which runs the installed `claude` CLI; SDK options replace the PRD's flags ([[Claude Code Adapter]]) |
-| `NormalizedEvent` v1, raw line kept, OTel-named fields | PRD §5, §7 | Built 2026-10-18 without `v` (decision C10 in [[Provider Implementation Decisions]]): eight kinds, each with an optional `raw` native message ([[Normalized Event Envelope]]) |
+| `NormalizedEvent` v1, raw line kept, OTel-named fields | PRD §5, §7 | Built 2026-10-18 without `v` (decision C10 in [[Provider Implementation Decisions]]): nine kinds (eight at first, `warning` added later), each with an optional `raw` native message ([[Normalized Event Envelope]]) |
 | The ReplayProvider / fake-`claude` test lane | backlog Story 0.2; drawio *Test lane* | Replay built 2026-10-18 as a scripted event stream, used only in tests. No fake `claude` replays a recorded stream; the Claude normalizer is tested on one instead ([[Agent Providers Open Questions]] #20) |
 | Park and resume via `--resume --fork-session` | PRD §9; M4 | Partly: both adapters take `RunSpec.resume`, plain or forked, but nothing passes it yet, and parking is not built |
 | Draft mode forcing haiku/low, recording the actual model/effort | PRD §13; backlog 3.2 | Not built |

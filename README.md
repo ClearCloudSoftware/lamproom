@@ -145,6 +145,7 @@ Run these from the repo root:
 | `pnpm test:app`           | The app's unit tests                          |
 | `pnpm test:packages`      | The packages' tests, with no live runs        |
 | `pnpm typecheck:packages` | Typechecks the packages                       |
+| `pnpm typecheck:app`      | Typechecks the app (runs `next typegen` first) |
 | `pnpm lint`               | ESLint                                        |
 | `pnpm build`              | The production build, which also typechecks the app |
 

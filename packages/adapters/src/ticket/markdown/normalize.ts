@@ -5,7 +5,8 @@
  * Backlog File Shapes.md and the markdown adapter section of
  * docs/superpowers/specs/2026-11-14-task-source-port-design.md):
  *
- *   - Only `##` headings open tasks. `#` and `#### `+ do not.
+ *   - `##` headings open tasks; a file with no `##` takes its `###` headings as tasks instead (their sections are
+ *     then at depth 4). `#` and deeper headings do not open tasks. `###` sections under a `##` are not tasks.
  *   - Prose before the first `##` is dropped.
  *   - Shape B: a `##` whose body has `- **Title** — text` bullets only groups
  *     them; each bold bullet is a task (separators `-`, `–`, `—`, `:`), and
@@ -75,12 +76,15 @@ export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[]
   const tree = unified().use(remarkParse).parse(content) as unknown as MdastNode;
   const children = tree.children ?? [];
 
+  // Tasks are `##`; a file with no `##` takes `###` (and its sections are then one level deeper).
+  const depth = children.some((n) => n.type === 'heading' && n.depth === 2) ? 2 : 3;
+
   // Find the spans: [startIndex, endIndex) of each task in `children`.
   const spans: Array<{ heading: MdastNode; from: number; to: number }> = [];
   let currentStart: number | undefined;
   for (let i = 0; i < children.length; i++) {
     const node = children[i]!;
-    if (node.type === 'heading' && node.depth === 2) {
+    if (node.type === 'heading' && node.depth === depth) {
       if (currentStart !== undefined) {
         spans.push({ heading: children[currentStart]!, from: currentStart + 1, to: i });
       }
@@ -93,7 +97,7 @@ export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[]
 
   const raw: UnkeyedTask[] = [];
   for (const span of spans) {
-    const { bodyNodes, acceptanceCriteria, nonGoals } = splitSpan(span.from, span.to, children);
+    const { bodyNodes, acceptanceCriteria, nonGoals } = splitSpan(span.from, span.to, children, depth + 1);
     const fields = {
       ...(acceptanceCriteria.length > 0 && { acceptanceCriteria }),
       ...(nonGoals.length > 0 && { nonGoals }),
@@ -188,6 +192,7 @@ function splitSpan(
   from: number,
   to: number,
   children: MdastNode[],
+  sectionDepth: number,
 ): { bodyNodes: MdastNode[]; acceptanceCriteria: string[]; nonGoals: string[] } {
   const bodyNodes: MdastNode[] = [];
   const acceptanceCriteria: string[] = [];
@@ -196,7 +201,7 @@ function splitSpan(
 
   for (let i = from; i < to; i++) {
     const node = children[i]!;
-    if (node.type === 'heading' && node.depth === 3) {
+    if (node.type === 'heading' && node.depth === sectionDepth) {
       const headingText = textContent(node).trim();
       if (ACCEPTANCE_RE.test(headingText)) {
         mode = 'acceptance';

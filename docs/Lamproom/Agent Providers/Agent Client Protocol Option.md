@@ -17,7 +17,7 @@ Before the port was built, the sources asked whether it should be a standard pro
 | Need | Port today |
 |---|---|
 | Session / resume | `sessions`, `resume_fork`, `RunSpec.resume` |
-| Streaming | `NormalizedEvent` (eight kinds, among them running `usage`), `partial_stream` |
+| Streaming | `NormalizedEvent` (nine kinds, among them running `usage`), `partial_stream` |
 | Permission requests | `permission_modes`, `RunSpec.permissionMode`, `toolPolicy` |
 | MCP passthrough | `mcp_tools`, `RunSpec.tools` |
 | Cost | `native_cost`, `Usage.costUsd` |

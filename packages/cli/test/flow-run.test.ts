@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,11 +13,11 @@ import { dockerArgs, hostExecHost, ReplayProvider } from '@lamproom/adapters';
 import type { Box } from '@lamproom/adapters';
 import { askBroker } from '@lamproom/ask-user';
 import { processStart } from '../src/flow-exec.ts';
-import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor } from '../src/flow-run.ts';
+import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
 import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
-import { addMemories, memoryFile, readMemories, RECALL_HEAD } from '../src/memory.ts';
+import { addMemories, readMemories, RECALL_HEAD } from '../src/memory.ts';
 import { renderPrompt } from '@lamproom/core';
 import type { RunDeps } from '../src/run.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
@@ -302,6 +302,15 @@ test('with --page, a stop file from the runs page stops the flow so --resume can
   assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
 });
 
+test('a run started by the app stops as a Stop would once the app is gone', async (t) => {
+  const app = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
+  t.after(() => app.kill());
+  withEnv(t, 'LAMPROOM_APP_PID', String(app.pid));
+  const { out, deps } = setup(GATE, { review: ['none'] });
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
+  assert.ok(out.includes('-- stopping'), out.join('\n'));
+});
+
 test('with --page, a second stop file is a repeat, never the quit-at-once second Ctrl+C', async () => {
   const { out, deps, runDir, exits } = setup(SHELL_ONLY.replace("shell: 'exit 0'", 'prompt: prompts/build.md'), { build: ['hang'] });
   const make = deps.makeProvider!;
@@ -429,6 +438,27 @@ test('--workspace needs a git repository and a good id, and makes nothing for a 
   assert.equal(existsSync(join(proj, '.lamproom', 'worktrees')), false);
 });
 
+test('a folder whose .lamproom is a link is refused, and nothing is written through it', async () => {
+  const { base, err, deps } = setup(SHELL_ONLY);
+  const target = join(base, 'elsewhere');
+  mkdirSync(target);
+  const proj = join(base, 'proj');
+  symlinkSync(target, join(proj, '.lamproom'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 2);
+  assert.deepEqual(err.splice(0), [`flow.yaml: --folder: ${proj}/.lamproom is a link; remove it: Lamproom keeps its lock, artifacts and maps there`]);
+  assert.deepEqual(readdirSync(target), []);
+  // a --workspace run: the link is .lamproom itself, or only its worktrees folder
+  gitProj(base);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
+  assert.deepEqual(err.splice(0), [`flow.yaml: --workspace: ${proj}/.lamproom is a link; remove it: Lamproom keeps its lock, artifacts and maps there`]);
+  rmSync(join(proj, '.lamproom'), { recursive: true }); // removes the link, not its target
+  mkdirSync(join(proj, '.lamproom'));
+  symlinkSync(target, join(proj, '.lamproom', 'worktrees'));
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
+  assert.deepEqual(err.splice(0), [`flow.yaml: --workspace: ${proj}/.lamproom/worktrees is a link; remove it: Lamproom keeps its lock, artifacts and maps there`]);
+  assert.deepEqual(readdirSync(target), []);
+});
+
 test('lr-clean-workspace refuses while a run holds the worktree, and uncommitted work without --force', async () => {
   const { base, deps } = setup(SHELL_ONLY.replace("shell: 'exit 0'", "shell: 'echo x > new.txt'"));
   const proj = gitProj(base);
@@ -524,8 +554,30 @@ test('a host error stops every live run, saves the state and rethrows', async ()
   await assert.rejects(runFlow([...RUN, 'flow.yaml'], s.deps), /disk full/);
   const a = s.state().runs.find((r) => r.step === 'a');
   assert.deepEqual([a?.live, a?.wasted], [false, true]);
+  // b's end threw before its log line, so the saved state does not keep it either.
+  assert.equal(s.state().runs.find((r) => r.step === 'b')?.live, true);
   assert.equal(existsSync(join(s.base, 'proj', '.lamproom', 'lock')), false);
   assert.ok(s.out.includes(`-- continue with: pnpm lr-run-flow --resume ${join('runs', STAMPED)}`), s.out.join('\n'));
+});
+
+test('a crash after the flow ended prints no --resume hint', async () => {
+  const s = setup(SHELL_ONLY);
+  let armed = false;
+  s.deps.print = (l) => {
+    s.out.push(l);
+    if (l.startsWith('-- check attempt 1:')) armed = true;
+  };
+  s.deps.now = () => {
+    // The feed of the run's end: its log line is written, the state turns done, and then the save fails.
+    if (armed) {
+      armed = false;
+      rmSync(join(s.runDir, 'state.json'));
+      mkdirSync(join(s.runDir, 'state.json'));
+    }
+    return new Date(2026, 9, 18, 9, 5, 7);
+  };
+  await assert.rejects(runFlow([...RUN, 'flow.yaml'], s.deps));
+  assert.ok(!s.out.some((l) => l.startsWith('-- continue with:')), s.out.join('\n'));
 });
 
 // --- gates and the terminal
@@ -641,7 +693,7 @@ test('a resumed run keeps the class, profile and model it started with, whatever
   const s = setup('budget_usd: 0\ndefaults: { adapter: claude-code, class: standard, limits: { max_turns: 5 } }\nsteps:\n  build: { prompt: prompts/build.md }\n', { build: ['hang', 'pass'] });
   when(() => s.script.timeline.includes('start:build'), () => s.signals.emit('SIGINT'));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 130);
-  const line = '-- build attempt 1 (claude-code sonnet (standard in balanced))';
+  const line = '-- build attempt 1 (claude-code sonnet, standard in balanced)';
   assert.ok(s.out.includes(line), s.out.join('\n'));
   // quality's standard is opus: a resume must not pick it up
   assert.ok(updateAppSettings(join(s.base, 'data'), { modelClasses: { ...APP_DEFAULTS.modelClasses, inUse: 'quality' } }).ok);
@@ -711,6 +763,18 @@ test('Ctrl+C at a gate prompt stops the flow like a first press', { timeout: 10_
   assert.equal(s.state().steps.review.state, 'awaiting_approval');
 });
 
+test('a gate prompt whose stop message cannot print still crashes cleanly', { timeout: 10_000 }, async () => {
+  const s = setup(GATE, { review: ['none'] });
+  s.deps.answer = async () => {
+    throw Object.assign(new Error('User force closed the prompt'), { name: 'ExitPromptError' });
+  };
+  s.deps.print = (l) => {
+    s.out.push(l);
+    if (l === '-- stopping') throw new Error('EPIPE');
+  };
+  await assert.rejects(runFlow([...RUN, 'flow.yaml'], s.deps), /EPIPE/);
+});
+
 test('a paused flow resumes from its pinned copy and asks its open gate again', { timeout: 10_000 }, async () => {
   const s = setup(GATE, { review: ['none'] });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3);
@@ -719,6 +783,19 @@ test('a paused flow resumes from its pinned copy and asks its open gate again', 
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
   assert.ok(s.out.includes(`-- resuming ${RUN_DIR}`));
   assert.ok(s.script.timeline.includes('start:ship'));
+});
+
+test('--resume clears the asks and answers a dead host left', { timeout: 10_000 }, async () => {
+  const s = setup(GATE, { review: ['none'] });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3);
+  for (const d of ['asks', 'answers']) {
+    mkdirSync(join(s.runDir, d), { recursive: true });
+    writeFileSync(join(s.runDir, d, 'x.json'), '{}');
+  }
+  s.deps.answer = deciding('approve').answer;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
+  assert.equal(existsSync(join(s.runDir, 'asks')), false);
+  assert.equal(existsSync(join(s.runDir, 'answers')), false);
 });
 
 test('--resume refuses a missing state, another version, a finished flow and a held lock', { timeout: 10_000 }, async () => {
@@ -734,6 +811,25 @@ test('--resume refuses a missing state, another version, a finished flow and a h
     `${RUN_DIR}: cannot resume: the flow already ended (done)`,
     `${RUN_DIR}: cannot resume: made by a different version of lr-run-flow`,
   ]);
+  // A file that is there but unusable is named as such, not called missing; a state of another shape is not a flow's.
+  const state = join(done.runDir, 'state.json');
+  const goodState = readFileSync(state, 'utf8');
+  const goodPin = readFileSync(pinned, 'utf8');
+  const refusal = async (why: string) => {
+    done.err.length = 0;
+    assert.equal(await runFlow(['--resume', RUN_DIR], done.deps), 2);
+    assert.deepEqual(done.err, [`${RUN_DIR}: cannot resume: ${why}`]);
+  };
+  writeFileSync(pinned, goodPin);
+  for (const [text, why] of [['{ not json', 'state.json is not JSON; start the flow again'], ['{}', "state.json is not a flow's state; start the flow again"], ['{"status":"running"}', "state.json is not a flow's state; start the flow again"]] as const) {
+    writeFileSync(state, text);
+    await refusal(why);
+  }
+  writeFileSync(state, goodState);
+  writeFileSync(pinned, 'nope');
+  await refusal('flow.json is not JSON');
+  rmSync(pinned);
+  await refusal('no flow.json');
   const paused = setup(GATE, { review: ['none'] });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], paused.deps), 3);
   const lock = join(paused.base, 'proj', '.lamproom', 'lock');
@@ -765,6 +861,13 @@ test('a replayed agent drives a flow as an adapter does: the cost is what its st
     assert.equal(await runFlow([...RUN, 'flow.yaml'], t.deps), 130, t.out.join('\n'));
     assert.equal(t.state().runs[0].costUsd, want);
   }
+});
+
+test('amounts under a cent print with three digits', { timeout: 10_000 }, async () => {
+  const s = setup(ONE_BUILD);
+  s.deps.makeProvider = () => new ReplayProvider({ events: [{ type: 'system', sessionId: 's-1' }, { type: 'assistant_text', text: 'done' }, { type: 'result', usage: { ...ZERO_USAGE, input: 120, output: 40, numTurns: 1, costUsd: 0.002 } }] });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes('-- flow done: 1 run, $0.002 spent, $0.00 wasted'), s.out.join('\n'));
 });
 
 test('a second Ctrl+C more than 300 ms after the first exits at once, after removing the runs\' temp folders', { timeout: 10_000 }, async () => {
@@ -902,6 +1005,22 @@ test('the lr-run-flow after one that died stops the processes its run logs name,
   await delay(100);
   assert.equal(left.signalCode, 'SIGTERM');
   assert.equal(other.exitCode ?? other.signalCode, null);
+});
+
+test('on Windows, --resume never tree-kills a logged pid it cannot tell is still its own', async (t) => {
+  const old = mkdtempSync(join(tmpdir(), 'lr-left-'));
+  const gone = spawnSync('true').pid!; // no start time to compare, as on Windows, where there is no `ps`
+  const line = (o: object) => JSON.stringify(o) + '\n';
+  writeFileSync(join(old, '001-check.jsonl'), line({ kind: 'start' }) + line({ kind: 'pid', pid: gone, group: true, started: 'x' }));
+  const kill = t.mock.method(process, 'kill', (_pid: number, sig?: string | number) => {
+    if (sig === 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    return true;
+  });
+  assert.deepEqual(await stopLeftovers(old, 'win32'), { stopped: 0, unsure: [] });
+  assert.deepEqual(kill.mock.calls.map((c) => c.arguments), []);
+  // On macOS the same log still signals the group, whose shell has gone but whose children may not have.
+  assert.deepEqual(await stopLeftovers(old, 'darwin'), { stopped: 1, unsure: [] });
+  assert.deepEqual(kill.mock.calls[0].arguments, [-gone, 'SIGTERM']);
 });
 
 test('a second Ctrl+C kills a run that its stop did not end', { timeout: 10_000 }, async (t) => {
@@ -1047,6 +1166,8 @@ test('--resume refuses when the box is gone', async () => {
   const gone = fakeBox({ gone: true });
   assert.equal(await runFlow(['--resume', join('runs', STAMPED)], { ...s.deps, ...gone.deps }), 2);
   assert.ok(s.err.includes(`${join('runs', STAMPED)}: cannot resume: sandbox box-1 is gone: its edits cannot be resumed; start the flow again`), s.err.join('\n'));
+  // The runs page takes `-- resuming` as success, so a gone box refuses before it.
+  assert.ok(!s.out.some((l) => l.startsWith('-- resuming ')), s.out.join('\n'));
 });
 
 test('--resume refuses an opensandbox run whose box is not recorded, rather than run it on this machine', async () => {
@@ -1074,12 +1195,38 @@ test('an artifact a running agent produces is never pushed over its copy in the 
 test('a docker sandbox gives sandbox.env to agents only: a check gets none of it', () => {
   process.env.LR_TEST_TOKEN = 'secret';
   try {
-    const box = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_TEST_TOKEN'] }, '/art', tmpdir());
+    const box = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_TEST_TOKEN'] }, '/art', tmpdir(), '/data');
     assert.deepEqual(box({ online: true }).profile?.env, { LR_TEST_TOKEN: 'secret' });
     assert.deepEqual(box({}).profile?.env, {});
   } finally {
     delete process.env.LR_TEST_TOKEN;
   }
+});
+
+test("a docker box never sees Lamproom's data folder, where its API key and secrets are, even inside a mount", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'lr-root-')));
+  const data = join(root, 'data');
+  mkdirSync(data);
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), data);
+  const tmpfs = (args: string[]) => args.flatMap((a, i) => (a === '--tmpfs' ? [args[i + 1]] : []));
+  // the AI step's read-only mount of Lamproom's own code (flow-exec.ts), which is the repo the data folder sits in
+  assert.ok(tmpfs(dockerArgs(box({ online: true, mounts: [root] }).profile!, 'claude', [], '/work', [])).includes(data));
+  // a project whose folder holds the data folder: the box's cwd
+  assert.ok(tmpfs(dockerArgs(box({}).profile!, 'sh', [], root, [])).includes(data));
+  // a box that mounts nothing holding it gets no stray folder
+  assert.deepEqual(tmpfs(dockerArgs(box({}).profile!, 'sh', [], '/work', [])), ['/tmp']);
+});
+
+test("a data folder named in another letter case than on disk is still hidden from a box", (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lr-root-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'data'));
+  const typed = join(root, 'DATA');
+  if (!existsSync(typed)) return t.skip('this disk is case-sensitive');
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), typed);
+  const tmpfs = (args: string[]) => args.flatMap((a, i) => (a === '--tmpfs' ? [args[i + 1]] : []));
+  // the mount of Lamproom's own code is on-disk case (import.meta.url), as is this one
+  assert.ok(tmpfs(dockerArgs(box({ online: true, mounts: [root] }).profile!, 'claude', [], '/work', [])).includes(join(root, 'data')));
 });
 
 test("a project's .lamproom.yaml sets every box's memory and CPUs, and the run pins them", async () => {
@@ -1103,7 +1250,7 @@ test('a .lamproom.yaml lr-run-flow cannot read stops the run before it starts', 
 });
 
 test('a docker sandbox puts the run\'s limits on every container', () => {
-  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], limits: { memoryMb: 2048 } }, '/art', tmpdir());
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], limits: { memoryMb: 2048 } }, '/art', tmpdir(), '/data');
   assert.deepEqual(box({}).profile?.limits, { memoryMb: 2048 });
   assert.deepEqual(box({ online: true }).profile?.limits, { memoryMb: 2048 });
 });
@@ -1118,6 +1265,22 @@ test('LAMPROOM_RUNS_DIR names the folder run folders go in, as the runs page rea
   }
   assert.ok(existsSync(join(base, 'elsewhere', STAMPED, 'state.json')));
   assert.equal(existsSync(join(base, 'runs', STAMPED)), false);
+});
+
+test('printed commands quote a path with a space', async () => {
+  process.env.LAMPROOM_RUNS_DIR = 'my runs';
+  try {
+    const g = setup(GATE, { review: ['none'] });
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], g.deps), 3);
+    assert.equal(g.out.at(-1), `-- continue with: pnpm lr-run-flow --resume '${join('my runs', STAMPED)}'`);
+    const s = setup(BOXED(LINEAR));
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], { ...s.deps, ...fakeBox().deps }), 0, s.out.join('\n'));
+    const patch = join(s.base, 'my runs', STAMPED, 'changes.patch');
+    assert.ok(s.out.some((l) => l.endsWith(`git -C ${join(s.base, 'proj')} apply '${patch}'`)), s.out.join('\n'));
+    assert.ok(s.out.includes(`-- run folder ${join('my runs', STAMPED)}`), 'the run folder line stays unquoted: the page parses it');
+  } finally {
+    delete process.env.LAMPROOM_RUNS_DIR;
+  }
 });
 
 // --- the project's isolation tier
@@ -1199,7 +1362,7 @@ test('normal refuses a box without the login its agents need', async (t) => {
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 2);
   assert.deepEqual(err, [
     "CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. Run `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs",
-    "OPENROUTER_API_KEY is not set: a container cannot use this machine's login. Set OPENROUTER_API_KEY where Lamproom runs",
+    "OPENROUTER_API_KEY is not set: a container cannot use this machine's login. Save the key in Settings → LLM Provider → OpenRouter, or set OPENROUTER_API_KEY where Lamproom runs",
   ]);
   assert.equal(existsSync(join(base, 'runs')), false);
 });
@@ -1399,22 +1562,33 @@ test('a resume whose project no longer holds its folder is refused', { timeout: 
   assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: its folder is no longer in its project proj`]);
 });
 
+test("--resume refuses a pin naming another project than the folder's own", { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0.15'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  const file = join(s.base, 'data', 'projects.json');
+  const projects = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify([...projects, { ...projects[0], id: 'p-2', name: 'outer', slug: 'outer', repoPath: s.base }])); // the outer project owns proj too
+  editPin(join(s.runDir, 'flow.json'), (c) => void (c.isolation.projectId = 'p-2'));
+  assert.equal(await runFlow(['--resume', RUN_DIR, '--budget-usd', '1'], s.deps), 2, s.out.join('\n'));
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the pin names project p-2, but the folder belongs to proj; start the flow again`]);
+});
+
 test("a docker box mounts the repo's git dir read-only over the folder, so host-side git never runs a box's hooks", () => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'lr-gitdir-')));
   execFileSync('git', ['init', '-q'], { cwd: repo });
-  const profile = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', repo)({}).profile!;
+  const profile = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', repo, '/data')({}).profile!;
   const gitDir = join(repo, '.git');
   assert.ok(profile.mounts?.some((m) => m.source === gitDir && m.target === gitDir && m.readOnly), JSON.stringify(profile.mounts));
   const args = dockerArgs(profile, 'sh', [], repo, []);
   assert.ok(args.indexOf(`${repo}:${repo}`) < args.indexOf(`${gitDir}:${gitDir}:ro`), args.join(' '));
   // Not a repo: nothing to mount.
-  assert.deepEqual(sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir())({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
+  assert.deepEqual(sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), '/data')({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
 });
 
 test('an untrusted sandbox runs its containers under gVisor', () => {
-  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], gvisor: true }, '/art', tmpdir());
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], gvisor: true }, '/art', tmpdir(), '/data');
   assert.equal(box({}).profile?.tier, 'gvisor');
-  assert.equal(sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir())({}).profile?.tier, 'container');
+  assert.equal(sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), '/data')({}).profile?.tier, 'container');
 });
 
 test('a .git a box planted in the folder refuses the run before anything runs, --allow-dirty or not, and its config never runs', async (t) => {
@@ -1468,7 +1642,7 @@ test('ask me first refuses without --over-project-budget, and runs with it, capp
   const s = setup(CHAIN('0'));
   capProject(s, 1, 'ask');
   spentRun(s, '2026-10-01T08-00-00-other', 1.05);
-  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 4); // a refusal the page can lift
   assert.deepEqual(s.err, [`${OVER}; to run it anyway, add --over-project-budget`]);
   assert.equal(await runFlow([...RUN, '--over-project-budget', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.ok(s.out.includes('-- project budget: over its $1.00 for October 2026; running anyway (--over-project-budget)'), s.out.join('\n'));
@@ -1502,7 +1676,23 @@ test('ask me first: a run the cap paused resumes with --over-project-budget', { 
   spentRun(s, '2026-10-01T08-00-00-other', 0.85);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   assert.equal(s.out.at(-1), `-- continue with: pnpm lr-run-flow --resume ${RUN_DIR} --over-project-budget`);
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 4);
+  assert.equal(s.err.length, 1);
+  assert.match(s.err[0], /cannot resume: project proj has spent .*; to run it anyway, add --over-project-budget$/);
   assert.equal(await runFlow(['--resume', RUN_DIR, '--over-project-budget'], s.deps), 0, s.out.join('\n'));
+});
+
+test('both budgets spent at once: the end names both, and the hint carries both flags', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0.15'));
+  capProject(s, 1, 'ask');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.deepEqual(s.out.slice(-4), [
+    '-- flow paused: 2 runs, $0.20 of $0.15 spent, $0.00 wasted',
+    '-- the budget is spent: $0.20 of $0.15',
+    "-- the project's budget for October 2026 is spent: $1.05 of $1.00",
+    `-- continue with: pnpm lr-run-flow --resume ${RUN_DIR} --budget-usd <more> --over-project-budget`,
+  ]);
 });
 
 test("another run's spend counts while this one runs", { timeout: 10_000 }, async () => {
@@ -1538,6 +1728,52 @@ test('a cap raised in the project settings while a run goes applies at once', { 
   when(() => s.script.timeline.includes('start:plan'), () => capProject(s, 5, 'pause'));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.ok(Math.abs((s.script.specs[1].limits?.maxBudgetUsd ?? 0) - 4.05) < 1e-9, JSON.stringify(s.script.specs[1].limits));
+});
+
+test('a capped run keeps its last good cap when projects.json breaks mid-run', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'), { plan: ['slow'] });
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'projects.json'), '{oops'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+});
+
+test('a capped run keeps its last good app-level cap when settings.json breaks mid-run', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'), { plan: ['slow'] });
+  assert.ok(updateAppSettings(join(s.base, 'data'), { budget: { capUsd: 1, alertAt: 80, onLimit: 'pause' } }).ok);
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'settings.json'), '{oops'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+});
+
+test('a settings.json that does not parse refuses a start and a resume, naming the file and what to do', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'));
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n')); // paused by the cap
+  const file = join(s.base, 'data', 'settings.json');
+  writeFileSync(file, '{oops');
+  capProject(s, 5, 'pause'); // a resume would go on now
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.equal(s.err.length, 1);
+  assert.ok(s.err[0].startsWith(`flow.yaml: ${file} does not parse: `), s.err[0]);
+  assert.ok(s.err[0].endsWith('; fix or delete it, then start again'), s.err[0]);
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
+  assert.ok(s.err[1].startsWith(`${RUN_DIR}: cannot resume: ${file} does not parse: `), s.err[1]);
+  assert.ok(s.err[1].endsWith('; fix or delete it, then resume again'), s.err[1]);
+  rmSync(file);
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
+});
+
+test('a settings.json the schema refuses runs on the defaults, said in one line', async () => {
+  const s = setup(CHAIN('0'));
+  writeFileSync(join(s.base, 'data', 'settings.json'), JSON.stringify({ budget: 5 }));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.equal(s.out.filter((l) => l.startsWith('-- settings.json')).length, 1, s.out.join('\n'));
+  assert.match(s.out.find((l) => l.startsWith('-- settings.json'))!, /^-- settings\.json is not valid: budget: .+; this run uses the defaults$/);
+  assert.deepEqual(s.err, []);
 });
 
 // --- knowledge assets
@@ -1603,8 +1839,9 @@ test("an agent step gets Serena and graphify's report once they are built, and o
   const spec = s.script.specs[0];
   const serena = spec.tools?.find((t) => t.name === 'serena');
   assert.equal(serena?.command, 'uvx'); // Trusted: on this machine
-  assert.deepEqual(serena?.args?.slice(0, 7), ['-q', '--from', 'git+https://github.com/oraios/serena@5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc', 'serena', 'start-mcp-server', '--project', proj]);
+  assert.deepEqual(serena?.args?.slice(0, 8), ['-q', '--no-config', '--from', 'git+https://github.com/oraios/serena@5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc', 'serena', 'start-mcp-server', '--project', proj]);
   assert.equal(serena?.env?.SERENA_HOME, join(s.base, 'data', 'serena'));
+  assert.equal(serena?.env?.UV_NO_CONFIG, '1'); // nested uv calls (language servers) ignore the repo's config too
   assert.match(readFileSync(join(s.base, 'data', 'serena', 'serena_config.yml'), 'utf8'), /\.lamproom\/knowledge\/serena/);
   assert.match(spec.prompt.preamble, new RegExp(`graphify, built at abc1234; it may be older than the code\\): ${proj}/\\.lamproom/knowledge/graphify-out/GRAPH_REPORT\\.md`));
 
@@ -1621,6 +1858,17 @@ test("an agent step gets Serena and graphify's report once they are built, and o
   assert.equal(await runFlow([...RUN, 'flow.yaml'], unbuilt.deps), 0, unbuilt.err.join('\n'));
   assert.equal(unbuilt.script.specs[0].tools?.some((t) => t.name === 'serena'), false);
   assert.doesNotMatch(unbuilt.script.specs[0].prompt.preamble, /graphify/);
+});
+
+test("a box from another image gets graphify's report but not Serena", async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'x');
+  const s = setup(ONE_BUILD.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`));
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  builtMaps(s.base);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, true]); // lr-serena is only in lamproom's own image
 });
 
 // --- project memory
@@ -1675,12 +1923,19 @@ test('memory: a done run of a project with memory on saves its review, not a typ
 test('memory: with memory off the prompt is what it was, and nothing is saved or said', { timeout: 10_000 }, async () => {
   const s = memorySetup(false);
   addMemories(s.data, 'p-1', [{ text: 'Tests use vitest, run with pnpm test', source: { run: 'old' } }]);
-  const before = readFileSync(memoryFile(s.data, 'p-1'), 'utf8');
+  const before = s.memories();
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.equal(s.script.specs.length, 2);
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
   assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
-  assert.equal(readFileSync(memoryFile(s.data, 'p-1'), 'utf8'), before);
+  assert.deepEqual(s.memories(), before);
+});
+
+test('memory: with memory off, a projects.json broken mid-run prints no memory line', { timeout: 10_000 }, async () => {
+  const s = memorySetup(false, { plan: ['slow'] });
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'projects.json'), '{oops'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
 });
 
 test('memory: a failed or paused run saves nothing', { timeout: 10_000 }, async () => {
@@ -1689,36 +1944,76 @@ test('memory: a failed or paused run saves nothing', { timeout: 10_000 }, async 
   failed.deps.answer = deciding('fail').answer;
   assert.equal(await runFlow([...RUN, 'flow.yaml'], failed.deps), 1, failed.out.join('\n'));
   assert.ok(existsSync(join(failed.base, 'proj', '.lamproom', STAMPED, 'review_notes.md')));
-  assert.equal(existsSync(memoryFile(failed.data, 'p-1')), false);
+  assert.deepEqual(failed.memories(), []);
   assert.deepEqual(failed.out.filter((l) => l.startsWith('-- memory: saved')), []);
 
   // review reports no outcome, so it waits at a gate nobody is there for
   const paused = memorySetup(true, { [VITEST]: ['none'] }, GATE.replace('prompts/review.md }', 'prompts/review.md, produces: [review_notes] }'));
   delete paused.deps.answer;
   assert.equal(await runFlow([...RUN, 'flow.yaml'], paused.deps), 3, paused.out.join('\n'));
-  assert.equal(existsSync(memoryFile(paused.data, 'p-1')), false);
+  assert.deepEqual(paused.memories(), []);
 });
 
 test('memory: an unreadable store: the run goes on without memory, and its file is left alone', { timeout: 10_000 }, async () => {
   const s = memorySetup(true);
-  mkdirSync(join(s.data, 'memory'));
-  writeFileSync(memoryFile(s.data, 'p-1'), '{oops');
+  writeFileSync(join(s.data, 'lamproom.db'), '{oops');
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.ok(s.out.some((l) => /^-- memory: not read: .+; plan runs without it$/.test(l)), s.out.join('\n'));
   assert.ok(s.out.some((l) => /^-- memory: not saved: .+/.test(l)), s.out.join('\n'));
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
-  assert.equal(readFileSync(memoryFile(s.data, 'p-1'), 'utf8'), '{oops');
+  assert.equal(readFileSync(join(s.data, 'lamproom.db'), 'utf8'), '{oops');
 });
 
 test("memory: Lamproom's own runs neither recall nor save", { timeout: 10_000 }, async () => {
   const s = memorySetup(true, {}, MEMO, { 'data/internal/x/flow.yaml': MEMO, 'data/internal/x/prompts/plan.md': 'plan', 'data/internal/x/prompts/review.md': VITEST });
   addMemories(s.data, 'p-1', [{ text: 'Tests use vitest, run with pnpm test', source: { run: 'old' } }]);
-  const before = readFileSync(memoryFile(s.data, 'p-1'), 'utf8');
+  const before = s.memories();
   assert.equal(await runFlow([...RUN, 'data/internal/x/flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.equal(s.script.specs.length, 2);
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
   assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
-  assert.equal(readFileSync(memoryFile(s.data, 'p-1'), 'utf8'), before);
+  assert.deepEqual(s.memories(), before);
+});
+
+const SKIP = '-- project budget: this run spends nothing; the cap is not checked';
+
+test('a draft run, which spends nothing, passes a spent cap, at the start and on resume (DM-08)', { timeout: 10_000 }, async () => {
+  const s = setup(DRAFTED, { build: ['hang', 'pass'] });
+  draftProject(s.base);
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 1.05);
+  when(() => s.script.timeline.includes('start:build'), () => s.signals.emit('SIGINT'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 130, s.err.join('\n'));
+  assert.ok(s.out.includes(SKIP), s.out.join('\n'));
+  s.out.length = 0;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.err.join('\n'));
+  assert.ok(s.out.includes(SKIP), s.out.join('\n'));
+});
+
+test('a draft run is not paused mid-run by a cap that other runs spent', { timeout: 10_000 }, async () => {
+  const s = setup(DRAFTED + '  next: { prompt: prompts/b.md }\nedges:\n  - { from: build, to: next }\n', { build: ['slow'] });
+  draftProject(s.base);
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  when(() => s.script.timeline.includes('start:build'), () => spentRun(s, '2026-10-02T08-00-00-other', 5));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.concat(s.err).join('\n'));
+  assert.deepEqual(s.script.timeline.filter((x) => x.startsWith('start:')), ['start:build', 'start:b']);
+});
+
+test('a flow with no ai step passes a spent cap', async () => {
+  const s = setup(SHELL_ONLY);
+  capProject(s, 1, 'ask');
+  spentRun(s, '2026-10-01T08-00-00-other', 1.05);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes(SKIP), s.out.join('\n'));
+});
+
+test('a flow with an ai step that is not in draft mode still stops at a spent cap', async () => {
+  const s = setup(CHAIN('0'));
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 1.05);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.ok(!s.out.includes(SKIP));
 });
 
 // --- draft mode (specs/2026-11-30-draft-mode-free-router-design.md)
@@ -1734,7 +2029,7 @@ function draftProject(base: string, draft = true) {
   assert.ok(updateAppSettings(data, { opencodeModels: [{ ...router, approvedAt: '2026-11-30T00:00:00.000Z' }] }).ok);
 }
 const DRAFTED = 'budget_usd: 0\ndefaults: { adapter: claude-code, class: standard, effort: high, limits: { max_turns: 5 } }\nsteps:\n  build: { prompt: prompts/build.md }\n';
-const DRAFT_LINE = `-- build attempt 1 (opencode ${DRAFT_MODEL} (draft mode))`;
+const DRAFT_LINE = `-- build attempt 1 (opencode ${DRAFT_MODEL}, draft mode)`;
 
 test('a project in draft mode runs every ai step on OpenCode and the free router', async () => {
   const s = setup(DRAFTED);
@@ -1742,6 +2037,18 @@ test('a project in draft mode runs every ai step on OpenCode and the free router
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
   assert.deepEqual(s.script.specs.map((x) => [x.model, x.effort]), [[DRAFT_MODEL, undefined]]);
+});
+
+test('--check and --mermaid ignore draft mode: the router is neither resolved nor printed (DM-04)', async () => {
+  const s = setup(DRAFTED);
+  draftProject(s.base);
+  // An empty approved list would refuse DRAFT_MODEL in a run; a check or a diagram must not even look.
+  assert.ok(updateAppSettings(join(s.base, 'data'), { opencodeModels: [] }).ok);
+  for (const flag of ['--check', '--mermaid']) {
+    s.out.length = 0;
+    assert.equal(await runFlow([flag, ...RUN, 'flow.yaml'], s.deps), 0, `${flag}: ${s.err.join('\n')}`);
+    assert.ok(!s.out.concat(s.err).join('\n').includes(DRAFT_MODEL), flag);
+  }
 });
 
 test("--workspace keeps draft mode in the task's worktree", async () => {

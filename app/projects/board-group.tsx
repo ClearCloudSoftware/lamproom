@@ -5,16 +5,8 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
 import type { TaskRow } from './api.ts';
-import { taskId, type BoardIndex, type Group } from './board-model.ts';
+import { countedKids, kidsWord, taskId, type BoardIndex, type Group } from './board-model.ts';
 import { shownKey } from './task-sheet.tsx';
-
-/** The children a container's progress counts: an epic's stories, a story's tasks and bugs. Same rule as `groupColumn`. */
-export function countedKids(head: TaskRow, ix: BoardIndex): TaskRow[] {
-  const kids = ix.kids.get(taskId(head)) ?? [];
-  return (head.type === 'epic' ? kids.filter((k) => k.type === 'story') : kids).toSorted((a, b) =>
-    a.importKey.localeCompare(b.importKey, undefined, { numeric: true }),
-  );
-}
 
 /** The solid EPIC or outlined STORY tag. */
 export function TypeTag({ type }: { type: TaskType }) {
@@ -97,7 +89,7 @@ export function GroupBox({
         </span>
         <KidBar kids={countedKids(head, ix)} ix={ix} />
         <span>
-          {group.done} of {group.total} {epic ? 'stories' : 'tasks'} done · {head.type}: {ix.column.get(taskId(head))}
+          {group.done} of {group.total} {kidsWord(countedKids(head, ix))} done · {head.type}: {ix.column.get(taskId(head))}
           {group.folded && ` · ${hidden} hidden here`}
         </span>
       </div>

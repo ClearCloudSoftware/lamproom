@@ -75,7 +75,7 @@ export class OpencodeProvider implements AgentProvider {
     return id;
   }
 
-  async listModels(): Promise<ProviderModel[]> {
+  async listModels(signal?: AbortSignal): Promise<ProviderModel[]> {
     const configHome = await mkdtemp(join(tmpdir(), 'lr-oc-'));
     const password = randomBytes(24).toString('hex');
     let server: StartedServer | undefined;
@@ -92,7 +92,7 @@ export class OpencodeProvider implements AgentProvider {
         throwOnError: true,
         headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
       });
-      const { data } = await client.config.providers();
+      const { data } = await client.config.providers(undefined, { signal });
       if (!data) throw new Error('empty response from the opencode server');
       return modelsFromProviders(data.providers);
     } finally {
@@ -206,6 +206,10 @@ export class OpencodeProvider implements AgentProvider {
         if (spec.resume) await live(client.session.update({ sessionID: session.id, directory, permission: run.permission }));
         sessionID = session.id;
         emit({ type: 'system', sessionId: session.id, raw: session });
+
+        if (spec.effort && !pickVariant(spec.effort, variants)) {
+          emit({ type: 'warning', message: `${model} has no ${spec.effort} variant; running without effort` });
+        }
 
         // OpenCode logs a plugin that fails to load and carries on; never run unguarded while claiming tool_hooks.
         const marker = join(configHome, 'lamproom-guard.loaded');

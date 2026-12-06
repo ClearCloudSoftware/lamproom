@@ -1,14 +1,17 @@
 // Lamproom's desktop shell: starts the Next server with the system `node` and opens a window onto it.
 // The server keeps the system node so `flow-start`'s `spawn(process.execPath, …)` still runs lr-run-flow with it.
-import { app, BrowserWindow, dialog, shell } from 'electron';
-import { spawn } from 'node:child_process';
+import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import { spawn, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fullPath } from './path.js';
 
 // Before anything spawns: the server, and every run it starts, inherit this PATH.
 process.env.PATH = fullPath();
+// Runs the app starts carry this pid, and stop as the page's Stop would once the app is gone.
+process.env.LAMPROOM_APP_PID = String(process.pid);
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.argv.includes('--dev') ? 'dev' : 'start';
@@ -35,7 +38,7 @@ let server;
 
 async function serve(port) {
   const next = join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
-  server = spawn('node', [next, mode, '-H', HOST, '-p', String(port)], { cwd: root, stdio: 'inherit' });
+  server = spawn('node', [next, mode, '-H', HOST, '-p', String(port)], { cwd: root, stdio: 'inherit', windowsHide: true });
   server.once('error', (e) => fail(`Could not run node: ${e.message}. Lamproom needs node on PATH.`));
   server.once('exit', (code) => {
     server = undefined;
@@ -68,14 +71,31 @@ function open(url) {
   win.loadURL(url);
 }
 
-app.on('window-all-closed', () => app.quit()); // ponytail: quits on macOS too; the server dies with the window
+app.on('window-all-closed', () => app.quit()); // ponytail: quits on macOS too; the server dies with the window, and the app's runs notice within a second and stop within a few (`watchStop`)
 app.on('will-quit', () => {
   if (!server) return;
   server.removeAllListeners('exit');
-  server.kill();
+  if (process.platform !== 'win32') return server.kill();
+  // Windows: a kill ends `next` alone, so its whole tree goes, the runs it started too (D-15 (a): `--resume` continues them).
+  spawnSync('taskkill', ['/pid', String(server.pid), '/T', '/F'], { windowsHide: true });
 });
+
+// The API refuses writes without this install's key. The server makes `<data>/api-key` before it answers, so it is
+// there once `serve` returns; the window gets it as the cookie the printed link would set.
+async function handKey(url) {
+  const data = process.env.LAMPROOM_DATA_DIR ? resolve(root, process.env.LAMPROOM_DATA_DIR) : join(root, 'data');
+  const file = join(data, 'api-key');
+  let value;
+  try {
+    value = readFileSync(file, 'utf8').trim();
+  } catch (e) {
+    return fail(`Could not read Lamproom's key at ${file}: ${e.message}`);
+  }
+  await session.defaultSession.cookies.set({ url, name: 'lamproom_key', value, httpOnly: true, sameSite: 'strict', path: '/' });
+  return true;
+}
 
 app.whenReady().then(async () => {
   const url = await serve(await pickPort());
-  if (url) open(url);
+  if (url && (await handKey(url))) open(url);
 });

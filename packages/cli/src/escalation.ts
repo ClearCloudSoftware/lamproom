@@ -19,7 +19,7 @@ import { findProject } from './isolation.ts';
 import { projectSpendUsd, readProjects } from './projects.ts';
 import { resolveSettings } from './settings.ts';
 import { answersFromView, askMessage, askModal, type Blocks, clip, closedMessage, noteMessage, noticeModal, type Where } from './slack-blocks.ts';
-import { connectSocket, slackCall, type SocketState, slackTokens } from './slack.ts';
+import { connectSocket, REFUSED, slackCall, type SocketState, slackTokens } from './slack.ts';
 
 /** One escalated ask, keyed `<run>/<id>`: where it went (`slackChannel`, `ts` once posted) and how it ended (`closed`). */
 export interface Escalated {
@@ -33,8 +33,11 @@ export interface Escalated {
   /** `painted`: the message says so, or has nothing to repaint. */
   closed?: { by: Where | null; at: string; answers?: Answers; slackUser?: string; painted: boolean };
 }
-/** `budget`: what was posted per `<project id>/<month>`; `problems`: the last refusal per channel, cleared by a post. */
-export interface Escalations { asks: Record<string, Escalated>; budget: Record<string, { alert?: true; cap?: true; triedAt?: string }>; problems: Record<string, string> }
+/**
+ * `budget`: what was posted per `<project id>/<month>`; `problems`: the last refusal per channel, or under `TOKEN` when
+ * Slack refused the bot token, cleared by a post; `tokenRefusedAt`: when, so nothing posts for a minute after.
+ */
+export interface Escalations { asks: Record<string, Escalated>; budget: Record<string, { alert?: true; cap?: true; triedAt?: string }>; problems: Record<string, string>; tokenRefusedAt?: string }
 export interface TickOptions { now?: number; base?: string; log?: (line: string) => void }
 
 const RETRY_MS = 60_000;
@@ -45,12 +48,13 @@ const KEEP_MS = 7 * 24 * 3600_000;
 const ID = /^[\w-]+$/;
 const iso = (ms: number) => new Date(ms).toISOString();
 const fileOf = (dataDir: string) => join(dataDir, 'escalations.json');
+const TOKEN = 'the bot token';
 const offline = (error: string) => error.startsWith('Slack did not answer');
 
 export function readEscalations(dataDir: string): Escalations {
   try {
     const s = isFile(fileOf(dataDir)) ? (JSON.parse(readFileSync(fileOf(dataDir), 'utf8')) as Partial<Escalations>) : {};
-    return { asks: s.asks ?? {}, budget: s.budget ?? {}, problems: s.problems ?? {} };
+    return { asks: s.asks ?? {}, budget: s.budget ?? {}, problems: s.problems ?? {}, ...(s.tokenRefusedAt && { tokenRefusedAt: s.tokenRefusedAt }) };
   } catch {
     return { asks: {}, budget: {}, problems: {} }; // ponytail: a file that does not parse starts over; only this module writes it
   }
@@ -67,16 +71,39 @@ const WHY: Record<string, string> = {
   channel_not_found: 'no such channel',
   is_archived: 'the channel is archived',
 };
-/** Records Slack's refusal against the channel, or clears it after a post went through; a network failure is neither. */
-const noteProblem = (s: Escalations, channel: string, error: string | undefined) => {
-  if (error === undefined) delete s.problems[channel];
-  else if (!offline(error)) s.problems[channel] = WHY[error] ?? error;
+/**
+ * Records Slack's refusal, or clears it after a post went through; a network failure is neither. A refused token is one
+ * problem of the connection, not of each channel, and holds posting for `RETRY_MS`.
+ */
+const noteProblem = (s: Escalations, channel: string, error: string | undefined, now: number) => {
+  if (error === undefined) {
+    delete s.problems[channel];
+    delete s.problems[TOKEN];
+    delete s.tokenRefusedAt;
+  } else if (REFUSED.has(error)) {
+    s.problems[TOKEN] = `Slack refused it (${error})`;
+    s.tokenRefusedAt = iso(now);
+  } else if (!offline(error)) s.problems[channel] = WHY[error] ?? error;
+};
+const tokenHeld = (dataDir: string, now: number) => {
+  const at = readEscalations(dataDir).tokenRefusedAt;
+  return !!at && now - Date.parse(at) < RETRY_MS;
 };
 
-/** The project page's line about the channel it escalates to, when Slack last refused it. */
+/** Forgets Slack's refusal of the bot token, and its hold on posting: the token was replaced or removed. */
+export function forgetTokenRefusal(dataDir: string): void {
+  const { problems, tokenRefusedAt } = readEscalations(dataDir);
+  if (problems[TOKEN] === undefined && tokenRefusedAt === undefined) return; // no file made for nothing
+  update(dataDir, (s) => {
+    delete s.problems[TOKEN];
+    delete s.tokenRefusedAt;
+  });
+}
+
+/** The project page's lines about the connection and the channel it escalates to, when Slack last refused either. */
 export function slackProblems(dataDir: string, channel: string): string[] {
-  const why = readEscalations(dataDir).problems[channel];
-  return why ? [`Slack: ${channel}: ${why}`] : [];
+  const { problems } = readEscalations(dataDir);
+  return [TOKEN, channel].filter((k) => problems[k]).map((k) => `Slack: ${k}: ${problems[k]}`);
 }
 
 /** Each run folder's project, its escalation and budget settings resolved now, so a change applies to waiting questions. */
@@ -137,12 +164,15 @@ export async function escalationTick(dataDir: string, runsDir: string, o: TickOp
       }
       return;
     }
+    if (tokenHeld(dataDir, now)) return; // Slack just refused the token: the next try is a minute on, for one ask
     posts++;
+    update(dataDir, (s) => void (s.asks[key] = entry)); // before the post: an answer landing meanwhile finds it, and keeps its source
     const res = await post(bot, ctx.escalation.channel, askMessage({ project: ctx.project, run: r.name, ask, address: ctx.address }), o.base);
     if (!res.ok) log(`-- escalation: ${ctx.project}: could not post to ${ctx.escalation.channel}: ${res.error}`);
     update(dataDir, (s) => {
-      s.asks[key] = { ...entry, ...(res.ok ? { slackChannel: String(res.channel), ts: String(res.ts) } : { error: res.error }) };
-      noteProblem(s, ctx.escalation.channel, res.ok ? undefined : res.error);
+      const closed = s.asks[key]?.closed; // answered meanwhile: now there is a message to repaint, unless the post failed
+      s.asks[key] = { ...entry, ...(res.ok ? { slackChannel: String(res.channel), ts: String(res.ts) } : { error: res.error }), ...(closed && { closed: { ...closed, painted: !res.ok } }) };
+      noteProblem(s, ctx.escalation.channel, res.ok ? undefined : res.error, now);
     });
   };
   for (const r of runs) {
@@ -198,7 +228,7 @@ async function budgetTick(dataDir: string, runs: ReturnType<typeof listRuns>, no
     const key = `${p.id}/${month}`;
     const done = readEscalations(dataDir).budget[key] ?? {};
     const which = st.over ? (done.cap ? null : 'cap') : st.alert && !done.alert ? 'alert' : null;
-    if (!which || (done.triedAt && now - Date.parse(done.triedAt) < RETRY_MS)) continue;
+    if (!which || (done.triedAt && now - Date.parse(done.triedAt) < RETRY_MS) || (bot && tokenHeld(dataDir, now))) continue;
     const of = `its $${b.capUsd.toFixed(2)} for ${monthName(month)}`;
     const text =
       which === 'alert'
@@ -211,11 +241,11 @@ async function budgetTick(dataDir: string, runs: ReturnType<typeof listRuns>, no
     update(dataDir, (x) => {
       if (res && !res.ok) {
         x.budget[key] = { ...done, triedAt: iso(now) };
-        noteProblem(x, channel, res.error);
+        noteProblem(x, channel, res.error, now);
         return;
       }
       x.budget[key] = { alert: true, ...(which === 'cap' && { cap: true }) }; // the cap posted means the alert needs no post
-      if (res) noteProblem(x, channel, undefined);
+      if (res) noteProblem(x, channel, undefined, now);
     });
   }
 }
@@ -223,23 +253,27 @@ async function budgetTick(dataDir: string, runs: ReturnType<typeof listRuns>, no
 /** The page (or Slack) answered `<run>/<id>`: if it was escalated, its message says so now. */
 export async function noteAnswered(dataDir: string, runsDir: string, run: string, id: string, answers: Record<string, unknown>, by: 'Lamproom' | 'Slack', o: { slackUser?: string; base?: string } = {}): Promise<void> {
   const key = `${run}/${id}`;
-  let e: Escalated | undefined;
-  update(dataDir, (s) => {
-    const x = s.asks[key];
-    if (!x || x.closed) return;
-    const picked: Answers = Object.fromEntries(x.ask.questions.map((q) => [q.id, (answers[q.id] === '' ? null : (answers[q.id] ?? null)) as Answers[string]]));
-    x.closed = { by, at: new Date().toISOString(), answers: picked, ...(o.slackUser && { slackUser: o.slackUser }), painted: !x.ts };
-    e = x;
-  });
-  if (e?.ts) await paint(dataDir, key, e, o.base);
+  try {
+    let e: Escalated | undefined;
+    update(dataDir, (s) => {
+      const x = s.asks[key];
+      if (!x || x.closed) return;
+      const picked: Answers = Object.fromEntries(x.ask.questions.map((q) => [q.id, (answers[q.id] === '' ? null : (answers[q.id] ?? null)) as Answers[string]]));
+      x.closed = { by, at: new Date().toISOString(), answers: picked, ...(o.slackUser && { slackUser: o.slackUser }), painted: !x.ts };
+      e = x;
+    });
+    if (e?.ts) await paint(dataDir, key, e, o.base);
+  } catch (err) {
+    console.error(`-- escalation: ${(err as Error).message}`); // the answer is already written; only the note failed
+  }
 }
 
-/** Why `<run>/<id>` can no longer be answered, or undefined while it still can. */
-function closedText(dataDir: string, runsDir: string, run: string, id: string): string | undefined {
-  const by = readEscalations(dataDir).asks[`${run}/${id}`]?.closed?.by;
-  if (by) return `Already answered in ${by}.`;
-  const open = readRun(runsDir, run)?.asks.some((a) => a.id === id);
-  return open ? undefined : 'No longer waiting.';
+/** Why `<run>/<id>` can no longer be answered, or undefined while it still can: its host is alive and the ask is there. */
+export function closedText(dataDir: string, runsDir: string, run: string, id: string): string | undefined {
+  const c = readEscalations(dataDir).asks[`${run}/${id}`]?.closed;
+  if (c) return c.by ? `Already answered in ${c.by}.` : 'No longer waiting.';
+  const r = readRun(runsDir, run);
+  return r?.page && r.asks.some((a) => a.id === id) ? undefined : 'No longer waiting.';
 }
 
 /**
@@ -297,8 +331,8 @@ export interface EscalationHost {
   /** For tests: stops the pass and the socket, and forgets the host. */
   stop(): void;
 }
-const G = globalThis as { __fbEscalation?: EscalationHost };
-export const escalationHost = (): EscalationHost | undefined => G.__fbEscalation;
+const G = globalThis as { __lrEscalation?: EscalationHost };
+export const escalationHost = (): EscalationHost | undefined => G.__lrEscalation;
 
 /**
  * Once per server process (a dev server's reloads import this again): a Socket Mode connection while both tokens are
@@ -306,7 +340,7 @@ export const escalationHost = (): EscalationHost | undefined => G.__fbEscalation
  */
 // ponytail: a pass every 15 s reads every run folder; a file watcher on the runs folder if there get to be thousands
 export function startEscalation(dataDir: string, runsDir: string, o: { everyMs?: number; base?: string } = {}): EscalationHost {
-  if (G.__fbEscalation) return G.__fbEscalation;
+  if (G.__lrEscalation) return G.__lrEscalation;
   let state: SocketState | { state: 'off' } = { state: 'off' };
   let sock: { close(): void } | undefined;
   let gen = 0; // a closed socket's late state never overwrites the new one's
@@ -349,10 +383,10 @@ export function startEscalation(dataDir: string, runsDir: string, o: { everyMs?:
       clearInterval(timer);
       sock?.close();
       sock = undefined;
-      if (G.__fbEscalation === host) delete G.__fbEscalation;
+      if (G.__lrEscalation === host) delete G.__lrEscalation;
     },
   };
-  G.__fbEscalation = host;
+  G.__lrEscalation = host;
   connect();
   return host;
 }

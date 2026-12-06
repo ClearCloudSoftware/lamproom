@@ -63,7 +63,9 @@ const ERRORS: [string, string, string, boolean][] = [
   ["yamlgraph's fan-out list", change('- { from: plan, to: implement }', '- { from: plan, to: [implement, tests] }'), 'edges.0.to: one step name; write one edge per pair of steps', true],
   ["a yamlgraph condition", change('condition: on_pass }', 'condition: critique.score < 0.8 }'), 'edges.4.condition: must be always, on_pass or on_fail', true],
   ["yamlgraph's START", withEdge(DELIVERY, '{ from: START, to: plan }'), 'edges.7.from: no START or END here; a flow starts at the step no edge points to (or the one entry: names) and ends when nothing is left to run', true],
-  ['a step name YAML reads as a number', change('  check: {', '  007: {'), 'steps.007: YAML reads this name as a number; quote it: "007"', false],
+  ['a step name YAML reads as a number', change('  check: {', '  007: {'), 'steps.007: a step name needs a letter; JavaScript would move it to the front', false],
+  ['a step name YAML reads as a boolean', change('  check: {', '  true: {'), 'steps.true: YAML reads this name as a boolean; quote it: "true"', false],
+  ['an all-digit step name, quoted', change('  check: {', '  "7": {'), 'steps.7: a step name needs a letter; JavaScript would move it to the front', false],
   ['an edge end YAML reads as a number', withEdge(DELIVERY, '{ from: review, to: 7 }'), 'edges.7.to: YAML reads 7 as a number; quote the step name', true],
   ['an entry naming no step', change('budget_usd: 0', 'budget_usd: 0\nentry: nope'), 'entry: unknown step "nope"', true],
   ['a rework route beside another on_fail route', withEdge(change('  review: {', '  notify: { shell: "true" }\n  review: {'), '{ from: check, to: notify, condition: on_fail }'),
@@ -85,6 +87,42 @@ test('each problem in a flow file gives its own error line', () => {
     assert.ok(!r.ok, `${what}: loaded`);
     if (only) assert.deepEqual(r.errors, [want], what);
     else assert.ok(r.errors.includes(want), `${what}: ${JSON.stringify(r.errors)}`);
+  }
+});
+
+test('warnings: a failed check that goes on ungated; no shipped flow gets it', () => {
+  const check = (edges: string) => loadFlow('flow.yaml', flowProject(`
+budget_usd: 0
+defaults: { adapter: claude-code, model: sonnet, limits: { max_turns: 5 } }
+steps:
+  check: { shell: "false" }
+  review: { prompt: prompts/a.md }
+  fix: { prompt: prompts/a.md }
+edges:
+  - { from: review, to: fix }
+${edges}`));
+  const WARN = 'steps.check: a failed check still goes on to review; give the route condition: on_pass to stop on a failure';
+  const ungated = check('  - { from: check, to: review }\n');
+  assert.deepEqual(ungated.ok ? ungated.config.warnings : ungated.errors, [WARN]);
+  // a route that reads the verdict, or a step nothing follows, is no warning
+  for (const edges of ['  - { from: check, to: review, condition: on_pass }\n', '  - { from: check, to: review }\n  - { from: check, to: fix, condition: on_fail }\n', '  - { from: review, to: check }\n']) {
+    const r = check(edges);
+    assert.ok(!r.ok || !r.config.warnings.includes(WARN), edges);
+  }
+  const gated = loadFlow('flow.yaml', flowProject(`
+budget_usd: 0
+defaults: { adapter: claude-code, model: sonnet, limits: { max_turns: 5 } }
+steps:
+  check: { shell: "false", gate: approval }
+  review: { prompt: prompts/a.md }
+edges:
+  - { from: check, to: review }
+`));
+  assert.deepEqual(gated.ok ? gated.config.warnings : gated.errors, []); // a person reads the failure first
+  const root = join(import.meta.dirname, '../../..');
+  for (const file of ['flows/delivery.yaml', 'flows/review-loop.yaml', 'flows/opencode-trial.yaml', 'internal/repo-analyst/flow.yaml', 'internal/backlog-importer/flow.yaml']) {
+    const r = loadFlow(file, root);
+    assert.ok(!r.ok || !r.config.warnings.some((w) => w.includes('a failed check')), file);
   }
 });
 
@@ -367,6 +405,15 @@ test('a draft run is refused when the free router is not approved, and warned of
   const r = loadFlow('flow.yaml', base, DRAFT_IN, undefined, modelRules(data));
   assert.ok(r.ok, JSON.stringify(r));
   assert.ok(r.config.warnings.includes(`steps.x.model: ${DRAFT_MODEL} is ${FREE_WARNING}`), r.config.warnings.join('\n'));
+});
+
+test("a flow's own sandbox lists get what the free router needs in a draft run, and keep their own", () => {
+  const os = loadFlow('flow.yaml', osb(', egress: [registry.npmjs.org], credentials: [CLAUDE_CODE_OAUTH_TOKEN]'), DRAFT_IN);
+  assert.ok(os.ok, JSON.stringify(os));
+  assert.deepEqual(os.config.sandbox?.runtime === 'opensandbox' && [os.config.sandbox.egress, os.config.sandbox.credentials], [['registry.npmjs.org', 'openrouter.ai'], ['CLAUDE_CODE_OAUTH_TOKEN', 'OPENROUTER_API_KEY']]);
+  const dk = loadFlow('flow.yaml', flowProject(`sandbox: { image: alpine, env: [FOO] }\n${DELIVERY}`), DRAFT_IN);
+  assert.ok(dk.ok, JSON.stringify(dk));
+  assert.deepEqual(dk.config.sandbox?.runtime === 'docker' && dk.config.sandbox.env, ['FOO', 'OPENROUTER_API_KEY']);
 });
 
 test("a plugin command, which only Claude Code runs, refuses a draft run instead of running without it", () => {

@@ -56,7 +56,8 @@
             "name": "Feature"
           },
           "parent": {
-            "number": 42
+            "number": 42,
+            "url": "https://github.com/octokit/octokit.js/issues/42"
           }
         },
         {

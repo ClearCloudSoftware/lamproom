@@ -29,7 +29,7 @@ pnpm test:packages
 
 Expect no type errors and 226 tests: 212 pass, 14 skipped (the live ones), `fail 0`. This covers YAML validation, the YAML-to-run mapping, the guards, asking and answering questions, logging, exit codes and Ctrl+C handling, using fake CLIs, a fake OpenCode server and a replay provider, which spend nothing.
 
-The free suite cannot spend money: `pnpm test:packages` blanks `LAMPROOM_LIVE`, so the live files show as skipped even when you have exported it. Every test file removes the temp folders it creates.
+The free suite cannot spend money: `pnpm test:packages` never loads a `*-live` file, so exporting `LAMPROOM_LIVE` changes nothing. Every test file removes the temp folders it creates.
 
 ## 2. Live tests (costs a little)
 

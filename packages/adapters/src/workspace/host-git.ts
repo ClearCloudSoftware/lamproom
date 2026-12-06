@@ -82,6 +82,7 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
     cwd,
     env: { ...process.env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree },
     encoding: opts.buffer ? 'buffer' : 'utf8',
+    windowsHide: true,
     ...(opts.maxBuffer && { maxBuffer: opts.maxBuffer }),
   });
 }

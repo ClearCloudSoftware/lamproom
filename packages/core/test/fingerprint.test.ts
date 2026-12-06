@@ -17,3 +17,14 @@ test('a different failure changes it', () => {
   assert.notEqual(fingerprint('at /p/src/a.ts'), fingerprint('at /p/src/b.ts'));
   assert.match(fingerprint('x'), /^[0-9a-f]{64}$/);
 });
+
+test('Windows paths are cut to their last segment', () => {
+  assert.equal(fingerprint('at C:\\Users\\a\\p\\src\\t.ts:3:5'), fingerprint('at D:\\work\\x\\src\\t.ts:9:1'));
+  assert.equal(fingerprint('at C:/Users/a/p/src/t.ts:3:5'), fingerprint('at D:/work/x/src/t.ts:9:1'));
+  assert.notEqual(fingerprint('at C:\\p\\a.ts'), fingerprint('at C:\\p\\b.ts'));
+});
+
+test('relative paths and urls are left as they are', () => {
+  assert.notEqual(fingerprint('src/a.ts failed'), fingerprint('src/b.ts failed'));
+  assert.notEqual(fingerprint('GET http://host/a failed'), fingerprint('GET http://host/b failed'));
+});
