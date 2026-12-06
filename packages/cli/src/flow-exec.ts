@@ -305,7 +305,7 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
         // In a sandbox the shim reaches the broker over TCP: a Unix socket cannot cross Docker Desktop's VM.
         // In an OpenSandbox box it reaches it through the relay's tunnel: the box cannot dial this machine at all.
         const token = ctx.sandbox && !ctx.pull && randomBytes(24).toString('hex');
-        // A container sees the run folder read-only: the verdict is written in tmp and kept in the run folder after.
+        // A container does not see the run folder: the verdict is written in the step's tmp and copied into the run folder after.
         if (token) outcomeFile = join(tmp, 'outcome.json');
         if (ctx.pull) hostDir = runTemp('lr-h-'); // apart from tmp, which is copied into the box
         broker = await startBroker(token ? { token } : askAddress(hostDir ?? tmp), ctx.answer, {

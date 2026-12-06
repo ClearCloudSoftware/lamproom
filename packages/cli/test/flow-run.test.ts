@@ -1551,6 +1551,16 @@ test('--resume with a run key that is not one refuses in words, not a stack trac
   assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: ${key} is not a Lamproom key: delete it and start the flow again`]);
 });
 
+test('a run key that is not one refuses the start in words, and leaves no run folder', { timeout: 10_000 }, async () => {
+  const s = setup(SHELL_ONLY);
+  const key = join(s.base, 'data', 'run-key');
+  mkdirSync(join(s.base, 'data'), { recursive: true });
+  writeFileSync(key, 'nope');
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.deepEqual(s.err, [`flow.yaml: ${key} is not a Lamproom key: delete it and start the flow again`]);
+  assert.ok(!existsSync(s.runDir));
+});
+
 test('the run key is made once, readable only by you', { timeout: 10_000 }, async () => {
   const s = setup(SHELL_ONLY);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0);
@@ -1820,6 +1830,17 @@ test('a settings.json that does not parse refuses a start and a resume, naming t
   assert.ok(s.err[1].endsWith('; fix or delete it, then resume again'), s.err[1]);
   rmSync(file);
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
+});
+
+test('a settings.json holding an array or null refuses a start, as a file that is not an object', async () => {
+  for (const text of ['[]', 'null']) {
+    const s = setup(SHELL_ONLY);
+    const file = join(s.base, 'data', 'settings.json');
+    mkdirSync(join(s.base, 'data'), { recursive: true });
+    writeFileSync(file, text);
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2, text);
+    assert.deepEqual(s.err, [`flow.yaml: ${file} does not parse: it is not a JSON object; fix or delete it, then start again`], text);
+  }
 });
 
 test('a settings.json the schema refuses runs on the defaults, said in one line', async () => {

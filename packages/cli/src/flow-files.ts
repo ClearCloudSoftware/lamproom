@@ -193,22 +193,26 @@ export type PromptSave = { ok: true; file: PromptFile } | { ok: false; conflict:
 /** `rel` as a file inside `dir`, or undefined: no absolute or `~` path, no `..` out, no recipe, no symlink out. */
 function promptPath(dir: string, rel: string): string | undefined {
   if (!rel || isAbsolute(rel) || rel.startsWith('~') || rel.endsWith('.yaml')) return undefined;
-  const root = realpathSync(dir);
+  let root: string;
+  try {
+    root = realpathSync(dir);
+  } catch {
+    return undefined;
+  }
   const abs = resolve(root, rel);
   const inside = (p: string) => {
     const r = relative(root, p);
     return r !== '' && !r.startsWith('..') && !isAbsolute(r);
   };
   if (!inside(abs)) return undefined;
-  let at = abs; // the nearest part that exists, a dangling link included, must not lead out through a symlink
-  while (!lstatSync(at, { throwIfNoEntry: false })) at = dirname(at);
-  let real: string;
+  // ponytail: a swap between this check and the caller's write is not closed; that needs O_NOFOLLOW opens, which Windows lacks
   try {
-    real = realpathSync(at);
+    let at = abs; // the nearest part that exists, a dangling link included, must not lead out through a symlink
+    while (!lstatSync(at, { throwIfNoEntry: false })) at = dirname(at);
+    if (at !== root && !inside(realpathSync(at))) return undefined;
   } catch {
-    return undefined; // a dangling link leads nowhere that can be checked
+    return undefined; // a path under a file, a link loop, a dangling link, no access: nothing that can be checked
   }
-  if (at !== root && !inside(real)) return undefined;
   if (existsSync(abs) && !isFile(abs)) return undefined;
   return abs;
 }

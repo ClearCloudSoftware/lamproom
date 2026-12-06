@@ -298,7 +298,14 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
       if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
     }
     const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null }, null, 2) + '\n';
-    writePin(dataDir, runDir, pinned);
+    try {
+      writePin(dataDir, runDir, pinned);
+    } catch (e) {
+      printErr(`${yaml}: ${(e as Error).message}`);
+      rmSync(runDir, { recursive: true, force: true });
+      rmSync(artifactsDir, { recursive: true, force: true });
+      return 2;
+    }
 
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);

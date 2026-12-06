@@ -161,3 +161,11 @@ test('a prompt saved through a dangling link is refused, and nothing is written 
   assert.ok(!existsSync(join(outside, 'planted.md')));
   assert.ok(!existsSync(join(outside, 'sub')));
 });
+
+test('a prompt path under a regular file is refused, not thrown', () => {
+  const dir = flowProject(DELIVERY);
+  writeFileSync(join(dir, 'p.md'), 'text');
+  assert.equal(readPrompt(dir, 'p.md/x.md'), undefined);
+  assert.equal(writePrompt(dir, 'p.md/x.md', 'x', null).ok, false);
+  assert.equal(readFileSync(join(dir, 'p.md'), 'utf8'), 'text');
+});
