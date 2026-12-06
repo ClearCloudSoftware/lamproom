@@ -17,7 +17,7 @@ import { noTerminal, terminalAnswerer } from './ask/terminal.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
-import { artifactPath, execAi, execShell, processStart, shellEnv } from './flow-exec.ts';
+import { artifactPath, execAi, execManual, execShell, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
@@ -158,8 +158,9 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
       r.refused.forEach((l) => printErr(l));
       return 2;
     }
-    if (noOneAsks(r.isolation, steps, !!v.page, deps)) {
-      printErr(`${yaml}: ${NO_ONE}`);
+    const mute = noOneAsks(r.isolation, steps, !!v.page, deps);
+    if (mute) {
+      printErr(`${yaml}: ${mute}`);
       return 2;
     }
     isolated = r;
@@ -187,7 +188,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
   }
   const config = loaded.config;
   if (v.mermaid) {
-    toMermaid(config.flow).split('\n').forEach((l) => print(l));
+    toMermaid(config.flow, config.steps).split('\n').forEach((l) => print(l));
     return 0;
   }
   config.warnings.forEach((w) => print(`-- warning: ${w}`));
@@ -363,9 +364,13 @@ function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { ser
 }
 
 const NO_ONE = 'this project is Trusted, so agents ask before edits and shell commands, and no one can answer here; run it in a terminal or from the runs page';
-/** True when the run's agents would ask before edits and shell commands and neither a terminal nor the page can answer. */
-const noOneAsks = (iso: Isolation, steps: FlowConfig['steps'], page: boolean, deps: RunDeps) =>
-  iso.approvals && Object.values(steps).some((s) => s.kind === 'ai') && !page && !(deps.canAsk ?? (!!deps.answer || !!process.stdin.isTTY));
+const NO_ONE_MANUAL = 'this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page';
+/** Why the run is refused when its agents would ask before edits and shell commands, or it has a manual step, and neither a terminal nor the page can answer. */
+const noOneAsks = (iso: Isolation, steps: FlowConfig['steps'], page: boolean, deps: RunDeps): string | undefined => {
+  if (page || (deps.canAsk ?? (!!deps.answer || !!process.stdin.isTTY))) return undefined;
+  const kinds = Object.values(steps).map((s) => s.kind);
+  return kinds.includes('manual') ? NO_ONE_MANUAL : iso.approvals && kinds.includes('ai') ? NO_ONE : undefined;
+};
 
 /** Where run folders go: LAMPROOM_RUNS_DIR, which the runs page sets, else runs/ where lr-run-flow starts. */
 const runsDirOf = (deps: RunDeps) => (process.env.LAMPROOM_RUNS_DIR ? resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR) : join(deps.cwd, 'runs'));
@@ -707,7 +712,8 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const bare = (sb: Sandbox | undefined) => sb && { ...sb, limits: undefined, egress: undefined };
   const same = isDeepStrictEqual(bare(now.sandbox), bare(pinned.config.sandbox)) && (!was || (was.tier === now.isolation.tier && was.approvals === now.isolation.approvals));
   if (!same) return refuse(EDITED);
-  if (noOneAsks(now.isolation, pinned.config.steps, !!given.page, deps)) return refuse(NO_ONE);
+  const mute = noOneAsks(now.isolation, pinned.config.steps, !!given.page, deps);
+  if (mute) return refuse(mute);
   const config = { ...pinned.config, isolation: now.isolation, budgetUsd: given.budget ?? pinned.config.budgetUsd ?? 0 };
   const held = parseJson(readText(join(runDir, 'sandbox.json'))) as { id?: unknown; token?: unknown } | undefined;
   const recorded = typeof held?.id === 'string' && typeof held.token === 'string' ? { id: held.id, token: held.token } : undefined;
@@ -1082,11 +1088,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     // In a box, an agent's outputs are newest there until it ends: no other step's push may overwrite them.
     const mine = step.kind === 'ai' && d.box ? produces.map((type) => artifactPath(d.artifactsDir, type)) : [];
     for (const f of mine) producing.add(f);
-    show(`-- ${cmd.step} attempt ${cmd.attempt} (${step.kind === 'shell' ? 'shell' : `${step.run.adapter} ${step.run.spec.model}${step.draft ? ', draft mode' : step.resolved ? `, ${step.resolved.class} in ${step.resolved.profile}` : ''}`})`);
+    show(`-- ${cmd.step} attempt ${cmd.attempt} (${step.kind === 'shell' || step.kind === 'manual' ? step.kind : `${step.run.adapter} ${step.run.spec.model}${step.draft ? ', draft mode' : step.resolved ? `, ${step.resolved.class} in ${step.resolved.profile}` : ''}`})`);
     mkdirSync(d.runDir, { recursive: true });
     mkdirSync(d.artifactsDir, { recursive: true });
     // timeout_minutes counts the run's own time: the clock stops while one of its questions waits for a person.
-    const minutes = step.timeoutMinutes;
+    const minutes = step.kind === 'manual' ? undefined : step.timeoutMinutes;
     let left = minutes === undefined ? undefined : Math.min(minutes * 60_000, MAX_TIMER_MS);
     let timer: NodeJS.Timeout | undefined;
     let since = 0;
@@ -1118,7 +1124,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     // ponytail: parallel runs may each spend all that is left; the ceiling is checked again as each one ends.
     const mayStill = Math.min(budget > 0 ? budget - sumCost(state.runs) : Infinity, projectLeft());
     const capUsd = mayStill === Infinity ? undefined : mayStill;
-    const run = step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx) : execAi(step.run, cmd, produces, runCtx, { verdict: step.verdict, capUsd });
+    const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx) : step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx) : execAi(step.run, cmd, produces, runCtx, { verdict: step.verdict, capUsd });
     live.set(cmd.run, { cmd, run });
     void run.ended.then(() => mine.forEach((f) => producing.delete(f))); // pulled back by now: the host's copy is current
     running.add(run);
@@ -1136,9 +1142,12 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       })
       .catch(crash);
   };
+  /** A manual step only waits for a person; it never counts toward --max-runs. */
+  const manual = (c: RunCommand) => config.steps[c.step].kind === 'manual';
   const pump = () => {
-    for (let i = 0; !stopping && !pausing && i < queued.length && live.size < d.maxRuns; ) {
-      if (queued[i].due > Date.now()) i++; // still waiting: the ones behind it may go
+    for (let i = 0; !stopping && !pausing && i < queued.length; ) {
+      const full = [...live.values()].filter((x) => !manual(x.cmd)).length >= d.maxRuns;
+      if (queued[i].due > Date.now() || (full && !manual(queued[i].cmd))) i++; // still waiting, or no room: the ones behind it may go
       else launch(queued.splice(i, 1)[0].cmd);
     }
   };

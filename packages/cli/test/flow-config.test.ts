@@ -90,6 +90,32 @@ test('each problem in a flow file gives its own error line', () => {
   }
 });
 
+const load = (yaml: string) => loadFlow('flow.yaml', flowProject(yaml));
+
+test('a manual step loads with its instructions and needs no prompt', () => {
+  const r = load('budget_usd: 0\nsteps:\n  sign-off: { manual: Read the notes and sign them off, produces: [sign_off] }\n');
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(r.config.steps['sign-off'], { kind: 'manual', instructions: 'Read the notes and sign them off' });
+  assert.ok(toMermaid(r.config.flow, r.config.steps).includes('"sign-off (manual)"'));
+});
+
+test('a manual step refuses launch keys, gate, timeout_minutes, write_roots, a second output and shell', () => {
+  const one = (step: string, edges = '') => {
+    const r = load(`budget_usd: 0\nsteps:\n  sign-off: { ${step} }\n  next: { shell: "true" }\nedges:\n  - { from: sign-off, to: next${edges} }\n`);
+    return r.ok ? r.config.warnings : r.errors;
+  };
+  const at = (rest: string) => `flow.yaml: steps.sign-off${rest}`;
+  assert.deepEqual(one('manual: Sign off, model: sonnet'), [at('.model: not used by a manual step')]);
+  assert.deepEqual(one('manual: Sign off, write_roots: [src]'), [at('.write_roots: not used by a manual step')]);
+  assert.deepEqual(one('manual: Sign off, timeout_minutes: 5'), [at('.timeout_minutes: not used by a manual step')]);
+  assert.deepEqual(one('manual: Sign off, gate: approval'), [at('.gate: a manual step already waits for a person')]);
+  assert.deepEqual(one('manual: Sign off, produces: [a, b]'), [at(".produces: a manual step writes one artifact, the person's note")]);
+  assert.deepEqual(one('manual: Sign off, shell: "true"'), [at(': set shell or manual, not both')]);
+  assert.deepEqual(one('manual: ""'), [at('.manual: say what the person does')]);
+  assert.deepEqual(one('manual: Sign off'), ['steps.sign-off: "Not done" still goes on to next; give the route condition: on_pass to stop on it']);
+  assert.deepEqual(one('manual: Sign off', ', condition: on_pass'), []);
+});
+
 test('warnings: a failed check that goes on ungated; no shipped flow gets it', () => {
   const check = (edges: string) => loadFlow('flow.yaml', flowProject(`
 budget_usd: 0

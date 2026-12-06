@@ -265,6 +265,49 @@ test('a failed check reworks its target, which reads the failing output', async 
   assert.equal(out.at(-1), '-- flow done: 4 runs, $0.20 spent, $0.10 wasted');
 });
 
+const MANUAL = `${HEAD}entry: build
+steps:
+  build: { prompt: prompts/build.md, produces: [notes] }
+  sign-off: { manual: Read notes and sign it off, requires: [notes], produces: [sign_off] }
+edges:
+  - { from: build, to: sign-off }
+  - { from: sign-off, to: build, condition: on_fail }
+`;
+
+test('a manual step asks Done or Not done; Done passes, and the note is its output', async () => {
+  const { out, deps, runDir, state } = setup(MANUAL);
+  const asked: Question[][] = [];
+  deps.answer = async (qs) => {
+    asked.push(qs);
+    return { done: 'pass', note: 'signed' };
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(asked[0][0].prompt, 'sign-off: Read notes and sign it off');
+  assert.deepEqual(asked[0][0].options?.map((o) => o.label), ['Done', 'Not done']);
+  assert.ok(out.includes('-- sign-off attempt 1 (manual)'), out.join('\n'));
+  const { artifactsDir } = JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8'));
+  assert.equal(readFileSync(join(artifactsDir, 'sign_off.md'), 'utf8'), 'signed');
+  assert.equal(state().runs.find((r) => r.step === 'sign-off')?.costUsd, 0);
+});
+
+test('Not done reworks the target, which reads the note', async () => {
+  const { out, deps, script, state } = setup(MANUAL);
+  const says = [{ done: 'fail', note: 'the notes are thin' }, { done: 'pass', note: 'better' }];
+  deps.answer = async () => says.shift()!;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const builds = script.specs.filter((s) => s.prompt.template === 'build');
+  assert.equal(builds.length, 2);
+  assert.ok(builds[1].prompt.inputs.some((i) => i.type === 'sign_off'), JSON.stringify(builds[1].prompt.inputs));
+  assert.equal(state().runs.find((r) => r.step === 'sign-off')?.reason, 'the notes are thin');
+});
+
+test('a flow with a manual step and no one to answer is refused before it starts', async () => {
+  const { err, deps } = setup(`${HEAD}steps:\n  sign-off: { manual: Sign it off }\n`);
+  deps.canAsk = false;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 2);
+  assert.deepEqual(err, ['flow.yaml: this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page']);
+});
+
 test('a rework stops a sibling run that is still going', async () => {
   const { out, deps, state } = setup(SIBLING, { lint: ['hang', 'pass'] });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));

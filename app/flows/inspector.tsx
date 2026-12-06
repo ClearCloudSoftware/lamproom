@@ -296,9 +296,10 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
           <form.Field name="kind">
             {(f) => (
               <Row id="f-kind" label="Runs">
-                <select id="f-kind" value={f.state.value} onChange={(e) => f.handleChange(e.target.value as 'agent' | 'shell')}>
+                <select id="f-kind" value={f.state.value} onChange={(e) => f.handleChange(e.target.value as 'agent' | 'shell' | 'manual')}>
                   <option value="agent">an agent</option>
                   <option value="shell">a shell command</option>
+                  <option value="manual">a person</option>
                 </select>
               </Row>
             )}
@@ -313,7 +314,32 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
 
       <form.Subscribe selector={(s) => [s.values.kind, s.values.adapter || defaults.adapter] as const}>
         {([kind, adapter]) =>
-          kind === 'shell' ? (
+          kind === 'manual' ? (
+            group(
+              'task',
+              'Task',
+              (v) => v.manual || 'nothing for the person to do yet',
+              <>
+                <div className="in-f">
+                  <form.Field name="manual">
+                    {(f) => (
+                      <Row id="f-manual" label="Instructions">
+                        <textarea
+                          id="f-manual"
+                          rows={3}
+                          value={f.state.value}
+                          placeholder="what the person does, like: read the notes and sign them off"
+                          onChange={(e) => f.handleChange(e.target.value)}
+                          onBlur={f.handleBlur}
+                        />
+                      </Row>
+                    )}
+                  </form.Field>
+                </div>
+                <p className="in-note">It asks whoever answers the run, in the terminal, on the runs page or in Slack, to do this, then Done or Not done. Done is a pass. Their note is the step&rsquo;s output.</p>
+              </>,
+            )
+          ) : kind === 'shell' ? (
             group(
               'command',
               'Command',
@@ -449,18 +475,24 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
       {group(
         'control',
         'Control',
-        (v) => [v.gate ? 'waits for you' : 'runs on its own', attempts && `${v.attempts || 3} attempts`].filter(Boolean).join(' · '),
+        (v) => [v.kind === 'manual' ? 'waits for a person' : v.gate ? 'waits for you' : 'runs on its own', attempts && `${v.attempts || 3} attempts`].filter(Boolean).join(' · '),
         <>
           <div className="in-f">
-            <form.Field name="gate">
-              {(f) => (
-                <Row id="f-gate" label="Approval">
-                  <label className="check">
-                    <input id="f-gate" type="checkbox" checked={f.state.value} onChange={(e) => f.handleChange(e.target.checked)} /> waits for you
-                  </label>
-                </Row>
-              )}
-            </form.Field>
+            <form.Subscribe selector={(s) => s.values.kind}>
+              {(kind) =>
+                kind !== 'manual' && (
+                  <form.Field name="gate">
+                    {(f) => (
+                      <Row id="f-gate" label="Approval">
+                        <label className="check">
+                          <input id="f-gate" type="checkbox" checked={f.state.value} onChange={(e) => f.handleChange(e.target.checked)} /> waits for you
+                        </label>
+                      </Row>
+                    )}
+                  </form.Field>
+                )
+              }
+            </form.Subscribe>
             {attempts && input('attempts', 'Attempts', { type: 'number', min: 1, step: 1, placeholder: '3' }, whole)}
           </div>
           {attempts && <p className="in-note">A rework route leads back here; this is how many times the step may run in all.</p>}

@@ -116,7 +116,7 @@ function statusOf(dir: string): RunStatus {
 
 export interface StepView {
   name: string;
-  kind: 'ai' | 'shell';
+  kind: 'ai' | 'shell' | 'manual';
   adapter?: string;
   model?: string;
   effort?: string;
@@ -124,6 +124,8 @@ export interface StepView {
   class?: string;
   profile?: string;
   command?: string;
+  /** A manual step: what the person does. */
+  instructions?: string;
   state: string;
   attempts: number;
   maxAttempts: number;
@@ -205,7 +207,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     return {
       name: def.id,
       kind: step.kind,
-      ...(step.kind === 'ai' ? { adapter: step.run.adapter, model: step.run.spec.model, ...(step.run.spec.effort && { effort: step.run.spec.effort }), ...step.resolved } : { command: step.command }),
+      ...(step.kind === 'ai' ? { adapter: step.run.adapter, model: step.run.spec.model, ...(step.run.spec.effort && { effort: step.run.spec.effort }), ...step.resolved } : step.kind === 'manual' ? { instructions: step.instructions } : { command: step.command }),
       state: at?.state ?? 'pending',
       attempts: at?.attempts ?? 0,
       maxAttempts: def.maxAttempts,

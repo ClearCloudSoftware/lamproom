@@ -173,6 +173,12 @@ test('class: what picks the model is shown, a model typed in removes the class o
   assert.deepEqual(fromValues({ ...toValues('b', b), kind: 'shell', shell: 'true' }, b), { shell: 'true' });
 });
 
+test('a manual step keeps manual: and drops agent and shell keys', () => {
+  const s = { prompt: 'p.md', model: 'opus', gate: 'approval' as const, timeout_minutes: 5, produces: ['x'] };
+  assert.deepEqual(fromValues({ ...toValues('a', s), kind: 'manual', manual: 'Sign it off' }, s), { manual: 'Sign it off', produces: ['x'] });
+  assert.equal(toValues('a', { manual: 'Sign it off' }).kind, 'manual');
+});
+
 test("the defaults form keeps the flow's class when a model is typed and cleared; a step's class drops the defaults' effort", () => {
   const d: Draft = { defaults: { adapter: 'claude-code', class: 'deep', effort: 'high' }, steps: { a: { prompt: 'a.md' } } };
   const v = toFlowValues(d);

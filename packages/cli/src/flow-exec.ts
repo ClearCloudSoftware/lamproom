@@ -9,9 +9,10 @@ import { dirname, join, resolve } from 'node:path';
 import { killTree, posixShell } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
-import type { AgentProvider, AgentRun, ApprovalCall, ExecHost, Outcome, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
+import type { AgentProvider, AgentRun, ApprovalCall, ExecHost, Outcome, Question, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
 import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import { inside } from './flow-config.ts';
+import type { ManualStep } from './flow-config.ts';
 import type { Answerer } from './ask/broker.ts';
 import type { Adapter, RunConfig } from './config.ts';
 import { SECRET_NAME } from './secrets.ts';
@@ -243,6 +244,70 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
       signal('SIGKILL');
     },
   };
+}
+
+/**
+ * Asks whoever answers the run to do what `step` says, then Done (pass) or Not done (fail) with a note. The note is the
+ * run's reason and, when the step produces a type, that artifact's text. It runs nothing, costs $0 and has no timeout.
+ */
+export function execManual(step: ManualStep, run: RunCommand, produces: string[], ctx: ExecContext): StepRun {
+  let logger: ReturnType<typeof runLog>;
+  try {
+    logger = runLog(ctx, run);
+    logger.log('start', { manual: step.instructions, run });
+  } catch (e) {
+    return { ended: Promise.resolve({ costUsd: 0, error: `cannot set up the run: ${(e as Error).message}` }), stop: () => {}, kill: () => {} };
+  }
+  const { log, close } = logger;
+  const seen = run.inputs.map((type) => artifactPath(ctx.artifactsDir, type)).filter((path) => existsSync(path));
+  const help = [seen.length && `See: ${seen.join(', ')}`, run.note && `Note: ${run.note}`].filter(Boolean).join('\n');
+  const questions: Question[] = [
+    {
+      id: 'done', kind: 'single_select', prompt: `${run.step}: ${step.instructions}`,
+      ...(help && { help }),
+      options: [{ value: 'pass', label: 'Done' }, { value: 'fail', label: 'Not done' }],
+    },
+    { id: 'note', kind: 'text', prompt: produces[0] ? `What you did, saved as ${produces[0]}` : 'Note for the next step (optional)', required: produces.length > 0 },
+  ];
+  const asking = new AbortController();
+  let settle!: (end: RunEnd) => void;
+  const ended = new Promise<RunEnd>((resolve) => (settle = resolve));
+  let done = false;
+  const finish = (end: RunEnd, output?: string) => {
+    if (done) return;
+    done = true;
+    asking.abort(); // withdraws the question when the run is stopped
+    try {
+      log('result', { ...end, ...(output !== undefined && { output }) });
+    } catch {
+      // Best effort, as execShell's: the end must still reach the host.
+    } finally {
+      close();
+    }
+    settle(end);
+  };
+  ctx.answer(questions, asking.signal).then(
+    (a) => {
+      const note = typeof a.note === 'string' ? a.note : '';
+      let unsaved: string | undefined;
+      if (produces[0]) {
+        try {
+          mkdirSync(ctx.artifactsDir, { recursive: true });
+          writeFileSync(artifactPath(ctx.artifactsDir, produces[0]), note);
+        } catch (e) {
+          unsaved = `cannot save the note: ${(e as Error).message}`;
+        }
+      }
+      if (unsaved) return finish({ costUsd: 0, error: unsaved });
+      finish({ costUsd: 0, outcome: a.done === 'pass' ? 'pass' : 'fail', ...(note.trim() && { reason: note.trim() }) }, note);
+    },
+    (e: unknown) => {
+      if ((e as Error).name === 'ExitPromptError') ctx.onInterrupt(); // Ctrl+C at the prompt: the host stops this run next
+      else if (!done) finish({ costUsd: 0, error: e instanceof Error ? e.message : String(e) });
+    },
+  );
+  const stop = (reason = 'stopped') => finish({ costUsd: 0, error: reason });
+  return { ended, stop, kill: () => stop() };
 }
 
 /** The verdict set_outcome wrote, when it wrote a valid one. */
