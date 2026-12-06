@@ -6,9 +6,9 @@
   "type": "module",
   "main": "electron/main.js",
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H 127.0.0.1",
     "lint": "eslint",
     "test:packages": "node --test \"packages/*/test/!(*-live).test.ts\"",
     "typecheck:packages": "tsc -p packages",

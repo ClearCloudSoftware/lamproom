@@ -15,7 +15,8 @@ const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
  * These routes read and write files on this machine, so they answer only requests addressed to it by name: a page
- * elsewhere that points its own name at 127.0.0.1 (DNS rebinding) is refused, and so is the network address. A write
+ * elsewhere that points its own name at 127.0.0.1 (DNS rebinding) is refused. A client that isn't a browser can send
+ * any Host, which is why the servers listen on 127.0.0.1 and a write needs the key. A write
  * must also come from Lamproom's own pages: a browser sends a site's plain-text POST to localhost without asking
  * first, so one with another `Origin`, or that the browser marks as from another site, is refused (CSRF). And a write
  * must carry this install's key in the `lamproom_key` cookie: a sandboxed step reaches this machine through

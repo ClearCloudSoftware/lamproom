@@ -15,7 +15,7 @@ pnpm -s lr-doctor --json   # the same report as JSON (-s: without pnpm's own ban
 pnpm dev
 ```
 
-The first time, open the link it prints, `Lamproom: open http://localhost:3000/?key=<key>`. After that, open [http://localhost:3000/flows](http://localhost:3000/flows).
+The first time, open the link it prints, `Lamproom: open http://localhost:3000/?key=<key>`. After that, open [http://localhost:3000/flows](http://localhost:3000/flows). `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported.
 
 The designer edits the recipes in `flows/`, the YAML files that `pnpm lr-run-flow` runs. Set `LAMPROOM_FLOWS_DIR` to edit another folder.
 
