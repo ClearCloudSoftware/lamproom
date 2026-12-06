@@ -26,7 +26,7 @@ export function dockerArgs(profile: SandboxProfile, command: string, args: strin
   if (!box && profile.egressAllow.length && !open) throw new Error("sandbox: egressAllow needs the run's egress proxy");
   const l = profile.limits ?? {};
   return [
-    'run', '--rm', '-i', '--init', '--label', 'lamproom=sandbox',
+    'run', '--rm', '-i', '--init', '--label', box ? 'lamproom=proxy' : 'lamproom=sandbox',
     // ponytail: Docker Desktop groups containers by compose project, so every box sits under one "lamproom" entry
     '--label', `${COMPOSE_PROJECT_LABEL}=lamproom`,
     ...(box ? ['--network', box.network, '--name', box.name] : open ? [] : ['--network', 'none']),
@@ -69,6 +69,7 @@ function hidden(profile: SandboxProfile, cwd: string): string[] {
  */
 export function dockerExecHost(profile: SandboxProfile, opts: { tmpDir?: string; docker?: string; proxy?: BoxProxy } = {}): ExecHost {
   const { tmpDir, docker = 'docker', proxy } = opts;
+  // ponytail: assumes one ExecHost per step (sandboxFor builds a fresh host per call), so endpoint names that step's own box
   let lastBox: string | undefined;
   const withTmp = tmpDir ? { ...profile, mounts: [...(profile.mounts ?? []), { source: tmpDir, target: tmpDir }] } : profile;
   return {
