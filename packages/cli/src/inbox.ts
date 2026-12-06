@@ -1,0 +1,85 @@
+/**
+ * The inbox: every question and gate waiting on a person, across runs. Nothing is stored here: it reads the asks
+ * `lr-run-flow --page` writes in each run folder, and the page answers them through the run's answer route.
+ */
+import type { Gate } from '../../core/src/flow/engine.ts';
+import { askStep, isGateAsk } from '../../core/src/hitl/question.ts';
+import type { PageAsk } from './ask/page.ts';
+import { readEscalations } from './escalation.ts';
+import { listRuns, readBrief } from './flow-logs.ts';
+import { findProject } from './isolation.ts';
+
+export type CardKind = 'question' | 'batch' | 'gate' | 'failure' | 'paused';
+export interface InboxCard {
+  /** `<run>/<ask id>`; `<run>/<step>` on a paused card (a step name has a letter, and an ask id never does). */
+  key: string;
+  kind: CardKind;
+  run: string;
+  flow: string;
+  /** The name of the project the run's folder belongs to. */
+  project?: string;
+  step: string;
+  /** When it began waiting: the ask's `at`, or '' on a paused card. */
+  since: string;
+  summary: string;
+  /** What to answer; none on a paused card. */
+  ask?: PageAsk;
+  /** The step's gate, on gate, failure and paused cards. */
+  gate?: Gate;
+  /** Slack has it (escalations.json holds its `ts`), and it isn't closed there. */
+  escalated: boolean;
+}
+/** `model`: the AI step's model, or `shell`. */
+export interface RunningStep { run: string; flow: string; project?: string; step: string; model: string }
+export interface Inbox { cards: InboxCard[]; running: RunningStep[] }
+
+const LIVE = new Set(['starting', 'running', 'waiting']);
+
+export function readInbox(runsDir: string, dataDir: string): Inbox {
+  const escalations = readEscalations(dataDir).asks;
+  const cards: InboxCard[] = [];
+  const running: RunningStep[] = [];
+  for (const summary of listRuns(runsDir)) {
+    if (summary.inbox === 0 && !LIVE.has(summary.status)) continue;
+    const run = readBrief(runsDir, summary.name);
+    if (!run) continue;
+    let project: string | undefined;
+    try {
+      project = findProject(dataDir, run.folder)?.name;
+    } catch {
+      // a projects.json that does not parse: the card goes without its project
+    }
+    const base = { run: run.name, flow: run.flow, ...(project && { project }) };
+    if (LIVE.has(run.status))
+      for (const s of run.steps) if (s.state === 'running') running.push({ ...base, step: s.name, model: s.kind === 'ai' ? (s.model ?? '') : 'shell' });
+    if (run.status === 'paused') {
+      for (const s of run.steps)
+        if (s.state === 'awaiting_approval' && s.gate) cards.push({ ...base, key: `${run.name}/${s.name}`, kind: 'paused', step: s.name, since: '', summary: s.gate.reason, gate: s.gate, escalated: false });
+      continue;
+    }
+    if (run.status !== 'waiting' || !run.page) continue;
+    for (const ask of run.asks) {
+      const step = askStep(ask) ?? '';
+      const key = `${run.name}/${ask.id}`;
+      const escalated = !!escalations[key]?.ts && !escalations[key]?.closed;
+      const common = { ...base, key, step, since: ask.at, ask, escalated };
+      if (isGateAsk(ask)) {
+        const gate = run.steps.find((s) => s.name === step)?.gate;
+        const kind = gate?.kind === 'escalation' || gate?.kind === 'run_failed' ? 'failure' : 'gate';
+        cards.push({ ...common, kind, summary: gate?.reason ?? ask.questions[0].prompt.slice(step.length + 2), ...(gate && { gate }) });
+      } else if (ask.questions.length === 1) cards.push({ ...common, kind: 'question', summary: ask.questions[0].prompt });
+      else cards.push({ ...common, kind: 'batch', summary: `${ask.questions.length} questions from one step — answer them together` });
+    }
+  }
+  // Timed cards oldest first, then live ones without a time, then paused ones; ties by key.
+  const rank = (c: InboxCard) => (c.kind === 'paused' ? 2 : Number.isNaN(Date.parse(c.since)) ? 1 : 0);
+  cards.sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? Date.parse(a.since) - Date.parse(b.since) : 0) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return { cards, running };
+}
+
+/** Whether a change to `file` (relative to the runs folder, as fs.watch reports it; null when it can't say) can change the inbox. */
+export function touchesInbox(file: string | null): boolean {
+  if (file === null) return true;
+  const parts = file.split(/[\\/]/);
+  return parts.includes('asks') || parts.includes('answers') || parts.at(-1) === 'state.json' || parts.at(-1) === 'host.json';
+}

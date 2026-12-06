@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Question } from '../../core/src/hitl/question.ts';
+import { readInbox, touchesInbox } from '../src/inbox.ts';
+
+const base = mkdtempSync(join(tmpdir(), 'lr-inbox-'));
+const runs = join(base, 'runs');
+const data = join(base, 'data');
+const repo = join(base, 'shop');
+mkdirSync(runs);
+mkdirSync(data);
+mkdirSync(repo);
+writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'p1', name: 'shop', repoPath: realpathSync(repo) }]));
+
+const at = (min: number) => new Date(Date.parse('2026-12-06T10:00:00Z') + min * 60_000).toISOString();
+type Ask = { id: string; heading: string; at: string; questions: Question[] };
+const make = (name: string, o: { pid: number; folder?: string; steps: Record<string, object>; asks: Ask[]; kinds?: Record<string, 'ai' | 'shell'>; state?: string }) => {
+  const dir = join(runs, name);
+  mkdirSync(join(dir, 'asks'), { recursive: true });
+  const ids = Object.keys(o.steps);
+  const config = {
+    name: `flow-${name}`, folder: o.folder ?? '/w', budgetUsd: 0, warnings: [],
+    flow: { steps: ids.map((id) => ({ id, requires: [], produces: [], approval: true, maxAttempts: 3 })), edges: [] },
+    steps: Object.fromEntries(ids.map((id) => [id, o.kinds?.[id] === 'shell' ? { kind: 'shell', command: 'true', timeoutMinutes: 30 } : { kind: 'ai', verdict: false, run: { adapter: 'claude-code', spec: { model: 'opus' } } }])),
+  };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(dir, 'none') }));
+  writeFileSync(join(dir, 'state.json'), o.state ?? JSON.stringify({ status: 'running', steps: o.steps, runs: [] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: o.pid, page: true }));
+  for (const a of o.asks) writeFileSync(join(dir, 'asks', `${a.id}.json`), JSON.stringify(a));
+};
+const gate = (kind: string, reason: string, decisions: string[]) => ({ state: 'awaiting_approval', attempts: 1, inputs: [], gate: { kind, reason, evidence: [], decisions } });
+/** A gate's ask, as flow-run.ts `askGate` writes it. */
+const gateAsk = (id: string, when: string, step: string, reason: string, decisions: string[]): Ask => ({
+  id, heading: '', at: when,
+  questions: [
+    { id: 'decision', kind: 'single_select', prompt: `${step}: ${reason}`, options: decisions.map((value) => ({ value, label: value })) },
+    { id: 'note', kind: 'text', prompt: 'Note for the next run (optional)', required: false },
+  ],
+});
+const running = { state: 'running', attempts: 1, inputs: [] };
+
+make('A', {
+  pid: process.pid, folder: repo, steps: { plan: running, research: running },
+  asks: [
+    { id: '1-0', heading: '-- research asks:', at: at(1), questions: [{ id: 'q', kind: 'single_select', prompt: 'Estimate spend from tokens, or record it as unknown?', options: [{ value: 'est', label: 'Estimate' }, { value: 'unk', label: 'Unknown' }] }] },
+    { id: '2-0', heading: '-- plan asks:', at: at(2), questions: [{ id: 'a', kind: 'text', prompt: 'Why?' }, { id: 'b', kind: 'yes_no', prompt: 'Sure?' }] },
+  ],
+});
+make('B', { pid: process.pid, steps: { review: gate('verdict', 'approval needed', ['approve', 'reject']) }, kinds: { review: 'shell' }, asks: [gateAsk('1-0', at(0), 'review', 'approval needed', ['approve', 'reject'])] });
+make('C', { pid: process.pid, steps: { build: gate('run_failed', 'run failed: exit 127', ['retry', 'fail']) }, kinds: { build: 'shell' }, asks: [gateAsk('1-0', at(3), 'build', 'run failed: exit 127', ['retry', 'fail'])] });
+make('D', { pid: 999999, steps: { plan: gate('verdict', 'no outcome reported', ['approve', 'reject']) }, asks: [gateAsk('1-0', at(4), 'plan', 'no outcome reported', ['approve', 'reject'])] });
+
+test('every open ask of a waiting run is a card, oldest first, its kind from its shape', () => {
+  const { cards } = readInbox(runs, data);
+  assert.deepEqual(cards.map((c) => [c.run, c.kind, c.step]), [['B', 'gate', 'review'], ['A', 'question', 'research'], ['A', 'batch', 'plan'], ['C', 'failure', 'build'], ['D', 'paused', 'plan']]);
+  assert.deepEqual(cards.map((c) => c.summary), ['approval needed', 'Estimate spend from tokens, or record it as unknown?', '2 questions from one step — answer them together', 'run failed: exit 127', 'no outcome reported']);
+  assert.deepEqual([cards[0].key, cards[1].key, cards[1].project, cards[0].project], ['B/1-0', 'A/1-0', 'shop', undefined]);
+  assert.equal(cards[3].gate?.kind, 'run_failed');
+});
+
+test("a paused run's open gate is a paused card; its leftover asks are not", () => {
+  const d = readInbox(runs, data).cards.filter((c) => c.run === 'D');
+  assert.deepEqual(d.map((c) => [c.key, c.kind, c.since, c.ask]), [['D/plan', 'paused', '', undefined]]);
+});
+
+test('running now lists the running steps of live runs, with their model', () => {
+  assert.deepEqual(readInbox(runs, data).running.map((r) => [r.run, r.step, r.model]), [['A', 'plan', 'opus'], ['A', 'research', 'opus']]);
+});
+
+test('an ask Slack has, and has not closed, is escalated', () => {
+  writeFileSync(join(data, 'escalations.json'), JSON.stringify({ asks: { 'A/2-0': { ts: '1.2' }, 'B/1-0': { ts: '1.3', closed: { by: 'Slack', at: at(6), painted: true } } }, budget: {}, problems: {} }));
+  const by = Object.fromEntries(readInbox(runs, data).cards.map((c) => [c.key, c.escalated]));
+  assert.deepEqual([by['A/2-0'], by['B/1-0'], by['C/1-0']], [true, false, false]);
+});
+
+test('a broken run folder, an ask that fails its schema, or a projects.json that does not parse hides no other card', () => {
+  make('E', { pid: process.pid, steps: { plan: running }, asks: [], state: 'not json' });
+  make('F', { pid: process.pid, steps: { plan: running }, asks: [{ id: '1-0', heading: '-- plan asks:', at: at(0), questions: [{ id: 'q', kind: 'single_select', prompt: 'Which?' }] }] });
+  writeFileSync(join(data, 'projects.json'), '{');
+  const { cards } = readInbox(runs, data);
+  assert.deepEqual(cards.filter((c) => c.run === 'E' || c.run === 'F'), []);
+  assert.deepEqual(cards.map((c) => c.key), ['B/1-0', 'A/1-0', 'A/2-0', 'C/1-0', 'D/plan']);
+  assert.ok(cards.every((c) => c.project === undefined));
+});
+
+test('touchesInbox: asks, answers, state and host files only', () => {
+  for (const f of ['A/asks/1-0.json', 'A\\answers\\1-0.json', 'A/state.json', 'A/host.json', 'A/asks', null]) assert.equal(touchesInbox(f), true, String(f));
+  for (const f of ['A/001-plan.jsonl', 'A/flow.jsonl', 'A/state.json.123.tmp', '.started/1.log', 'A']) assert.equal(touchesInbox(f), false, String(f));
+});
