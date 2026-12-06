@@ -161,3 +161,27 @@ test('a preview sweeps any preview left for over an hour', async () => {
   const p = ok(await previewPlugin(s.data, s.repo('lr-echo', { 'skills/echo/SKILL.md': skill('echo') }).url));
   assert.deepEqual(s.staging(), [p.id]);
 });
+
+test('links that lead inside the plugin are allowed, and the walk does not follow them', async () => {
+  const s = setup();
+  const r = s.repo('loops', { 'skills/a/SKILL.md': skill('a') });
+  symlinkSync('..', join(r.dir, 'skills', 'up1'));
+  symlinkSync('..', join(r.dir, 'skills', 'up2'));
+  s.commit(r.dir, {});
+  const started = Date.now();
+  const p = ok(await previewPlugin(s.data, r.url));
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+  assert.deepEqual(p.skills.map((k) => k.slug), ['a']);
+});
+
+test('a link to a folder outside the repo is refused, and leaves nothing in staging', async () => {
+  const s = setup();
+  const outside = join(s.base, 'outside');
+  mkdirSync(outside);
+  const r = s.repo('out', { 'skills/a/SKILL.md': skill('a') });
+  symlinkSync(outside, join(r.dir, 'skills', 'out'));
+  s.commit(r.dir, {});
+  const refused = await previewPlugin(s.data, r.url);
+  assert.ok(!refused.ok && refused.status === 400 && /skills\/out is a link that leads out of the plugin/.test(refused.error), JSON.stringify(refused));
+  assert.deepEqual(s.staging(), []);
+});

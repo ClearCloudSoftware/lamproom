@@ -175,17 +175,23 @@ export async function previewPlugin(dataDir: string, pasted: string): Promise<Re
   }
   try {
     const root = realpathSync(checkout);
-    for (const e of readdirSync(checkout, { recursive: true, withFileTypes: true })) {
-      if (!e.isSymbolicLink()) continue;
-      const path = join(e.parentPath, e.name);
-      let target: string | undefined;
-      try {
-        target = realpathSync(path);
-      } catch {
-        // a link to nothing leads nowhere Lamproom can check
-      }
-      if (target === undefined || !inside(root, target)) {
-        return refuse(400, `${relative(checkout, path)} is a link that leads out of the plugin; Lamproom installs only what the repository holds`);
+    // Walked by hand: readdirSync's `recursive` descends into linked folders and lists all of them before the first
+    // check, so two links to `..` never end and one to `/` lists the whole disk. Here a link is checked, never entered.
+    const folders = [checkout];
+    for (const d of folders) {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const path = join(d, e.name);
+        if (e.isDirectory()) folders.push(path);
+        if (!e.isSymbolicLink()) continue;
+        let target: string | undefined;
+        try {
+          target = realpathSync(path);
+        } catch {
+          // a link to nothing leads nowhere Lamproom can check
+        }
+        if (target === undefined || !inside(root, target)) {
+          return refuse(400, `${relative(checkout, path)} is a link that leads out of the plugin; Lamproom installs only what the repository holds`);
+        }
       }
     }
     const manifest = manifestOf(checkout);
