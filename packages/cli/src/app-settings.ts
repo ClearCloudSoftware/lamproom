@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { z } from 'zod';
 import { offeredModels } from './agent-models.ts'; // a cycle (it reads settings from here); both only call each other at run time
 import { isFile, writeJsonFile } from './config.ts';
 import type { Result } from './projects.ts';
@@ -27,50 +28,76 @@ function upgradeOld(raw: unknown): unknown {
 }
 
 /**
- * The file read and checked: the settings it sets, or why it does not pass (`problem`). `unparsed` is set when the
- * file is not JSON at all, `invalid` (the rule broken) when it is JSON the schema refuses. No file is no problem.
+ * The file read and checked, each key on its own: `raw` is the file's own object, `data` what its keys that pass set
+ * (`agents` and `internal` per entry; unknown keys and entries are ignored, not a problem), `invalid` each key or entry
+ * that fails and so falls back to its default, `problem` the whole message. `unparsed` is set when the file is not
+ * JSON, or JSON that is not an object. No file is no problem.
  */
-function load(dataDir: string): { data?: Partial<AppSettings>; problem?: string; unparsed?: true; invalid?: string } {
+function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<AppSettings>; problem?: string; unparsed?: true; invalid?: string } {
   const file = fileOf(dataDir);
   if (!isFile(file)) return {};
-  let raw: unknown;
+  let parsed: unknown;
   try {
-    raw = JSON.parse(readFileSync(file, 'utf8'));
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
   } catch (e) {
     return { problem: `${file} does not parse: ${(e as Error).message}`, unparsed: true };
   }
-  const r = AppSettingsSchema.partial().safeParse(upgradeOld(raw));
-  if (r.success) return { data: r.data };
-  const { path, message } = r.error.issues[0];
-  const invalid = `${path.length ? `${path.join('.')}: ` : ''}${message}`;
-  return { problem: `${file} is not valid: ${invalid}`, invalid };
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { problem: `${file} does not parse: it is not a JSON object`, unparsed: true };
+  const raw = parsed as Record<string, unknown>;
+  const old = upgradeOld(raw) as Record<string, unknown>;
+  const data: Record<string, unknown> = {};
+  const bad: string[] = [];
+  const check = (path: string, schema: z.ZodType, value: unknown): unknown => {
+    const r = schema.safeParse(value);
+    if (r.success) return r.data;
+    const i = r.error.issues[0];
+    bad.push(`${[path, ...i.path].join('.')}: ${i.message}`);
+  };
+  for (const [key, schema] of Object.entries(AppSettingsSchema.shape) as [keyof AppSettings, z.ZodType][]) {
+    if (!(key in old)) continue;
+    const entries = key === 'agents' || key === 'internal' ? (schema as z.ZodObject).shape : undefined; // each entry on its own, over the defaults
+    if (!entries) {
+      const v = check(key, schema, old[key]);
+      if (v !== undefined) data[key] = v;
+      continue;
+    }
+    const mine = old[key];
+    if (typeof mine !== 'object' || mine === null || Array.isArray(mine)) {
+      bad.push(`${key}: must be an object`);
+      continue;
+    }
+    const defaults = APP_DEFAULTS[key] as Record<string, unknown>;
+    data[key] = Object.fromEntries(Object.entries(entries).map(([id, s]) => [id, (id in mine && check(`${key}.${id}`, s as z.ZodType, (mine as Record<string, unknown>)[id])) || defaults[id]]));
+  }
+  const invalid = bad.join('; ');
+  return { raw, data: data as Partial<AppSettings>, ...(bad.length && { invalid, problem: `${file}: ${invalid}; Lamproom uses the default for each` }) };
 }
 
-/** What is wrong with `settings.json`, if anything: it does not parse, or it breaks a rule of the schema. */
+/** What is wrong with `settings.json`, if anything: it does not parse, or a key breaks a rule of the schema and reads as its default. */
 export const appSettingsProblem = (dataDir: string): string | undefined => load(dataDir).problem;
 
 /**
  * What a run makes of `settings.json`: `refused` (the whole message) when it does not parse, since a run would
- * otherwise drop to the defaults' trust, cap and models unseen; `invalid` (the rule broken) when the schema refuses
- * it, which runs on the defaults as it always has.
+ * otherwise drop to the defaults' trust, cap and models unseen; `invalid` (each key that falls back, `key: rule; …`)
+ * when keys break the schema, which runs on the default of each, said.
  */
 export function appSettingsForRun(dataDir: string): { refused?: string; invalid?: string } {
   const l = load(dataDir);
   return l.unparsed ? { refused: l.problem } : { invalid: l.invalid };
 }
 
-/** The app's settings: the defaults, with what `settings.json` sets over them. A file that does not pass reads as the defaults; `appSettingsProblem` says why. */
+/** The app's settings: the defaults, with what `settings.json` sets over them. A file that does not parse reads as the defaults, and a key that does not pass as its default alone; `appSettingsProblem` says why. */
 export function readAppSettings(dataDir: string): AppSettings {
   return { ...APP_DEFAULTS, ...load(dataDir).data };
 }
 
-/** Sets the keys given; a key holding an object is replaced whole. 400 with the first rule broken. */
+/** Sets the keys given over the file's own object (what it holds that Lamproom does not know stays); a key holding an object is replaced whole. 400 with the first rule broken, 409 when the file does not parse. */
 export function updateAppSettings(dataDir: string, edit: Partial<AppSettings>): Result<AppSettings> {
   const r = AppSettingsSchema.partial().safeParse(edit);
   if (!r.success) return { ok: false, status: 400, error: r.error.issues[0].message };
-  const problem = appSettingsProblem(dataDir);
-  if (problem) return { ok: false, status: 409, error: `${problem}; fix or delete it, then save again` };
-  const next = { ...readAppSettings(dataDir), ...r.data };
+  const l = load(dataDir);
+  if (l.unparsed) return { ok: false, status: 409, error: `${l.problem}; fix or delete it, then save again` };
+  const next = { ...readAppSettings(dataDir), ...r.data }; // the merged view, for the cells below
   // Each cell set here must be a model its CLI lists (OpenCode: an approved one); a stale cell saved earlier is left alone.
   const mc = r.data.modelClasses;
   const offered = new Map<Harness, ReturnType<typeof offeredModels>>();
@@ -83,7 +110,7 @@ export function updateAppSettings(dataDir: string, edit: Partial<AppSettings>): 
         const problem = cellProblem(cli, cell, offered.get(cli)!, next.opencodeModels.map((a) => a.id));
         if (problem) return { ok: false, status: 400, error: `${profile} › ${cls} › ${cli}: ${problem}` };
       }
-  writeJsonFile(fileOf(dataDir), next);
-  return { ok: true, value: next };
+  writeJsonFile(fileOf(dataDir), { ...l.raw, ...r.data });
+  return { ok: true, value: readAppSettings(dataDir) };
 }
 

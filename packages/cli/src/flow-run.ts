@@ -630,11 +630,11 @@ function parseJson(text: string | undefined): unknown {
 
 /**
  * A `settings.json` that does not parse refuses a run, start or resume: on the defaults it would quietly lose the
- * app's trust, cap, draft mode and models. One the schema refuses runs on the defaults, as it always has, said so.
+ * app's trust, cap, draft mode and models. A key the schema refuses runs on its default alone, said so.
  */
 function settingsRefused(dataDir: string, print: (line: string) => void): string | undefined {
   const { refused, invalid } = appSettingsForRun(dataDir);
-  if (invalid) print(`-- settings.json is not valid: ${invalid}; this run uses the defaults`);
+  if (invalid) print(`-- settings.json: ${invalid}; this run uses Lamproom's default for each`);
   return refused && `${refused}; fix or delete it`;
 }
 

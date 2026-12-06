@@ -1827,7 +1827,7 @@ test('a settings.json the schema refuses runs on the defaults, said in one line'
   writeFileSync(join(s.base, 'data', 'settings.json'), JSON.stringify({ budget: 5 }));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.equal(s.out.filter((l) => l.startsWith('-- settings.json')).length, 1, s.out.join('\n'));
-  assert.match(s.out.find((l) => l.startsWith('-- settings.json'))!, /^-- settings\.json is not valid: budget: .+; this run uses the defaults$/);
+  assert.match(s.out.find((l) => l.startsWith('-- settings.json'))!, /^-- settings\.json: budget: .+; this run uses Lamproom's default for each$/);
   assert.deepEqual(s.err, []);
 });
 

@@ -229,7 +229,7 @@ The repo analyst and the backlog importer move to classes in this story (decisio
 | OpenCode approval check (`cli/src/app-settings.ts:31`) | checks `internal[*].model` | that part goes away: the table's own check covers the models |
 | `/settings/internal` (`app/settings/internal.tsx`) | model and effort pickers | a class picker, showing what the class gives under the profile in use, e.g. `fast → haiku · low` |
 
-- **Old settings files.** `readAppSettings` drops the *whole* file when it fails the schema (`app-settings.ts:20`). A saved `internal` in the old shape would therefore reset every setting to its default. On read, replace each old-shape `internal` entry with that step's default and keep the rest of the file. Add one test for it.
+- **Old settings files.** `readAppSettings` dropped the *whole* file when it failed the schema (`app-settings.ts:20`; since 2026-12-06 each key falls back alone, see [[Settings Catalogue]]). A saved `internal` in the old shape would therefore reset every setting to its default. On read, replace each old-shape `internal` entry with that step's default and keep the rest of the file. Add one test for it.
 - **`agents[cli].model` and `.effort`.** No run reads them; only `path` is used (`doctor.ts`). With classes they have no job, so drop them, the settings fields that edit them, and their approval check at `app-settings.ts:31`. Keep `path`. A step that names neither class nor model gets `standard` (Resolution, step 1). Old files need the same read-time fix as `internal`.
 
 ## Tasks
