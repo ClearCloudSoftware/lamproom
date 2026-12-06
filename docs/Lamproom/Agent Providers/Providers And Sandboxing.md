@@ -65,7 +65,7 @@ The drawio *Harness architecture* egress proxy allowlist: *"api.anthropic.com ·
 
 The drawio's *claude* card in the sandbox says *"ANTHROPIC_BASE_URL → proxy, dummy key"*, but its edge *F* from the CLI to the proxy is labelled *"HTTPS_PROXY"*, a provider-neutral mechanism. `ANTHROPIC_BASE_URL` is Claude's variable; the Codex equivalent is not given: [[Agent Providers Open Questions]] #23. The sources also disagree on what `SandboxProfile.env` may hold: *"never a real credential (the proxy injects it)"* (`01-ports.md`) against *"Run-scoped env (model/CLI auth)"* (`exec-host.ts`); see [[Sandboxing Open Questions]] #26 (the shipped `env` is a list of names, not values).
 
-As built there is no proxy and no dummy key: each CLI holds the owner's real credentials ([[#As built]]).
+On the host tier, as built, there is no proxy and no dummy key: each CLI holds the owner's real credentials ([[#As built]]). A docker run is different: its agents' boxes hold fakes, and the run's egress proxy adds the real keys ([[Docker Egress Proxy Handoff]]).
 
 **Open design question.** The proxy design suits an API key, not a subscription login. Claude runs on the owner's subscription ([[Provider SDK Fit Analysis]]), so a container tier would need a `claude setup-token` token passed as `CLAUDE_CODE_OAUTH_TOKEN` inside the sandbox, which breaks *"No real credential is passed in"*. The related question for other providers is [[Agent Providers Open Questions]] #23.
 

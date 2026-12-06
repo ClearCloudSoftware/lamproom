@@ -116,7 +116,7 @@ Backlog D5 versus PRD §7. → [[In-Agent Hooks]]; [[Execution Open Questions]] 
 ### 27. Does a host-tier run use the proxy?
 `03` §6 says no real credential is passed, without naming a tier. On the host, the CLI could reach anything directly. → [[Credential Injecting Proxy]]
 
-As built (2026-10-18), no: no proxy exists, and a host run holds the owner's real credentials ([[Providers And Sandboxing]], *As built*). What a host run should do once a proxy exists is still open.
+As built, no: a host run holds the owner's real credentials ([[Providers And Sandboxing]], *As built*). Since 2026-12-06 a docker run has a proxy of its own ([[Docker Egress Proxy Handoff]]). Whether a host run should use one is still open.
 
 ### 28. Key injection for Codex
 `ANTHROPIC_BASE_URL` is Claude-only; the drawio lists `api.openai.com (later)`. → [[Credential Injecting Proxy]]; [[Agent Providers Open Questions]] #23.

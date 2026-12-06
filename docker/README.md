@@ -1,7 +1,8 @@
 # Running flows in a sandbox
 
-Three ways. The first and third keep agents' keys out of their box and their network to an allowlist; only the
-third also keeps agents' edits off this machine. The second has no egress proxy, so agents' keys are inside its box.
+Three ways. The first and third keep the agents' keys (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`) out of
+their box and their network to an allowlist; any other name in `sandbox.env` goes in as it is. Only the third also
+keeps agents' edits off this machine. The second has no egress proxy, so agents' keys are inside its box.
 
 Which one a run gets starts with its project's isolation setting (Trusted, Normal, Untrusted): a flow's `sandbox:`
 may only keep it or make it stronger. A **Normal** project's flow with no `sandbox:` runs as in way 1 with the
@@ -34,8 +35,8 @@ same paths. `sandbox.env` names the variables passed in; nothing else from this 
   by a killed run. Every other name in `sandbox.env` goes into the box as it is. Agents also see
   Lamproom's `packages/` and `node_modules/` read-only (the ask_user shim, OpenCode's guard plugin, and their
   dependencies, which pnpm links inside those two), the step's plugin folders, and a per-run temp folder.
-  The rest of the repo root, the run folder and `runs/` are not mounted. `ask_user` reaches lr-run-flow over TCP on `host.docker.internal` with a per-run
-  token: Docker Desktop cannot pass a Unix socket through a bind mount.
+  The rest of the repo root, the run folder and `runs/` are not mounted. `ask_user` reaches lr-run-flow over TCP through the proxy's forward
+  (`lr-proxy-<id>:<port>`) with a per-run token: Docker Desktop cannot pass a Unix socket through a bind mount.
 - **OpenCode** listens inside its box, behind its password; the host reaches it through the proxy, as a box on an internal network can't publish a port.
 - **Auth:** your Claude login is in the macOS keychain, which a container cannot read. Run `claude
   setup-token` and export the token as `CLAUDE_CODE_OAUTH_TOKEN`. OpenCode needs `OPENROUTER_API_KEY` (or
