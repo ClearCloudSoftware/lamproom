@@ -17,8 +17,9 @@ export const PROXY_PORTS = { connect: 3128, anthropic: 8081, openrouter: 8082, i
  * What each credential's route lets a box call; its upstream is `https://` + the credential's host.
  * ponytail: the plan's defaults; patch the lists here once the spike has recorded what the CLIs really call.
  */
-const ROUTES: Record<string, { port: number; allow: string[]; checksModels?: boolean }> = {
-  CLAUDE_CODE_OAUTH_TOKEN: { port: PROXY_PORTS.anthropic, allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'] },
+const ROUTES: Record<string, { port: number; allow: string[]; checksModels?: boolean; forbid?: Route['forbid'] }> = {
+  // MCP servers and web_fetch tools make Anthropic's servers fetch URLs a box chose; web_search stays (Anthropic searches).
+  CLAUDE_CODE_OAUTH_TOKEN: { port: PROXY_PORTS.anthropic, allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] } },
   OPENROUTER_API_KEY: { port: PROXY_PORTS.openrouter, allow: ['POST /api/v1/chat/completions'], checksModels: true },
 };
 
@@ -73,6 +74,7 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
     credential: c,
     allow: ROUTES[c].allow,
     ...(ROUTES[c].checksModels ? { models: o.models } : {}),
+    ...(ROUTES[c].forbid && { forbid: ROUTES[c].forbid }),
   }));
   const config: ProxyConfig = {
     connectPort: PROXY_PORTS.connect,

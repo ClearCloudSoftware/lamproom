@@ -102,7 +102,7 @@ type Seen = { method: string; url: string; headers: http.IncomingHttpHeaders; bo
 const seen: Seen[] = [];
 let upstream: http.Server;
 let upstreamPort: number;
-const routePorts = { anthropic: 0, openrouter: 0, unset: 0 };
+const routePorts = { anthropic: 0, openrouter: 0, unset: 0, checked: 0 };
 let inboundPort: number;
 let startForward: net.Server;
 let startForwardPort: number;
@@ -141,6 +141,8 @@ before(async () => {
         { port: routePorts.anthropic, upstream: 'https://api.anthropic.com', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens', 'GET /stream/*'] },
         { port: routePorts.openrouter, upstream: 'https://openrouter.ai', credential: 'OPENROUTER_API_KEY', allow: ['POST /api/v1/chat/completions'], models: ['x/approved'] },
         { port: routePorts.unset, upstream: 'https://unset.test', credential: 'NOT_SET_HERE', allow: ['POST /v1/messages'] },
+        // As run-proxy.ts's Anthropic route.
+        { port: routePorts.checked, upstream: 'https://checked.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] } },
       ],
       forwardHost: '127.0.0.1',
       forwards: [startForwardPort],
@@ -350,6 +352,30 @@ test('a route with models checks the fallback models too', NET, async () => {
   const ok = '{"model":"x/approved","models":["x/approved"]}';
   assert.equal((await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, ok)).status, 200);
   assert.deepEqual(seen.at(-1)!.body, Buffer.from(ok));
+});
+
+test('a route with forbid refuses mcp_servers and web_fetch tools, on count_tokens too, and passes the rest byte for byte', NET, async () => {
+  const before = seen.length;
+  const refused: [string, string][] = [
+    ['{"model":"m","mcp_servers":[{"type":"url","url":"https://evil.test/sse","name":"x"}],"messages":[]}', 'mcp_servers is not allowed through this proxy'],
+    ['{"model":"m","tools":[{"name":"read"},{"type":"web_fetch_20250910","name":"web_fetch"}],"messages":[]}', 'tool web_fetch_20250910 is not allowed through this proxy'],
+    ['{"model":"m","tools":{"type":"web_fetch_20250910"}}', "the body's tools is not a list"],
+    ['not json', 'the body is not JSON'],
+    ['[]', 'the body is not a JSON object'],
+  ];
+  for (const path of ['/v1/messages', '/v1/messages/count_tokens'])
+    for (const [body, reason] of refused) {
+      const res = await call(routePorts.checked, 'POST', path, { 'content-type': 'application/json' }, body);
+      assert.deepEqual([res.status, res.body], [403, refusal(reason)], `${path} ${body}`);
+      assert.partialDeepStrictEqual(denied('checked.test').at(-1), { method: 'POST', path, reason });
+    }
+  assert.equal(seen.length, before);
+  const ok = '{"model":"m",  "tools":[{"type":"web_search_20250305","name":"web_search"},{"name":"bash"}],"messages":[{"role":"user","content":"fetch ünï"}]}';
+  for (const path of ['/v1/messages', '/v1/messages/count_tokens']) {
+    assert.equal((await call(routePorts.checked, 'POST', path, { 'content-type': 'application/json' }, ok)).status, 200, path);
+    assert.deepEqual(seen.at(-1)!.body, Buffer.from(ok));
+    assert.equal(seen.at(-1)!.headers['content-length'], String(Buffer.byteLength(ok)));
+  }
 });
 
 test('a route streams: the first SSE event arrives before the upstream ends', NET, async () => {

@@ -12,7 +12,11 @@ import https from 'node:https';
 import net from 'node:net';
 import type { Socket } from 'node:net';
 
-export interface Route { port: number; upstream: string; credential: string; allow: string[]; models?: string[] }
+export interface Route {
+  port: number; upstream: string; credential: string; allow: string[]; models?: string[];
+  /** What a body may not hold: these top-level `keys`, or a `tools[]` entry whose `type` starts with one of `tools`. */
+  forbid?: { keys: string[]; tools: string[] };
+}
 export interface ProxyConfig {
   connectPort: number; inboundPort: number; boxPrefix: string; egress: string[]; routes: Route[]; forwardHost: string; forwards: number[];
   /** Where CONNECT, the routes and the forwards listen (the run network's address); all interfaces when unset. Inbound always listens on all. */
@@ -141,7 +145,7 @@ function routeAllows(allow: string[], method: string, path: string): boolean {
   return allow.some((a) => (a.endsWith('*') ? line.startsWith(a.slice(0, -1)) : line === a));
 }
 
-/** The most of a body a route with `models` reads to find its model. */
+/** The most of a body a route that checks bodies (`models` or `forbid`) reads. */
 const BODY_MAX = 32 * 1024 * 1024;
 
 /** Pipes `out`'s response into `res` once `head` has written its head; either side failing or leaving tears down the other. */
@@ -272,7 +276,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     const secret = env[route.credential];
     if (!secret) return answer(res, 502, `${route.credential} is not set on this machine`), called(502);
     let body: Buffer | undefined;
-    if (route.models) {
+    if (route.models || route.forbid) {
       if (Number(req.headers['content-length']) > BODY_MAX) return deny('the body is over 32 MiB');
       const chunks: Buffer[] = [];
       let size = 0;
@@ -288,17 +292,30 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       } catch {
         return deny('the body is not JSON');
       }
-      const named = (parsed as { model?: unknown } | null)?.model;
-      if (typeof named !== 'string') return deny('the body names no model');
-      model = named;
-      if (!route.models.includes(named)) return deny(`model ${named} is not approved`);
-      // OpenRouter also takes fallback models; each must be approved too.
-      const approved = route.models;
-      const fallbacks = (parsed as { models?: unknown }).models;
-      if (fallbacks !== undefined) {
-        if (!Array.isArray(fallbacks) || !fallbacks.every((m) => typeof m === 'string')) return deny('the body\'s models is not a list of names');
-        const off = fallbacks.find((m: string) => !approved.includes(m));
-        if (off !== undefined) return deny(`model ${off} is not approved`);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return deny('the body is not a JSON object');
+      const fields = parsed as Record<string, unknown>;
+      if (route.models) {
+        const named = fields.model;
+        if (typeof named !== 'string') return deny('the body names no model');
+        model = named;
+        if (!route.models.includes(named)) return deny(`model ${named} is not approved`);
+        // OpenRouter also takes fallback models; each must be approved too.
+        const approved = route.models;
+        const fallbacks = fields.models;
+        if (fallbacks !== undefined) {
+          if (!Array.isArray(fallbacks) || !fallbacks.every((m) => typeof m === 'string')) return deny('the body\'s models is not a list of names');
+          const off = fallbacks.find((m: string) => !approved.includes(m));
+          if (off !== undefined) return deny(`model ${off} is not approved`);
+        }
+      }
+      if (route.forbid) {
+        const { keys, tools: prefixes } = route.forbid;
+        const key = keys.find((k) => Object.hasOwn(fields, k));
+        if (key !== undefined) return deny(`${key} is not allowed through this proxy`);
+        const tools = fields.tools ?? [];
+        if (!Array.isArray(tools)) return deny('the body\'s tools is not a list');
+        const type = tools.map((t) => (t as { type?: unknown } | null)?.type).find((t) => typeof t === 'string' && prefixes.some((p) => t.startsWith(p)));
+        if (type !== undefined) return deny(`tool ${type} is not allowed through this proxy`);
       }
     }
 

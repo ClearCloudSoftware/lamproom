@@ -246,7 +246,7 @@ test("a box's env and routes name the proxy and the fakes; an unset credential i
   assert.equal(docker(['network', 'ls', '-q', '--filter', `name=${rp.network}`]), '');
 });
 
-test('the proxy runs with no capabilities, a read-only root, no new privileges and the sandbox user', { skip: noDocker }, async () => {
+test('the proxy runs with no capabilities, a read-only root, no new privileges and the sandbox user; its Anthropic route checks bodies', { skip: noDocker }, async () => {
   const rp = await open({ credentials: ['CLAUDE_CODE_OAUTH_TOKEN'] });
   try {
     const host = JSON.parse(docker(['inspect', '--format', '{{json .HostConfig}}', rp.hostName])) as { CapDrop: string[]; ReadonlyRootfs: boolean; SecurityOpt: string[] };
@@ -255,6 +255,8 @@ test('the proxy runs with no capabilities, a read-only root, no new privileges a
     assert.equal(host.ReadonlyRootfs, true);
     assert.ok(host.SecurityOpt.includes('no-new-privileges'), host.SecurityOpt.join());
     assert.equal(config.User, '1000:1000');
+    const proxyConfig = JSON.parse(config.Env.find((e) => e.startsWith('LAMPROOM_PROXY_CONFIG='))!.slice('LAMPROOM_PROXY_CONFIG='.length));
+    assert.deepEqual(proxyConfig.routes[0].forbid, { keys: ['mcp_servers'], tools: ['web_fetch'] });
   } finally {
     await rp.close();
   }
