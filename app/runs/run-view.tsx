@@ -2,6 +2,7 @@
 /** One run (docs/mockups/run-viewer.html): its summary, flow bar, what waits on you, its log, and the side panel. */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { askStep, isGateAsk } from '../../packages/core/src/hitl/question.ts';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
 import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, resumeRun, runQuery, stopRun } from './api.ts';
@@ -20,8 +21,6 @@ const span = (from?: string, to?: string) => {
 const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
 /** A step's cell, from its engine state. */
 const CELL: Record<string, string> = { pending: 'pending', running: 'running', awaiting_approval: 'gate', done: 'done', failed: 'fail', skipped: 'pending' };
-const stepOfAsk = (a: PageAsk) => /^-- (\S+) asks:/.exec(a.heading)?.[1] ?? /^(\S+):/.exec(a.questions[0]?.prompt ?? '')?.[1];
-const isGate = (a: PageAsk) => a.questions[0]?.id === 'decision';
 
 /** Refetches the run whenever its folder changes (server-sent events); `lost` while the stream is down. */
 function usePush(name: string) {
@@ -57,8 +56,8 @@ export function RunView({ name }: { name: string }) {
   if (runs.isPending) return <div className="in-empty"><Loader /></div>;
   if (!run) return <div className="in-empty">{runs.error?.message ?? 'No such run.'}</div>;
   const asks = run.asks;
-  const gates = asks.filter(isGate);
-  const questions = asks.filter((a) => !isGate(a));
+  const gates = asks.filter(isGateAsk);
+  const questions = asks.filter((a) => !isGateAsk(a));
   const lost = runs.isError || logs.isError || (pushLost && live);
   const waitingOnYou = run.steps.filter((s) => s.state === 'awaiting_approval');
 
@@ -180,7 +179,7 @@ function Gate({ run, ask, logs, keys, onCompare }: { run: RunDetail; ask: PageAs
   const decision = ask.questions[0];
   const noteQ = ask.questions.find((q) => q.id === 'note');
   const hostQ = ask.questions.find((q) => q.id === 'allow_host');
-  const step = stepOfAsk(ask);
+  const step = askStep(ask);
   const [host, setHost] = useState(() => (hostQ ? (refusedHosts(run, step, logs)[0] ?? '') : ''));
   const instance = run.steps.find((s) => s.name === step);
   const kind = instance?.gate?.kind;
@@ -241,7 +240,7 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
   const record = run.runs.find((r) => r.id === shown?.run);
   const totals = totalsOf(lines);
   const estimate = step?.kind === 'ai' ? estimateUsd(step.model, totals) : undefined;
-  const mine = questions.filter((q) => stepOfAsk(q) === shown?.step);
+  const mine = questions.filter((q) => askStep(q) === shown?.step);
   const toggle = (k: string) => setOn((s) => (s.has(k) ? new Set([...s].filter((x) => x !== k)) : new Set([...s, k])));
   const visible = (e: Entry) => (e.kind === 'line' ? on.has(e.filter) || (e.filter === 'other' && !on.has('raw')) : on.has('tools') || (e.kind === 'tool' && e.ok === false && on.has('errors')));
 

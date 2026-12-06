@@ -17,8 +17,11 @@ import { findProject } from './isolation.ts';
  * `--resume` continues it (stopped, paused at a gate, over budget, or crashed). `starting`: no state yet.
  */
 export type RunStatus = 'starting' | 'running' | 'waiting' | 'paused' | 'done' | 'failed';
-/** `folder`: where the run works; `spentUsd`: what its step runs cost so far. */
-export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number }
+/**
+ * `folder`: where the run works; `spentUsd`: what its step runs cost so far; `inbox`: the cards the run puts in the
+ * inbox. Its open asks while `waiting`; its steps `awaiting_approval` with a gate while `paused`; else 0.
+ */
+export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; inbox: number }
 /** One step run's log: `lines` are its JSONL lines parsed, the unreadable ones left out. */
 export interface StepLog { run: number; step: string; lines: Record<string, unknown>[] }
 
@@ -45,9 +48,16 @@ export function listRuns(runsDir: string): RunSummary[] {
     .reverse()
     .map((name) => {
       const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string } } | undefined;
-      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
+      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[]; steps?: Record<string, { state?: string; gate?: unknown }> } | undefined;
       const spentUsd = (state?.runs ?? []).reduce((n, r) => n + countedCost(r.costUsd), 0);
-      return { name, flow: pin?.config?.name ?? '', status: statusOf(join(runsDir, name)), folder: pin?.config?.folder ?? '', spentUsd };
+      const status = statusOf(join(runsDir, name));
+      const inbox =
+        status === 'waiting'
+          ? asksOf(join(runsDir, name)).length
+          : status === 'paused'
+            ? Object.values(state?.steps ?? {}).filter((s) => s?.state === 'awaiting_approval' && s.gate).length
+            : 0;
+      return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, inbox };
     });
 }
 
@@ -132,23 +142,26 @@ export interface StepView {
 }
 export interface RunView extends RunRecord { startedAt?: string; endedAt?: string }
 export interface ArtifactView { type: string; file: string; bytes: number; by?: string }
-export interface RunDetail {
+/** What the inbox reads of a run, from flow.json, state.json, host.json and asks/ only: never its logs, artifacts or patch. */
+export interface RunBrief {
   name: string;
   flow: string;
   status: RunStatus;
   /** The host takes decisions from the page (`--page`). */
   page: boolean;
   folder: string;
+  steps: StepView[];
+  asks: PageAsk[];
+}
+export interface RunDetail extends RunBrief {
   budgetUsd: number;
   sandbox: string;
-  steps: StepView[];
   runs: RunView[];
   spentUsd: number;
   wastedUsd: number;
   artifacts: ArtifactView[];
   /** `changes.patch` (an OpenSandbox run's edits), cut at PATCH_MAX bytes. */
   patch?: { text: string; cut: boolean };
-  asks: PageAsk[];
   /** Time gates have waited on a person, in ms: from each gate opening to its decision, or to now if still open. */
   waitingMs: number;
 }
@@ -185,18 +198,15 @@ const jsonl = (path: string): Record<string, any>[] =>
 
 const PATCH_MAX = 300_000;
 
-/** What the run page shows of one run; undefined when there is no such run. */
-export function readRun(runsDir: string, name: string): RunDetail | undefined {
+type Pin = { config: FlowConfig; artifactsDir: string };
+/** The run's pin, state and brief, each file read once; undefined when there is no such run. */
+function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: FlowState | undefined; brief: RunBrief } | undefined {
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
-  const pin = json(join(dir, 'flow.json')) as { config: FlowConfig; artifactsDir: string } | undefined;
+  const pin = json(join(dir, 'flow.json')) as Pin | undefined;
   if (!pin?.config) return undefined;
   const { config } = pin;
   const state = json(join(dir, 'state.json')) as FlowState | undefined;
-  const logs = readLogs(runsDir, name) ?? [];
-  const times = new Map(logs.map((l) => [l.run, { startedAt: l.lines[0]?.at as string | undefined, endedAt: l.lines.findLast((x) => x.kind === 'result')?.at as string | undefined }]));
-  const runs = (state?.runs ?? []).map((r) => ({ ...r, ...times.get(r.id) }));
-  const cost = (rs: RunRecord[]) => rs.reduce((n, r) => n + countedCost(r.costUsd), 0);
   const steps = config.flow.steps.map((def): StepView => {
     const step = config.steps[def.id];
     const at = state?.steps[def.id];
@@ -211,6 +221,24 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
       ...(at?.gate && { gate: at.gate }),
     };
   });
+  const host = hostOf(dir);
+  const brief = { name, flow: config.name, status: statusOf(dir), page: !!host?.page && alive(host?.pid), folder: config.folder, steps, asks: asksOf(dir) };
+  return { dir, pin, state, brief };
+}
+
+/** What the inbox reads of one run (see RunBrief); undefined when there is no such run. */
+export const readBrief = (runsDir: string, name: string): RunBrief | undefined => headOf(runsDir, name)?.brief;
+
+/** What the run page shows of one run; undefined when there is no such run. */
+export function readRun(runsDir: string, name: string): RunDetail | undefined {
+  const head = headOf(runsDir, name);
+  if (!head) return undefined;
+  const { dir, pin, state, brief } = head;
+  const { config } = pin;
+  const logs = readLogs(runsDir, name) ?? [];
+  const times = new Map(logs.map((l) => [l.run, { startedAt: l.lines[0]?.at as string | undefined, endedAt: l.lines.findLast((x) => x.kind === 'result')?.at as string | undefined }]));
+  const runs = (state?.runs ?? []).map((r) => ({ ...r, ...times.get(r.id) }));
+  const cost = (rs: RunRecord[]) => rs.reduce((n, r) => n + countedCost(r.costUsd), 0);
   const by = (type: string) => config.flow.steps.find((s) => s.produces.includes(type))?.id;
   const artifacts = isDir(pin.artifactsDir)
     ? readdirSync(pin.artifactsDir)
@@ -229,20 +257,14 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
       ? `opensandbox · egress ${config.sandbox.egress?.length ? `allows ${config.sandbox.egress.join(', ')}` : 'default-deny'}`
       : `docker · ${config.sandbox.image}`;
   return {
-    name,
-    flow: config.name,
-    status: statusOf(dir),
-    page: !!hostOf(dir)?.page && alive(hostOf(dir)?.pid),
-    folder: config.folder,
+    ...brief,
     budgetUsd: config.budgetUsd,
     sandbox,
-    steps,
     runs,
     spentUsd: cost(runs),
     wastedUsd: cost(runs.filter((r) => r.wasted)),
     artifacts,
     ...(patch && { patch }),
-    asks: asksOf(dir),
     waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl'))),
   };
 }
