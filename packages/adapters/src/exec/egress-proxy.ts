@@ -13,7 +13,11 @@ import net from 'node:net';
 import type { Socket } from 'node:net';
 
 export interface Route { port: number; upstream: string; credential: string; allow: string[]; models?: string[] }
-export interface ProxyConfig { connectPort: number; inboundPort: number; boxPrefix: string; egress: string[]; routes: Route[]; forwardHost: string; forwards: number[] }
+export interface ProxyConfig {
+  connectPort: number; inboundPort: number; boxPrefix: string; egress: string[]; routes: Route[]; forwardHost: string; forwards: number[];
+  /** Where CONNECT, the routes and the forwards listen (the run network's address); all interfaces when unset. Inbound always listens on all. */
+  listenHost?: string;
+}
 export type ProxyEvent =
   | { kind: 'ready' }
   | { kind: 'denied'; host: string; port?: number; method?: string; path?: string; reason: string }
@@ -168,10 +172,10 @@ const digest = (s: string) => createHash('sha256').update(s).digest();
 /** The header holds exactly `want`, compared in constant time. */
 const sameSecret = (given: unknown, want: string) => typeof given === 'string' && timingSafeEqual(digest(given), digest(want));
 
-const listenOn = (s: net.Server, port: number) =>
+const listenOn = (s: net.Server, port: number, host?: string) =>
   new Promise<void>((resolve, reject) => {
     s.once('error', reject);
-    s.listen(port, () => (s.off('error', reject), resolve()));
+    s.listen({ port, host }, () => (s.off('error', reject), resolve()));
   });
 
 const closeServer = (s: net.Server) =>
@@ -350,7 +354,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     if (known) return known.ready;
     const sockets = new Set<Socket>();
     const server = net.createServer({ allowHalfOpen: true }, (s) => join(s, net.connect({ port, host: config.forwardHost, allowHalfOpen: true }), sockets, open));
-    const ready = listenOn(server, at);
+    const ready = listenOn(server, at, config.listenHost);
     forwards.set(port, { server, sockets, ready });
     try {
       await ready;
@@ -378,9 +382,9 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     },
   };
   try {
-    await listenOn(server, config.connectPort);
+    await listenOn(server, config.connectPort, config.listenHost);
     await listenOn(inbound, config.inboundPort);
-    for (const [i, route] of config.routes.entries()) await listenOn(routeServers[i], route.port);
+    for (const [i, route] of config.routes.entries()) await listenOn(routeServers[i], route.port, config.listenHost);
     for (const port of config.forwards) await forward(port);
   } catch (e) {
     await proxy.close();

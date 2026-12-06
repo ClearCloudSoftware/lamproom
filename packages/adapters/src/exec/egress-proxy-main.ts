@@ -6,6 +6,7 @@
  * stdout lines: each ProxyEvent, and the replies {"id":1,"ok":true} or {"id":1,"ok":false,"error":"…"}.
  * It exits 0 when stdin ends, or when no line arrives for idleMs: a run that died takes its proxy with it.
  */
+import { networkInterfaces } from 'node:os';
 import { createInterface } from 'node:readline';
 import { startProxy } from './egress-proxy.ts';
 import type { Proxy, ProxyConfig } from './egress-proxy.ts';
@@ -15,9 +16,18 @@ const out = (line: object) => process.stdout.write(`${JSON.stringify(line)}\n`);
 // stdout to a pipe is asynchronous on macOS: let the last replies out first.
 const exit = () => process.stdout.write('', () => process.exit(0));
 
+// At start the container is on its run network only, so its one outside address is that network's. CONNECT,
+// the routes and the forwards listen there alone: once joined to bridge, other containers on bridge can't use them.
+// A listenHost in the config wins (the tests on this machine).
+const own = Object.values(networkInterfaces()).flat().flatMap((i) => (i && i.family === 'IPv4' && !i.internal ? [i.address] : []));
+if (!config.listenHost && own.length !== 1) {
+  process.stderr.write(`egress proxy: wants one network address at start, has ${own.join(', ') || 'none'}\n`);
+  process.exit(1);
+}
+
 let proxy: Proxy;
 try {
-  proxy = await startProxy(config, process.env, out);
+  proxy = await startProxy({ ...config, listenHost: config.listenHost ?? own[0] }, process.env, out);
 } catch (e) {
   process.stderr.write(`egress proxy: ${(e as Error).message}\n`);
   process.exit(1);

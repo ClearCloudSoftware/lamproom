@@ -410,3 +410,24 @@ test('inbound needs the token and a box of this run, and passes Authorization th
   ])
     assert.equal((await call(inboundPort, 'GET', '/session', headers)).status, 403, JSON.stringify(headers));
 });
+
+test('listenHost binds CONNECT, the routes and the forwards to that address only; inbound listens on all', NET, async (t) => {
+  const [connectPort, inboundPort, routePort] = [await freePort(), await freePort(), await freePort()];
+  const target = net.createServer((s) => s.end('x'));
+  const forwardPort = await listen(target);
+  const p = await startProxy(
+    { connectPort, inboundPort, boxPrefix: 'lr-box-t-', egress: [], routes: [{ port: routePort, upstream: 'https://api.anthropic.com', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: [] }], forwardHost: '127.0.0.1', forwards: [], listenHost: '127.0.0.1' },
+    ENV,
+    () => {},
+  );
+  t.after(async () => (await p.close(), target.close()));
+  const at = await freePort();
+  await p.forward(forwardPort, at);
+  const reach = (port: number, host: string) =>
+    new Promise<string>((r) => { const s = net.connect(port, host).on('connect', () => (s.destroy(), r('open'))).on('error', (e: NodeJS.ErrnoException) => r(e.code ?? 'error')); });
+  for (const port of [connectPort, routePort, at]) {
+    assert.equal(await reach(port, '127.0.0.1'), 'open', `${port} on 127.0.0.1`);
+    assert.equal(await reach(port, '::1'), 'ECONNREFUSED', `${port} on ::1`);
+  }
+  assert.equal(await reach(inboundPort, '::1'), 'open', 'inbound on ::1');
+});

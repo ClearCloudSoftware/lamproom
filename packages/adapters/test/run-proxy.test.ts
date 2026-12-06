@@ -41,7 +41,7 @@ type Line = { kind?: string; id?: number; ok?: boolean; error?: string };
 
 /** `node egress-proxy-main.ts` on this machine, with free ports and no routes. */
 async function mainProcess(extra: { idleMs?: number } = {}) {
-  const config = { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-test-', egress: [], routes: [], forwardHost: '127.0.0.1', forwards: [], ...extra };
+  const config = { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-test-', egress: [], routes: [], forwardHost: '127.0.0.1', listenHost: '127.0.0.1', forwards: [], ...extra };
   const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [MAIN], {
     env: { ...process.env, LAMPROOM_PROXY_CONFIG: JSON.stringify(config), LAMPROOM_PROXY_TOKEN: 'test-token' },
   });
@@ -148,6 +148,42 @@ test("a box reaches this machine's port only through a forward", { skip: noDocke
   }
 });
 
+test('the main process will not guess which address to listen on', { skip: noDocker }, async () => {
+  // --network none: a container with no address but loopback.
+  const config = { connectPort: 3128, inboundPort: 9000, boxPrefix: 'lr-box-test-', egress: [], routes: [], forwardHost: '127.0.0.1', forwards: [] };
+  const r = spawnSync('docker', ['run', '--rm', '--network', 'none', ...LABELS, '-e', 'LAMPROOM_PROXY_CONFIG', '-v', `${PACKAGES}:${PACKAGES}:ro`, '--entrypoint', 'node', IMAGE, MAIN], {
+    encoding: 'utf8',
+    env: { ...process.env, LAMPROOM_PROXY_CONFIG: JSON.stringify(config) },
+  });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /wants one network address at start, has none/);
+});
+
+/** Whether each port on `host` takes a connection, from a container started with `network` args: 'open' or the error code. */
+async function probe(network: string[], host: string, ports: number[]): Promise<string> {
+  const script = `const net = require('net');
+const dial = (p) => new Promise((r) => { const s = net.connect(p, ${JSON.stringify(host)}).on('connect', () => (s.destroy(), r('open'))).on('error', (e) => r(e.code)); });
+Promise.all(${JSON.stringify(ports)}.map(dial)).then((x) => console.log(x.join(' ')));`;
+  const { stdout } = await exec('docker', ['run', '--rm', ...network, ...LABELS, '--entrypoint', 'node', IMAGE, '-e', script]);
+  return stdout.trim();
+}
+
+test('a container on the default bridge reaches none of the proxy but inbound; a box of the run reaches it all', { skip: noDocker }, async () => {
+  const host = await hostServer('host-ok');
+  const rp = await open({ credentials: ['CLAUDE_CODE_OAUTH_TOKEN'], forwards: [host.port] });
+  try {
+    const ip = docker(['inspect', '--format', '{{.NetworkSettings.Networks.bridge.IPAddress}}', rp.hostName]);
+    assert.match(ip, /^\d+\.\d+\.\d+\.\d+$/);
+    const ports = [3128, 8081, host.port, 9000];
+    assert.equal(await probe([], ip, ports), 'ECONNREFUSED ECONNREFUSED ECONNREFUSED open');
+    const box = ['--network', rp.network, '--name', `${rp.boxPrefix}${randomBytes(3).toString('hex')}`];
+    assert.equal(await probe(box, rp.hostName, ports), 'open open open open');
+  } finally {
+    await rp.close();
+    host.close();
+  }
+});
+
 test('two forwards: closing one leaves the other and the start forwards working', { skip: noDocker }, async () => {
   const [a, b, c] = await Promise.all(['a', 'b', 'c'].map(hostServer));
   const rp = await open({ forwards: [a.port] });
@@ -224,6 +260,6 @@ setInterval(() => {}, 1e6);`;
   child.kill('SIGKILL');
   await waitFor(() => (docker(['ps', '-aq', '--filter', `name=lr-proxy-${id}`]) === '' ? true : undefined), 20_000);
   assert.notEqual(docker(['network', 'ls', '-q', '--filter', `name=lr-net-${id}`]), '', 'the network outlives the run');
-  await pruneProxyNetworks();
+  await pruneProxyNetworks('docker', '0s');
   assert.equal(docker(['network', 'ls', '-q', '--filter', `name=lr-net-${id}`]), '');
 });

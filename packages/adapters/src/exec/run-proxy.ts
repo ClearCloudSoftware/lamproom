@@ -225,7 +225,10 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
   };
 }
 
-/** Removes the networks dead runs left: unused ones labelled lamproom=proxy. */
-export async function pruneProxyNetworks(docker = 'docker'): Promise<void> {
-  await run(docker, ['network', 'prune', '-f', '--filter', 'label=lamproom=proxy']);
+/**
+ * Removes the networks dead runs left: unused ones labelled lamproom=proxy, over a minute old, so a run that
+ * has just created its network and not yet attached its proxy keeps it. `olderThan` is a Docker duration.
+ */
+export async function pruneProxyNetworks(docker = 'docker', olderThan = '1m'): Promise<void> {
+  await run(docker, ['network', 'prune', '-f', '--filter', 'label=lamproom=proxy', '--filter', `until=${olderThan}`]);
 }
