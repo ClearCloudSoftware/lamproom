@@ -11,7 +11,7 @@ import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
+import { artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
 import { sandboxFor } from '../src/flow-run.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
@@ -172,6 +172,17 @@ test('stop() ends a hanging check and the commands it started within 2 s', async
   run.stop();
   assert.deepEqual(await run.ended, { costUsd: 0, error: 'stopped' });
   assert.ok(Date.now() - at < 2000, `took ${Date.now() - at} ms`);
+});
+
+test('a manual step stopped before its answer arrives writes no note', async () => {
+  let answer!: (a: Record<string, string>) => void;
+  const { ctx, artifact } = stepSetup({ answer: () => new Promise((r) => (answer = r)) });
+  const run = execManual({ kind: 'manual', instructions: 'Sign it off' }, RUN, ['sign_off'], ctx);
+  run.stop();
+  assert.deepEqual(await run.ended, { costUsd: 0, error: 'stopped' });
+  answer({ done: 'pass', note: 'late' }); // the answer that raced the stop
+  await new Promise((r) => setTimeout(r, 20));
+  assert.throws(() => artifact('sign_off'), /ENOENT/);
 });
 
 test('a check that cannot start ends with an error, not an outcome', async () => {

@@ -307,7 +307,8 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
       if (maps.serena) s.run.spec.tools = [...(s.run.spec.tools ?? []), maps.serena];
       if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
     }
-    const version = recipe === undefined ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
+    // Lamproom's own flows (the repo analyst, knowledge builds) change with each build: not versions of anything a person edits.
+    const version = recipe === undefined || inside(join(dataDir, 'internal'), config.yamlPath) ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
     const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null, ...(version && { recipe: { version: version.version, hash: version.hash } }) }, null, 2) + '\n';
     try {
       writePin(dataDir, runDir, pinned);
@@ -917,6 +918,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the runs that said so. */
   let slotWait = false;
   const told = new Set<number>();
+  /** Manual runs a Pause ended: interrupted, not failed, so --resume asks them again. */
+  const pausedManual = new Set<number>();
   /** What host.json says: a due run waits for a slot and none of this flow's runs is going. */
   let hostQueued = false;
   const inbox: FlowEvent[] = [];
@@ -1222,6 +1225,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         slots.release(place(cmd)); // its slot, however it ended
         if (stopping) return; // stopAll feeds it
         live.delete(cmd.run);
+        if (pausedManual.has(cmd.run)) return post({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }); // paused, not failed: --resume asks it again
         show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.parked ? 'parked' : end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
         post({ type: 'run_ended', run: cmd.run, ...end });
       })
@@ -1241,6 +1245,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         // back: this host's array is not its order in the line (a retry comes due behind later runs), and `claim`
         // grants only the first in line, so each due run is tried, and first come, first served still holds.
         if (due > t || full) {
+          if (full) slots.release(place(cmd)); // a place held while this flow is full would block the other hosts: it rejoins at the back
           i++;
           continue;
         }
@@ -1308,7 +1313,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const sig of STOP_SIGNALS) signals.on(sig, interrupt);
   // The page sees which host drives this run, and stops it as a first Ctrl+C would.
-  const writeHost = () => writeFileSync(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page, ...(pausing && { pausing }), ...(hostQueued && { queued: true }) }) + '\n');
+  const writeHost = () => publish(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page, ...(pausing && { pausing }), ...(hostQueued && { queued: true }) }) + '\n', true); // whole, so a reader never sees it half-written
   writeHost();
   // A second Stop on the page is a repeat, not a second Ctrl+C: the page promises --resume can continue the run.
   const unwatch = watchStop(d.runDir, {
@@ -1319,7 +1324,13 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       show('-- pausing: the runs going now finish, and nothing new starts');
       writeHost();
       queued.forEach(({ cmd }) => slots.release(place(cmd))); // none starts now: they must not hold the line for other hosts
-      for (const { run } of live.values()) run.park(); // an agent waiting on a question saves its place and ends
+      for (const { cmd, run } of live.values()) {
+        if (run.park()) continue; // an agent waiting on a question saves its place and ends
+        if (manual(cmd)) {
+          pausedManual.add(cmd.run); // a manual step's question is its own: it ends interrupted, and --resume asks it again
+          run.stop();
+        }
+      }
       abortAsks(); // --resume asks them again
       wake();
     },

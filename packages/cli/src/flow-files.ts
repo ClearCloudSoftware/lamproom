@@ -9,7 +9,7 @@ import type { Document } from 'yaml';
 import { isDir, isFile } from './config.ts';
 import type { ModelRules } from './config.ts';
 import { loadFlow } from './flow-config.ts';
-import { currentVersion, recordVersion, versionOf } from './flow-versions.ts';
+import { currentVersion, listVersions, recordVersion, versionOf } from './flow-versions.ts';
 import type { FlowVersion } from './flow-versions.ts';
 
 export { versionOf };
@@ -21,9 +21,10 @@ export const FLOW_NAME = /^[a-z0-9][a-z0-9_-]*$/;
 export interface FlowCheck { errors: string[]; warnings: string[] }
 /**
  * A recipe as read; `version` names its text, so a save can tell that the file changed under it. `saved` is the
- * recorded version the file is, or null when it is not one: it was edited by hand since (or no data folder was given).
+ * recorded version the file is, or null when it is not one: it was edited by hand since, it has no version yet
+ * (`versioned` false: the designer says so, rather than "edited"), or no data folder was given or it could not be read.
  */
-export interface FlowFile { name: string; text: string; version: string; raw: unknown; check: FlowCheck; saved: FlowVersion | null }
+export interface FlowFile { name: string; text: string; version: string; raw: unknown; check: FlowCheck; saved: FlowVersion | null; versioned: boolean }
 /** A library entry; `description` is the file's first line, when that is a comment. */
 export interface FlowSummary {
   name: string;
@@ -63,8 +64,18 @@ export function readFlow(dir: string, name: string, models?: ModelRules, dataDir
   const path = pathOf(dir, name);
   if (!isFile(path)) return undefined;
   const text = readFileSync(path, 'utf8');
-  const saved = dataDir === undefined ? null : currentVersion(dataDir, path, text);
-  return { name, text, version: versionOf(text), raw: parsed(text), check: checkFlow(dir, name, text, models), saved };
+  let saved: FlowVersion | null = null;
+  let versioned = false;
+  try {
+    // ponytail: a broken lamproom.db costs the chip, not the flow: the designer still opens it.
+    if (dataDir !== undefined) {
+      saved = currentVersion(dataDir, path, text);
+      versioned = saved !== null || listVersions(dataDir, path).length > 0;
+    }
+  } catch {
+    saved = null;
+  }
+  return { name, text, version: versionOf(text), raw: parsed(text), check: checkFlow(dir, name, text, models), saved, versioned };
 }
 
 export function listFlows(dir: string, models?: ModelRules): FlowSummary[] {
@@ -127,7 +138,7 @@ export function saveFlow(dir: string, name: string, draft: unknown, version: str
   if (dataDir !== undefined) recordVersion(dataDir, path, now, 'disk');
   writeFileSync(path, text);
   if (dataDir !== undefined) saved = recordVersion(dataDir, path, text, 'designer');
-  return { ok: true, file: { name, text, version: versionOf(text), raw: parsed(text), check, saved } };
+  return { ok: true, file: { name, text, version: versionOf(text), raw: parsed(text), check, saved, versioned: saved !== null } };
 }
 
 /**

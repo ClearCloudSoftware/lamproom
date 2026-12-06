@@ -17,7 +17,7 @@ import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '
 import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { versionOf } from '../src/flow-files.ts';
-import { recordVersion } from '../src/flow-versions.ts';
+import { listVersions, recordVersion } from '../src/flow-versions.ts';
 import { writePin } from '../src/pin.ts';
 import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
@@ -786,6 +786,20 @@ test('a Pause parks an agent waiting on its question, and the paused end says wh
   assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
   assert.ok(state().runs[0].parked);
   assert.ok(out.includes('-- waiting for an answer: build'), out.join('\n'));
+});
+
+test('a Pause while a manual step waits ends paused, and --resume asks it again', { timeout: 20_000 }, async () => {
+  const { out, deps, runDir, state } = setup(MANUAL, { build: ['pass'] });
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => open().length > 0, () => writeFileSync(join(runDir, 'pause'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
+  assert.equal(state().runs.find((r) => r.step === 'sign-off')!.error, 'interrupted', 'interrupted, not a failure');
+  assert.equal(state().steps['sign-off'].state, 'running');
+  assert.ok(!out.some((l) => l.includes('run failed') || l.includes('sign-off attempt 1: failed')), out.join('\n'));
+  assert.equal(state().steps['sign-off'].gate, undefined);
+  when(() => open().length > 0, () => writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ done: 'pass', note: 'signed' })));
+  assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
+  assert.equal(state().status, 'done');
 });
 
 test('a rate-limited agent run is retried after the backoff, as the same attempt', async () => {
@@ -2196,6 +2210,7 @@ test("memory: Lamproom's own runs neither recall nor save", { timeout: 10_000 },
   assert.ok(s.script.specs.every((sp) => !('memory' in sp.prompt)));
   assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
   assert.deepEqual(s.memories(), before);
+  assert.deepEqual(listVersions(s.data, join(s.base, 'data/internal/x/flow.yaml')), [], 'an internal flow is no version of anything a person edits');
 });
 
 const SKIP = '-- project budget: this run spends nothing; the cap is not checked';
@@ -2364,6 +2379,36 @@ test('a retry that comes due never starves an earlier run in the machine-wide li
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
   assert.ok(out.includes('-- a waits its turn: this machine runs 2 at once (Settings → General → Runs at once)'), out.join('\n'));
   assert.ok(out.includes('-- join waits its turn: this machine runs 2 at once (Settings → General → Runs at once)'), out.join('\n'));
+});
+
+test("a run skipped because its flow's --max-runs is full does not keep the head of the machine-wide line", { timeout: 15_000 }, async () => {
+  const { out, deps } = setup(FAN_AFTER, { a: ['slow'] });
+  updateAppSettings(deps.dataDir!, { maxRuns: 1 });
+  deps.queuePollMs = 20;
+  const other = openRunQueue(deps.dataDir!, { pid: process.pid, alive: () => true });
+  const at = (id: number) => ({ runDir: '/other', run: id });
+  let probed: boolean | undefined;
+  const print = deps.print!;
+  deps.print = (l) => {
+    print(l);
+    // a and b are due, and another host holds the only slot: both join the line, a first; it lets go and a launches, so b is full
+    if (l.startsWith('-- plan attempt 1:')) {
+      other.enqueue(at(1));
+      other.claim(at(1), 1);
+      setTimeout(() => other.release(at(1)), 100);
+    }
+    // the machine now has room (a runs); a host behind b gets it only if b let go of the head of the line
+    if (l.startsWith('-- a attempt 1') && !l.includes(':')) {
+      setTimeout(() => {
+        updateAppSettings(deps.dataDir!, { maxRuns: 2 });
+        other.enqueue(at(2));
+        probed = other.claim(at(2), 2);
+        other.release(at(2));
+      }, 100);
+    }
+  };
+  assert.equal(await runFlow([...RUN, '--max-runs', '1', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(probed, true, out.join('\n'));
 });
 
 test('a run pins the recipe version it started on, recording a hand-edited file first', async () => {

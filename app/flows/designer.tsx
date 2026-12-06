@@ -184,7 +184,7 @@ export function Designer() {
               <span className="lbl ident">
                 {dir}/{file.name}.yaml
               </span>
-              <span className="lbl">{file.saved ? `v${file.saved.version}` : 'edited on disk'}</span>
+              <span className="lbl">{file.saved ? `v${file.saved.version}` : file.versioned ? 'edited on disk' : 'not versioned yet'}</span>
               <span className="lbl">{dirty ? 'edited — not saved' : 'saved'}</span>
             </span>
           )}

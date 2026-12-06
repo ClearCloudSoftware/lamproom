@@ -19,9 +19,9 @@ const span = (from?: string, to?: string) => {
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 };
 const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
-/** A step's cell, from its engine state. */
 /** A step whose agent parked on a question: nothing runs until a person answers it. */
 const PARKED = 'waits for your answer';
+/** A step's cell, from its engine state. */
 const CELL: Record<string, string> = { pending: 'pending', running: 'running', awaiting_approval: 'gate', done: 'done', failed: 'fail', skipped: 'pending' };
 const stepOfAsk = (a: PageAsk) => /^-- (\S+) asks:/.exec(a.heading)?.[1] ?? /^(\S+):/.exec(a.questions[0]?.prompt ?? '')?.[1];
 const isGate = (a: PageAsk) => a.questions[0]?.id === 'decision';

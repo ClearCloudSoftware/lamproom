@@ -312,6 +312,7 @@ export function execManual(step: ManualStep, run: RunCommand, produces: string[]
   };
   ctx.answer(questions, asking.signal).then(
     (a) => {
+      if (done) return; // stopped while answering: no note is written for a run that did not finish
       const note = typeof a.note === 'string' ? a.note : '';
       let unsaved: string | undefined;
       if (produces[0]) {

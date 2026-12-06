@@ -193,3 +193,19 @@ test('without a data folder nothing is recorded, and saved is null', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-flows-'));
   assert.equal(createFlow(dir, 'a')!.saved, null);
 });
+
+test('a recipe with no version reads as not versioned yet, one edited by hand as versioned but not current, and a broken database is not fatal', () => {
+  const dir = flowProject(DELIVERY);
+  const data = mkdtempSync(join(tmpdir(), 'lr-data-'));
+  const path = join(dir, 'a.yaml');
+  writeFileSync(path, DELIVERY);
+  const fresh = readFlow(dir, 'a', undefined, data)!;
+  assert.deepEqual([fresh.saved, fresh.versioned], [null, false]);
+  assert.deepEqual(listVersions(data, path), [], 'a read writes nothing');
+  createFlow(dir, 'b', DELIVERY, undefined, data);
+  const b = join(dir, 'b.yaml');
+  writeFileSync(b, readFileSync(b, 'utf8') + '# by hand\n');
+  const edited = readFlow(dir, 'b', undefined, data)!;
+  assert.deepEqual([edited.saved, edited.versioned], [null, true]);
+  assert.deepEqual(readFlow(dir, 'b', undefined, join(data, 'lamproom.db'))!.saved, null); // a data "folder" that is a file: the database cannot open
+});
