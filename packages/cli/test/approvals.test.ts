@@ -56,6 +56,15 @@ test('a saved rule never covers an option after its prefix', () => {
   assert.ok(at('git log', 'git log origin/dev..HEAD a-b_c.ts:3@x+y,z%'));
 });
 
+test('a saved rule never covers a force or delete refspec, or a NAME=value word', () => {
+  const at = (prefix: string, command: string) => allowedBy([{ kind: 'shell', prefix }], { kind: 'shell', command });
+  for (const c of ['git push origin +main', 'git push origin +HEAD:main', 'git push origin :main'])
+    assert.equal(at('git push', c), undefined, c);
+  assert.equal(at('make build', 'make build SHELL=./x.sh'), undefined);
+  assert.ok(at('git push', 'git push origin main'));
+  assert.ok(at('git push', 'git push origin HEAD:main'));
+});
+
 test('git subcommands that run what they are given save no rule, and an old one matches nothing', () => {
   for (const c of ['git config core.fsmonitor x', 'git submodule foreach x', 'git bisect run x', 'git filter-branch x', 'git difftool', 'git mergetool'])
     assert.equal(ruleFor({ kind: 'shell', command: c }), undefined, c);

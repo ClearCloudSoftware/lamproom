@@ -1,6 +1,7 @@
 /**
  * What "Allow from now on" saves: a rule on the project record. An edit rule allows every file edit; a shell rule
- * allows commands starting with its prefix, when every word after it is plain (no option, quote, brace, glob or `~`).
+ * allows commands starting with its prefix, when every word after it is plain (no option, force or delete refspec,
+ * `NAME=value`, quote, brace, glob or `~`).
  * A command that chains or redirects (`; & | < > $ ` ( ) \` or a newline) is never matched by a rule and never saved
  * as one, so a saved `pnpm test` cannot carry `&& rm -rf`. Neither is a command that runs another command (`bash -c`,
  * `node -e`, `pnpm exec`): a rule for it would allow anything.
@@ -23,8 +24,11 @@ const PMS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const FLAGGED = new Set(['git', ...PMS]);
 /** Git subcommands that run a command they are given (`config core.fsmonitor`, `submodule foreach`, `bisect run`). */
 const GIT_RUNNERS = new Set(['config', 'submodule', 'bisect', 'filter-branch', 'difftool', 'mergetool']);
-/** An argument a saved rule covers: no leading `-`, no quote, brace, glob, `~` (CHAINED already refuses `$`, backtick and a backslash). */
-const PLAIN_ARG = /^[A-Za-z0-9_./:=@+,%][A-Za-z0-9_./:=@+,%-]*$/;
+/**
+ * An argument a saved rule covers: no leading `-`, `+` or `:` (an option, or git's force and delete refspecs: `+main`,
+ * `:main`), no `=` (`make SHELL=./x`), quote, brace, glob or `~` (CHAINED already refuses `$`, backtick and a backslash).
+ */
+const PLAIN_ARG = /^[A-Za-z0-9_./@,%][A-Za-z0-9_./:@+,%-]*$/;
 const WORD = /^[A-Za-z0-9][A-Za-z0-9._-]*$/; // no path, no NAME=value, no flag
 /**
  * True when the command starts with a runner: `python3.12` and `bash-5.1` are runners; a package manager runs anything
