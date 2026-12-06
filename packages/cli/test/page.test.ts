@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Question } from '../../core/src/hitl/question.ts';
@@ -45,7 +45,7 @@ test('the first answer wins and withdraws the other; an abort withdraws both', a
 test('a stop file from the page stops the flow once', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
   let stops = 0;
-  const unwatch = watchStop(dir, () => stops++);
+  const unwatch = watchStop(dir, { stop: () => stops++ });
   writeFileSync(join(dir, 'stop'), '');
   await until(() => stops > 0);
   unwatch();
@@ -58,8 +58,24 @@ test('a live app keeps the run going: no stop while the app pid is alive', async
   let stops = 0;
   // process.pid is alive; pid 1 is alive too, and answers EPERM when we aren't root (not Windows, where it may not exist)
   const pids = process.platform === 'win32' ? [process.pid] : [process.pid, 1];
-  const unwatch = pids.map((pid) => watchStop(dir, () => stops++, pid));
+  const unwatch = pids.map((pid) => watchStop(dir, { stop: () => stops++ }, pid));
   await new Promise((r) => setTimeout(r, 1000)); // two or three polls
   unwatch.forEach((u) => u());
   assert.equal(stops, 0);
+});
+
+test('a stops/<id> file stops that run once; the stop file still stops the flow', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  const runs: number[] = [];
+  let all = 0;
+  const unwatch = watchStop(dir, { stop: () => all++, run: (id) => runs.push(id) });
+  mkdirSync(join(dir, 'stops'));
+  writeFileSync(join(dir, 'stops', '3'), '');
+  await new Promise((r) => setTimeout(r, 900));
+  assert.deepEqual(runs, [3]);
+  assert.equal(existsSync(join(dir, 'stops', '3')), false);
+  writeFileSync(join(dir, 'stop'), '');
+  await new Promise((r) => setTimeout(r, 900));
+  unwatch();
+  assert.equal(all, 1);
 });

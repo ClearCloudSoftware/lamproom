@@ -1,9 +1,9 @@
 /**
  * lr-run-flow's page channel (`--page`): what the terminal would ask is also written to `<runDir>/asks/<id>.json`,
  * and the runs page answers by writing `<runDir>/answers/<id>.json`. The first answer, terminal or page, wins.
- * A page writing `<runDir>/stop` asks the flow to stop, as one Ctrl+C would.
+ * A page writing `<runDir>/stop` asks the flow to stop, as one Ctrl+C would; `<runDir>/stops/<run id>`, that one run.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { checkQuestions } from '../../../core/src/hitl/question.ts';
@@ -90,19 +90,28 @@ export function either(a: (q: Question[], s: AbortSignal, h?: string) => Promise
 }
 
 /**
- * Calls `onStop` once `<runDir>/stop` appears (the file is taken away), and once when the app that started the run
- * (`LAMPROOM_APP_PID`, set by the desktop shell) is gone; returns the function that stops watching.
+ * Calls `on.stop` once `<runDir>/stop` appears (the file is taken away), and once when the app that started the run
+ * (`LAMPROOM_APP_PID`, set by the desktop shell) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that
+ * appears (also taken away). Returns the function that stops watching.
  */
-export function watchStop(runDir: string, onStop: () => void, appPid = Number(process.env.LAMPROOM_APP_PID) || undefined): () => void {
+export function watchStop(runDir: string, on: { stop(): void; run?(id: number): void }, appPid = Number(process.env.LAMPROOM_APP_PID) || undefined): () => void {
   const file = join(runDir, 'stop');
+  const stops = join(runDir, 'stops');
   const timer = setInterval(() => {
     if (appPid && !alive(appPid)) {
       appPid = undefined; // ponytail: a 400 ms poll; a reused pid keeps the run going until its own end or a Stop
-      onStop();
+      on.stop();
+    }
+    if (existsSync(stops)) {
+      for (const name of readdirSync(stops)) {
+        if (!/^[1-9]\d*$/.test(name)) continue;
+        rmSync(join(stops, name), { force: true });
+        on.run?.(Number(name));
+      }
     }
     if (!existsSync(file)) return;
     rmSync(file, { force: true });
-    onStop();
+    on.stop();
   }, POLL_MS);
   timer.unref?.();
   return () => clearInterval(timer);

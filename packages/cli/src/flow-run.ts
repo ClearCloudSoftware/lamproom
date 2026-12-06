@@ -9,7 +9,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
 import { connectBox, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, repoGitDirs } from '@lamproom/adapters';
 import type { Box } from '@lamproom/adapters';
-import { advance, entries, GIT, INFRA_RETRIES, newFlowState } from '@lamproom/core';
+import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
@@ -1182,7 +1182,20 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   // The page sees which host drives this run, and stops it as a first Ctrl+C would.
   writeFileSync(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page }) + '\n');
   // A second Stop on the page is a repeat, not a second Ctrl+C: the page promises --resume can continue the run.
-  const unwatch = watchStop(d.runDir, () => stopAsked || interrupt());
+  const unwatch = watchStop(d.runDir, {
+    stop: () => stopAsked || interrupt(),
+    run: (id) => {
+      if (stopAsked || stopping) return;
+      // a launched run ends with that reason and its step waits at a gate; a queued one (a retry's wait included) never starts
+      const l = live.get(id);
+      if (l) return l.run.stop(STOPPED_BY_YOU);
+      const i = queued.findIndex((q) => q.cmd.run === id);
+      if (i !== -1) {
+        queued.splice(i, 1);
+        post({ type: 'run_ended', run: id, costUsd: 0, error: STOPPED_BY_YOU });
+      } // any other id is ignored
+    },
+  });
 
   try {
     feed(d.first);

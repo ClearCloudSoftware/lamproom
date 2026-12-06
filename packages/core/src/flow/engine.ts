@@ -51,6 +51,9 @@ export type RunCommand = Extract<FlowCommand, { type: 'run' }>;
 /** How many times a transient run failure reruns the same attempt before a person is asked. */
 export const INFRA_RETRIES = 3;
 
+/** Why a run the person stopped from the runs page ended; its step waits at a gate for Retry or Fail. */
+export const STOPPED_BY_YOU = 'stopped by you';
+
 export const GATE_DECISIONS: Record<GateKind, Decision[]> = {
   verdict: ['approve', 'reject', 'retry', 'fail'],
   escalation: ['retry', 'fail'],
@@ -215,7 +218,7 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
       else if (event.error) {
         r.wasted = true;
         if (event.transient && (r.retry ?? 0) < INFRA_RETRIES) startRun(r.step, r.attempt, inst.inputs, inst.note, { retry: (r.retry ?? 0) + 1 });
-        else openGate(r.step, 'run_failed', `run failed: ${event.error}${event.transient ? `; retried ${INFRA_RETRIES} times` : ''}`, []);
+        else openGate(r.step, 'run_failed', event.error === STOPPED_BY_YOU ? STOPPED_BY_YOU : `run failed: ${event.error}${event.transient ? `; retried ${INFRA_RETRIES} times` : ''}`, []);
       } else if (event.missing?.length) {
         if (event.outcome) inst.outcome = event.outcome;
         openGate(r.step, 'verdict', `did not write: ${event.missing.join(', ')}`, []);

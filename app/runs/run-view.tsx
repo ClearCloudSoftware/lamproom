@@ -2,6 +2,7 @@
 /** One run (docs/mockups/run-viewer.html): its summary, flow bar, what waits on you, its log, and the side panel. */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Square } from 'lucide-react';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
 import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, resumeRun, runQuery, stopRun } from './api.ts';
@@ -242,6 +243,8 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
   const totals = totalsOf(lines);
   const estimate = step?.kind === 'ai' ? estimateUsd(step.model, totals) : undefined;
   const mine = questions.filter((q) => stepOfAsk(q) === shown?.step);
+  const queryClient = useQueryClient();
+  const stopOne = useMutation({ mutationFn: (id: number) => stopRun(run.name, id), onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['run', run.name] }) });
   const toggle = (k: string) => setOn((s) => (s.has(k) ? new Set([...s].filter((x) => x !== k)) : new Set([...s, k])));
   const visible = (e: Entry) => (e.kind === 'line' ? on.has(e.filter) || (e.filter === 'other' && !on.has('raw')) : on.has('tools') || (e.kind === 'tool' && e.ok === false && on.has('errors')));
 
@@ -261,6 +264,17 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
             </button>
           ))}
         </span>
+        {record?.live && (
+          <button
+            type="button"
+            className="act danger"
+            disabled={stopOne.isPending}
+            onClick={() => window.confirm(`Stop ${record.step} #${record.attempt}? It waits for you to Retry or Fail.`) && stopOne.mutate(record.id)}
+          >
+            <Square size={14} /> Stop this run
+          </button>
+        )}
+        {stopOne.error && <em className="in-err">{stopOne.error.message}</em>}
         <span className="sp" />
         <span className="rv-filters">
           {FILTERS.map((f) => (

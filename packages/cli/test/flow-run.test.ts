@@ -2193,3 +2193,17 @@ test('a --folder given from the home folder (~/…) still finds its project in d
   assert.equal(await runFlow(['--folder', '~/proj', '--task', 'task.md', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
 });
+
+test('a page Stop of one run ends it "stopped by you"; its step waits while the other branch goes on', async () => {
+  const { out, deps, runDir, state } = setup(SPLIT, { a: ['hang'], b: ['slow'] });
+  const d = deciding('retry');
+  deps.answer = d.answer;
+  when(() => existsSync(join(runDir, 'state.json')) && state().runs.some((r) => r.step === 'a' && r.live && !r.queued), () => {
+    mkdirSync(join(runDir, 'stops'), { recursive: true });
+    writeFileSync(join(runDir, 'stops', String(state().runs.find((r) => r.step === 'a')!.id)), '');
+  });
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(d.gate()?.prompt, 'a: stopped by you');
+  assert.deepEqual(state().runs.filter((r) => r.step === 'a').map((r) => r.error), ['stopped by you', undefined]);
+  assert.equal(state().steps.b.state, 'done');
+});

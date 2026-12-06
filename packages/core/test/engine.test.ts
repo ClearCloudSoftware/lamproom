@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, GATE_DECISIONS, newFlowState } from '../src/flow/engine.ts';
+import { advance, GATE_DECISIONS, newFlowState, STOPPED_BY_YOU } from '../src/flow/engine.ts';
 import type { FlowCommand, FlowEvent } from '../src/flow/engine.ts';
 import type { EdgeCondition, FlowDef, FlowEdge, Outcome, StepDef } from '../src/flow/flow.ts';
 
@@ -364,4 +364,10 @@ test("a person's Retry starts afresh, so the next blip is retried again", () => 
   const { state } = play(flow(['a'], []), [busy, busy, busy, busy, { type: 'decide', step: 'a', decision: 'retry' }, busy]);
   assert.equal(state.runs.at(-1)?.retry, 1);
   assert.equal(state.steps.a.state, 'running');
+});
+
+test('a run stopped by you opens a gate that says only that, with Retry and Fail', () => {
+  const { state } = play(flow(['a', 'b'], [e('a', 'b')]), [{ end: 'a', error: STOPPED_BY_YOU }]);
+  assert.equal(state.steps.a.gate?.reason, 'stopped by you');
+  assert.deepEqual(state.steps.a.gate?.decisions, ['retry', 'fail']);
 });

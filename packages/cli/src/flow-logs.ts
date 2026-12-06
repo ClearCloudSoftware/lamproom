@@ -2,7 +2,7 @@
  * The flow designer's view of lr-run-flow's run folders: `runs/<stamp>-<flow>/`, each with its pinned `flow.json`,
  * its `state.json`, and one `<NNN>-<step>.jsonl` log per step run, a line per event as the adapter emitted it.
  */
-import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
 import { hostGit } from '@lamproom/adapters';
@@ -289,11 +289,17 @@ export function answerAsk(runsDir: string, name: string, id: string, answers: Re
   return undefined;
 }
 
-/** Asks the host of run `name` to stop, as one Ctrl+C would; why not, or undefined when asked. */
-export function stopRun(runsDir: string, name: string): string | undefined {
+/** Asks the host of run `name` to stop, as one Ctrl+C would, or just its run number `stepRun`; why not, or undefined when asked. */
+export function stopRun(runsDir: string, name: string, stepRun?: number): string | undefined {
   const run = readRun(runsDir, name);
   if (!run) return `no run ${name}`;
   if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting') return `the run is ${run.status}; nothing to stop`;
+  if (stepRun !== undefined) {
+    if (!run.runs.some((r) => r.id === stepRun && r.live)) return `run ${stepRun} is not going; nothing to stop`;
+    mkdirSync(join(runsDir, name, 'stops'), { recursive: true });
+    writeFileSync(join(runsDir, name, 'stops', String(stepRun)), '');
+    return undefined;
+  }
   writeFileSync(join(runsDir, name, 'stop'), '');
   return undefined;
 }

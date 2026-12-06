@@ -206,3 +206,17 @@ test("a run's cost counts only when it is a positive finite number", () => {
   assert.deepEqual(detail.map((r) => r.spentUsd), [0, 0, 0, 0.5]);
   assert.deepEqual(detail.map((r) => r.wastedUsd), [0, 0, 0, 0.5]);
 });
+
+test('stopRun with a run id asks for that run only, and only while it is live', () => {
+  const runsDir = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const name = 'r1';
+  const dir = join(runsDir, name);
+  mkdirSync(dir, { recursive: true });
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runsDir, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [{ id: 1, live: false }, { id: 2, live: true }] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true }));
+  assert.equal(stopRun(runsDir, name, 2), undefined);
+  assert.ok(existsSync(join(runsDir, name, 'stops', '2')));
+  assert.equal(stopRun(runsDir, name, 1), 'run 1 is not going; nothing to stop');
+});
