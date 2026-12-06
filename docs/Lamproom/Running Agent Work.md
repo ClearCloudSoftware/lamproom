@@ -371,7 +371,7 @@ Agent Providers is the layer that lets Lamproom drive different AI coding CLIs t
 |---|---|
 | `AgentProvider` | The port. It has four members: `id`, `capabilities`, `resolveModel`, and `launch`. Code outside the adapters programs against it. Only the CLI imports an adapter: `cli/src/run.ts` constructs the providers, and `cli/src/config.ts` borrows OpenCode's `allowsAnyShell` check. |
 | Adapter | An implementation of the port. An adapter does exactly two mappings: `RunSpec` to the provider's native options, and the provider's native stream to `NormalizedEvent`. |
-| `RunSpec` | Everything needed to launch one attempt of one step: `prompt` (a six-part `PromptParts`), `model`, `effort`, `toolPolicy`, `tools`, `capabilities`, `cwd`, `exec`, `resume`, `limits`, `permissionMode`, `systemPrompt`, and `guards`. |
+| `RunSpec` | Everything needed to launch one attempt of one step: `prompt` (a six-part `PromptParts`, plus an optional recalled-memory part), `model`, `effort`, `toolPolicy`, `tools`, `capabilities`, `cwd`, `exec`, `resume`, `limits`, `permissionMode`, `systemPrompt`, `guards`, and `approve`. |
 | `AgentRun` | The live handle that `launch()` returns without blocking: `sessionId` and `pid` (both promises), `events`, `result`, and `stop()`. |
 | `RunResult` | `{ usage, exitCode, outcome?, error? }`. A set `error` means the run failed, even at exit code `0`. An unset `outcome` is never a pass. |
 | `NormalizedEvent` | One of nine kinds: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `warning`, and `error`. Each event can carry the native message as `raw`. |
@@ -616,7 +616,7 @@ Sandboxing runs agent and shell steps inside a security boundary, a container or
 |---|---|
 | Isolation tier | How strong the boundary is. The design defines `IsolationTier = 'host' \| 'container' \| 'gvisor' \| 'microvm'`, weakest to strongest. lr-run-flow builds four: no sandbox (host), `runtime: docker`, `runtime: opensandbox`, and Docker under gVisor, which only an Untrusted project gets. No microVM tier exists. The project's trust picks the floor (host for Trusted, Docker for Normal, gVisor for Untrusted). |
 | `ExecHost` | The port that decides *where* a process runs, independent of *which* provider runs it. A provider builds the command; the `ExecHost` spawns it. That makes any provider work at any tier ("2×N, not N×M"). |
-| `SandboxProfile` | The settings an `ExecHost` applies: `tier`, `image`, `egressAllow`, `limits`, `mounts`, `env`, and `nonRoot`. |
+| `SandboxProfile` | The settings an `ExecHost` applies: `tier`, `image`, `egressAllow`, `limits`, `mounts`, `env` (the names of this machine's variables the process gets, never their values), and `nonRoot`. |
 | Egress allowlist | The outbound hosts a sandbox can reach; everything else is denied. The load-bearing control: prompt injection can't change what the firewall permits. |
 | Credential injection | The box holds a fake key; a proxy outside swaps in the real one on requests to the provider's host, so the environment holds nothing worth stealing. |
 | The box | One OpenSandbox sandbox that holds a whole flow run. lr-run-flow stays on the host and drives the box through a relay. |

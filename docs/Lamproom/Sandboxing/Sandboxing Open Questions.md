@@ -110,6 +110,9 @@ Backlog D5 versus PRD §7. → [[In-Agent Hooks]]; [[Execution Open Questions]] 
 ### 26. Credential rules for `env`
 `01-ports.md`: *"never a real credential"*. `exec-host.ts`: *"Run-scoped env (model/CLI auth)"*. → [[Credential Injecting Proxy]]
 
+> [!check] Built differently
+> `SandboxProfile.env` is now a list of names, not values (now names, not values, since 2026-12-06): a Docker box passes each variable by name from this machine's environment, and the real credentials it names are held in the box until the egress proxy exists. The comment above is a design record.
+
 ### 27. Does a host-tier run use the proxy?
 `03` §6 says no real credential is passed, without naming a tier. On the host, the CLI could reach anything directly. → [[Credential Injecting Proxy]]
 

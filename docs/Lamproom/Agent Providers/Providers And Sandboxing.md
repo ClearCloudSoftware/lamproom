@@ -63,7 +63,7 @@ As built, nothing checks the tier: there is no runner and no sandbox. The neares
 
 The drawio *Harness architecture* egress proxy allowlist: *"api.anthropic.com · api.openai.com (later) · npm / PyPI · no git remote"*; external node *"OpenAI / Codex CLI adapter (later)"*. The sandbox image holds *"claude CLI · codex CLI · git · pnpm · toolchains"*.
 
-The drawio's *claude* card in the sandbox says *"ANTHROPIC_BASE_URL → proxy, dummy key"*, but its edge *F* from the CLI to the proxy is labelled *"HTTPS_PROXY"*, a provider-neutral mechanism. `ANTHROPIC_BASE_URL` is Claude's variable; the Codex equivalent is not given: [[Agent Providers Open Questions]] #23. The sources also disagree on what `SandboxProfile.env` may hold: *"never a real credential (the proxy injects it)"* (`01-ports.md`) against *"Run-scoped env (model/CLI auth)"* (`exec-host.ts`); see [[Sandboxing Open Questions]] #26.
+The drawio's *claude* card in the sandbox says *"ANTHROPIC_BASE_URL → proxy, dummy key"*, but its edge *F* from the CLI to the proxy is labelled *"HTTPS_PROXY"*, a provider-neutral mechanism. `ANTHROPIC_BASE_URL` is Claude's variable; the Codex equivalent is not given: [[Agent Providers Open Questions]] #23. The sources also disagree on what `SandboxProfile.env` may hold: *"never a real credential (the proxy injects it)"* (`01-ports.md`) against *"Run-scoped env (model/CLI auth)"* (`exec-host.ts`); see [[Sandboxing Open Questions]] #26 (the shipped `env` is a list of names, not values).
 
 As built there is no proxy and no dummy key: each CLI holds the owner's real credentials ([[#As built]]).
 

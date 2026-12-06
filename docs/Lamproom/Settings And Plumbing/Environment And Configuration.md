@@ -21,7 +21,7 @@ Configuration that lives outside the `settings` table: environment variables, `.
 | `TASK_ID`, `STEP_INSTANCE_ID`, `RUN_ID` | the first build's MCP env (the shipped shim reads none of them) | backlog 4.1 |
 | `LAMPROOM_ASK_SOCKET` | the broker's Unix socket, the only variable the shipped ask-user shim reads; `lr-run-agent` sets it per run ([[Ask User MCP Server]]) | `ask-user/src/main.ts` (2026-10-18) |
 
-`SandboxProfile.env` is *"run-scoped; never a real credential (the proxy injects it), never baked into the image"* (`01-ports.md`). The reference file disagrees: *"Run-scoped env (model/CLI auth). Never bake secrets into the image."* (`exec-host.ts`). See [[Sandboxing Open Questions]] #26.
+`SandboxProfile.env` is *"run-scoped; never a real credential (the proxy injects it), never baked into the image"* (`01-ports.md`). The reference file disagrees: *"Run-scoped env (model/CLI auth). Never bake secrets into the image."* (`exec-host.ts`). See [[Sandboxing Open Questions]] #26. As built, `SandboxProfile.env` is a list of variable names, never values (since 2026-12-06): a Docker box passes each by name (`-e NAME`) from this machine's environment.
 
 > [!warning] Where the real model credential lives
 > PRD §11.1: *"The proxy swaps in the real credential, and only on requests to the model endpoint."* No source says where the proxy reads it from (an env var, `.env.local`, the OS keychain). The memory block's *"key ref"* has the same gap. See [[Settings And Plumbing Open Questions]] #24.
