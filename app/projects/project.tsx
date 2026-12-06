@@ -32,9 +32,9 @@ import { Figures } from './list.tsx';
 import { Topbar } from './topbar.tsx';
 import { Loader } from '@/components/loader';
 
-const DOT: Record<RunStatus, string> = { starting: 'bg-run', running: 'bg-run', waiting: 'bg-wait', paused: 'bg-wait', done: 'bg-[var(--done)]', failed: 'bg-fail' };
+export const DOT: Record<RunStatus, string> = { starting: 'bg-run', running: 'bg-run', waiting: 'bg-wait', paused: 'bg-wait', done: 'bg-[var(--done)]', failed: 'bg-fail' };
 /** `2026-11-12T13-32-04-delivery` -> `2026-11-12 13:32:04`. */
-const when = (run: string) => run.slice(0, 19).replace('T', ' ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2');
+export const when = (run: string) => run.slice(0, 19).replace('T', ' ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2');
 
 /** What is wrong with the repo or the settings now, such as uncommitted changes that stop a run from starting. */
 export function Problems({ p }: { p: ProjectView }) {
