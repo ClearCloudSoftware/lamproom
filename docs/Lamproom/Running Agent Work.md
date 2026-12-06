@@ -521,7 +521,7 @@ The Capability Library is one app-wide library of Claude plugins, at `/library`.
 You install in two moves, so nothing reaches the library before you confirm.
 
 1. **Preview.** The host clones the remote's default branch one commit deep into `<data>/skills/_staging/<uuid>/`, records the commit and deletes `.git`. The plugin's name is the `name` in `.claude-plugin/plugin.json`, else the URL's last part without `.git`. The preview lists every skill with its description, its tools and its `SKILL.md`.
-2. **Confirm.** The checkout moves to `<plugin>/<commit>/` and the row is written. Close the dialog instead and nothing is written. The next preview sweeps any preview older than an hour.
+2. **Confirm.** The checkout moves to `<plugin>/<commit>/` and the row is written. Close the dialog instead and nothing reaches the library. The checkout stays in `_staging` until the next preview sweeps it, once it is an hour old.
 
 A preview of an installed plugin from its own URL is an *update*. It also lists the skills the new commit adds and drops. An update moves the row to the new commit and keeps the old folder, because a run that mounted it may still be going.
 
@@ -567,7 +567,7 @@ To install a plugin, do the following:
 
 1. Click **+ Install from git**, paste a URL, and click **Fetch**. It takes the remote's default branch only.
 2. Read what the preview found: the name, the commit, and every skill as `/<plugin>:<skill>`, with its tools and amber marks.
-3. Click **Install `<name>`**, or close the dialog to write nothing.
+3. Click **Install `<name>`**, or close the dialog and nothing reaches the library.
 
 To update a plugin, do the following:
 
@@ -581,7 +581,7 @@ The routes under `/api/library` are in [[Capability Library API And Routes]]. Th
 
 ```
 <data>/skills/
-├── _staging/<uuid>/        # one preview, deleted on confirm or close
+├── _staging/<uuid>/        # one preview, deleted on confirm, or by the next preview once it is an hour old
 └── lr-dependency-audit/
     ├── b62f10d…/           # installed commit
     └── 9c41e07…/           # older commit, kept after an update
