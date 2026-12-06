@@ -199,12 +199,13 @@ These apply when the run works on your machine.
 
 `--resume` reads the pinned `flow.json`, which an agent may have written, as untrusted input. It does these checks in order:
 
+0. Checks the signature: `flow.json.sig` must be the HMAC of the text under `<data>/run-key`, else it refuses *"flow.json is not the one this run wrote (edited, or from before runs were signed); start the flow again"*. A run paused before runs were signed cannot resume.
 1. Checks the pin against strict schemas.
 2. Finds the project by the pinned project id, or by folder for a run from before this branch.
 3. Requires that the project still owns the folder.
 4. Works out the isolation again from the project's **current** trust, with the same refusals as a fresh start.
 
-If the result differs from the pin, it refuses:
+If the result differs from the pin (a project whose trust changed, which is not tampering), it refuses:
 
 > `cannot resume: its project's isolation changed since it started, or its flow.json was edited; start the flow again`
 

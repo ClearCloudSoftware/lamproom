@@ -232,6 +232,7 @@ Reject is offered only when the step has an `on_fail` edge.
 - **It refuses**, with exit 2, as `<run folder>: cannot resume: …`:
   - `no state.json`;
   - `no flow.json`;
+  - `flow.json is not the one this run wrote (edited, or from before runs were signed); start the flow again`, when `flow.json.sig` is missing or does not match the file; checked before any field of the pin is read, so a run paused before runs were signed cannot resume;
   - `made by a different version of lr-run-flow`;
   - `the flow already ended (done)`, or `(failed)`;
   - `folder not found: <path>`, when the run's folder has been moved or deleted (it is never made again);
@@ -269,11 +270,13 @@ Reject is offered only when the step has an `on_fail` edge.
 |---|---|
 | `runs/<YYYY-MM-DDTHH-MM-SS>-<flow name>/` | The run folder, in `runs/` in the folder you ran the command from, or in `LAMPROOM_RUNS_DIR` when it is set (as the runs page reads it, so a run + New run starts lands where the page lists runs). It is claimed by making it, so a name taken, even this second by another host, gets `-2`, `-3`, … In the flow name, any character but letters, digits, `_`, `.` and `-` becomes `_`: `a[1].yaml` runs in `<stamp>-a_1_` |
 | `…/flow.json` | `{ version: 1, config, artifactsDir, maxRuns }`: the loaded flow, pinned for `--resume`. `config` holds the run's folder and ceiling too (`config.folder`, `config.budgetUsd`), and `maxRuns` is `null` for no `--max-runs` |
+| `…/flow.json.sig` | The hex HMAC-SHA256 of `flow.json`'s text, keyed by `<data folder>/run-key`. `--resume` refuses a `flow.json` it does not match. Written with `flow.json` each time it is written: at start, a new `--budget-usd` on resume, an allowed host, and when a check deleted it |
 | `…/state.json` | The engine's state after the last transition. Written whole or not at all, through `state.json.<pid>.tmp`. A run is `queued: true` until the host launches it; `costUsd` is `null` when the provider reported no price |
 | `…/flow.jsonl` | One line per transition: `{ at, event, commands }`, which says why the engine did what it did. Each launch is a `launched` event |
 | `…/<NNN>-<step>.jsonl` | One log per launched run, `NNN` being the run id: `start`, `pid` (an agent CLI's process id, or a check's process group with `"group":true`, and `started`, when that process started, as `ps -o lstart=` prints it), each event, questions and answers (with a `batch` number), and the `result`. A shell run's `result` holds `exitCode`, `outcome` or `error`, `fingerprint` and `output`, its last 20,000 characters. An agent run's holds the provider's `result`, plus `error` when the host stopped the run: `stopped`, or `timed out after <n> minutes` |
 | `…/<NNN>-<step>.outcome.json` | The verdict the agent reported with `set_outcome` |
 | `<folder>/.lamproom/<run folder name>/<type>.md` | The artifacts |
+| `<data folder>/run-key` | 32 random bytes, hex, readable only by you (mode 0600; Windows ignores the mode). Made by the first run that needs it and never changed; it signs every run's `flow.json`. Boxes never see the data folder |
 | `<folder>/.lamproom/lock` | Present while a `lr-run-flow` works in the folder: `{ pid, runDir }`, the run folder's absolute path |
 
 `lr-run-flow` never touches `.gitignore`. At start it adds `.lamproom/` to the repository's local exclude file (`.git/info/exclude`, found with `git rev-parse --git-path info/exclude`), as the design does for `.lamproom/skills/` ([[Execution Storage]]), so `git add -A` leaves the artifacts and the lock alone.

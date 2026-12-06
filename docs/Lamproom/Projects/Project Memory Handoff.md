@@ -88,6 +88,5 @@ The reviewer declined to judge these, which stand as they are:
 - Where the memory part goes: just before the closing instruction, per PRD §7 (Open Questions #6).
 - Injection that persists through a `summary.md` or a review is accepted by design (decision 1).
 - Gate decisions are not remembered (decision 4).
-- Resume trusts `pinned.artifactsDir`. That predates this branch.
 - `mkfifo` on Docker Desktop for macOS: whether the bind mount passes a FIFO through was not checked; the fix holds either way.
 - `cut()` can split a surrogate pair at the 500th character, leaving half an emoji.

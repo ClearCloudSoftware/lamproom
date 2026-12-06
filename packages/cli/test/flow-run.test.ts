@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ZERO_USAGE } from '@lamproom/core';
@@ -16,6 +16,7 @@ import { processStart } from '../src/flow-exec.ts';
 import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
 import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
+import { writePin } from '../src/pin.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
 import { addMemories, readMemories, RECALL_HEAD } from '../src/memory.ts';
 import { renderPrompt } from '@lamproom/core';
@@ -96,6 +97,9 @@ function scripted(plays: Record<string, Play[]>) {
     },
   };
 }
+
+/** Writes the run's flow.json as a run would, signed: the tests of the deeper resume checks edit what someone could sign. */
+const signed = (s: { deps: RunDeps; runDir: string }, text: string) => writePin(s.deps.dataDir!, s.runDir, text);
 
 const STAMPED = '2026-10-18T09-05-07-flow';
 
@@ -804,7 +808,7 @@ test('--resume refuses a missing state, another version, a finished flow and a h
   assert.equal(await runFlow(['--resume', 'runs/nope'], done.deps), 2);
   assert.equal(await runFlow(['--resume', RUN_DIR], done.deps), 2);
   const pinned = join(done.runDir, 'flow.json');
-  writeFileSync(pinned, JSON.stringify({ ...JSON.parse(readFileSync(pinned, 'utf8')), version: 2 }));
+  signed(done, JSON.stringify({ ...JSON.parse(readFileSync(pinned, 'utf8')), version: 2 }));
   assert.equal(await runFlow(['--resume', RUN_DIR], done.deps), 2);
   assert.deepEqual(done.err, [
     'runs/nope: cannot resume: no state.json',
@@ -820,13 +824,13 @@ test('--resume refuses a missing state, another version, a finished flow and a h
     assert.equal(await runFlow(['--resume', RUN_DIR], done.deps), 2);
     assert.deepEqual(done.err, [`${RUN_DIR}: cannot resume: ${why}`]);
   };
-  writeFileSync(pinned, goodPin);
+  signed(done, goodPin);
   for (const [text, why] of [['{ not json', 'state.json is not JSON; start the flow again'], ['{}', "state.json is not a flow's state; start the flow again"], ['{"status":"running"}', "state.json is not a flow's state; start the flow again"]] as const) {
     writeFileSync(state, text);
     await refusal(why);
   }
   writeFileSync(state, goodState);
-  writeFileSync(pinned, 'nope');
+  signed(done, 'nope');
   await refusal('flow.json is not JSON');
   rmSync(pinned);
   await refusal('no flow.json');
@@ -1513,23 +1517,64 @@ test('a resume whose flow.json lost its isolation and sandbox is refused', { tim
   const pinned = JSON.parse(readFileSync(s.pin, 'utf8'));
   delete pinned.config.isolation;
   delete pinned.config.sandbox;
-  writeFileSync(s.pin, JSON.stringify(pinned));
+  signed(s, JSON.stringify(pinned));
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
   assert.deepEqual(s.err, [CHANGED]);
   assert.ok(!s.script.timeline.includes('start:ship'));
 });
 
+const NOT_OURS = `${RUN_DIR}: cannot resume: flow.json is not the one this run wrote (edited, or from before runs were signed); start the flow again`;
+
+test('--resume refuses a flow.json edited after it was pinned', { timeout: 10_000 }, async () => {
+  const s = setup(GATE, { review: ['none'] });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3);
+  const pin = join(s.runDir, 'flow.json');
+  writeFileSync(pin, readFileSync(pin, 'utf8').replace(/"artifactsDir": "[^"]*"/, `"artifactsDir": ${JSON.stringify(homedir())}`));
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
+  assert.deepEqual(s.err, [NOT_OURS]);
+});
+
+test('a run paused before runs were signed is refused', { timeout: 10_000 }, async () => {
+  const s = setup(GATE, { review: ['none'] });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3);
+  rmSync(join(s.runDir, 'flow.json.sig'));
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
+  assert.deepEqual(s.err, [NOT_OURS]);
+});
+
+test('--resume with a run key that is not one refuses in words, not a stack trace', { timeout: 10_000 }, async () => {
+  const s = setup(GATE, { review: ['none'] });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3);
+  const key = join(s.base, 'data', 'run-key');
+  writeFileSync(key, 'nope');
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: ${key} is not a Lamproom key: delete it and start the flow again`]);
+});
+
+test('the run key is made once, readable only by you', { timeout: 10_000 }, async () => {
+  const s = setup(SHELL_ONLY);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0);
+  const key = join(s.base, 'data', 'run-key');
+  const first = readFileSync(key, 'utf8');
+  assert.match(first, /^[0-9a-f]{64}$/);
+  if (process.platform !== 'win32') assert.equal(statSync(key).mode & 0o777, 0o600);
+  s.deps.now = () => new Date(2026, 9, 18, 9, 5, 8);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0);
+  assert.equal(readFileSync(key, 'utf8'), first);
+});
+
 /** Rewrites the paused run's pinned config with `change`. */
-function editPin(pin: string, change: (config: { sandbox?: unknown; isolation: Record<string, unknown> }) => void) {
+function editPin(s: ReturnType<typeof setup>, change: (config: { sandbox?: unknown; isolation: Record<string, unknown> }) => void) {
+  const pin = join(s.runDir, 'flow.json');
   const pinned = JSON.parse(readFileSync(pin, 'utf8'));
   change(pinned.config);
-  writeFileSync(pin, JSON.stringify(pinned));
+  signed(s, JSON.stringify(pinned));
 }
 const ODD = { runtime: 'x', image: 'i', egress: [], credentials: [] };
 
 test('a resume whose pin names an unknown sandbox runtime is refused, in Normal', { timeout: 10_000 }, async (t) => {
   const s = await pausedNormal(t);
-  editPin(s.pin, (c) => {
+  editPin(s, (c) => {
     c.sandbox = ODD;
     c.isolation.flowSandbox = ODD;
     c.isolation.tier = 'opensandbox';
@@ -1546,7 +1591,7 @@ test('a resume whose pin names an unknown sandbox runtime is refused, in Untrust
   s.deps.docker = fakeDocker({ gvisor: true }).docker;
   s.deps.dockerMemoryMb = () => undefined;
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
-  editPin(join(s.runDir, 'flow.json'), (c) => {
+  editPin(s, (c) => {
     c.sandbox = { ...ODD, env: ['CLAUDE_CODE_OAUTH_TOKEN'], gvisor: true }; // what isolationFor would make of ODD
     c.isolation.flowSandbox = ODD;
   });
@@ -1559,7 +1604,7 @@ test('a resume whose pin names an unknown sandbox runtime is refused, in Untrust
 test('a resume whose pinned tier is not one of the four is refused', { timeout: 10_000 }, async () => {
   const s = setup(GATE, { review: ['none'] });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3);
-  editPin(join(s.runDir, 'flow.json'), (c) => void (c.isolation.tier = 'none'));
+  editPin(s, (c) => void (c.isolation.tier = 'none'));
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
   assert.deepEqual(s.err, [CHANGED]);
 });
@@ -1578,7 +1623,7 @@ test("--resume refuses a pin naming another project than the folder's own", { ti
   const file = join(s.base, 'data', 'projects.json');
   const projects = JSON.parse(readFileSync(file, 'utf8'));
   writeFileSync(file, JSON.stringify([...projects, { ...projects[0], id: 'p-2', name: 'outer', slug: 'outer', repoPath: s.base }])); // the outer project owns proj too
-  editPin(join(s.runDir, 'flow.json'), (c) => void (c.isolation.projectId = 'p-2'));
+  editPin(s, (c) => void (c.isolation.projectId = 'p-2'));
   assert.equal(await runFlow(['--resume', RUN_DIR, '--budget-usd', '1'], s.deps), 2, s.out.join('\n'));
   assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the pin names project p-2, but the folder belongs to proj; start the flow again`]);
 });
