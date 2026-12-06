@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useForm } from '@tanstack/react-form';
 import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useSelector } from '@tanstack/react-store';
 import { entries, isRework } from '../../packages/core/src/flow/flow.ts';
 import {
@@ -32,6 +33,7 @@ import { Pencil } from 'lucide-react';
 import { WarnIcon } from './icons.tsx';
 import { PromptFileEditor, SystemPromptEditor } from './prompt-editor.tsx';
 import { modelsQuery } from '../projects/api.ts';
+import { pluginsQuery } from '../library/api.ts';
 
 const ADAPTERS = ['claude-code', 'opencode'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -170,6 +172,10 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
       },
     },
   });
+  // Every skill the library holds, as the `/plugin:name` a step writes. The field stays free text: a `skills:` folder's
+  // bare `/name` is not in the library and is typed in.
+  const library = useQuery(pluginsQuery);
+  const skillOptions = (library.data?.plugins ?? []).flatMap((p) => p.skills.map((s) => `/${p.name}:${s.slug}`));
   const names = Object.keys(stepsOf(draft));
   const rename = (to: string) => {
     if (to !== id && !stepNameError(to) && !names.includes(to)) editor.actions.rename(id, to);
@@ -378,7 +384,22 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
                     <form.Subscribe selector={(s) => or(s.values.prompt, defaults.prompt)}>
                       {(path) => input('prompt', 'Prompt', { placeholder: inherited(defaults.prompt, 'prompts/step.md') }, undefined, pencil('prompt', path ? `Edit ${path}` : 'Name a prompt file first', !path))}
                     </form.Subscribe>
-                    {input('skill', 'Skill', { placeholder: '/plugin:name' })}
+                    {input(
+                      'skill',
+                      'Skill',
+                      { placeholder: '/plugin:name', list: 'skill-options' },
+                      undefined,
+                      <>
+                        <datalist id="skill-options">
+                          {skillOptions.map((o) => (
+                            <option key={o} value={o} />
+                          ))}
+                        </datalist>
+                        <Link href="/library" className="in-lib">
+                          Library
+                        </Link>
+                      </>,
+                    )}
                     <form.Field name="system_prompt">
                       {(f) => (
                         <Row id="f-system_prompt" label="System">
