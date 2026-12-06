@@ -27,6 +27,7 @@ import { approver } from './approvals.ts';
 import { budgetState, monthName, monthOf, nextMonthName, usd } from './budget.ts';
 import { listRuns } from './flow-logs.ts';
 import { addMemories, readMemories, recall, runNotes } from './memory.ts';
+import { openRunQueue, type RunQueue } from './run-queue.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
 import { resolveSettings, TRUST } from './settings.ts';
@@ -50,6 +51,8 @@ const USAGE = [
 export const INFRA_BACKOFF_MS = [30_000, 120_000, 480_000];
 /** setTimeout's longest delay; a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** How often a run waiting for a slot on this machine looks again: another host's end cannot wake it. */
+const QUEUE_POLL_MS = 1000;
 /**
  * Git commands that throw away uncommitted edits, which in a flow are the earlier steps' work: agent steps may
  * not run them. Staged-only restores, dry-run cleans and `git stash list`/`show` pass.
@@ -886,6 +889,12 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   };
   /** Runs waiting to launch; `due` is when, in ms since the epoch (0: now), later for an automatic retry's wait. */
   const queued: { cmd: RunCommand; due: number }[] = [];
+  const place = (c: RunCommand) => ({ runDir: d.runDir, run: c.run });
+  /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the runs that said so. */
+  let slotWait = false;
+  const told = new Set<number>();
+  /** What host.json says: a due run waits for a slot and none of this flow's runs is going. */
+  let hostQueued = false;
   const inbox: FlowEvent[] = [];
   let ended: 'done' | 'failed' | undefined;
   let stopping = false;
@@ -929,6 +938,15 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     return p && resolveSettings(readAppSettings(d.dataDir), p.type, p.overrides).memory.value ? { id: iso.projectId, trust: iso.trust } : undefined;
   };
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0];
+  /** This machine's line for run slots, shared by every lr-run-flow (Settings → General → Runs at once). */
+  let slots: RunQueue;
+  try {
+    slots = openRunQueue(d.dataDir);
+  } catch (e) {
+    // ponytail: a database that cannot be opened must not stop a run (memory does the same); the cap is not kept then
+    show(`-- run queue: not opened: ${why(e)}; this run starts without waiting its turn`);
+    slots = { enqueue() {}, claim: () => true, release() {}, releaseAll() {} };
+  }
   /** Memory is never on a run's critical path: a store that cannot be read leaves the attempt without it. */
   const recallFor = (step: string, query: string): string | undefined => {
     try {
@@ -1077,7 +1095,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       for (const id of c.runs) {
         live.get(id)?.run.stop();
         const i = queued.findIndex((q) => q.cmd.run === id);
-        if (i !== -1) queued.splice(i, 1);
+        if (i !== -1) slots.release(place(queued.splice(i, 1)[0].cmd));
       }
     } else ended = c.status;
   };
@@ -1135,6 +1153,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       .then((end) => {
         over = true;
         stopClock();
+        slots.release(place(cmd)); // its slot, however it ended
         if (stopping) return; // stopAll feeds it
         live.delete(cmd.run);
         show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
@@ -1144,11 +1163,35 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   };
   /** A manual step only waits for a person; it never counts toward --max-runs. */
   const manual = (c: RunCommand) => config.steps[c.step].kind === 'manual';
-  const pump = () => {
+  /** Launches the due runs in order; `t` is the time this look is made at, ms since the epoch. */
+  const pump = (t: number) => {
+    slotWait = false;
+    let atOnce: number | undefined; // the machine's cap, from Settings, read fresh each look; not --max-runs
     for (let i = 0; !stopping && !pausing && i < queued.length; ) {
-      const full = [...live.values()].filter((x) => !manual(x.cmd)).length >= d.maxRuns;
-      if (queued[i].due > Date.now() || (full && !manual(queued[i].cmd))) i++; // still waiting, or no room: the ones behind it may go
-      else launch(queued.splice(i, 1)[0].cmd);
+      const { cmd, due } = queued[i];
+      if (!manual(cmd)) {
+        const full = [...live.values()].filter((x) => !manual(x.cmd)).length >= d.maxRuns;
+        // still waiting, no room, or standing behind a run that waits for a slot (one line): the ones behind it may go
+        if (due > t || full || slotWait) {
+          i++;
+          continue;
+        }
+        atOnce ??= readAppSettings(d.dataDir).maxRuns;
+        slots.enqueue(place(cmd));
+        if (!slots.claim(place(cmd), atOnce)) {
+          slotWait = true;
+          if (!told.has(cmd.run)) {
+            told.add(cmd.run);
+            show(`-- ${cmd.step} waits its turn: this machine runs ${atOnce} at once (Settings → General → Runs at once)`);
+          }
+          i++;
+          continue;
+        }
+      } else if (due > t) {
+        i++;
+        continue;
+      }
+      launch(queued.splice(i, 1)[0].cmd);
     }
   };
 
@@ -1159,6 +1202,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     while (inbox.length) feed(inbox.shift()!);
     const runs = [...live.values()];
     const unlaunched = queued.splice(0);
+    unlaunched.forEach(({ cmd }) => slots.release(place(cmd)));
     live.clear();
     runs.forEach((x) => x.run.stop());
     const ends = await Promise.all(runs.map((x) => x.run.ended));
@@ -1191,7 +1235,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const sig of STOP_SIGNALS) signals.on(sig, interrupt);
   // The page sees which host drives this run, and stops it as a first Ctrl+C would.
-  const writeHost = () => writeFileSync(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page, ...(pausing && { pausing }) }) + '\n');
+  const writeHost = () => writeFileSync(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page, ...(pausing && { pausing }), ...(hostQueued && { queued: true }) }) + '\n');
   writeHost();
   // A second Stop on the page is a repeat, not a second Ctrl+C: the page promises --resume can continue the run.
   const unwatch = watchStop(d.runDir, {
@@ -1201,6 +1245,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       pausing = true;
       show('-- pausing: the runs going now finish, and nothing new starts');
       writeHost();
+      queued.forEach(({ cmd }) => slots.release(place(cmd))); // none starts now: they must not hold the line for other hosts
       for (const abort of asks.values()) abort.abort(); // --resume asks them again
       wake();
     },
@@ -1211,7 +1256,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (l) return l.run.stop(STOPPED_BY_YOU);
       const i = queued.findIndex((q) => q.cmd.run === id);
       if (i !== -1) {
-        queued.splice(i, 1);
+        slots.release(place(queued.splice(i, 1)[0].cmd));
         post({ type: 'run_ended', run: id, costUsd: 0, error: STOPPED_BY_YOU });
       } // any other id is ignored
     },
@@ -1233,17 +1278,26 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         feed(inbox.shift()!);
         continue;
       }
-      pump();
+      const t = Date.now();
+      pump(t);
       if (inbox.length) continue; // the launches pump just reported
+      if (hostQueued !== (slotWait && !live.size)) {
+        hostQueued = !hostQueued;
+        writeHost();
+      }
       if (pausing && !live.size) {
         // what never launched is recorded as such, and --resume starts it
-        queued.splice(0).forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
+        queued.splice(0).forEach(({ cmd }) => {
+          slots.release(place(cmd));
+          feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true });
+        });
         break;
       }
       if (!live.size && !queued.length && !asks.size) break; // ended, or waiting on a person who is not here
-      // wakes for an event, or when the earliest waiting retry is due
-      const next = Math.min(...queued.map((q) => q.due).filter((t) => t > Date.now()));
-      const timer = next === Infinity ? undefined : setTimeout(() => wake(), Math.min(next - Date.now(), MAX_TIMER_MS));
+      // wakes for an event, when the earliest waiting retry is due (by the same clock reading pump used), and while a run waits for a slot
+      const next = Math.min(...queued.map((q) => q.due).filter((x) => x > t));
+      const ms = Math.min(next === Infinity ? Infinity : Math.max(0, next - Date.now()), slotWait ? (deps.queuePollMs ?? QUEUE_POLL_MS) : Infinity);
+      const timer = ms === Infinity ? undefined : setTimeout(() => wake(), Math.min(ms, MAX_TIMER_MS));
       await new Promise<void>((r) => (wake = r));
       clearTimeout(timer);
       wake = () => {};
@@ -1259,6 +1313,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   } finally {
     for (const sig of STOP_SIGNALS) signals.off(sig, interrupt);
     unwatch();
+    slots.releaseAll(); // a host killed outright cannot: the next claim finds its pid gone
     rmSync(join(d.runDir, 'host.json'), { force: true });
   }
 

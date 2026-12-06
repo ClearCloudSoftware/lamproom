@@ -2272,3 +2272,14 @@ test('a page Stop of one run ends it "stopped by you"; its step waits while the 
   assert.deepEqual(state().runs.filter((r) => r.step === 'a').map((r) => r.error), ['stopped by you', undefined]);
   assert.equal(state().steps.b.state, 'done');
 });
+
+test("with Runs at once at 1, two flows' runs take turns on this machine", async () => {
+  const { base, out, deps, script } = setup(ONE_BUILD, { build: ['slow', 'slow'] });
+  for (const f of ['a', 'b']) mkdirSync(join(base, 'proj', f));
+  updateAppSettings(deps.dataDir!, { maxRuns: 1 });
+  deps.queuePollMs = 20;
+  const run = (f: string) => runFlow(['--folder', `proj/${f}`, '--task', 'task.md', 'flow.yaml'], deps);
+  assert.deepEqual(await Promise.all([run('a'), run('b')]), [0, 0], out.join('\n'));
+  assert.equal(script.maxLive, 1);
+  assert.equal(out.filter((l) => l === '-- build waits its turn: this machine runs 1 at once (Settings → General → Runs at once)').length, 1);
+});

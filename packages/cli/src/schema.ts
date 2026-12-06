@@ -1,8 +1,8 @@
 /**
  * Lamproom's SQLite schema.
  *
- * Three tables: `tasks` (imported tickets), `imports` (history of import
- * runs, counters, state) and `memories` (project memory, memory.ts). Everything
+ * Four tables: `tasks` (imported tickets), `imports` (history of import
+ * runs, counters, state), `memories` (project memory, memory.ts) and `run_queue` (run-queue.ts). Everything
  * else in Lamproom still lives in JSON (projects.json, settings.json, flow
  * YAMLs, runs/ folders).
  *
@@ -82,6 +82,19 @@ export const memoriesTable = sqliteTable(
     at: text('at').notNull(),
   },
   (t) => [index('memories_by_project').on(t.projectId)],
+);
+
+/** The runs on this machine, in line for a slot or holding one (run-queue.ts). */
+export const runQueueTable = sqliteTable(
+  'run_queue',
+  {
+    id: text('id').primaryKey(), // `${runDir}#${run}`
+    host: text('host').notNull(), // one lr-run-flow host: a random id per openRunQueue
+    pid: integer('pid').notNull(), // that host's process, so its rows go once it has gone
+    state: text('state', { enum: ['queued', 'running'] }).notNull(),
+    queuedAt: integer('queued_at').notNull(), // ms; the line's order, then id
+  },
+  (t) => [index('run_queue_by_state').on(t.state, t.queuedAt)],
 );
 
 export type TaskRow = typeof tasksTable.$inferSelect;

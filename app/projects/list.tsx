@@ -12,9 +12,9 @@ import { Topbar } from './topbar.tsx';
 import { Wizard } from './wizard/wizard.tsx';
 import { Loader } from '@/components/loader';
 
-/** The run statuses a card counts, in a run's order; `starting` is counted as running. */
+/** The run statuses a card counts, in a run's order; `starting` and `queued` are counted as running. */
 const FIGURES = [
-  { label: 'running', of: ['starting', 'running'], tone: 'text-run' },
+  { label: 'running', of: ['starting', 'running', 'queued'], tone: 'text-run' },
   { label: 'waiting', of: ['waiting'], tone: 'text-wait' },
   { label: 'paused', of: ['paused'], tone: 'text-wait' },
   { label: 'done', of: ['done'], tone: 'text-foreground' },

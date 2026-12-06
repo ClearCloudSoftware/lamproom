@@ -81,6 +81,7 @@ export function RunView({ name }: { name: string }) {
         })}
       </nav>
       {lost && <div className="rv-banner lost">⋯ lost the connection to the run; retrying, and the log catches up when it is back</div>}
+      {run.status === 'queued' && <div className="rv-banner">Waiting for a free run slot on this machine. Settings → General → Runs at once sets how many run together.</div>}
       {run.pausing && <div className="rv-banner">Pausing: the runs going now finish, and nothing new starts.</div>}
       {gates.map((a, i) => (
         <Gate key={a.id} run={run} ask={a} logs={logs.data} keys={i === 0} onCompare={() => setComparing(true)} />

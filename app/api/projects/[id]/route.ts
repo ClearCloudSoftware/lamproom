@@ -7,7 +7,7 @@ import { body, dataDir, flowsDir, refused, runsDir } from '../../flows/local.ts'
 
 type Params = { params: Promise<{ id: string }> };
 /** A run with a host still at it (the runs page's LIVE); a paused run can be resumed under any project. */
-const LIVE = new Set(['starting', 'running', 'waiting']);
+const LIVE = new Set(['starting', 'running', 'queued', 'waiting']);
 
 const Edit = z.object({
   name: z.string().optional(),

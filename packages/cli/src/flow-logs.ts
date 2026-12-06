@@ -13,10 +13,11 @@ import type { FlowConfig } from './flow-config.ts';
 import { findProject } from './isolation.ts';
 
 /**
- * `running`: its host is alive. `waiting`: alive, and asking the page. `paused`: no host, not ended, so
+ * `running`: its host is alive. `queued`: alive, with every run waiting for a free slot on this machine (Runs at once).
+ * `waiting`: alive, and asking the page. `paused`: no host, not ended, so
  * `--resume` continues it (stopped, paused at a gate, over budget, or crashed). `starting`: no state yet.
  */
-export type RunStatus = 'starting' | 'running' | 'waiting' | 'paused' | 'done' | 'failed';
+export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** `folder`: where the run works; `spentUsd`: what its step runs cost so far. */
 export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number }
 /** One step run's log: `lines` are its JSONL lines parsed, the unreadable ones left out. */
@@ -104,14 +105,15 @@ const asksOf = (dir: string): PageAsk[] =>
           return a.success ? [a.data] : [];
         })
     : [];
-const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean; pausing?: boolean } | undefined;
+const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean; pausing?: boolean; queued?: boolean } | undefined;
 
 function statusOf(dir: string): RunStatus {
   const state = json(join(dir, 'state.json')) as { status?: string } | undefined;
   if (!state) return alive(hostOf(dir)?.pid) ? 'starting' : 'paused';
   if (state.status === 'done' || state.status === 'failed') return state.status;
   if (!alive(hostOf(dir)?.pid)) return 'paused';
-  return asksOf(dir).length ? 'waiting' : 'running';
+  if (asksOf(dir).length) return 'waiting';
+  return hostOf(dir)?.queued ? 'queued' : 'running';
 }
 
 export interface StepView {
@@ -298,7 +300,7 @@ export function answerAsk(runsDir: string, name: string, id: string, answers: Re
 export function stopRun(runsDir: string, name: string, stepRun?: number): string | undefined {
   const run = readRun(runsDir, name);
   if (!run) return `no run ${name}`;
-  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting') return `the run is ${run.status}; nothing to stop`;
+  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting' && run.status !== 'queued') return `the run is ${run.status}; nothing to stop`;
   if (stepRun !== undefined) {
     if (!run.runs.some((r) => r.id === stepRun && r.live)) return `run ${stepRun} is not going; nothing to stop`;
     mkdirSync(join(runsDir, name, 'stops'), { recursive: true });
@@ -313,7 +315,7 @@ export function stopRun(runsDir: string, name: string, stepRun?: number): string
 export function pauseRun(runsDir: string, name: string): string | undefined {
   const run = readRun(runsDir, name);
   if (!run) return `no run ${name}`;
-  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting') return `the run is ${run.status}; nothing to pause`;
+  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting' && run.status !== 'queued') return `the run is ${run.status}; nothing to pause`;
   writeFileSync(join(runsDir, name, 'pause'), '');
   return undefined;
 }

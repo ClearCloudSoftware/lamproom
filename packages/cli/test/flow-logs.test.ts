@@ -239,3 +239,18 @@ test('pauseRun writes pause only while the run is going', () => {
   assert.equal(pauseRun(runsDir, 'r1'), 'the run is paused; nothing to pause');
   assert.equal(pauseRun(runsDir, 'nope'), 'no run nope');
 });
+
+test('a run whose host says queued is queued; it can be stopped and paused, and once its host is gone it is paused', () => {
+  const runsDir = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runsDir, 'r1');
+  mkdirSync(dir, { recursive: true });
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runsDir, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true, queued: true }));
+  assert.equal(readRun(runsDir, 'r1')?.status, 'queued');
+  assert.equal(stopRun(runsDir, 'r1'), undefined);
+  assert.equal(pauseRun(runsDir, 'r1'), undefined);
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true, queued: true }));
+  assert.equal(readRun(runsDir, 'r1')?.status, 'paused');
+});

@@ -12,6 +12,7 @@ import { RunActions, RunView } from './run-view.tsx';
 const PILL: Record<RunStatus, string> = {
   starting: '● starting',
   running: '● running',
+  queued: '… queued',
   waiting: '‖ waiting on you',
   paused: '‖ paused',
   done: '✓ done',

@@ -46,6 +46,8 @@ export interface RunDeps {
   dataDir?: string;
   /** How long lr-run-flow waits before each automatic retry of a transient failure; default: `INFRA_BACKOFF_MS`. */
   infraBackoffMs?: number[];
+  /** How often a run waiting for a slot on this machine looks again, in ms; default 1000. */
+  queuePollMs?: number;
   /** The isolation tier's Docker checks; default: `dockerHasGvisor` and `dockerNotReady` (project.ts). */
   docker?: { gvisor(): boolean; notReady(image: string): string | undefined };
 }

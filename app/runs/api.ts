@@ -4,7 +4,7 @@ import type { RunDetail, RunStatus, RunSummary, StepLog } from '../../packages/c
 import { call } from '../flows/api.ts';
 
 export type { RunDetail, RunStatus, RunSummary, StepLog };
-export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'waiting']);
+export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
 
 const at = (run: string) => `/api/runs/${encodeURIComponent(run)}`;
 
