@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { checkFlow, createFlow, draftFlow, listFlows, readFlow, readPrompt, saveFlow, toYaml, writePrompt } from '../src/flow-files.ts';
@@ -141,4 +142,22 @@ test('a prompt file beside the recipes is read and written, but never one outsid
     assert.equal(readPrompt(dir, p), undefined, p);
     assert.equal(writePrompt(dir, p, 'x', null).ok, false, p);
   }
+});
+
+test('a prompt saved through a dangling link is refused, and nothing is written outside', (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-link-')));
+  const flows = join(base, 'flows');
+  const outside = join(base, 'outside');
+  mkdirSync(flows);
+  mkdirSync(outside);
+  try {
+    symlinkSync('../outside/planted.md', join(flows, 'p.md'));
+    symlinkSync('../outside/sub', join(flows, 'sub'));
+  } catch (e) {
+    return t.skip(`no symlinks here: ${(e as Error).message}`);
+  }
+  assert.equal(writePrompt(flows, 'p.md', 'x', null).ok, false);
+  assert.equal(writePrompt(flows, 'sub/p.md', 'x', null).ok, false);
+  assert.ok(!existsSync(join(outside, 'planted.md')));
+  assert.ok(!existsSync(join(outside, 'sub')));
 });

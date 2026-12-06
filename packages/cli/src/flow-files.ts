@@ -3,7 +3,7 @@
  * one. A save writes the edit into the file's own YAML, so the lines it leaves alone stay as they were written.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isCollection, isMap, isScalar, isSeq, Pair, parse, parseDocument } from 'yaml';
 import type { Document } from 'yaml';
@@ -200,9 +200,15 @@ function promptPath(dir: string, rel: string): string | undefined {
     return r !== '' && !r.startsWith('..') && !isAbsolute(r);
   };
   if (!inside(abs)) return undefined;
-  let at = abs; // the nearest part that exists must not lead out through a symlink
-  while (!existsSync(at)) at = dirname(at);
-  if (at !== root && !inside(realpathSync(at))) return undefined;
+  let at = abs; // the nearest part that exists, a dangling link included, must not lead out through a symlink
+  while (!lstatSync(at, { throwIfNoEntry: false })) at = dirname(at);
+  let real: string;
+  try {
+    real = realpathSync(at);
+  } catch {
+    return undefined; // a dangling link leads nowhere that can be checked
+  }
+  if (at !== root && !inside(real)) return undefined;
   if (existsSync(abs) && !isFile(abs)) return undefined;
   return abs;
 }
