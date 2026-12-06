@@ -283,16 +283,17 @@ export function configFromObject(
   let invocation = y.skill;
   let library: { name: string; dir: string; plugin: Plugin } | undefined;
   if (y.skill !== undefined && !y.skill.startsWith('/')) errors.push('skill: must start with "/"');
-  else if (y.skill !== undefined && !y.skill.includes(':')) {
-    const name = y.skill.slice(1);
-    // A skills: folder that failed its own check already has an error line.
-    if (skills.some((s) => s.name === name)) invocation = `/${SKILLS_PLUGIN}:${name}`;
-    else if (!(y.skills ?? []).some((p) => basename(toAbs(p, baseDir)) === name)) errors.push(`skill: no skill "${name}" in skills`);
-  } else if (y.skill !== undefined) {
+  else if (y.skill !== undefined) {
+    // A bare /name is /local:<name>; both mean a skills: folder.
+    const [plugin, name] = y.skill.includes(':') ? y.skill.slice(1).split(':') : [SKILLS_PLUGIN, y.skill.slice(1)];
+    if (plugin === SKILLS_PLUGIN) {
+      // A skills: folder that failed its own check already has an error line.
+      if (skills.some((s) => s.name === name)) invocation = `/${SKILLS_PLUGIN}:${name}`;
+      else if (!(y.skills ?? []).some((p) => basename(toAbs(p, baseDir)) === name)) errors.push(`skill: no skill "${name}" in skills`);
+    }
     // A plugin not in plugins: is looked up in the library, which mounts its installed commit. Without the library
     // (tests, callers that pass no rules) it is the agent's own, and goes unchecked.
-    const [plugin, name] = y.skill.slice(1).split(':');
-    let p = plugins.find((x) => x?.name === plugin);
+    let p = plugin === SKILLS_PLUGIN ? undefined : plugins.find((x) => x?.name === plugin);
     if (!p && plugin !== SKILLS_PLUGIN && models?.libraryPlugin) {
       const dir = models.libraryPlugin(plugin);
       if (dir) library = { name: plugin, dir, plugin: (p = readPlugin(dir)) };

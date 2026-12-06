@@ -10,7 +10,7 @@ import { isMap, isScalar, parseDocument } from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, isRework, validateFlow } from '@lamproom/core';
 import type { FlowDef } from '@lamproom/core';
-import { CLOSING, configFromObject, isDir, isFile, issueLines, readPlugin, readYaml, RunSchema, toAbs } from './config.ts';
+import { CLOSING, configFromObject, isDir, isFile, issueLines, readPlugin, readYaml, RunSchema, SKILLS_PLUGIN, toAbs } from './config.ts';
 import type { ModelRules, RunConfig } from './config.ts';
 import { PROJECT_FILE, projectSettings } from './project.ts';
 import type { Limits } from './project.ts';
@@ -251,7 +251,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
     const plugin = merged.skill?.includes(':') ? merged.skill.slice(1).split(':')[0] : undefined;
     const listed = (merged.plugins ?? []).map((p) => toAbs(p, recipeDir)).filter(isDir);
     // With the library, configFromObject looks the plugin up there and refuses it when it is in neither.
-    if (plugin && !models?.libraryPlugin && !listed.some((d) => readPlugin(d).name === plugin)) {
+    if (plugin && plugin !== SKILLS_PLUGIN && !models?.libraryPlugin && !listed.some((d) => readPlugin(d).name === plugin)) {
       warnings.push(`${at}.skill: plugin "${plugin}" is not in plugins:, so nothing checks it; the agent must already have it`);
     }
     // A recipe runs in many folders: its write roots are paths inside whichever one, relative to it.

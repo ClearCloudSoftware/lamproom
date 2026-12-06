@@ -453,4 +453,6 @@ test('a skill the library holds mounts its installed commit; a plugin nowhere is
   // /local:<name> is still a skills: folder: the library is never asked for local.
   const local = load('skills: [mine/echo], skill: /local:echo', { 'mine/echo/SKILL.md': '---\nname: echo\n---\nEcho.\n' }).r;
   assert.ok(local.ok, JSON.stringify(local));
+  const typo = load('skills: [mine/echo], skill: /local:typo', { 'mine/echo/SKILL.md': '---\nname: echo\n---\nEcho.\n' }).r;
+  assert.deepEqual(typo.ok ? [] : typo.errors, ['flow.yaml: steps.plan.skill: no skill "typo" in skills']);
 });
