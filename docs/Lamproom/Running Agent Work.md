@@ -7,7 +7,7 @@ tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design
 This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
 
 > [!note] Design versus build
-> Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. This page reflects the notes as of 2026-11-30. Where a note and the code disagree, the code-checked note wins.
+> Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. Where a note and the code disagree, the code-checked note wins.
 
 ## How the parts fit together
 
@@ -85,7 +85,7 @@ Then it runs 16 checks, each through the function the runs or the Settings pages
 | Agents on this machine | `claude` | Installed and logged in (`claude auth status`). |
 | Agents on this machine | `opencode` | Installed. Its own login is shown but doesn't decide the status, because runs give it the OpenRouter key. |
 | Agents on this machine | `uv` | Installed. Trusted projects build their knowledge assets with `uvx`. |
-| Models | `openrouter` | The key (exported or saved in Settings) is accepted, and shows the credit left. Without a key, runs on this machine fall back to OpenCode's own login, so it only warns unless a container needs the key. |
+| Models | `openrouter` | The key (exported or saved in Settings) is accepted, and shows the credit left. With no key, it warns when OpenCode is installed and logged in, since runs on this machine then use that login; it fails when OpenCode has no login or a container needs the key. |
 | Models | `ollama` | The server answers, and shows its models. |
 | Connections | `github` | `gh` is logged in. |
 | Connections | `slack` | The saved bot token is accepted. Skipped when no tokens are saved. |
@@ -104,12 +104,17 @@ pnpm lr-doctor
 The output groups the checks and puts the fix under each problem:
 
 ```
-Containers                                  needed: api is Normal: its steps run in containers
+Lamproom doctor · macOS arm64 · data data
+Projects: api (Normal) · new projects: Normal
+
+Containers                                  needed: api is Normal or Untrusted: their steps run in containers
   ✓ Docker       29.8.0, 7.7 GB memory
   ✓ Image        lamproom:cli, built 2026-11-16, 2.11 GB
   – gVisor       not needed: no Untrusted project
   ✗ Claude token CLAUDE_CODE_OAUTH_TOKEN is not set; checked in this terminal: the app opened from Finder or Explorer may not have it
                  → claude setup-token, then save it in Settings → Agents, or export CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs
+
+Not ready: 1 problem stops runs, 0 warnings.
 ```
 
 It exits `0` when the machine is ready, `1` when a needed check fails, and `2` for a bad argument or a crash, so a script can gate on it.
@@ -164,7 +169,7 @@ Every reader loads a flow through one loader, `loadFlow` (`cli/src/flow-config.t
 
 At run time, the engine resolves routes in this order:
 
-1. When a step finishes, its `always` routes fire, and its `on_pass` or `on_fail` routes fire on its outcome. A shell step that exits 126 or 127, exits 125 in a sandbox, or dies by a signal opens a *run failed* gate instead.
+1. When a step finishes, its `always` routes fire, and its `on_pass` or `on_fail` routes fire on its outcome. A shell step that exits 126, 127 or 137 (killed, usually out of memory), exits 125 in a sandbox, or dies by a signal opens a *run failed* gate instead.
 2. If several routes fire, their targets start at the same time (a fan-out). A step with several forward routes into it is a join: it waits for each upstream step that can still run.
 3. A rework route reruns its target with the failing step's outputs added to its inputs, and resets the steps below it. The attempt counter lives on the target. When it is spent, the flow stops at a gate (`<target> has used <n> of <max> attempts`) offering **Retry this step** and **Fail the flow**. A spent loop escalates; it never fails the task by itself.
 4. A gated step opens its gate whatever outcome its run reported. **Reject (fail)** is offered only when the step has an `on_fail` route. A rejection is a fail, so it also fires `always` routes; use `on_pass` for a route a rejection must not take.
@@ -195,10 +200,10 @@ edges:
 
 `prompt` paths resolve against the flow file's folder, so a recipe and its `prompts/` folder move together.
 
-To check a recipe on its own, run the following command:
+To check a recipe on its own, run the following command from the repo root:
 
 ```
-pnpm lr-run-flow --check review-loop.yaml
+pnpm lr-run-flow --check flows/review-loop.yaml
 ```
 
 A valid flow prints `-- flow ok: 2 steps, starting at implement`. Errors print as `<yaml path>: <field>: <message>` and exit with code 2; warnings print as `-- warning: <field>: <message>`. To check a run's inputs too, add `--folder <dir> --task <file>`.
@@ -212,7 +217,7 @@ To edit a flow on the **Flow Design** screen, follow these steps:
 5. Read the validation strip, which runs the check a quarter of a second after your last edit. To jump to a problem, click its row.
 6. Click **Save**, or press `⌘S`. **Save** is disabled when nothing has changed, while the check runs or finds an error, and when the file changed on disk since you opened it.
 
-To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Task**, and an optional **Budget**, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
+To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Work in** (the repo folder itself, or a task workspace with its own worktree and branch), **Task**, and an optional **Budget**, tick *run even with uncommitted changes in the folder* if you want a run on a folder with uncommitted changes, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
 
 ### Limits and status
 
@@ -223,7 +228,7 @@ To start a run, click **Run**. The runs page opens its **New run** sheet on the 
 - **The sandbox key is per flow, and the project's isolation is its floor** (2026-11-13): the key may keep that tier or make it stricter, never weaker ([[Repository Trust And Sandboxing#Built]]). The top-level `sandbox:` key sets `runtime` (`docker` by default, or `opensandbox`), `image`, `env`, `egress`, and `credentials`; a per-step `sandbox` is an unknown key. The designer has no field for it and keeps it as written.
 - **Placeholders aren't filled.** `{{…}}` reaches the agent as written.
 - **Designed, not built:** the designer's draft-mode switch (draft mode itself is a project setting, below), `board_order` board columns, the library's domains, authors, variants, preview, and **Use this flow**, and the *unattended and unsandboxed* flag. The built library has search and a shape glyph derived from the routes.
-- **Local only.** The flows API returns `403` unless the request's `Host` is `localhost`, `127.0.0.1`, or `[::1]`.
+- **Local only.** `pnpm dev` and `pnpm start` listen on 127.0.0.1 only. The flows API returns `403` unless the request's `Host` is `localhost`, `127.0.0.1`, or `[::1]`, and a request made by another site's page is refused, read or write.
 - Many of these rules are decisions dated 2026-10-23 and 2026-10-24 that remain open to review.
 
 ### Related notes
@@ -262,7 +267,7 @@ Execution is the part of Lamproom that moves a task through its flow. It runs ea
 
 **Only a work outcome picks the next edge.** A shell step's exit code is its outcome: `0` sets `pass`, and anything else sets `fail`. An agent step's outcome is what it reported with the `set_outcome` tool, else the provider's `RunResult.outcome`, else none. A missing outcome is never a pass: if a step has an `on_pass` or `on_fail` route and reports nothing, it waits at a gate with the reason `no outcome reported`. At a verdict gate, your decision wins: **Approve (pass)** sets `pass` and **Reject (fail)** sets `fail`, whatever the agent concluded.
 
-An infra failure never reaches the engine as a `fail`, and it never uses up an attempt. In the design, the runner classifies it. A transient failure (rate limited, overloaded, network error, killed by a signal) is retried as the same attempt after 30 s, 2 min, and 8 min, and anything else blocks the task. As built in `lr-run-flow` (2026-10-23), nothing retries automatically. The run is marked wasted and its step waits at a *run failed* gate, where **Retry this step** reruns the same attempt. For a shell step, exit `126`, exit `127`, or a death by a signal is a setup failure, not a `fail`; under a sandbox (2026-11-10), so is exit `125`.
+An infra failure never reaches the engine as a `fail`, and it never uses up an attempt. In the design, the runner classifies it. A transient failure (rate limited, overloaded, network error, killed by a signal) is retried as the same attempt after 30 s, 2 min, and 8 min, and anything else blocks the task. As built in `lr-run-flow` (2026-10-23), nothing retries automatically. The run is marked wasted and its step waits at a *run failed* gate, where **Retry this step** reruns the same attempt. For a shell step, exit `126`, exit `127`, exit `137` (killed, usually out of memory, on every tier), or a death by a signal is a setup failure, not a `fail`; under a sandbox (2026-11-10), so is exit `125`.
 
 When a run ends without an error, `lr-run-flow` checks the following, in order, and the first match wins:
 
@@ -314,29 +319,33 @@ To run a flow from the terminal, follow these steps:
    pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>
    ```
 
-2. Start the run in an existing folder, with a task file:
+2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Open the app once to seed the *Scratch* project and use `--folder data/scratch`, or add your own repo with **New project**. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
+
+3. Start the run in that folder, with a task file. `--workspace <task id>` works in that task's own worktree and branch instead of the folder itself:
 
    ```
-   pnpm lr-run-flow --folder <dir> --task <file> [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] <flow.yaml>
+   pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
    ```
 
-3. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
+4. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
 
 To steer a run from the browser, start it with `--page`, or click **+ New run** on `/runs`. The page then offers **Approve**, **Send back**, **Retry**, and **Fail** at each gate; the first answer, terminal or page, wins. **Stop run** works on any run whose host is alive.
+
+With Slack connected (**Settings → Connections → Escalation channels**), a question that waits longer than the project's escalation minutes is also posted to its Slack channel. Slack never shows a typed (text or number) answer, and a question that looks like it holds a secret is posted as a link to Lamproom only.
 
 To continue a run that was stopped, paused, or cut off by a crash, run the following command. After a spent budget, add `--budget-usd` with a higher ceiling, or `0` for none:
 
 ```
-pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page]
+pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]
 ```
 
 ### Limits and status
 
 - **Built (2026-10-23):** the engine and the `lr-run-flow` host, with fan-out, joins, conditional routes, approval gates, rework with `max_attempts` escalation, fingerprints, shell checks, the `requires` and `produces` contract, `budget_usd`, `--max-runs`, and `--resume`.
-- **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
-- **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, automatic infra retries with backoff, task statuses such as `blocked`, parking and resuming an agent session, worktrees per task, and memory around a run.
+- **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-clean-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
+- **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, automatic infra retries with backoff, task statuses such as `blocked`, and parking and resuming an agent session.
 - **Not built:** Cancel, Pause after the current run, and a Stop for a single run. Ctrl+C and **Stop run** stop every run; each cut-off run is wasted and `--resume` reruns it at the same attempt.
-- **Known deviation:** the design principle "routes never spawn" doesn't hold. `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`. Nothing records this as a decision; it is open to Alex's review.
+- **Known deviation:** the design principle "routes never spawn" doesn't hold. `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`. Nothing records this as a decision; it is listed in [[Deferred Work#Run flow rough edges]].
 - **Open to review:** many `lr-run-flow` rules are Claude's calls (2026-10-23), such as the one-`on_fail`-route rule and an escalation discarding everything below its target.
 
 ### Related notes
@@ -424,7 +433,7 @@ If you set `adapter: opencode`, write `model` as `providerID/modelID`, for examp
 
 An OpenCode step also needs an **approved** model. Its models come from OpenRouter, whose key can be saved in Lamproom, or from Ollama on this machine:
 
-1. For OpenRouter, go to **Settings → Connections → OpenRouter**, paste your key, and click **Save**. Click **Test** to see its credit limit and spend. Without a saved key, OpenCode uses its own login (`opencode auth login`); a key in `OPENROUTER_API_KEY` wins over the saved one.
+1. For OpenRouter, go to **Settings → LLM Provider → OpenRouter**, paste your key, and click **Save**. Click **Test** to see its credit limit and spend. Without a saved key, OpenCode uses its own login (`opencode auth login`); a key in `OPENROUTER_API_KEY` wins over the saved one.
 2. Go to **Settings → Agents → OpenCode models** and tick each model a step may use, on the **OpenRouter** or **Ollama** tab. Free models need ticking too. Ticking a free OpenRouter model first warns you that its provider may keep your prompts, which include the project's code.
 3. Pick the model from the dropdown in the flow designer, or name it in the YAML. The dropdown marks free models `· free` and local ones `· local`.
 
@@ -432,7 +441,7 @@ A run on a model that is not approved, no longer listed, or dearer than when you
 
 To run a step on **Ollama** (local and free):
 
-1. Start Ollama on this machine and pull a model that takes tools, such as `ollama pull qwen3-coder:30b`. **Settings → Connections → Ollama** shows whether Lamproom reaches it.
+1. Start Ollama on this machine and pull a model that takes tools, such as `ollama pull qwen3-coder:30b`. **Settings → LLM Provider → Ollama** shows whether Lamproom reaches it.
 2. On the **Ollama** tab of **Settings → Agents → OpenCode models**, tick the model. Only local models that take tools are offered: embedding models, and Ollama's cloud models (which run on ollama.com), are left out.
 3. Name it `ollama/<name:tag>`, exactly as `ollama list` shows it.
 
@@ -454,7 +463,7 @@ steps:
 
 In a flow, a step asks for a **class** (`deep`, `standard` or `fast`) rather than a model. The profile in use (`quality`, `balanced` or `budget`), set under **Settings → Agents → Model classes**, gives the class a model and an effort level for each agent CLI. A step that names neither `class:` nor `model:`, here or in `defaults`, gets `standard`. `class:` may sit in `defaults`; `effort:` on a step wins over the table's. To pin one model, write `model:` instead of `class:`; `--check` then warns that the step names a model directly. A step cannot set both. A class with no model for that CLI in the profile, or an effort the model does not take, is refused before anything launches. See [[Model Catalogue]].
 
-Run it with `pnpm lr-run-flow --folder proj --task task.md delivery.yaml`, or check it first with `pnpm lr-run-flow --check delivery.yaml`. Each agent run may spend only what is left of the flow's `budget_usd`; the provider stops the run at that cap. For routes, gates, and resuming, see [Flow Design](#flow-design) and [Execution](#execution).
+From the repo root, run it with `pnpm lr-run-flow --folder proj --task task.md flows/delivery.yaml`, or check it first with `pnpm lr-run-flow --check flows/delivery.yaml`. Each agent run may spend only what is left of the flow's `budget_usd`; the provider stops the run at that cap. For routes, gates, and resuming, see [Flow Design](#flow-design) and [Execution](#execution).
 
 To add a provider, follow the acceptance test from the design:
 
@@ -473,7 +482,7 @@ To add a provider, follow the acceptance test from the design:
 - **Built (2026-11-13):** approved OpenCode models and a saved OpenRouter key. **Built (2026-11-15):** Ollama on this machine as a second source, local models only. Only OpenRouter and Ollama models can be approved, so an OpenCode step on another provider is refused.
 - **No shared logical model vocabulary.** The Claude adapter passes aliases through as written. `lr-run-agent` builds OpenCode with an empty `models` table, so OpenCode needs `providerID/modelID`.
 - **The neutral vocabulary is Claude Code's.** `toolPolicy` entries and the six `PermissionMode` values are Claude's; OpenCode emulates them, and a pattern can match on one provider and not the other.
-- **Guards have gaps.** Only file-edit tools and recursive `rm` are checked against paths. Any other permitted shell command can write anywhere, and a script, `eval`, or `git clean` gets around the `rm` rule.
+- **Guards have gaps.** Only file-edit tools and recursive `rm` are checked against paths; Claude's `Monitor` tool is checked like `Bash`. Any other permitted shell command can write anywhere, and a script, `eval`, or `git clean` gets around the `rm` rule.
 - **Sandboxing.** The provider notes (2026-10-22) predate the sandbox runtimes and say only the host `ExecHost` tier exists. Since 2026-10-24, `lr-run-flow` sets `RunSpec.exec` from a flow-level `sandbox` key (`runtime: docker` or `opensandbox`); see [Sandboxing](#sandboxing).
 - **Codex is designed, not built.** `codex` is only a name in `ProviderId`. Whether OpenCode is in v1, and whether Codex is still next, is undecided (open question #38).
 - **Exit classification is crude.** Claude emits no rate-limit or retry records; OpenCode's retry status is surfaced as a `warning` event, but no adapter classifies the failure. A signal kill shows as exit code `1`, so a future runner has to match `error` text to classify failures.
@@ -617,7 +626,7 @@ Sandboxing runs agent and shell steps inside a security boundary, a container or
 
 ### How it works
 
-A run must start in a folder a Lamproom project owns, and the project's trust decides the sandbox (`cli/src/isolation.ts`): Trusted with no `sandbox:` key leaves `RunSpec.exec` unset, so both provider adapters spawn on the host with `hostExecHost` (`adapters/src/exec/host.ts`), a shell check is a plain host process, and an agent's file edits and shell commands ask you first. Normal with no key runs `{ runtime: docker, image: lamproom:cli }`. Untrusted runs Docker under gVisor, or is refused. A flow's own `sandbox:` key replaces the default when it is as strong. Whenever there is a sandbox, lr-run-flow (`cli/src/flow-exec.ts`) sets `spec.exec` for every agent run and sends shell checks through the same `ExecHost`. See [[Repository Trust And Sandboxing#Built]].
+A run must start in a folder a Lamproom project owns, and the project's trust decides the sandbox (`cli/src/isolation.ts`): Trusted with no `sandbox:` key leaves `RunSpec.exec` unset, so both provider adapters spawn on the host with `hostExecHost` (`adapters/src/exec/host.ts`), a shell check is a plain host process, and an agent's file edits and shell commands ask you first. **Allow from now on** saves a shell rule for a command prefix such as `pnpm test`, and the rule covers that prefix only when every word after it is plain: no option (a word starting with `-`), and no quotes, braces, globs, `~`, `$`, backslash or backtick. git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool` are never saved. Normal with no key runs `{ runtime: docker, image: lamproom:cli }`. Untrusted runs Docker under gVisor, or is refused. A flow's own `sandbox:` key replaces the default when it is as strong. Whenever there is a sandbox, lr-run-flow (`cli/src/flow-exec.ts`) sets `spec.exec` for every agent run and sends shell checks through the same `ExecHost`. See [[Repository Trust And Sandboxing#Built]].
 
 ```mermaid
 flowchart LR
@@ -636,7 +645,7 @@ The three levels behave differently:
 | Keys | Host environment | Real values of the variables `sandbox.env` names, agent containers only | Fakes in the box; the real values are injected outside |
 | Your folder | Edited in place | Bind-mounted, edited in place | Untouched; the run ends with `changes.patch` |
 
-Under `runtime: docker`, every container runs as uid 1000 with `--read-only`, a tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, and `--pids-limit 512` (`adapters/src/exec/docker.ts`). The run's temp folder and the artifacts folder are mounted read-write. Lamproom's code, the run folder, and the step's plugin folders are mounted read-only, each at its host path. A Unix socket can't cross Docker Desktop's VM, so the `ask_user` shim reaches the broker over TCP: `LAMPROOM_ASK_SOCKET` is `host.docker.internal:<port>`, and a per-run `LAMPROOM_ASK_TOKEN` authenticates it.
+Under `runtime: docker`, every container runs as uid 1000 with `--read-only`, a tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, and `--pids-limit 512` (`adapters/src/exec/docker.ts`). The run's temp folder and the artifacts folder are mounted read-write. Lamproom's `packages/` and `node_modules/` and the step's plugin folders are mounted read-only, each at its host path. The run folder and the rest of Lamproom's repo are not mounted, and a box never sees the runs folder, even when the project's folder holds it. A Unix socket can't cross Docker Desktop's VM, so the `ask_user` shim reaches the broker over TCP: `LAMPROOM_ASK_SOCKET` is `host.docker.internal:<port>`, and a per-run `LAMPROOM_ASK_TOKEN` authenticates it.
 
 Under `runtime: opensandbox`, `flow-run.ts` drives one box (`adapters/src/exec/opensandbox/box.ts`) through these stages:
 
