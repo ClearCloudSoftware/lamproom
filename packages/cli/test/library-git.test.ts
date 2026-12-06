@@ -61,3 +61,18 @@ test("a missing or unreachable remote fails fast with git's reason, and cloneAt 
   await assert.rejects(remoteHead('https://127.0.0.1:9/x.git')); // nothing listens on port 9: refused at once, never a prompt
   assert.ok(Date.now() - started < 10_000);
 });
+
+test('an ssh remote that refuses fails with ssh\'s reason and never prompts', async () => {
+  const started = Date.now();
+  await assert.rejects(remoteHead('ssh://git@127.0.0.1:9/x.git'), /Connection refused/);
+  assert.ok(Date.now() - started < 10_000);
+});
+
+test('cloneAt refuses a folder that already exists and leaves what is in it', async () => {
+  const r = repo();
+  const dest = join(r.base, 'taken');
+  mkdirSync(dest);
+  writeFileSync(join(dest, 'mine.txt'), 'keep');
+  await assert.rejects(cloneAt(`file://${r.dir}`, dest), /already exists/);
+  assert.equal(readFileSync(join(dest, 'mine.txt'), 'utf8'), 'keep');
+});

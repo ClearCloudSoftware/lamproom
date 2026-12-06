@@ -4,7 +4,7 @@
  * https, ssh and file transports (so `ext::` and plain http never run).
  */
 import { execFile } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -18,22 +18,35 @@ export function gitUrlProblem(url: string): string | undefined {
   return 'not a git URL Lamproom can clone: use https://…, ssh://…, git@host:path or file:///…';
 }
 
+// ssh asks on /dev/tty for a passphrase or an unknown host, which GIT_TERMINAL_PROMPT=0 does not stop: BatchMode makes it fail, and a blank askpass keeps a GUI prompt from opening.
+const ENV = {
+  ...process.env,
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || 'ssh'} -o BatchMode=yes`,
+  GIT_ASKPASS: '',
+  SSH_ASKPASS: '',
+};
+
 /** git with `args`, ending after `seconds`; on failure an Error whose message is git's reason. */
 async function git(args: string[], seconds: number, cwd?: string): Promise<string> {
   try {
-    const { stdout } = await run('git', [...SAFE, ...args], { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: seconds * 1000 });
+    const { stdout } = await run('git', [...SAFE, ...args], { cwd, env: ENV, timeout: seconds * 1000 });
     return stdout;
   } catch (e) {
     const err = e as { killed?: boolean; stderr?: string; message: string };
     if (err.killed) throw new Error(`git took longer than ${seconds} s; check the URL and the network`);
     const lines = (err.stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
-    const fatal = lines.find((l) => l.startsWith('fatal:'));
-    throw new Error(fatal ? fatal.slice('fatal:'.length).trim() : (lines.at(-1) ?? err.message));
+    const at = lines.findIndex((l) => l.startsWith('fatal:'));
+    const fatal = at < 0 ? undefined : lines[at].slice('fatal:'.length).trim();
+    // ssh's own line (Permission denied, Host key verification failed, Connection refused…) comes before git's generic one
+    if (fatal === 'Could not read from remote repository.' && at > 0) throw new Error(lines[at - 1]);
+    throw new Error(fatal ?? lines.at(-1) ?? err.message);
   }
 }
 
-/** Clones the remote's default branch one commit deep into `dir`, drops `dir/.git`, and returns the commit. A failure leaves no `dir`. */
+/** Clones the remote's default branch one commit deep into `dir`, drops `dir/.git`, and returns the commit. A failure leaves no `dir`; one that already exists is refused untouched. */
 export async function cloneAt(url: string, dir: string): Promise<string> {
+  if (existsSync(dir)) throw new Error(`${dir} already exists`);
   mkdirSync(dirname(dir), { recursive: true });
   try {
     await git(['clone', '--quiet', '--depth', '1', '--no-tags', '--', url, dir], 120);
