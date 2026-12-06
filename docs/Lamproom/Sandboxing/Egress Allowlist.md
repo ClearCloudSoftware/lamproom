@@ -16,6 +16,9 @@ PRD §11.1: *"default-deny **network egress** with an allowlist (the model endpo
 
 Feature map §10: *"By default the agent can't reach the internet at all, except a short allow-list of places it genuinely needs (the AI service, package registries). So even a tricked agent can't leak your secrets."*
 
+> [!check] As built (2026-12-06), docker runtime
+> A docker run starts one proxy container per run on its own internal network, `lr-net-<id>`; the run's boxes join that network and reach the outside only through the proxy. It lets out a model API through a route that adds the real key, and any other host only when it is on the run's list (`sandbox.egress`, default `[]`, plus the project's accepted `networkHosts`; Untrusted too). Port 443 only. It refuses a host that resolves to an internal address, and a TLS name that differs from the CONNECT host. Every refusal prints `-- sandbox: refused <host>: <why>`, and every call is a line in the run's `egress.jsonl`. Squid and tinyproxy were not used: the proxy is Node's standard library in `lamproom:cli`. See [[Docker Egress Proxy Handoff]]. OpenSandbox keeps its own sidecar.
+
 ## What is on it
 
 | Entry | Source |

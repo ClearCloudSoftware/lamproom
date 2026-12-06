@@ -1,7 +1,7 @@
 # Running flows in a sandbox
 
-Three ways. Only the third keeps agents' edits and keys off this machine and their network to an allowlist; the
-first two have no egress proxy, so agents' keys are inside their box.
+Three ways. The first and third keep agents' keys out of their box and their network to an allowlist; only the
+third also keeps agents' edits off this machine. The second has no egress proxy, so agents' keys are inside its box.
 
 Which one a run gets starts with its project's isolation setting (Trusted, Normal, Untrusted): a flow's `sandbox:`
 may only keep it or make it stronger. A **Normal** project's flow with no `sandbox:` runs as in way 1 with the
@@ -16,7 +16,7 @@ owns is refused. Ways 2 and 3 are not chosen by a project.
 
 ```yaml
 budget_usd: 1
-sandbox: { image: lamproom:cli, env: [CLAUDE_CODE_OAUTH_TOKEN, OPENROUTER_API_KEY] }
+sandbox: { image: lamproom:cli, env: [CLAUDE_CODE_OAUTH_TOKEN, OPENROUTER_API_KEY], egress: [] }
 steps: …
 ```
 
@@ -26,12 +26,17 @@ lr-run-flow stays on this machine; each step runs in a throwaway `docker run --r
 same paths. `sandbox.env` names the variables passed in; nothing else from this machine's env goes in.
 
 - **Shell steps** are offline (`--network none`).
-- **AI steps** are online: agents need their model APIs, and there is no egress proxy yet. They also see
+- **AI steps** run on the run's own internal Docker network (`lr-net-<id>`), with a proxy container (`lr-proxy-<id>`)
+  as their only way out. The proxy lets through the agents' model APIs and the hosts in `sandbox.egress` (default
+  `[]`) and refuses the rest, and it holds the real `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY`: the box
+  gets fakes, and the proxy adds the real key on the way out. The ask broker and Ollama on this machine are reached
+  through the proxy too. The proxy is removed when the run ends, and the next run's start prunes any network left
+  by a killed run. Every other name in `sandbox.env` goes into the box as it is. Agents also see
   Lamproom's `packages/` and `node_modules/` read-only (the ask_user shim, OpenCode's guard plugin, and their
   dependencies, which pnpm links inside those two), the step's plugin folders, and a per-run temp folder.
   The rest of the repo root, the run folder and `runs/` are not mounted. `ask_user` reaches lr-run-flow over TCP on `host.docker.internal` with a per-run
   token: Docker Desktop cannot pass a Unix socket through a bind mount.
-- **OpenCode** listens inside its box; its port is published on 127.0.0.1 only, behind its password.
+- **OpenCode** listens inside its box, behind its password; the host reaches it through the proxy, as a box on an internal network can't publish a port.
 - **Auth:** your Claude login is in the macOS keychain, which a container cannot read. Run `claude
   setup-token` and export the token as `CLAUDE_CODE_OAUTH_TOKEN`. OpenCode needs `OPENROUTER_API_KEY` (or
   your provider's key) in the env, not in `~/.local/share/opencode/auth.json`.

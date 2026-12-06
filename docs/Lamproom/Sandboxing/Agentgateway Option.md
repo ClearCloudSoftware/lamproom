@@ -7,8 +7,8 @@ module: Sandboxing
 
 [agentgateway](https://agentgateway.dev/) is an open-source proxy for LLM, MCP and agent-to-agent traffic. This note checks where it could sit in Lamproom. Checked on 2026-12-06 against `dev` a890d30 and agentgateway v1.8.1.
 
-> [!info] Design, not built
-> Nothing in Lamproom uses agentgateway, and Alex has not decided. The recommendation at the end is Claude's.
+> [!info] Status
+> Nothing in Lamproom uses agentgateway. Lamproom built its own proxy on 2026-12-06 from this note's lessons: [[Docker Egress Proxy Handoff]]. The text below is the check as it stood before that, and the recommendation at the end is Claude's.
 
 ## What it is
 

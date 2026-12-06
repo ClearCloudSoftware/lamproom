@@ -30,7 +30,7 @@ As built (2026-11-10), three of those exist in some form:
 
 - **A web process.** The Next.js app serves `/flows` and `/runs` and the `/api/runs` routes, which read run folders and start or resume a detached `lr-run-flow --page` ([[Execution API And Routes]]). There is still no queue or database.
 - **Containers.** With `sandbox: { runtime: docker }`, each step run, check or agent, is its own `docker run --rm` container. With `runtime: opensandbox`, the whole flow runs in one box on an OpenSandbox server, reached through a relay, and the run ends with `changes.patch` ([[OpenSandbox Runtime]]).
-- **Egress control, for OpenSandbox only.** The box's egress sidecar allows only `sandbox.egress` and injects the real credentials. Docker has no egress proxy: agent containers are online, check containers offline.
+- **Egress control.** OpenSandbox's egress sidecar allows only `sandbox.egress` and injects the real credentials. A docker run gets its own egress proxy, with the same two jobs ([[Docker Egress Proxy Handoff]]). Check containers are offline.
 
 ```mermaid
 flowchart LR

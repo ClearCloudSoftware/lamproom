@@ -38,7 +38,7 @@ Each was taken to keep the first version small; none is hard to change.
 | 2 | Only GitHub clones are analysed automatically; a local project gets an **Analyse** button | A local folder is usually your own code, and each analysis costs up to $0.50 | Calling `startAnalysis` from project registration too |
 | 3 | A proposal counts as accepted when the project already holds its value; **Later** isn't stored | Nothing extra to keep in step with the record | A proposal you never accept stays on the project page until the next analysis replaces it. Storing *Later* needs a field on the record |
 | 4 | The hosts are accepted all together, as in the mockup, with no editor | The smallest Accept; the list can still be edited with `PATCH /api/projects/:id { networkHosts }` | A host list on the project's settings page, with a remove button per host (see [[Deferred Work#Analysis agent]]) |
-| 5 | Accepted hosts only restrict OpenSandbox boxes. Docker boxes, the Normal default, keep full internet access | Docker boxes have no egress control until the egress proxy is built | The egress proxy reads the same `networkHosts` |
+| 5 | Accepted hosts only restrict OpenSandbox boxes. Docker boxes, the Normal default, keep full internet access | Docker boxes had no egress control until the egress proxy was built (2026-12-06: built, and it reads the same `networkHosts`; see [[Docker Egress Proxy Handoff]]) | Done |
 
 ## Rulings made on your behalf
 

@@ -29,7 +29,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Model classes]]
 - [[#Draft mode]]
 - [[#Real runs]]
-- [[#Docker egress proxy]]
+- [[#Docker egress proxy leftovers]]
 
 ## Run flow engine
 
@@ -83,7 +83,6 @@ Minor problems the final review of the new project wizard found (branch `feature
 From [[Isolation Enforcement Handoff]] (merged into dev 6b3d3a6).
 
 - **No scan for a planted `.git` after a run.** A `.git` a box planted or rewrote stays on disk, and git you run in that folder uses it and runs its config (a shell prompt that runs `git status`, an IDE's git extension, a `git commit` you type). Lamproom refuses such a folder, but it does not remove the `.git` or warn after a run. Build a scan after each run that warns about such entries.
-- **Docker boxes are online and hold real credentials.** Agent steps in a docker box run on Docker's default network: Normal's default box, and Untrusted under gVisor. So they reach any host. A project's accepted network hosts apply only on OpenSandbox (`isolationFor` in `packages/cli/src/isolation.ts`). The agents' credentials (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`) go into the box as environment variables, so a prompt-injected agent can read them and send them anywhere. The fix is Lamproom's own egress and credential-injecting proxy for the docker runtime, as designed in *Sandboxing → Egress Allowlist* and *Credential Injecting Proxy*. Boxes sit on an internal Docker network with a relay as their only way out, only allowed hosts get through, the box holds fake tokens, and the proxy adds the real ones on the way out. It needs a spike first: do the Claude and OpenCode CLIs work through it? Alex decided 2026-12-06 it gets its own plan and branch after the security fixes. Code: `dockerArgs` in `packages/adapters/src/exec/docker.ts` ("no egress proxy yet") and `sandboxFor` in `packages/cli/src/flow-run.ts`.
 - **Untrusted projects can't run on macOS.** They need Docker with gVisor's `runsc` runtime, which Docker Desktop doesn't offer. So `isolationFor` refuses them, and the doctor says "not available on macOS". This fails closed. Ways forward: a Docker that has `runsc`, such as a Colima VM with gVisor installed (Lamproom finds `runsc` in any Docker through `docker info`); a Linux host; or a VM-per-container runtime as a new ExecHost. Alex decided 2026-12-06 to keep refusing for now.
 
 The review's deferred findings, lower priority. Its full list is in the ledger.
@@ -388,14 +387,12 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 - **The *Import markdown* dialog hasn't been used in a browser.** The route was checked with `curl` against a dev server (parser path, note saved, project page 200). The paste box, file picker and toast haven't been seen (`app/projects/import-markdown.tsx`).
 - **The importer's credentials depend on the project's tier.** A Trusted project runs the importer on this machine with the `claude` login. A Normal or Untrusted project runs it in a container, which needs `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) set where Lamproom runs; without it the run never starts and the parser reads every backlog, and the note says so. Draft mode or an OpenCode importer in a container needs the OpenRouter key instead (on a Trusted project OpenCode's own login works on the host). Check each once.
 
-## Docker egress proxy
+## Docker egress proxy leftovers
 
-Planned 2026-12-06, not built. Plan: `docs/superpowers/plans/2026-12-06-docker-egress-proxy.md`. Lessons it builds on: [[Agentgateway Option]].
+From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 
-- **Docker boxes reach any host and hold the real keys.** This covers an agent step in a docker box: Normal's default box, and Untrusted's under gVisor. The step runs online with `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` in its environment, so a prompt-injected agent can read them and send them anywhere. The fix is Lamproom's own proxy, one per run:
-  - Boxes sit on an internal Docker network, with the proxy as their only way out.
-  - Agents reach their model APIs through proxy routes that add the real credential; the box holds only fakes.
-  - Other hosts get through only when the run allows them.
-  - The ask broker and Ollama are reached through the proxy's forwards.
-
-  Alex decided 2026-12-06 that this comes after `fix/security-review` merges, on its own branch. Its first and last tasks make live calls, so ask Alex before them. A probe on 2026-12-06 found that a container on an internal network only can't publish ports, so OpenCode's server in a box is reached through the proxy too. `fix/security-review` records the same problem under [[#Isolation enforcement]] (*Docker boxes are online and hold real credentials*). Remove both entries when the proxy is built.
+- **The spike and the live run have not happened.** Run the spike (plan Task 1) and the live run (plan Task 8 step 2) once a Claude token and an OpenRouter key are saved; until then, no docker run with an agent has used the proxy against the real APIs. The route lists (`ROUTES` in `packages/adapters/src/exec/run-proxy.ts`) are the plan's defaults until the spike records what the CLIs call.
+- **Metering at the proxy.** Only the proxy sees model calls an agent makes outside its CLI. Count spend there: price calls from the approved models' price snapshot, refuse a model with no price, and stop a spent run with a status the CLIs don't retry (they retry a 429).
+- **The proxy has no timeouts, and some throws are unguarded.** No idle or connect timeout on a tunnel or a route call. A server `error` listener is missing, so one box's EMFILE could kill the proxy for the run. A throw in an `onEvent` handler or in the CONNECT handler is not caught. `CREDENTIALS` and `ROUTES` are looked up with `in` and `[]`, which match inherited names such as `toString`; use `Object.hasOwn` (`egress-proxy.ts`, `run-proxy.ts`, `flow-run.ts`).
+- **`allow_host` is offered after a failed check step.** A check runs offline, so allowing a host can't help.
+- **No test for `openRunProxy`'s `models` and `forwards` lists.** The prefix strip, the draft model, the dedupe, and a non-empty `forwards` are untested (`packages/adapters/test/run-proxy.test.ts`).

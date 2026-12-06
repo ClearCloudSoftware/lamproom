@@ -151,7 +151,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
                     </span>
                   ))}
                 </span>,
-                custom.length ? 'not a public package registry: check it before you accept' : 'the registries its lockfiles name; OpenSandbox boxes reach only these and the AI service',
+                custom.length ? 'not a public package registry: check it before you accept' : 'the registries its lockfiles name; boxes reach only these and the AI service',
               )
             : nothing('Network access')}
         </div>
