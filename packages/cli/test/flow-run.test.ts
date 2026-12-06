@@ -31,7 +31,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'approve' | 'write-own';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'approve' | 'write-own' | 'busy';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -76,6 +76,7 @@ function scripted(plays: Record<string, Play[]>) {
         live -= 1;
         if (halted) return { usage: { ...ZERO_USAGE, input: 1000 }, exitCode: 1, error: 'stopped' };
         if (play === 'error') return { usage, exitCode: 1, error: 'boom' };
+        if (play === 'busy') return { usage, exitCode: 1, error: 'API Error: 529 Overloaded' };
         if (['pass', 'fail', 'none', 'ask', 'slow', 'approve', 'write-own'].includes(play)) for (const o of spec.prompt.outputs) writeFileSync(o.path, step);
         // set_outcome is offered only where the verdict is read
         if (play !== 'none' && env.LAMPROOM_OUTCOME_FILE) writeFileSync(env.LAMPROOM_OUTCOME_FILE, JSON.stringify({ outcome: play === 'fail' ? 'fail' : 'pass' }));
@@ -676,6 +677,32 @@ function when(ready: () => boolean, then: () => void) {
     then();
   }, 5);
 }
+
+test('a rate-limited agent run is retried after the backoff, as the same attempt', async () => {
+  const { out, deps, state } = setup(ONE_BUILD, { build: ['busy', 'pass'] });
+  deps.infraBackoffMs = [10, 10, 10];
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.deepEqual(state().runs.map((r) => [r.attempt, r.retry, r.wasted]), [[1, undefined, true], [1, 1, false]]);
+  assert.ok(out.includes('-- build: retrying in 0 s (1 of 3)'), out.join('\n'));
+});
+
+test('a run that stays rate-limited reaches the run_failed gate after three retries', async () => {
+  const { out, deps } = setup(ONE_BUILD, { build: ['busy', 'busy', 'busy', 'busy'] });
+  deps.infraBackoffMs = [10, 10, 10];
+  const d = deciding('fail');
+  deps.answer = d.answer;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 1, out.join('\n'));
+  assert.equal(d.gate()?.prompt, 'build: run failed: API Error: 529 Overloaded; retried 3 times');
+});
+
+test('a stop while a retry waits records it not launched, and --resume runs it', { timeout: 10_000 }, async () => {
+  const { deps, state, runDir, signals } = setup(ONE_BUILD, { build: ['busy', 'pass'] });
+  deps.infraBackoffMs = [60_000];
+  when(() => existsSync(join(runDir, 'state.json')) && state().runs.length === 2, () => signals.emit('SIGINT'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 130);
+  assert.equal(state().runs[1].error, 'not launched');
+  assert.equal(await runFlow(['--resume', runDir], deps), 0);
+});
 
 test('Ctrl+C stops the flow, and --resume reruns the step it cut off', { timeout: 10_000 }, async () => {
   const s = setup(ONE_BUILD, { build: ['hang', 'pass'] });

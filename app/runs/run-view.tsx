@@ -74,7 +74,7 @@ export function RunView({ name }: { name: string }) {
             <button key={s.name} type="button" className={`rv-cell ${CELL[s.state] ?? 'pending'}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
               {s.name}
               {s.attempts > 1 && <span className="n">×{s.attempts}</span>}
-              <small>{s.kind === 'shell' ? 'shell' : s.model}{last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}</small>
+              <small>{s.kind === 'shell' ? 'shell' : s.model}{last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of 3` : ''}</small>
             </button>
           );
         })}

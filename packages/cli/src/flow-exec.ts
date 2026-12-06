@@ -25,6 +25,11 @@ const KILL_AFTER_MS = 2000;
 /** How long a check's output may still arrive after its shell exits. */
 const DRAIN_MS = 200;
 
+/** An agent failure that waiting may cure: a rate limit, an overload, a dropped connection. */
+// ponytail: reads the error text, since no adapter classifies its failures yet (Running Agent Work: exit classification is crude)
+const TRANSIENT = /rate.?limit|\b429\b|too many requests|overloaded|\b(500|502|503|504|529)\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network error/i;
+export const isTransient = (error: string): boolean => TRANSIENT.test(error);
+
 /**
  * `ended` never rejects. `stop(reason)`: the run ends with `reason` as its error, `stopped` by default.
  * `kill()`: SIGKILL now, for a host that must exit before the run ends.
@@ -397,7 +402,7 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
           : model.endsWith(':free') ? `-- ${run.step}: ${model} is free, $0, so only limits.max_turns or a timeout stops it`
           : `-- ${run.step}: no price for ${model}: its cost shows as $0, and limits.budget_usd cannot stop it`);
       const error = stopReason ?? result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
-      if (error) return { costUsd, error };
+      if (error) return { costUsd, error, ...(!stopReason && isTransient(error) && { transient: true as const }) };
       const end: RunEnd = { costUsd };
       if (outcomeFile !== keptOutcome && existsSync(outcomeFile)) copyFileSync(outcomeFile, keptOutcome);
       const reported = verdict ? readOutcome(keptOutcome) : undefined;

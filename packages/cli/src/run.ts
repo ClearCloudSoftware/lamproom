@@ -44,6 +44,8 @@ export interface RunDeps {
    * The CLIs always pass it (`defaultDataDir()`); without it, as in tests, no model is checked.
    */
   dataDir?: string;
+  /** How long lr-run-flow waits before each automatic retry of a transient failure; default: `INFRA_BACKOFF_MS`. */
+  infraBackoffMs?: number[];
   /** The isolation tier's Docker checks; default: `dockerHasGvisor` and `dockerNotReady` (project.ts). */
   docker?: { gvisor(): boolean; notReady(image: string): string | undefined };
 }

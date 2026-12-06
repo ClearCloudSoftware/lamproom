@@ -9,7 +9,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
 import { connectBox, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, repoGitDirs } from '@lamproom/adapters';
 import type { Box } from '@lamproom/adapters';
-import { advance, entries, GIT, newFlowState } from '@lamproom/core';
+import { advance, entries, GIT, INFRA_RETRIES, newFlowState } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
@@ -46,6 +46,8 @@ const USAGE = [
   '       pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>',
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
+/** How long a run waits before its 1st, 2nd and 3rd automatic retry of a rate limit, an overload or a network error. */
+export const INFRA_BACKOFF_MS = [30_000, 120_000, 480_000];
 /** setTimeout's longest delay; a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /**
@@ -876,7 +878,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     overProject = projectLeft() <= 0;
     return overFlow || overProject;
   };
-  const queued: RunCommand[] = [];
+  /** Runs waiting to launch; `due` is when, in ms since the epoch (0: now), later for an automatic retry's wait. */
+  const queued: { cmd: RunCommand; due: number }[] = [];
   const inbox: FlowEvent[] = [];
   let ended: 'done' | 'failed' | undefined;
   let stopping = false;
@@ -1053,7 +1056,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     for (const [step, abort] of asks) if (state.steps[step]?.state !== 'awaiting_approval') abort.abort();
   };
   const act = (c: FlowCommand) => {
-    if (c.type === 'run') queued.push(c);
+    if (c.type === 'run') {
+      const wait = c.retry ? (deps.infraBackoffMs ?? INFRA_BACKOFF_MS)[c.retry - 1] ?? 0 : 0;
+      if (c.retry) show(`-- ${c.step}: retrying in ${wait < 60_000 ? `${Math.round(wait / 1000)} s` : `${Math.round(wait / 60_000)} min`} (${c.retry} of ${INFRA_RETRIES})`);
+      queued.push({ cmd: c, due: wait ? Date.now() + wait : 0 });
+    }
     else if (c.type === 'gate') {
       show(`-- ${c.step} needs a decision`);
       if (asker && !stopping) askGate(c.step, c.gate, asker); // once stopping, --resume asks it again
@@ -1061,7 +1068,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     else if (c.type === 'stop') {
       for (const id of c.runs) {
         live.get(id)?.run.stop();
-        const i = queued.findIndex((q) => q.run === id);
+        const i = queued.findIndex((q) => q.cmd.run === id);
         if (i !== -1) queued.splice(i, 1);
       }
     } else ended = c.status;
@@ -1128,7 +1135,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       .catch(crash);
   };
   const pump = () => {
-    while (!stopping && queued.length && live.size < d.maxRuns) launch(queued.shift()!);
+    for (let i = 0; !stopping && i < queued.length && live.size < d.maxRuns; ) {
+      if (queued[i].due > Date.now()) i++; // still waiting: the ones behind it may go
+      else launch(queued.splice(i, 1)[0].cmd);
+    }
   };
 
   /** Stops launching and stops every live run; each one's end is fed as interrupted, so --resume reruns it. */
@@ -1142,7 +1152,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     runs.forEach((x) => x.run.stop());
     const ends = await Promise.all(runs.map((x) => x.run.ended));
     runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], interrupted: true }));
-    unlaunched.forEach((cmd) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
+    unlaunched.forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
   };
 
   // Ctrl+C, SIGTERM or SIGHUP (R13, R29): the first stops the flow so --resume can continue it; another,
@@ -1193,7 +1203,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       pump();
       if (inbox.length) continue; // the launches pump just reported
       if (!live.size && !queued.length && !asks.size) break; // ended, or waiting on a person who is not here
+      // wakes for an event, or when the earliest waiting retry is due
+      const next = Math.min(...queued.map((q) => q.due).filter((t) => t > Date.now()));
+      const timer = next === Infinity ? undefined : setTimeout(() => wake(), Math.min(next - Date.now(), MAX_TIMER_MS));
       await new Promise<void>((r) => (wake = r));
+      clearTimeout(timer);
       wake = () => {};
     }
   } catch (e) {

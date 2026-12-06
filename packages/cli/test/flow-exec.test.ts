@@ -11,7 +11,7 @@ import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
+import { artifactPath, execAi, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
 import { sandboxFor } from '../src/flow-run.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
@@ -555,4 +555,11 @@ test('processStart gives each probe a few seconds, and a probe that timed out re
   const stalled = ((_cmd: string, _args: string[], o: { timeout?: number }) => (seen.push(o), { status: null, signal: 'SIGTERM', stdout: '2026-12-03', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) })) as unknown as typeof spawnSync;
   for (const platform of ['win32', 'darwin'] as const) assert.equal(processStart(4242, platform, stalled), undefined);
   for (const o of seen) assert.ok(o.timeout && o.timeout >= 1000 && o.timeout <= 10_000, JSON.stringify(o));
+});
+
+test('isTransient: rate limits, overloads and network errors, nothing else', () => {
+  for (const e of ['API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}', 'API Error: 429 rate_limit_error', 'Rate limit exceeded', 'fetch failed', 'read ECONNRESET', 'getaddrinfo EAI_AGAIN api.anthropic.com', 'socket hang up'])
+    assert.equal(isTransient(e), true, e);
+  for (const e of ['timed out after 5 minutes', 'stopped', 'stopped by you', 'exit code 1', 'Invalid API key', 'not launched', 'cannot set up the run: EACCES', 'boom'])
+    assert.equal(isTransient(e), false, e);
 });
