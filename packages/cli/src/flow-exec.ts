@@ -59,8 +59,8 @@ export interface ExecContext {
   opencodeConfig?(model: string, hostName?: string): Record<string, unknown> | undefined;
 }
 
-/** the repo root: holds the shim and the adapters' plugins, and their node_modules. */
-const LAMPROOM_ROOT = resolve(SHIM_ENTRY, '../../../..');
+/** Lamproom's own code an agent box mounts read-only: the shim and the adapters' plugins, and their dependencies (pnpm's links stay inside these two). */
+export const LAMPROOM_CODE = ['packages', 'node_modules'].map((d) => join(resolve(SHIM_ENTRY, '../../../..'), d));
 
 export const artifactPath = (artifactsDir: string, type: string): string => join(artifactsDir, `${type}.md`);
 
@@ -336,7 +336,7 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
         if (ctx.sandbox && !ctx.pull) {
           // Lamproom's own code (the ask_user shim, OpenCode's guard plugin) and the step's plugins, at their host paths.
           const plugins = (spec.capabilities ?? []).flatMap((c) => (c.mount.kind === 'plugin_dir' && !inside(tmp!, c.mount.path) ? [c.mount.path] : []));
-          spec.exec = ctx.sandbox({ online: true, tmpDir: tmp, mounts: [LAMPROOM_ROOT, ctx.logDir, ...plugins] });
+          spec.exec = ctx.sandbox({ online: true, tmpDir: tmp, mounts: [...LAMPROOM_CODE, ...plugins] });
         }
         // A local model's provider, pointed at Ollama from where the step runs, known only now that spec.exec is.
         const native = config.adapter === 'opencode' && ctx.opencodeConfig?.(spec.model, spec.exec?.hostName);

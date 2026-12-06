@@ -42,7 +42,7 @@ As built (2026-11-10), the sandboxes and the runs page add these:
 | `runs/.started/<id>.task.md`, `<id>.log` | A run started from the page: its task text and `lr-run-flow`'s output. A dot folder, so it is never listed as a run |
 | `<artifacts>/.outcomes/<NNN>-<step>.json` | OpenSandbox only: where `set_outcome` writes in the box; pulled back after the step, in place of `<NNN>-<step>.outcome.json` |
 
-- **The verdict under Docker.** The run folder is mounted read-only in an agent's container, so `set_outcome` writes in the run's temp folder, and the host copies it to `<run folder>/<NNN>-<step>.outcome.json` after the run.
+- **The verdict under Docker.** The run folder is not mounted in a container, so `set_outcome` writes in the run's temp folder, and the host copies it to `<run folder>/<NNN>-<step>.outcome.json` after the run.
 - **The broker under a sandbox.** Under Docker there is no socket: the shim reaches the broker over TCP, `host.docker.internal:<port>`, with a per-run token. Under OpenSandbox the shim's `ask.sock` is in the box's copy of the temp folder, and a tunnel joins it to the broker's socket in a second host folder, `/tmp/lr-h-*`.
 - **Where the app looks.** The app reads `runs/` and `flows/` in its own folder, or `LAMPROOM_RUNS_DIR` and `LAMPROOM_FLOWS_DIR` (`app/api/flows/local.ts`). `lr-run-flow` reads `LAMPROOM_RUNS_DIR` too (`cli/src/flow-run.ts`), and a run started from the page inherits it, so its run folder always lands where the page lists runs. A terminal `lr-run-flow` started with the same `LAMPROOM_RUNS_DIR` shows there as well.
 
@@ -72,7 +72,7 @@ Where `mcp.json` and `settings.json` are written is not stated. *Proposal:* `dat
 
 The read-only mount differs: the drawio mounts all of `skills/`, while PRD §11.1 allows *"the step's plugin dirs, read-only (§7)"* and PRD §7 says *"Mount only the plugins the step names, never every installed one"*. See [[Sandbox Mounts]].
 
-As built in lr-run-flow (2026-11-10), a Docker container mounts, each at its host path, the folder and the artifacts folder read-write, and for an agent also its temp folder read-write and Lamproom's own code, the run folder and the step's plugin folders read-only. Nothing else is mounted. An OpenSandbox box mounts nothing from this machine: it gets the folder's last commit, and files are copied in and out ([[OpenSandbox Runtime#Artifacts in and out]]).
+As built in lr-run-flow (2026-11-10), a Docker container mounts, each at its host path, the folder and the artifacts folder read-write, and for an agent also its temp folder read-write and Lamproom's `packages/` and `node_modules/` and the step's plugin folders read-only. Nothing else is mounted: not the repo root, and not the run folder. Where the folder holds the runs folder or the data folder (a project on Lamproom's own repo), each shows in the box as an empty tmpfs. An OpenSandbox box mounts nothing from this machine: it gets the folder's last commit, and files are copied in and out ([[OpenSandbox Runtime#Artifacts in and out]]).
 
 ## Lifetimes
 

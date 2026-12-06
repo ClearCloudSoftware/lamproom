@@ -27,14 +27,17 @@ same paths. `sandbox.env` names the variables passed in; nothing else from this 
 
 - **Shell steps** are offline (`--network none`).
 - **AI steps** are online: agents need their model APIs, and there is no egress proxy yet. They also see
-  Lamproom's own code read-only (the ask_user shim, OpenCode's guard plugin), the step's plugin folders,
-  and a per-run temp folder. `ask_user` reaches lr-run-flow over TCP on `host.docker.internal` with a per-run
+  Lamproom's `packages/` and `node_modules/` read-only (the ask_user shim, OpenCode's guard plugin, and their
+  dependencies, which pnpm links inside those two), the step's plugin folders, and a per-run temp folder.
+  The rest of the repo root, the run folder and `runs/` are not mounted. `ask_user` reaches lr-run-flow over TCP on `host.docker.internal` with a per-run
   token: Docker Desktop cannot pass a Unix socket through a bind mount.
 - **OpenCode** listens inside its box; its port is published on 127.0.0.1 only, behind its password.
 - **Auth:** your Claude login is in the macOS keychain, which a container cannot read. Run `claude
   setup-token` and export the token as `CLAUDE_CODE_OAUTH_TOKEN`. OpenCode needs `OPENROUTER_API_KEY` (or
   your provider's key) in the env, not in `~/.local/share/opencode/auth.json`.
-- A `folder` that contains Lamproom's own code sees that part read-only.
+- A `folder` that contains Lamproom's own code sees `packages/` and `node_modules/` read-only, and an empty `data/` and
+  an empty `runs/` in place of the real ones, so a box on Lamproom's own repo reads no run's logs, answers or API key
+  and cannot rewrite a paused run's `flow.json`.
 
 ### Knowledge assets in the image
 
