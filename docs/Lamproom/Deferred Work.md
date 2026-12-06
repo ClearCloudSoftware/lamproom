@@ -391,21 +391,20 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 11. **The page cannot discard one parked run by its id.**
 12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
 13. **A resumed run that then fails for another reason goes to the *run failed* gate**, and a person's Retry starts fresh without the answers, so they answer again.
-14. **Untested:** a grace-stopped agent that ends parked; the Docker replay branch; a Pause while a retry waits out its backoff; `--max-runs` not counting a manual step; the version routes and the DB-error warning in `recordRecipe`; `guards` surviving a designer round trip; the designer's `egressError` and a run with no runtime.
+14. **Untested:** a grace-stopped agent that ends parked; the Docker replay branch; a Pause while a retry waits out its backoff; `--max-runs` not counting a manual step; the `run` command's `retry` field and the retry 2 / 3 numbering (the engine tests do not assert them); the version routes and the DB-error warning in `recordRecipe`; `guards` surviving a designer round trip; the designer's `egressError` and a run with no runtime.
 15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
 16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
-18. **A manual step can write its note after a stop.** `execManual`'s answer handler has no `if (done) return` before it saves the note, so a stop that races the answer can still leave the note file behind.
-19. **A manual step's note is saved to project memory** as a non-agent step's output (`ai: false`) with an artifact; whether it should be is not decided. A failed manual run has no fingerprint, so the same **Not done** twice never escalates as *failed the same way twice*.
-20. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
-21. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
-22. **A retry prints "waits its turn" again for each of its runs**, and an entry whose claim failed and is then skipped because this flow's `--max-runs` is full keeps its place in the line, blocking other hosts until this host ends.
-23. **Saving can fail after the file is written.** If the second `recordVersion` fails after the write, Save answers 500 though the file is saved, and the next Save gets 409 (`saveFlow` in `cli/src/flow-files.ts`). A broken database blocks every Save, by design.
-24. **Every recipe that existed before shows `edited on disk`** until its first Save or run records it. A version is found by the file's absolute path, so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
-25. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
-26. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
-27. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
-28. **Not checked:** two real `lr-run-flow` processes claiming the last slot at once (the claim is one immediate transaction, tested with an injected `alive` and one connection, not two processes), and any of this on Windows (the pid check, the stop and pause files, the quit path in item 7).
+18. **A manual step's note is saved to project memory** as a non-agent step's output (`ai: false`) with an artifact; whether it should be is not decided. A failed manual run has no fingerprint, so the same **Not done** twice never escalates as *failed the same way twice*.
+19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
+20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
+21. **A retry prints "waits its turn" again for each of its runs**.
+22. **Saving can fail after the file is written.** If the second `recordVersion` fails after the write, Save answers 500 though the file is saved, and the next Save gets 409 (`saveFlow` in `cli/src/flow-files.ts`). A broken database blocks every Save, by design.
+23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
+24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
+25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
+26. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
+27. **Not checked:** two real `lr-run-flow` processes claiming the last slot at once (the claim is one immediate transaction, tested with an injected `alive` and one connection, not two processes), and any of this on Windows (the pid check, the stop and pause files, the quit path in item 7).
 
 ## Real runs
 

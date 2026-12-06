@@ -171,7 +171,7 @@ When the run has no ceiling (`--budget-usd 0`, or `budget_usd: 0` without `--bud
 
 ### Manual steps
 
-As built (2026-12-06), a step with `manual: <what the person does>` runs nothing. It asks whoever answers the run, the terminal or the runs page under `--page`, and the step waits for the answer. Claude's call (D5), open to Alex's review.
+As built (2026-12-06), a step with `manual: <what the person does>` runs nothing. It asks whoever answers the run, the terminal or the runs page under `--page`, and the step waits for the answer. A **Pause** ends a manual step that is waiting as interrupted, not failed, so no *run failed* gate opens, and `--resume` asks it again. Claude's call (D5), open to Alex's review.
 
 - **The question.** `<step>: <what the person does>`, with a choice of **Done** or **Not done**, then a note. When the step lists an artifact it `produces`, the note is required and is asked as `What you did, saved as <path>`; otherwise it is `Note for the next step (optional)`. The question's help line names the step's input files that exist (`See: …`) and any note a gate decision gave.
 - **The result.** **Done** is a `pass` and **Not done** a `fail`. The note, when there is one, is the run's reason, and with a `produces` type its text is written as that artifact. The run costs $0 and has no timeout. It takes no turn in the run queue and does not count toward `--max-runs`. The terminal prints `-- <step> attempt <n> (manual)`, and `--mermaid` labels the node `<step> (manual)`.
@@ -186,7 +186,8 @@ As built (2026-12-06), a step with `manual: <what the person does>` runs nothing
 | `steps.<name>.gate: a manual step already waits for a person` | `gate: approval` |
 | `steps.<name>.produces: a manual step writes one artifact, the person's note` | more than one `produces` type |
 
-- **Without anyone to answer.** A run with a manual step and no terminal and no `--page` is refused, with exit 2, at the start and at `--resume`: `<flow.yaml>: this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page`.
+- **Without anyone to answer.** A run with a manual step and no terminal and no `--page` is refused, with exit 2, at the start and at `--resume`. The start says `<flow.yaml>: this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page`; `--resume` says `<run folder>: cannot resume: this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page`.
+- **Slack.** A manual step's question is posted to Slack only for a run started with `--page` (the runs page), with Slack connected (a bot token set), once it has waited the project's escalation minutes, and a question that looks like it holds a secret is posted as a link to Lamproom only. A run in a terminal without `--page` never reaches Slack.
 
 ## Edges, loops and joins
 

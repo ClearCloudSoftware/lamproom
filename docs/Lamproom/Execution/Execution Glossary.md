@@ -64,7 +64,7 @@ Terms used across the execution notes. ⚠ marks a word the sources use in more 
 > - **The mockups' attempt**: *"Attempt 3 of 3 failed — egress denied"* (inbox), which counts a failure the PRD would not count. See [[Execution Open Questions]] #22.
 
 > [!warning] Retry
-> - **Infra retry**: the runner re-runs a transient failure on its own, *"up to 3 times"* (PRD §7). Not counted. Not in lr-run-flow, which retries nothing by itself.
+> - **Infra retry**: the runner re-runs a transient failure on its own, *"up to 3 times"* (PRD §7). Not counted. lr-run-flow retried nothing until 2026-12-06; since then it retries a rate limit, an overload or a network error by itself, up to 3 times ([[Infra Retries]]).
 > - **Rework**: an `on_fail` loop. Counted. The flow designer's *Retries* field sets this budget, but not one-to-one: the mockup defaults it to 2 against `max_attempts`' 3, and [[Flow Data Model]] maps it as `max_attempts − 1`, a proposal ([[Flow Design Open Questions]] #11).
 > - **Retry at an escalation gate**: *"**Retry** grants one more attempt and carries my note into it"* (PRD §8).
 > - **Retry as-is** and **Allow host & retry**: mockup buttons on a failure card (monitor, inbox). As built (2026-11-10), the runs page has Allow host & retry on an OpenSandbox run, at a *run failed* or escalation gate ([[Execution Controls]]).

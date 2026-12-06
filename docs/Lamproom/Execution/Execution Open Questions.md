@@ -45,7 +45,7 @@ As built in lr-run-flow (2026-10-23), this cannot happen: questions are answered
 ### 6. What a `manual` step does
 PRD §5 allows `kind = 'manual'`. No rule says how the engine runs it, what it waits for, or what sets its outcome.
 
-As built in lr-run-flow (2026-10-23), there is no manual step: a step is an `ai` step unless it has `shell:`. Manual steps are left out until [[Flow Design Open Questions]] #39 is settled (Claude's call, 2026-10-23, open to Alex's review); the stand-in is a step with `shell: "true"` and `gate: approval`.
+As built in lr-run-flow (2026-10-23), there was no manual step: a step was an `ai` step unless it had `shell:`, and the stand-in was a step with `shell: "true"` and `gate: approval` (Claude's call, 2026-10-23, open to Alex's review). Since 2026-12-06 a step with `manual:` is a person's task ([[Run Flow Reference#Manual steps]]).
 
 ### 7. Which artifact carries the outcome
 When a step produces several JSON files, or calls `set_outcome` and also writes a JSON outcome, which wins is not stated. **Proposal:** `set_outcome` first, then the first produced JSON with an `outcome` key. → [[Run Outcomes]]
@@ -146,7 +146,7 @@ Under PRD §7 it is not a work verdict, so it is not an attempt. Whether it is t
 ### 23. Retry as-is for transient failures
 Monitor guide offers it for *"a rate limit, a transient error"*; PRD §7 retries those automatically. ([[Monitor Open Questions]] #37; same as [[Human In The Loop Open Questions]] #25)
 
-As built in lr-run-flow (2026-10-23), nothing is retried automatically: a run that ends in an error, a rate limit included, waits at a *run failed* gate, whose Retry this step reruns the same attempt, lr-run-flow's Retry as-is. Automatic retry with backoff is on the lr-run-flow plan's Left out list, so the worker may still do what PRD §7 says.
+As built in lr-run-flow (2026-10-23), nothing was retried automatically: a run that ended in an error, a rate limit included, waited at a *run failed* gate, whose Retry this step reruns the same attempt, lr-run-flow's Retry as-is. Since 2026-12-06 a rate limit, an overload or a network error is retried by itself, up to 3 times, as the same attempt ([[Infra Retries]]); any other error still waits at the gate.
 
 ### 24. Allow host & retry
 Writes to *"this step's egress allowlist"*. Flows are immutable versions (PRD §4); which version it edits, and whether the running task sees it, are not stated. It does count: the monitor guide re-queues the run *"as the next attempt"*. What is open is a retry past the cap: the inbox card offers it on *"Attempt 3 of 3 failed"*, and no source says whether that attempt is allowed, escalates (PRD §8) or fails the task. Same as [[Sandboxing Open Questions]] #11 and [[Human In The Loop Open Questions]] #26.
