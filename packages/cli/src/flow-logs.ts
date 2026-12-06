@@ -2,7 +2,7 @@
  * The flow designer's view of lr-run-flow's run folders: `runs/<stamp>-<flow>/`, each with its pinned `flow.json`,
  * its `state.json`, and one `<NNN>-<step>.jsonl` log per step run, a line per event as the adapter emitted it.
  */
-import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
 import { hostGit } from '@lamproom/adapters';
@@ -131,7 +131,9 @@ export interface StepView {
   gate?: Gate;
 }
 export interface RunView extends RunRecord { startedAt?: string; endedAt?: string }
-export interface ArtifactView { type: string; file: string; bytes: number; by?: string }
+/** `by`: the step that makes it, `kind` that step's kind; `modifiedAt`: the file's mtime in ms, its version. */
+export interface ArtifactView { type: string; file: string; bytes: number; by?: string; kind?: 'ai' | 'shell'; modifiedAt: number }
+export interface RunArtifact extends ArtifactView { run: string; flow: string; status: RunStatus }
 export interface RunDetail {
   name: string;
   flow: string;
@@ -185,12 +187,39 @@ const jsonl = (path: string): Record<string, any>[] =>
 
 const PATCH_MAX = 300_000;
 
+type Pin = { config: FlowConfig; artifactsDir: string };
+
+/** The pinned flow of run `name`; undefined unless it is a real run folder. The path-traversal guard for every reader of a run. */
+function pinOf(runsDir: string, name: string): Pin | undefined {
+  const dir = join(runsDir, name);
+  if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
+  const pin = json(join(dir, 'flow.json')) as Pin | undefined;
+  return pin?.config ? pin : undefined;
+}
+
+/** A run's artifacts in step order (those no step makes last, then by type); undefined when its folder is gone. */
+function artifactsOf(pin: Pin): ArtifactView[] | undefined {
+  if (!isDir(pin.artifactsDir)) return undefined;
+  const { flow, steps } = pin.config;
+  const order = (a: ArtifactView) => (a.by ? flow.steps.findIndex((s) => s.id === a.by) : flow.steps.length);
+  return readdirSync(pin.artifactsDir)
+    .filter((f) => f.endsWith('.md'))
+    .flatMap((f) => {
+      const file = join(pin.artifactsDir, f);
+      const at = lstatSync(file, { throwIfNoEntry: false });
+      if (!at?.isFile()) return []; // never a link: the page would show its target
+      const type = f.slice(0, -3);
+      const by = flow.steps.find((s) => s.produces.includes(type))?.id;
+      return [{ type, file, bytes: at.size, by, kind: by ? steps[by]?.kind : undefined, modifiedAt: at.mtimeMs }];
+    })
+    .sort((a, b) => order(a) - order(b) || a.type.localeCompare(b.type));
+}
+
 /** What the run page shows of one run; undefined when there is no such run. */
 export function readRun(runsDir: string, name: string): RunDetail | undefined {
   const dir = join(runsDir, name);
-  if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
-  const pin = json(join(dir, 'flow.json')) as { config: FlowConfig; artifactsDir: string } | undefined;
-  if (!pin?.config) return undefined;
+  const pin = pinOf(runsDir, name);
+  if (!pin) return undefined;
   const { config } = pin;
   const state = json(join(dir, 'state.json')) as FlowState | undefined;
   const logs = readLogs(runsDir, name) ?? [];
@@ -211,12 +240,6 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
       ...(at?.gate && { gate: at.gate }),
     };
   });
-  const by = (type: string) => config.flow.steps.find((s) => s.produces.includes(type))?.id;
-  const artifacts = isDir(pin.artifactsDir)
-    ? readdirSync(pin.artifactsDir)
-        .filter((f) => f.endsWith('.md') && lstatSync(join(pin.artifactsDir, f), { throwIfNoEntry: false })?.isFile()) // never a link: the page would show its target
-        .map((f) => ({ type: f.slice(0, -3), file: join(pin.artifactsDir, f), bytes: statSync(join(pin.artifactsDir, f)).size, by: by(f.slice(0, -3)) }))
-    : [];
   const patchFile = join(dir, 'changes.patch');
   let patch: RunDetail['patch'];
   if (isFile(patchFile)) {
@@ -240,7 +263,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     runs,
     spentUsd: cost(runs),
     wastedUsd: cost(runs.filter((r) => r.wasted)),
-    artifacts,
+    artifacts: artifactsOf(pin) ?? [],
     ...(patch && { patch }),
     asks: asksOf(dir),
     waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl'))),
@@ -249,9 +272,26 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
 
 /** The artifact `type` of run `name`, read for the page; undefined unless the run pinned an artifact of that type. */
 export function readArtifact(runsDir: string, name: string, type: string): string | undefined {
-  const run = readRun(runsDir, name);
-  const a = run?.artifacts.find((x) => x.type === type);
+  const pin = pinOf(runsDir, name);
+  const a = pin && artifactsOf(pin)?.find((x) => x.type === type);
   return a && readPlain(a.file, ARTIFACT_MAX_BYTES);
+}
+
+/**
+ * The artifacts of every run `owned` accepts (by the folder it worked in), newest run first. `gone` counts those
+ * runs whose artifacts folder was cleaned up.
+ */
+export function listArtifacts(runsDir: string, owned: (folder: string) => boolean): { artifacts: RunArtifact[]; gone: number } {
+  const artifacts: RunArtifact[] = [];
+  let gone = 0;
+  for (const r of listRuns(runsDir)) {
+    if (!owned(r.folder)) continue;
+    const pin = pinOf(runsDir, r.name);
+    const found = pin && artifactsOf(pin);
+    if (!found) gone++;
+    else artifacts.push(...found.map((a) => ({ ...a, run: r.name, flow: r.flow, status: r.status })));
+  }
+  return { artifacts, gone };
 }
 
 /**

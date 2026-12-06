@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { answerAsk, builtOf, readArtifact, listRuns, planOf, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { join, sep } from 'node:path';
+import { answerAsk, builtOf, listArtifacts, readArtifact, listRuns, planOf, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -205,4 +205,49 @@ test("a run's cost counts only when it is a positive finite number", () => {
   const detail = readdirSync(runs).sort().map((name) => readRun(runs, name)!);
   assert.deepEqual(detail.map((r) => r.spentUsd), [0, 0, 0, 0.5]);
   assert.deepEqual(detail.map((r) => r.wastedUsd), [0, 0, 0, 0.5]);
+});
+
+test("a project's artifacts: newest run first, in step order within a run, with the step that makes each and its kind; a run whose folder is gone is counted", () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-arts-'));
+  const runs = join(root, 'runs');
+  const repo = join(root, 'repo');
+  const flow = {
+    steps: [
+      { id: 'plan', requires: [], produces: ['plan'], approval: false, maxAttempts: 1 },
+      { id: 'check', requires: ['plan'], produces: ['check_output'], approval: false, maxAttempts: 1 },
+    ],
+    edges: [],
+  };
+  const steps = { plan: { kind: 'ai', verdict: false, run: { adapter: 'claude-code', spec: { model: 'opus' } } }, check: { kind: 'shell', command: 'node --test', timeoutMinutes: 5 } };
+  const run = (name: string, folder: string, files?: Record<string, string>) => {
+    const artifactsDir = join(folder, '.lamproom', name);
+    mkdirSync(join(runs, name), { recursive: true });
+    writeFileSync(join(runs, name, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder, budgetUsd: 0, warnings: [], flow, steps }, artifactsDir }));
+    if (!files) return; // its folder was cleaned up
+    mkdirSync(artifactsDir, { recursive: true });
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(artifactsDir, file), text);
+  };
+  run('2026-12-01T10-00-00-delivery', repo, { 'check_output.md': 'not ok 1', 'plan.md': '# Plan', 'aa_notes.md': 'no step makes it', 'notes.txt': 'not markdown' });
+  run('2026-12-02T10-00-00-delivery', join(repo, '.lamproom', 'worktrees', 'task-1'), { 'plan.md': '# Plan 2' });
+  run('2026-12-03T10-00-00-delivery', join(root, 'repo-2'), { 'plan.md': 'another repo' });
+  run('2026-12-04T10-00-00-delivery', join(repo, '.lamproom', 'worktrees', 'task-2'));
+
+  const owned = (folder: string) => folder === repo || folder.startsWith(repo + sep);
+  const { artifacts, gone } = listArtifacts(runs, owned);
+  assert.deepEqual(
+    artifacts.map((a) => [a.run.slice(0, 10), a.type, a.by, a.kind, a.flow, a.bytes]),
+    [
+      ['2026-12-02', 'plan', 'plan', 'ai', 'delivery', 8],
+      ['2026-12-01', 'plan', 'plan', 'ai', 'delivery', 6],
+      ['2026-12-01', 'check_output', 'check', 'shell', 'delivery', 8],
+      ['2026-12-01', 'aa_notes', undefined, undefined, 'delivery', 16],
+    ],
+  );
+  assert.equal(gone, 1);
+
+  // A rework rewrites plan.md: its version moves on, so an open pane fetches it again.
+  utimesSync(join(repo, '.lamproom', '2026-12-01T10-00-00-delivery', 'plan.md'), new Date(), new Date(Date.now() + 60_000));
+  assert.ok(listArtifacts(runs, owned).artifacts[1].modifiedAt > artifacts[1].modifiedAt);
+  // The run page lists a run's artifacts in the same order.
+  assert.deepEqual(readRun(runs, '2026-12-01T10-00-00-delivery')!.artifacts.map((a) => a.type), ['plan', 'check_output', 'aa_notes']);
 });
