@@ -5,6 +5,10 @@ module: Human In The Loop
 
 # Human In The Loop Screen
 
+> [!check] As built (2026-12-06, feature/inbox)
+> `/inbox`, first in the Lamproom scope of the rail, reads every run's open asks and every paused run's open gates (`packages/cli/src/inbox.ts`). It stores nothing: it answers through the run's own answer route (`POST /api/runs/[run]/answer`), so the first answer wins and Slack repaints as before, and `/api/inbox/events` pushes a change when an ask, answer, state or host file changes. A card is one of five kinds: `question` (one question), `batch` (several from one step, answered together), `gate` (a verdict gate), `failure` (an `escalation` or `run_failed` gate) and `paused` (a gate in a run whose host is gone; it opens the run page, where Resume asks it again). Cards go oldest first, paused ones last.
+> Not built: *Waiting on me / Everyone* and *waiting on <who>* (Lamproom has no people), the side panel's figures other than *running now*, the escalation countdown (a card only shows *escalated* once Slack has it), and number defaults, units and placeholders (`Question` has no such fields). These calls are listed for review in [[Deferred Work#Inbox]].
+
 The inbox at `lamproom/inbox` (route `/inbox`, PRD §10, §13). Sources: `docs/mockups/inbox.html` and its field guide. The old dark design handoff (`docs/old/design/README.md`, artboards 1a, 1d, 1e) covers the states the mockup lacks.
 
 > [!important] *"The queue you work, not a list you browse"*
