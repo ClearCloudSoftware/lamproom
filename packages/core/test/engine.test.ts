@@ -8,7 +8,7 @@ const step = (id: string, o: Partial<StepDef> = {}): StepDef => ({ id, requires:
 const e = (from: string, to: string, condition: EdgeCondition = 'always'): FlowEdge => ({ from, to, condition });
 const flow = (steps: (string | StepDef)[], edges: FlowEdge[]): FlowDef => ({ steps: steps.map((s) => (typeof s === 'string' ? step(s) : s)), edges });
 
-type End = { end: string; outcome?: Outcome; reason?: string; error?: string; missing?: string[]; fp?: string; cost?: number | null; interrupted?: boolean };
+type End = { end: string; outcome?: Outcome; reason?: string; error?: string; transient?: true; missing?: string[]; fp?: string; cost?: number | null; interrupted?: boolean };
 type Ev = End | Exclude<FlowEvent, { type: 'start' | 'run_ended' }>;
 const text = (c: FlowCommand) =>
   c.type === 'run' ? `run:${c.step}:${c.attempt}` : c.type === 'gate' ? `gate:${c.step}:${c.gate.kind}` : c.type === 'stop' ? `stop:${c.runs.join(',')}` : `end:${c.status}`;
@@ -27,7 +27,7 @@ function play(f: FlowDef, events: Ev[], queue = false) {
     if ('end' in ev) {
       const run = state.runs.findLast((r) => r.step === ev.end && r.live);
       assert.ok(run, `no live run of ${ev.end}`);
-      event = { type: 'run_ended', run: run.id, costUsd: ev.cost === undefined ? 0 : ev.cost, outcome: ev.outcome, reason: ev.reason, error: ev.error, missing: ev.missing, fingerprint: ev.fp, interrupted: ev.interrupted };
+      event = { type: 'run_ended', run: run.id, costUsd: ev.cost === undefined ? 0 : ev.cost, outcome: ev.outcome, reason: ev.reason, error: ev.error, transient: ev.transient, missing: ev.missing, fingerprint: ev.fp, interrupted: ev.interrupted };
     } else event = ev;
     const r = advance(f, state, event);
     state = r.state;
@@ -338,4 +338,30 @@ test('the order edges are written in changes nothing: a rework goes after the ro
   assert.deepEqual(runs([...edges].reverse()), runs(edges));
   // ship runs once, after the approval, without the Reject's note meant for impl
   assert.deepEqual(runs(edges).at(-1), { type: 'run', run: 5, step: 'ship', attempt: 1, inputs: [] });
+});
+
+const busy = { end: 'a', error: 'API Error: 529 Overloaded', transient: true } as const;
+
+test('a transient failure reruns the same attempt as retry 1: wasted, no gate', () => {
+  const { state, log } = play(flow(['a', 'b'], [e('a', 'b')]), [busy]);
+  assert.deepEqual(log, ['run:a:1', 'run:a:1']);
+  assert.deepEqual(state.runs.map((r) => [r.attempt, r.retry, r.wasted]), [[1, undefined, true], [1, 1, false]]);
+  assert.equal(state.steps.a.state, 'running');
+});
+
+test('the fourth transient failure in a row opens a run_failed gate that says so', () => {
+  const { state, log } = play(flow(['a'], []), [busy, busy, busy, busy]);
+  assert.equal(log.at(-1), 'gate:a:run_failed');
+  assert.equal(state.steps.a.gate?.reason, 'run failed: API Error: 529 Overloaded; retried 3 times');
+});
+
+test('a failure that is not transient opens the run_failed gate at once', () => {
+  const { state } = play(flow(['a'], []), [{ end: 'a', error: 'timed out after 5 minutes' }]);
+  assert.equal(state.steps.a.gate?.reason, 'run failed: timed out after 5 minutes');
+});
+
+test("a person's Retry starts afresh, so the next blip is retried again", () => {
+  const { state } = play(flow(['a'], []), [busy, busy, busy, busy, { type: 'decide', step: 'a', decision: 'retry' }, busy]);
+  assert.equal(state.runs.at(-1)?.retry, 1);
+  assert.equal(state.steps.a.state, 'running');
 });

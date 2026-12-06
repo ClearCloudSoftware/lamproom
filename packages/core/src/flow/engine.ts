@@ -29,9 +29,12 @@ export interface RunRecord {
   error?: string;
   missing?: string[];
   fingerprint?: string;
+  /** Which automatic retry of an infrastructure failure this run is, 1 to INFRA_RETRIES; absent on a first try or after a person's Retry. */
+  retry?: number;
 }
 export interface FlowState { status: 'running' | 'done' | 'failed'; steps: Record<string, StepInstance>; runs: RunRecord[] }
-export interface RunEnd { costUsd: number | null; outcome?: Outcome; reason?: string; error?: string; missing?: string[]; fingerprint?: string }
+/** `transient`: the failure is the provider's or the network's, not the step's, so the same attempt may run again. */
+export interface RunEnd { costUsd: number | null; outcome?: Outcome; reason?: string; error?: string; transient?: true; missing?: string[]; fingerprint?: string }
 export type FlowEvent =
   | { type: 'start' }
   | { type: 'launched'; run: number }
@@ -39,11 +42,14 @@ export type FlowEvent =
   | { type: 'decide'; step: string; decision: Decision; note?: string }
   | { type: 'resume' };
 export type FlowCommand =
-  | { type: 'run'; run: number; step: string; attempt: number; inputs: string[]; note?: string }
+  | { type: 'run'; run: number; step: string; attempt: number; inputs: string[]; note?: string; retry?: number }
   | { type: 'gate'; step: string; gate: Gate }
   | { type: 'stop'; runs: number[] }
   | { type: 'end'; status: 'done' | 'failed' };
 export type RunCommand = Extract<FlowCommand, { type: 'run' }>;
+
+/** How many times a transient run failure reruns the same attempt before a person is asked. */
+export const INFRA_RETRIES = 3;
 
 export const GATE_DECISIONS: Record<GateKind, Decision[]> = {
   verdict: ['approve', 'reject', 'retry', 'fail'],
@@ -66,11 +72,11 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
   // Own properties only: a step named `constructor` must not find Object.prototype's.
   const instance = (id: string): StepInstance | undefined => (Object.hasOwn(s.steps, id) ? s.steps[id] : undefined);
 
-  const startRun = (step: string, attempt: number, inputs: string[], note?: string) => {
+  const startRun = (step: string, attempt: number, inputs: string[], note?: string, extra: { retry?: number } = {}) => {
     const id = s.runs.length + 1;
-    s.runs.push({ id, step, attempt, live: true, queued: true, costUsd: 0, wasted: false });
+    s.runs.push({ id, step, attempt, live: true, queued: true, costUsd: 0, wasted: false, ...(extra.retry && { retry: extra.retry }) });
     s.steps[step] = { state: 'running', attempts: attempt, inputs: [...inputs], ...(note !== undefined && { note }) };
-    commands.push({ type: 'run', run: id, step, attempt, inputs: [...inputs], ...(note !== undefined && { note }) });
+    commands.push({ type: 'run', run: id, step, attempt, inputs: [...inputs], ...(note !== undefined && { note }), ...(extra.retry && { retry: extra.retry }) });
   };
 
   const openGate = (step: string, kind: GateKind, reason: string, evidence: string[], from?: string, note?: string) => {
@@ -208,7 +214,8 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
       if (event.interrupted) interrupt(r);
       else if (event.error) {
         r.wasted = true;
-        openGate(r.step, 'run_failed', `run failed: ${event.error}`, []);
+        if (event.transient && (r.retry ?? 0) < INFRA_RETRIES) startRun(r.step, r.attempt, inst.inputs, inst.note, { retry: (r.retry ?? 0) + 1 });
+        else openGate(r.step, 'run_failed', `run failed: ${event.error}${event.transient ? `; retried ${INFRA_RETRIES} times` : ''}`, []);
       } else if (event.missing?.length) {
         if (event.outcome) inst.outcome = event.outcome;
         openGate(r.step, 'verdict', `did not write: ${event.missing.join(', ')}`, []);
