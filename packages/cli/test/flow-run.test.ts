@@ -32,7 +32,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -51,7 +51,7 @@ function scripted(plays: Record<string, Play[]>) {
   let maxLive = 0;
   const provider: AgentProvider = {
     id: 'scripted',
-    capabilities: new Set(),
+    capabilities: new Set(['resume_fork']),
     resolveModel: (m) => m,
     listModels: async () => [],
     launch: (spec) => {
@@ -71,6 +71,11 @@ function scripted(plays: Record<string, Play[]>) {
         await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : 20); // long enough for parallel runs to overlap
         if (play === 'hang') await stopped;
         if (play === 'ask' && !halted) await askBroker(env.LAMPROOM_ASK_SOCKET, { questions: [COLOUR] });
+        if (play === 'park' && !halted) {
+          // as an agent honouring no_answer_yet: it writes its notes where it is told, and ends its turn
+          const reply = await askBroker(env.LAMPROOM_ASK_SOCKET, { questions: [COLOUR] });
+          if ('status' in reply) writeFileSync(/to (\S+), then/.exec(reply.instruction)![1], 'notes');
+        }
         if (play === 'approve' && !halted) approvals.push(await spec.approve!({ kind: 'shell', command: 'pnpm test' }).catch(() => false));
         if (play === 'write-own' && !halted) approvals.push(await spec.approve!({ kind: 'edit', tool: 'Write', path: spec.prompt.outputs[0].path }).catch(() => false));
         timeline.push(`end:${step}`);
@@ -742,6 +747,43 @@ test('a pause file a crashed host left behind does not pause the run that resume
   assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
   assert.equal(state().status, 'done');
   assert.equal(existsSync(join(runDir, 'pause')), false);
+});
+
+test("an agent's question unanswered past the park time parks the run; the answer resumes its session", async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'pass'] });
+  deps.parkAfterMs = 50;
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => existsSync(join(runDir, 'state.json')) && !!state().runs[0]?.parked && open().length > 0, () =>
+    writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ colour: 'red' })),
+  );
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes('-- build parked: its question waits for you; nothing runs or bills meanwhile'), out.join('\n'));
+  assert.deepEqual(script.specs[1].resume, { sessionId: 's-1', fork: true });
+  assert.ok(script.specs[1].prompt.preamble.startsWith('Your questions have been answered:\n- Colour?: red'));
+  assert.deepEqual(state().runs.map((r) => [r.attempt, r.wasted, !!r.parked, r.resumes]), [[1, false, true, undefined], [1, false, false, 1]]);
+});
+
+test('Stop while an agent waits on its question parks it; --resume asks again and resumes the session', { timeout: 20_000 }, async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'pass'] });
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => open().length > 0, () => writeFileSync(join(runDir, 'stop'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
+  assert.ok(out.includes('-- stopping: 1 agent(s) waiting on a question save their place first'), out.join('\n'));
+  assert.ok(state().runs[0].parked);
+  assert.equal(state().steps.build.state, 'running');
+  when(() => open().length > 0, () => writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ colour: 'red' })));
+  assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
+  assert.equal(script.specs[1].resume?.sessionId, 's-1');
+  assert.equal(state().status, 'done');
+});
+
+test('a Pause parks an agent waiting on its question, and the paused end says who waits for an answer', { timeout: 20_000 }, async () => {
+  const { out, deps, runDir, state } = setup(ONE_BUILD, { build: ['park'] });
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => open().length > 0, () => writeFileSync(join(runDir, 'pause'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
+  assert.ok(state().runs[0].parked);
+  assert.ok(out.includes('-- waiting for an answer: build'), out.join('\n'));
 });
 
 test('a rate-limited agent run is retried after the backoff, as the same attempt', async () => {

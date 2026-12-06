@@ -998,6 +998,34 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
 
   /** Gate prompts open or waiting their turn, by step. */
   const asks = new Map<string, AbortController>();
+  /** Parked runs' questions open or waiting their turn, by run id. */
+  const parkAsks = new Map<number, AbortController>();
+  /** The run `step` waits on for answers: its latest, parked without any yet, while the step runs. */
+  const parkedRun = (step: string) => {
+    const r = state.runs.findLast((x) => x.step === step);
+    return state.status === 'running' && state.steps[step]?.state === 'running' && r?.parked && !r.answers ? r : undefined;
+  };
+  const askPark = (c: Extract<FlowCommand, { type: 'park' }>, ask: NonNullable<typeof asker>) => {
+    parkAsks.get(c.run)?.abort();
+    const abort = new AbortController();
+    parkAsks.set(c.run, abort);
+    ask(c.questions, abort.signal, `-- ${c.step} asks:`)
+      .then((answers) => post({ type: 'answered', run: c.run, answers }))
+      .catch((e) => {
+        if (abort.signal.aborted) return;
+        if ((e as Error).name === 'ExitPromptError') interrupt();
+        else crash(e);
+      })
+      .catch(crash) // as askGate's
+      .finally(() => {
+        if (parkAsks.get(c.run) === abort) parkAsks.delete(c.run);
+        wake();
+      });
+  };
+  /** Takes down every open question: --resume asks them again. */
+  const abortAsks = () => {
+    for (const abort of [...asks.values(), ...parkAsks.values()]) abort.abort();
+  };
   const askGate = (step: string, gate: Gate, ask: NonNullable<typeof asker>) => {
     asks.get(step)?.abort();
     const abort = new AbortController();
@@ -1080,6 +1108,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     for (const c of r.commands) act(c);
     // A gate the engine has moved past (a rework replaced its step, the flow ended) needs no answer.
     for (const [step, abort] of asks) if (state.steps[step]?.state !== 'awaiting_approval') abort.abort();
+    // A parked run answered, discarded by a rework, or the flow ended: its question needs no answer.
+    for (const [id, abort] of parkAsks) {
+      const r = state.runs.find((x) => x.id === id);
+      if (!r || parkedRun(r.step) !== r) abort.abort();
+    }
   };
   const act = (c: FlowCommand) => {
     if (c.type === 'run') {
@@ -1090,6 +1123,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     else if (c.type === 'gate') {
       show(`-- ${c.step} needs a decision`);
       if (asker && !stopping && !pausing) askGate(c.step, c.gate, asker); // once stopping or pausing, --resume asks it again
+    }
+    else if (c.type === 'park') {
+      show(`-- ${c.step} parked: its question waits for you; nothing runs or bills meanwhile`);
+      if (asker && !stopping && !pausing) askPark(c, asker);
     }
     else if (c.type === 'stop') {
       for (const id of c.runs) {
@@ -1142,7 +1179,12 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     // ponytail: parallel runs may each spend all that is left; the ceiling is checked again as each one ends.
     const mayStill = Math.min(budget > 0 ? budget - sumCost(state.runs) : Infinity, projectLeft());
     const capUsd = mayStill === Infinity ? undefined : mayStill;
-    const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx) : step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx) : execAi(step.run, cmd, produces, runCtx, { verdict: step.verdict, capUsd });
+    // A run that picks a parked one up: a fork of its session, except in a Docker box, which took the session with it.
+    const was = cmd.resumes ? state.runs.find((r) => r.id === cmd.resumes) : undefined;
+    const resume = was?.parked && { parked: was.parked, answers: was.answers ?? {}, replay: config.sandbox?.runtime === 'docker' };
+    const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
+      : step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx)
+      : execAi(step.run, cmd, produces, runCtx, { verdict: step.verdict, capUsd, parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }) });
     live.set(cmd.run, { cmd, run });
     void run.ended.then(() => mine.forEach((f) => producing.delete(f))); // pulled back by now: the host's copy is current
     running.add(run);
@@ -1156,7 +1198,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         slots.release(place(cmd)); // its slot, however it ended
         if (stopping) return; // stopAll feeds it
         live.delete(cmd.run);
-        show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
+        show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.parked ? 'parked' : end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
         post({ type: 'run_ended', run: cmd.run, ...end });
       })
       .catch(crash);
@@ -1197,8 +1239,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     }
   };
 
-  /** Stops launching and stops every live run; each one's end is fed as interrupted, so --resume reruns it. */
-  const stopAll = async () => {
+  /**
+   * Stops launching and stops every live run; each one's end is fed as interrupted, so --resume reruns it. With `park`
+   * (not on a crash), an agent waiting on a question parks instead, and --resume asks it again.
+   */
+  const stopAll = async (park = true) => {
     stopping = true;
     // Runs that ended just before go first, so what they would start is stopped with the rest.
     while (inbox.length) feed(inbox.shift()!);
@@ -1206,9 +1251,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const unlaunched = queued.splice(0);
     unlaunched.forEach(({ cmd }) => slots.release(place(cmd)));
     live.clear();
-    runs.forEach((x) => x.run.stop());
+    const parking = new Set(park ? runs.filter((x) => x.run.park()) : []);
+    if (parking.size) show(`-- stopping: ${parking.size} agent(s) waiting on a question save their place first`);
+    runs.forEach((x) => parking.has(x) || x.run.stop());
     const ends = await Promise.all(runs.map((x) => x.run.ended));
-    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], interrupted: true }));
+    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], ...(!ends[i].parked && { interrupted: true }) }));
     unlaunched.forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
   };
 
@@ -1222,7 +1269,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       firstPress = at;
       print('-- stopping');
       stopAsked = true;
-      for (const abort of asks.values()) abort.abort();
+      abortAsks();
       wake();
     } else if (at - firstPress > 300) {
       // Nothing waits any more: what still runs is killed. The lock stays behind, so the next lr-run-flow says so.
@@ -1248,7 +1295,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       show('-- pausing: the runs going now finish, and nothing new starts');
       writeHost();
       queued.forEach(({ cmd }) => slots.release(place(cmd))); // none starts now: they must not hold the line for other hosts
-      for (const abort of asks.values()) abort.abort(); // --resume asks them again
+      for (const { run } of live.values()) run.park(); // an agent waiting on a question saves its place and ends
+      abortAsks(); // --resume asks them again
       wake();
     },
     run: (id) => {
@@ -1270,7 +1318,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (crashed) throw crashed.error;
       if (!stopAsked && spentOut()) {
         overBudget = true;
-        for (const abort of asks.values()) abort.abort(); // --resume asks them again
+        abortAsks(); // --resume asks them again
       }
       if (stopAsked || overBudget) {
         await stopAll();
@@ -1295,7 +1343,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         });
         break;
       }
-      if (!live.size && !queued.length && !asks.size) break; // ended, or waiting on a person who is not here
+      if (!live.size && !queued.length && !asks.size && !parkAsks.size) break; // ended, or waiting on a person who is not here
       // wakes for an event, when the earliest waiting retry is due (by the same clock reading pump used), and while a run waits for a slot
       const next = Math.min(...queued.map((q) => q.due).filter((x) => x > t));
       const ms = Math.min(next === Infinity ? Infinity : Math.max(0, next - Date.now()), slotWait ? (deps.queuePollMs ?? QUEUE_POLL_MS) : Infinity);
@@ -1306,7 +1354,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     }
   } catch (e) {
     try {
-      await stopAll();
+      await stopAll(false);
       save();
     } finally {
       if (state.status === 'running') print(`-- continue with: pnpm lr-run-flow --resume ${arg(d.shown)}`);
@@ -1342,6 +1390,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   print(`-- flow ${status}: ${plural(launched.length, 'run')}, ${total(launched)}${of} spent, ${total(launched.filter((r) => r.wasted))} wasted${unpriced}`);
   const waiting = config.flow.steps.map((s) => s.id).filter((id) => state.steps[id]?.state === 'awaiting_approval');
   if (status === 'paused' && waiting.length) print(`-- waiting for a decision: ${waiting.join(', ')}`);
+  const answering = config.flow.steps.map((s) => s.id).filter((id) => parkedRun(id));
+  if (status === 'paused' && answering.length) print(`-- waiting for an answer: ${answering.join(', ')}`);
   if (status === 'paused' && overFlow) print(`-- the budget is spent: ${total(state.runs)} of ${usd(budget)}`);
   if (status === 'paused' && overProject) {
     const cap = projectCapUsd() ?? 0;

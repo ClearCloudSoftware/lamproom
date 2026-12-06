@@ -4,6 +4,7 @@
  */
 import { downstream, entries, isRework } from './flow.ts';
 import type { FlowDef, FlowEdge, Outcome } from './flow.ts';
+import type { Answers, Question } from '../hitl/question.ts';
 
 export type InstanceState = 'pending' | 'running' | 'awaiting_approval' | 'done' | 'failed';
 export type GateKind = 'verdict' | 'escalation' | 'run_failed';
@@ -31,19 +32,28 @@ export interface RunRecord {
   fingerprint?: string;
   /** Which automatic retry of an infrastructure failure this run is, 1 to INFRA_RETRIES; absent on a first try or after a person's Retry. */
   retry?: number;
+  /** The run ended waiting on its questions; `answers`, once a person gave them. */
+  parked?: Parked;
+  answers?: Answers;
+  /** The parked run this one picks up, with its answers. */
+  resumes?: number;
 }
+/** What a run that parked left: the questions it waits on, where its notes are, and its session, to fork where it survives. */
+export interface Parked { questions: Question[]; notes: string; sessionId?: string }
 export interface FlowState { status: 'running' | 'done' | 'failed'; steps: Record<string, StepInstance>; runs: RunRecord[] }
 /** `transient`: the failure is the provider's or the network's, not the step's, so the same attempt may run again. */
-export interface RunEnd { costUsd: number | null; outcome?: Outcome; reason?: string; error?: string; transient?: true; missing?: string[]; fingerprint?: string }
+export interface RunEnd { costUsd: number | null; outcome?: Outcome; reason?: string; error?: string; transient?: true; missing?: string[]; fingerprint?: string; parked?: Parked }
 export type FlowEvent =
   | { type: 'start' }
   | { type: 'launched'; run: number }
   | ({ type: 'run_ended'; run: number; interrupted?: boolean } & RunEnd)
   | { type: 'decide'; step: string; decision: Decision; note?: string }
+  | { type: 'answered'; run: number; answers: Answers }
   | { type: 'resume' };
 export type FlowCommand =
-  | { type: 'run'; run: number; step: string; attempt: number; inputs: string[]; note?: string; retry?: number }
+  | { type: 'run'; run: number; step: string; attempt: number; inputs: string[]; note?: string; retry?: number; resumes?: number }
   | { type: 'gate'; step: string; gate: Gate }
+  | { type: 'park'; run: number; step: string; questions: Question[] }
   | { type: 'stop'; runs: number[] }
   | { type: 'end'; status: 'done' | 'failed' };
 export type RunCommand = Extract<FlowCommand, { type: 'run' }>;
@@ -75,12 +85,20 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
   // Own properties only: a step named `constructor` must not find Object.prototype's.
   const instance = (id: string): StepInstance | undefined => (Object.hasOwn(s.steps, id) ? s.steps[id] : undefined);
 
-  const startRun = (step: string, attempt: number, inputs: string[], note?: string, extra: { retry?: number } = {}) => {
+  const startRun = (step: string, attempt: number, inputs: string[], note?: string, extra: { retry?: number; resumes?: number } = {}) => {
     const id = s.runs.length + 1;
-    s.runs.push({ id, step, attempt, live: true, queued: true, costUsd: 0, wasted: false, ...(extra.retry && { retry: extra.retry }) });
+    const more = { ...(extra.retry && { retry: extra.retry }), ...(extra.resumes && { resumes: extra.resumes }) };
+    s.runs.push({ id, step, attempt, live: true, queued: true, costUsd: 0, wasted: false, ...more });
     s.steps[step] = { state: 'running', attempts: attempt, inputs: [...inputs], ...(note !== undefined && { note }) };
-    commands.push({ type: 'run', run: id, step, attempt, inputs: [...inputs], ...(note !== undefined && { note }), ...(extra.retry && { retry: extra.retry }) });
+    commands.push({ type: 'run', run: id, step, attempt, inputs: [...inputs], ...(note !== undefined && { note }), ...more });
   };
+
+  /** The run `step` waits on for answers: its latest, while the step runs and that run parked without any yet. */
+  const waiting = (step: string): RunRecord | undefined => {
+    const r = s.runs.findLast((x) => x.step === step);
+    return instance(step)?.state === 'running' && r?.parked && !r.answers ? r : undefined;
+  };
+  const park = (r: RunRecord) => commands.push({ type: 'park', run: r.id, step: r.step, questions: r.parked!.questions });
 
   const openGate = (step: string, kind: GateKind, reason: string, evidence: string[], from?: string, note?: string) => {
     const onFail = routes(step).some((e) => e.condition === 'on_fail');
@@ -215,9 +233,13 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
       if (event.fingerprint) r.fingerprint = event.fingerprint;
       const inst = s.steps[r.step];
       if (event.interrupted) interrupt(r);
-      else if (event.error) {
+      else if (event.parked) {
+        // Spent, not wasted: the answer picks this attempt up where it stopped. The step stays running meanwhile.
+        r.parked = event.parked;
+        park(r);
+      } else if (event.error) {
         r.wasted = true;
-        if (event.transient && (r.retry ?? 0) < INFRA_RETRIES) startRun(r.step, r.attempt, inst.inputs, inst.note, { retry: (r.retry ?? 0) + 1 });
+        if (event.transient && (r.retry ?? 0) < INFRA_RETRIES) startRun(r.step, r.attempt, inst.inputs, inst.note, { retry: (r.retry ?? 0) + 1, resumes: r.resumes });
         else openGate(r.step, 'run_failed', event.error === STOPPED_BY_YOU ? STOPPED_BY_YOU : `run failed: ${event.error}${event.transient ? `; retried ${INFRA_RETRIES} times` : ''}`, []);
       } else if (event.missing?.length) {
         if (event.outcome) inst.outcome = event.outcome;
@@ -252,12 +274,22 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
       if (latest) latest.wasted = true;
       startRun(event.step, inst.attempts + 1, inst.inputs, event.note ?? inst.note); // the next attempt, same guidance
     }
+  } else if (event.type === 'answered') {
+    const r = s.runs.find((x) => x.id === event.run);
+    if (!r || waiting(r.step) !== r) return { state, commands: [] };
+    r.answers = event.answers;
+    const inst = s.steps[r.step];
+    startRun(r.step, r.attempt, inst.inputs, inst.note, { resumes: r.id });
   } else if (event.type === 'resume') {
     // Runs still marked live never ended: the host stopped or crashed.
     for (const r of s.runs.filter((x) => x.live)) interrupt(r);
     for (const d of flow.steps) {
       const inst = instance(d.id);
-      if (inst?.state === 'running') startRun(d.id, inst.attempts, inst.inputs, inst.note);
+      if (inst?.state !== 'running') continue;
+      const parked = waiting(d.id);
+      // A parked run is asked again; a resume cut off picks the same parked run up again.
+      if (parked) park(parked);
+      else startRun(d.id, inst.attempts, inst.inputs, inst.note, { resumes: s.runs.findLast((r) => r.step === d.id)?.resumes });
     }
     for (const d of flow.steps) {
       const inst = instance(d.id);

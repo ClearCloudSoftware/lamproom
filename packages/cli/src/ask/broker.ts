@@ -38,13 +38,19 @@ export interface BrokerEvents {
   onDone(): void;
   /** The answerer reported Ctrl+C. */
   onInterrupt(): void;
+  /** The batch on screen was parked: its question taken down, its agent told to save its place. */
+  onParked(batch: number): void;
 }
+
+/** Tells an agent no one has answered yet: it saves its place and ends its turn. */
+export type ParkReply = Extract<AskReply, { status: 'no_answer_yet' }>;
 
 interface Job {
   id: number;
   questions: Question[];
   conn: Socket;
   abort: AbortController;
+  parked?: true;
 }
 
 /**
@@ -56,13 +62,15 @@ export async function startBroker(
   listen: string | { token: string },
   answer: Answerer,
   events: BrokerEvents,
-): Promise<{ close(): Promise<void>; port?: number }> {
+): Promise<{ close(): Promise<void>; park(reply: ParkReply): Question[] | undefined; port?: number }> {
   const token = typeof listen === 'string' ? undefined : listen.token;
   const queue: Job[] = [];
   const conns = new Set<Socket>();
   let current: Job | undefined;
   let current$: Promise<void> | undefined;
   let batches = 0;
+  /** Once parked, every batch gets this reply: no one is there to answer it. */
+  let parked: ParkReply | undefined;
 
   const reply = (conn: Socket, r: AskReply) => {
     if (!conn.destroyed) conn.end(JSON.stringify(r) + '\n');
@@ -87,13 +95,19 @@ export async function startBroker(
     current$ = (async () => {
       try {
         const answers = await answer(job.questions, job.abort.signal);
-        if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
+        if (job.parked) {
+          events.onParked(job.id);
+          reply(job.conn, parked!);
+        } else if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
         else {
           events.onAnswer(answers, job.id);
           reply(job.conn, { answers });
         }
       } catch (e) {
-        if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
+        if (job.parked) {
+          events.onParked(job.id);
+          reply(job.conn, parked!);
+        } else if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
         else if ((e as Error).name === 'ExitPromptError') {
           events.onInterrupt();
           reply(job.conn, { error: 'stopped' });
@@ -123,6 +137,7 @@ export async function startBroker(
       } catch (e) {
         return reply(conn, { error: `bad request: ${(e as Error).message}` });
       }
+      if (parked) return reply(conn, parked);
       job = { id: ++batches, questions: request.questions, conn, abort: new AbortController() };
       // Logged on arrival, so a batch withdrawn while it waits in the queue is still on record.
       events.onQuestion(job.questions, job.id);
@@ -143,6 +158,18 @@ export async function startBroker(
 
   return {
     ...(token !== undefined && { port: (server.address() as AddressInfo).port }),
+    /** Replies `reply` to every batch, now and later, in place of an answer; returns the batch that was on screen. */
+    park(reply$: ParkReply) {
+      parked = reply$;
+      for (const job of queue.splice(0)) {
+        reply(job.conn, reply$);
+        events.onWithdrawn(job.id, false);
+      }
+      if (!current) return undefined;
+      current.parked = true;
+      current.abort.abort();
+      return current.questions;
+    },
     async close() {
       for (const job of [...queue]) withdraw(job);
       if (current) withdraw(current);

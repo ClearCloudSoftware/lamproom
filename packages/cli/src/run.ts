@@ -48,6 +48,10 @@ export interface RunDeps {
   infraBackoffMs?: number[];
   /** How often a run waiting for a slot on this machine looks again, in ms; default 1000. */
   queuePollMs?: number;
+  /** How long lr-run-flow lets an agent's question wait before it parks the run; default: `PARK_AFTER_MS`. */
+  parkAfterMs?: number;
+  /** How long a parked agent may take to save its place before it is stopped; default: `PARK_GRACE_MS`. */
+  parkGraceMs?: number;
   /** The isolation tier's Docker checks; default: `dockerHasGvisor` and `dockerNotReady` (project.ts). */
   docker?: { gvisor(): boolean; notReady(image: string): string | undefined };
 }
@@ -219,6 +223,7 @@ export async function runAgent(args: string[], deps: RunDeps): Promise<number> {
           held.splice(0).forEach((l) => print(l));
         },
         onInterrupt,
+        onParked: () => {}, // lr-run-agent never parks: its question waits at the terminal
       });
       spec = await withAsking(loaded.config, askAddress(tmp), tmp);
       // lr-run-agent runs on this machine: a local model's provider points at Ollama's own address.

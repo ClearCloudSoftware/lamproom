@@ -1,17 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { advance, GATE_DECISIONS, newFlowState, STOPPED_BY_YOU } from '../src/flow/engine.ts';
-import type { FlowCommand, FlowEvent } from '../src/flow/engine.ts';
+import type { FlowCommand, FlowEvent, Parked } from '../src/flow/engine.ts';
 import type { EdgeCondition, FlowDef, FlowEdge, Outcome, StepDef } from '../src/flow/flow.ts';
 
 const step = (id: string, o: Partial<StepDef> = {}): StepDef => ({ id, requires: [], produces: [], approval: false, maxAttempts: 3, ...o });
 const e = (from: string, to: string, condition: EdgeCondition = 'always'): FlowEdge => ({ from, to, condition });
 const flow = (steps: (string | StepDef)[], edges: FlowEdge[]): FlowDef => ({ steps: steps.map((s) => (typeof s === 'string' ? step(s) : s)), edges });
 
-type End = { end: string; outcome?: Outcome; reason?: string; error?: string; transient?: true; missing?: string[]; fp?: string; cost?: number | null; interrupted?: boolean };
+type End = { end: string; outcome?: Outcome; reason?: string; error?: string; transient?: true; missing?: string[]; fp?: string; cost?: number | null; interrupted?: boolean; parked?: Parked };
 type Ev = End | Exclude<FlowEvent, { type: 'start' | 'run_ended' }>;
 const text = (c: FlowCommand) =>
-  c.type === 'run' ? `run:${c.step}:${c.attempt}` : c.type === 'gate' ? `gate:${c.step}:${c.gate.kind}` : c.type === 'stop' ? `stop:${c.runs.join(',')}` : `end:${c.status}`;
+  c.type === 'run' ? `run:${c.step}:${c.attempt}` : c.type === 'gate' ? `gate:${c.step}:${c.gate.kind}` : c.type === 'stop' ? `stop:${c.runs.join(',')}` : c.type === 'park' ? `park:${c.step}:${c.run}` : `end:${c.status}`;
 
 /**
  * Starts the flow, then feeds `events`; `{ end: s }` ends s's live run. `log` has one entry per event (start first):
@@ -27,7 +27,7 @@ function play(f: FlowDef, events: Ev[], queue = false) {
     if ('end' in ev) {
       const run = state.runs.findLast((r) => r.step === ev.end && r.live);
       assert.ok(run, `no live run of ${ev.end}`);
-      event = { type: 'run_ended', run: run.id, costUsd: ev.cost === undefined ? 0 : ev.cost, outcome: ev.outcome, reason: ev.reason, error: ev.error, transient: ev.transient, missing: ev.missing, fingerprint: ev.fp, interrupted: ev.interrupted };
+      event = { type: 'run_ended', run: run.id, costUsd: ev.cost === undefined ? 0 : ev.cost, outcome: ev.outcome, reason: ev.reason, error: ev.error, transient: ev.transient, missing: ev.missing, fingerprint: ev.fp, interrupted: ev.interrupted, parked: ev.parked };
     } else event = ev;
     const r = advance(f, state, event);
     state = r.state;
@@ -370,4 +370,46 @@ test('a run stopped by you opens a gate that says only that, with Retry and Fail
   const { state } = play(flow(['a', 'b'], [e('a', 'b')]), [{ end: 'a', error: STOPPED_BY_YOU }]);
   assert.equal(state.steps.a.gate?.reason, 'stopped by you');
   assert.deepEqual(state.steps.a.gate?.decisions, ['retry', 'fail']);
+});
+
+const parked: Parked = { questions: [{ id: 'colour', prompt: 'Colour?', kind: 'text' }], notes: '/x/.parked/001-a.md', sessionId: 's-1' };
+const ab = flow(['a', 'b'], [e('a', 'b')]);
+
+test('a parked run is spent, not wasted; its step stays running and nothing below it starts', () => {
+  const { state, log } = play(ab, [{ end: 'a', parked, cost: 0.2 }]);
+  assert.deepEqual(log, ['run:a:1', 'park:a:1']);
+  assert.deepEqual([state.runs[0].wasted, state.runs[0].costUsd, state.steps.a.state, state.steps.b], [false, 0.2, 'running', undefined]);
+});
+
+test('answering a parked run resumes the same attempt', () => {
+  const { state, log } = play(ab, [{ end: 'a', parked }, { type: 'answered', run: 1, answers: { colour: 'red' } }]);
+  assert.equal(log.at(-1), 'run:a:1');
+  assert.deepEqual([state.runs[0].answers, state.runs[1].resumes], [{ colour: 'red' }, 1]);
+});
+
+test('resume asks a parked run again and starts nothing', () => {
+  assert.equal(play(ab, [{ end: 'a', parked }, { type: 'resume' }]).log.at(-1), 'park:a:1');
+});
+
+test('resume restarts a cut-off resume as a resume of the same parked run', () => {
+  const { state } = play(ab, [{ end: 'a', parked }, { type: 'answered', run: 1, answers: { colour: 'red' } }, { type: 'resume' }]);
+  assert.equal(state.runs.at(-1)?.resumes, 1);
+});
+
+test('an answer for a run that is not waiting is ignored', () => {
+  const { log } = play(ab, [{ end: 'a', parked }, { type: 'answered', run: 1, answers: {} }, { type: 'answered', run: 1, answers: {} }]);
+  assert.equal(log.at(-1), '');
+});
+
+test('a rework above a parked step discards its parked run', () => {
+  const f = { ...flow(['build', 'check', 'lint'], [e('build', 'check'), e('build', 'lint'), e('check', 'build', 'on_fail')]), entry: 'build' };
+  const { state, log } = play(f, [{ end: 'build' }, { end: 'lint', parked }, { end: 'check', outcome: 'fail' }]);
+  assert.deepEqual(log.slice(1), ['run:check:1 run:lint:1', 'park:lint:3', 'run:build:2']);
+  const lint = state.runs.find((r) => r.step === 'lint');
+  assert.deepEqual([lint?.wasted, !!lint?.parked, state.steps.lint], [true, true, undefined]);
+});
+
+test('a transient failure of a resumed run retries it as a resume of the same parked run', () => {
+  const { state } = play(ab, [{ end: 'a', parked }, { type: 'answered', run: 1, answers: { colour: 'red' } }, busy]);
+  assert.deepEqual([state.runs.at(-1)?.retry, state.runs.at(-1)?.resumes], [1, 1]);
 });

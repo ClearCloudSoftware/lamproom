@@ -133,6 +133,8 @@ export interface StepView {
   maxAttempts: number;
   outcome?: string;
   gate?: Gate;
+  /** Its agent's question waits for a person: its run parked, unanswered, and nothing runs meanwhile. */
+  parked?: true;
 }
 export interface RunView extends RunRecord { startedAt?: string; endedAt?: string }
 export interface ArtifactView { type: string; file: string; bytes: number; by?: string }
@@ -206,6 +208,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
   const steps = config.flow.steps.map((def): StepView => {
     const step = config.steps[def.id];
     const at = state?.steps[def.id];
+    const last = state?.runs.findLast((r) => r.step === def.id);
     return {
       name: def.id,
       kind: step.kind,
@@ -215,6 +218,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
       maxAttempts: def.maxAttempts,
       ...(at?.outcome && { outcome: at.outcome }),
       ...(at?.gate && { gate: at.gate }),
+      ...(at?.state === 'running' && last?.parked && !last.answers && { parked: true as const }),
     };
   });
   const by = (type: string) => config.flow.steps.find((s) => s.produces.includes(type))?.id;

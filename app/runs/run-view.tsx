@@ -20,6 +20,8 @@ const span = (from?: string, to?: string) => {
 };
 const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
 /** A step's cell, from its engine state. */
+/** A step whose agent parked on a question: nothing runs until a person answers it. */
+const PARKED = 'waits for your answer';
 const CELL: Record<string, string> = { pending: 'pending', running: 'running', awaiting_approval: 'gate', done: 'done', failed: 'fail', skipped: 'pending' };
 const stepOfAsk = (a: PageAsk) => /^-- (\S+) asks:/.exec(a.heading)?.[1] ?? /^(\S+):/.exec(a.questions[0]?.prompt ?? '')?.[1];
 const isGate = (a: PageAsk) => a.questions[0]?.id === 'decision';
@@ -62,6 +64,7 @@ export function RunView({ name }: { name: string }) {
   const questions = asks.filter((a) => !isGate(a));
   const lost = runs.isError || logs.isError || (pushLost && live);
   const waitingOnYou = run.steps.filter((s) => s.state === 'awaiting_approval');
+  const parked = run.steps.filter((s) => s.parked);
 
   return (
     <div className="rv">
@@ -70,12 +73,12 @@ export function RunView({ name }: { name: string }) {
         {run.steps.map((s) => {
           const runsOf = run.runs.filter((r) => r.step === s.name);
           const last = runsOf.at(-1);
-          const tip = [s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
+          const tip = [s.parked ? PARKED : s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
           return (
-            <button key={s.name} type="button" className={`rv-cell ${CELL[s.state] ?? 'pending'}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
+            <button key={s.name} type="button" className={`rv-cell ${s.parked ? 'gate' : (CELL[s.state] ?? 'pending')}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
               {s.name}
               {s.attempts > 1 && <span className="n">×{s.attempts}</span>}
-              <small>{s.kind === 'ai' ? s.model : s.kind}{last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of 3` : ''}</small>
+              <small>{s.kind === 'ai' ? s.model : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of 3` : ''}</small>
             </button>
           );
         })}
@@ -94,6 +97,11 @@ export function RunView({ name }: { name: string }) {
       {run.status === 'paused' && waitingOnYou.length > 0 && (
         <div className="rv-banner">
           <b>{waitingOnYou.map((s) => s.name).join(', ')}</b> waits for a decision; resume the run to take it.
+        </div>
+      )}
+      {run.status === 'paused' && parked.length > 0 && (
+        <div className="rv-banner">
+          <b>{parked.map((s) => s.name).join(', ')}</b> waits for your answer; resume the run to give it.
         </div>
       )}
       <div className="rv-body">

@@ -89,7 +89,7 @@ function RunsAtOnce({ view }: { view: AppView }) {
   const bad = count.trim() === '' || !Number.isInteger(n) || n < 0 || n > 64;
   const save = useMutation({ mutationFn: () => updateAppSettings({ maxRuns: n }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settings'] }) });
   return (
-    <Field title="Runs at once" htmlFor="runs-at-once" text="The most agent and shell runs going at once on this machine, across every flow; the rest wait their turn. Manual steps and agents waiting for an answer don't count. 0 means no limit.">
+    <Field title="Runs at once" htmlFor="runs-at-once" text="The most agent and shell runs going at once on this machine, across every flow; the rest wait their turn. Manual steps and agents parked on a question don't count. 0 means no limit.">
       <div className="flex flex-wrap items-center gap-2">
         <Input id="runs-at-once" type="number" min={0} max={64} step={1} value={count} onChange={(e) => setCount(e.target.value)} aria-invalid={bad || undefined} className="max-w-24 font-mono" />
         <Button size="sm" disabled={bad || n === view.app.maxRuns || save.isPending} onClick={() => save.mutate()}>

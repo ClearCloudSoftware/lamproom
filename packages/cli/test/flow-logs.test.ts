@@ -254,3 +254,17 @@ test('a run whose host says queued is queued; it can be stopped and paused, and 
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true, queued: true }));
   assert.equal(readRun(runsDir, 'r1')?.status, 'paused');
 });
+
+test('a step whose latest run parked unanswered reads as parked; once answered, it does not', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r');
+  mkdirSync(dir);
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'a', requires: [], produces: [], approval: false, maxAttempts: 3 }], edges: [] }, steps: { a: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'arts') }));
+  const parked = { id: 1, step: 'a', attempt: 1, live: false, costUsd: 0.1, wasted: false, parked: { questions: [], notes: '/n.md' } };
+  const write = (runList: object[]) => writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: { a: { state: 'running', attempts: 1, inputs: [] } }, runs: runList }));
+  write([parked]);
+  assert.equal(readRun(runs, 'r')!.steps[0].parked, true);
+  write([{ ...parked, answers: {} }, { id: 2, step: 'a', attempt: 1, live: true, costUsd: 0, wasted: false, resumes: 1 }]);
+  assert.equal(readRun(runs, 'r')!.steps[0].parked, undefined);
+});

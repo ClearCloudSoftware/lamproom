@@ -30,6 +30,7 @@ function recorder() {
     onWithdrawn: (batch, shown) => seen.push(`withdrawn:${batch}:${shown ? 'shown' : 'queued'}`),
     onDone: () => seen.push('done'),
     onInterrupt: () => seen.push('interrupt'),
+    onParked: (batch) => seen.push(`parked:${batch}`),
   };
   return { seen, events };
 }
@@ -163,6 +164,43 @@ test('a TCP broker answers a request with its token and drops one without', asyn
     delete process.env.LAMPROOM_ASK_TOKEN;
     await broker.close();
   }
+});
+
+const NO_ANSWER = { status: 'no_answer_yet', instruction: 'Write your notes.' } as const;
+
+test('park answers the batch on screen and every queued one with no_answer_yet, and returns the one on screen', async () => {
+  const path = sock();
+  const { seen, events } = recorder();
+  let signal: AbortSignal | undefined;
+  const answer: Answerer = (_qs, s) =>
+    new Promise((_r, reject) => {
+      signal = s;
+      s.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  const broker = await startBroker(path, answer, events);
+  const first = askBroker(path, { questions: [q('a')] });
+  await until(() => signal !== undefined);
+  const second = askBroker(path, { questions: [q('b')] });
+  await until(() => seen.includes('question:2:b'));
+  assert.deepEqual(broker.park(NO_ANSWER), [q('a')]);
+  assert.deepEqual(await Promise.all([first, second]), [NO_ANSWER, NO_ANSWER]);
+  assert.equal(signal!.aborted, true);
+  await until(() => seen.includes('done'));
+  assert.ok(seen.includes('parked:1') && seen.includes('withdrawn:2:queued'), seen.join(' '));
+  assert.ok(!seen.includes('withdrawn:1:shown'), seen.join(' '));
+  await broker.close();
+});
+
+test('after park, a new batch gets the same reply at once', async () => {
+  const path = sock();
+  const { seen, events } = recorder();
+  let asked = 0;
+  const broker = await startBroker(path, async () => (asked++, {}), events);
+  assert.equal(broker.park(NO_ANSWER), undefined);
+  assert.deepEqual(await askBroker(path, { questions: [q('a')] }), NO_ANSWER);
+  assert.equal(asked, 0);
+  await broker.close();
+  assert.deepEqual(seen, []);
 });
 
 test('runTemp keeps /tmp on POSIX and uses the temp folder on Windows', () => {

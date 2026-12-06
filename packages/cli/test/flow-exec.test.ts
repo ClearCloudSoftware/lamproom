@@ -11,7 +11,7 @@ import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
+import { artifactPath, execAi, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
 import { sandboxFor } from '../src/flow-run.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
@@ -485,7 +485,7 @@ test('stopping a sandboxed check ends it as stopped', { skip: noDocker }, async 
 const noImage = noDocker || (spawnSync('docker', ['image', 'inspect', 'lamproom:cli'], { stdio: 'ignore' }).status !== 0 && 'no lamproom:cli image');
 
 test('a shim in an agent box reaches the host broker over TCP, through Lamproom code mounted at its host path', { skip: noImage }, async () => {
-  const { events } = { events: { onQuestion() {}, onAnswer() {}, onWithdrawn() {}, onDone() {}, onInterrupt() {} } };
+  const { events } = { events: { onQuestion() {}, onAnswer() {}, onWithdrawn() {}, onDone() {}, onInterrupt() {}, onParked() {} } };
   const broker = await startBroker({ token: 't0k' }, async () => ({ a: 'from the host' }), events);
   try {
     const root = resolve(SHIM_ENTRY, '../../../..');
@@ -562,4 +562,20 @@ test('isTransient: rate limits, overloads and network errors, nothing else', () 
     assert.equal(isTransient(e), true, e);
   for (const e of ['timed out after 5 minutes', 'stopped', 'stopped by you', 'exit code 1', 'Invalid API key', 'not launched', 'cannot set up the run: EACCES', 'boom'])
     assert.equal(isTransient(e), false, e);
+});
+
+test('resumePrompt: a forked session gets the answers and the outputs; a replay keeps the task and adds the notes', () => {
+  const prompt = { preamble: 'TASK', inputs: [], outputs: [{ type: 'notes', path: '/a/notes.md' }], invocation: '/p:s', template: 'TEMPLATE', closing: 'CLOSE' };
+  const p = { questions: [{ id: 'c', prompt: 'Colour?', kind: 'text' as const }], notes: '/a/.parked/001-a.md' };
+  const s = resumePrompt(prompt, p, { c: 'red' }, true);
+  assert.equal(s.preamble, 'Your questions have been answered:\n- Colour?: red\nCarry on where you left off.');
+  assert.deepEqual([s.template, s.invocation, s.outputs, s.closing], [undefined, undefined, prompt.outputs, 'CLOSE']);
+  const r = resumePrompt(prompt, p, { c: 'red' }, false);
+  assert.ok(r.preamble.startsWith('TASK\n\nYou started this step before and stopped to wait for answers. Read your notes in /a/.parked/001-a.md first.'));
+  assert.equal(r.template, 'TEMPLATE');
+});
+
+test('answersText reads lists, yes and no, and an unanswered question', () => {
+  const qs = [{ id: 'a', prompt: 'A?', kind: 'multi_select' as const }, { id: 'b', prompt: 'B?', kind: 'yes_no' as const }, { id: 'c', prompt: 'C?', kind: 'text' as const }];
+  assert.equal(answersText(qs, { a: ['x', 'y'], b: false, c: null }), 'Your questions have been answered:\n- A?: x, y\n- B?: no\n- C?: (no answer)\nCarry on where you left off.');
 });
