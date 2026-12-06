@@ -55,7 +55,7 @@ There is no wall-clock limit. Both adapters lift the MCP tool-call limit to abou
 
 *"the runner refuses `permission_mode='bypassPermissions'` unless the tier is a sandbox (`container`/`gvisor`/`microvm`)."* (`01-ports.md`). *"On `host` tier it downgrades to an approval/auto mode, or fails the step with a readable reason. A correctness rule, not a suggestion."* (`08`). The gate belongs to the runner, not the adapter. The sources word the host-tier outcome four ways (refuse, refuse or downgrade, downgrade, downgrade or fail): [[Execution Open Questions]] #53. That a downgrade needs the provider's `permission_modes` capability is an inference. `08` adds a Claude-specific edge: *"Claude Code even *rejects* `--dangerously-skip-permissions` when launched as root"*; `SandboxProfile.nonRoot` is *"Default true; `bypassPermissions` requires this"* (`exec-host.ts`). See [[Run Guardrails At Launch]].
 
-As built, nothing checks the tier: there is no runner and no sandbox. The nearest thing is `lr-run-agent`'s unrestricted-shell opt-in ([[#As built]]).
+As built, `lr-run-flow` enforces the tier (`isolationFor` in `cli/src/isolation.ts`). The project's trust sets the floor: Trusted runs on the host, or in the flow's own `sandbox:` when it has one; Normal runs in a Docker box (the flow's, or Lamproom's own image) or an OpenSandbox box; Untrusted needs Docker with gVisor and refuses otherwise. A flow's `sandbox:` may keep the tier or make it stronger, never weaker, and the tier is pinned with the run so a resume checks it again. The Docker and OpenSandbox `ExecHost`s are the sandboxes ([[OpenSandbox Runtime]]). There is still no egress proxy. `lr-run-agent` alone has no tier: its nearest thing is the unrestricted-shell opt-in ([[#As built]]).
 
 ## Credentials
 
