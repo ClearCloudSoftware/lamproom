@@ -29,6 +29,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Model classes]]
 - [[#Draft mode]]
 - [[#Real runs]]
+- [[#Docker egress proxy]]
 
 ## Run flow engine
 
@@ -386,3 +387,15 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 - **The importer agent hasn't run with a real `claude`.** It is the main import path, but it is tested only with a stand-in `startRun` and run output (`packages/cli/src/backlog-import.ts`, `internal/backlog-importer/SKILL.md`). Import a real backlog once and check the tasks it makes.
 - **The *Import markdown* dialog hasn't been used in a browser.** The route was checked with `curl` against a dev server (parser path, note saved, project page 200). The paste box, file picker and toast haven't been seen (`app/projects/import-markdown.tsx`).
 - **The importer's credentials depend on the project's tier.** A Trusted project runs the importer on this machine with the `claude` login. A Normal or Untrusted project runs it in a container, which needs `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) set where Lamproom runs; without it the run never starts and the parser reads every backlog, and the note says so. Draft mode or an OpenCode importer in a container needs the OpenRouter key instead (on a Trusted project OpenCode's own login works on the host). Check each once.
+
+## Docker egress proxy
+
+Planned 2026-12-06, not built. Plan: `docs/superpowers/plans/2026-12-06-docker-egress-proxy.md`. Lessons it builds on: [[Agentgateway Option]].
+
+- **Docker boxes reach any host and hold the real keys.** This covers an agent step in a docker box: Normal's default box, and Untrusted's under gVisor. The step runs online with `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` in its environment, so a prompt-injected agent can read them and send them anywhere. The fix is Lamproom's own proxy, one per run:
+  - Boxes sit on an internal Docker network, with the proxy as their only way out.
+  - Agents reach their model APIs through proxy routes that add the real credential; the box holds only fakes.
+  - Other hosts get through only when the run allows them.
+  - The ask broker and Ollama are reached through the proxy's forwards.
+
+  Alex decided 2026-12-06 that this comes after `fix/security-review` merges, on its own branch. Its first and last tasks make live calls, so ask Alex before them. A probe on 2026-12-06 found that a container on an internal network only can't publish ports, so OpenCode's server in a box is reached through the proxy too. `fix/security-review` records the same problem under [[#Isolation enforcement]] (*Docker boxes are online and hold real credentials*). Remove both entries when the proxy is built.
