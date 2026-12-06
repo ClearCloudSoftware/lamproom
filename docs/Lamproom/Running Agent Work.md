@@ -11,12 +11,12 @@ This page explains how Lamproom turns a task into finished work by running AI co
 
 ## How the parts fit together
 
-A task follows a *flow*, a recipe of steps and routes. *Execution* runs one step at a time and decides what comes next. Each agent step launches through an *agent provider*, which wraps one AI coding CLI. The *capability library* supplies the skills and agent roles a step names. *Sandboxing* decides where the process runs: on your machine, in a container, or in a remote box. The project's trust sets the floor; the flow's `sandbox:` can only raise it.
+A task follows a *flow*, a recipe of steps and routes. *Execution* runs one step at a time and decides what comes next. Each agent step launches through an *agent provider*, which wraps one AI coding CLI. The *capability library* supplies the plugin skills a step names. *Sandboxing* decides where the process runs: on your machine, in a container, or in a remote box. The project's trust sets the floor; the flow's `sandbox:` can only raise it.
 
 ```mermaid
 flowchart LR
   FD["Flow Design<br/>recipe YAML"] -->|"FlowDef, StepDef, FlowEdge"| EX["Execution<br/>engine + lr-run-flow"]
-  CL["Capability Library<br/>skills, agents"] -->|"CapabilityPack"| EX
+  CL["Capability Library<br/>plugins, skills"] -->|"CapabilityPack"| EX
   EX -->|"RunSpec"| AP["Agent Providers<br/>Claude Code, OpenCode"]
   AP -->|"NormalizedEvent, RunResult"| EX
   AP -->|"spawns through RunSpec.exec"| SB["Sandboxing<br/>ExecHost: host, docker, opensandbox"]
@@ -29,7 +29,7 @@ The components hand off through a few named types and keys:
 |---|---|---|
 | Flow Design | Execution | `loadFlow` validates the recipe; the `advance` engine runs core's `FlowDef`, `StepDef`, and `FlowEdge`. Each run pins its loaded flow in `runs/<stamp>-<name>/flow.json`. |
 | Execution | Agent Providers | `lr-run-flow` builds a `RunSpec` per agent step and reads back `RunResult { usage, exitCode, outcome?, error? }` plus the `set_outcome` verdict. The engine never sees provider JSON. |
-| Capability Library | Agent Providers | `RunSpec.capabilities`, a list of `CapabilityPack` records mounted as `plugin_dir`, `system_prompt`, or `native`. As built, steps name `skills:` and `plugins:` folders directly. |
+| Capability Library | Agent Providers | `RunSpec.capabilities`, a list of `CapabilityPack` records mounted as `plugin_dir`, `system_prompt`, or `native`. As built, a step names `skills:` and `plugins:` folders directly, or a library plugin as `/<plugin>:<skill>`, which resolves by name to the installed commit's folder. |
 | Agent Providers | Sandboxing | `RunSpec.exec`, an `ExecHost`. Without it, adapters spawn on the host through `hostExecHost`. |
 | Flow Design | Sandboxing | The flow-level `sandbox:` key (`runtime`, `image`, `env`, `egress`, `credentials`), which may only keep or raise the project's tier. A per-step `sandbox` key is an error. |
 
@@ -47,7 +47,7 @@ Start by checking your machine, then follow one step from recipe to process:
 2. [Flow Design](#flow-design): the recipe.
 3. [Execution](#execution): how a task moves through it.
 4. [Agent Providers](#agent-providers): how each agent step launches.
-5. [Capability Library](#capability-library): the skills and roles a step uses.
+5. [Capability Library](#capability-library): the plugin skills a step uses.
 6. [Sandboxing](#sandboxing): where the process runs.
 
 ## Check your machine
@@ -176,7 +176,7 @@ At run time, the engine resolves routes in this order:
 5. Gates also open on a fail that no route handles, on a missing declared output (`did not write: <types>`), and on a conditional step that reported no outcome (`no outcome reported`).
 6. The flow ends `done` when no step is pending, running, or waiting at a gate. Only **Fail the flow** ends it `failed`.
 
-The design versions every edit and pins running tasks to theirs (`tasks.flow_id`). As built, a save writes the file in place, and pinning protects running work instead: each run stores its loaded flow in `runs/<stamp>-<flow name>/flow.json`, and `--resume` never re-reads the YAML. Skills and plugins aren't pinned; every launch reads them afresh.
+The design versions every edit and pins running tasks to theirs (`tasks.flow_id`). As built, a save writes the file in place, and pinning protects running work instead: each run stores its loaded flow in `runs/<stamp>-<flow name>/flow.json`, and `--resume` never re-reads the YAML. A library plugin is pinned too: `flow.json` keeps its commit folder's path, so an update never reaches a run that started. The `skills:` and `plugins:` folders aren't pinned; every launch reads them afresh.
 
 ### Configure and use
 
@@ -503,107 +503,115 @@ To add a provider, follow the acceptance test from the design:
 
 ## Capability Library
 
-The Capability Library holds the reusable building blocks that flow steps draw on: *skills*, which are packaged instructions invoked like slash commands, and *agents*, which are named roles with a prompt and defaults. A step names a capability, and the library is where you install, define, inspect, update, and remove those names for one project. The library feeds flow design, not run time directly: execution mounts whatever versions a task pinned when it started. The v1 design was settled on 2026-10-15 (decisions D1–D31); the library itself is designed but not built, while the provider adapters that mount its packs are built.
+The Capability Library is one app-wide library of Claude plugins, at `/library`. You install a plugin from a git URL, and any step in any flow names its skills as `/<plugin>:<skill>`, with no path. Built on 2026-12-06 as a skills-only slice of the 2026-10-15 design ([[Capability Library Decisions]]). Agents, seeded skills, bundle packs and provider packs aren't built.
 
 ### Key concepts
 
 | Term | Meaning |
 |---|---|
-| Capability | The logical building block a step names, for example `code-review` or `architect`. Provider-independent. |
-| Provider pack | One packaging of a capability for one agent CLI: the `CapabilityPack` record. For Claude Code, a plugin directory. Not a *bundle pack*, the deferred kind that groups skills, agents, and flows. |
-| Plugin | The v1 unit of install: one git repository cloned at one commit and mounted with `--plugin-dir`. Its skills are installed, updated, and removed together. |
-| Skill | A packaged instruction described by a `SKILL.md`. It belongs to a plugin and is invoked fully qualified as `/<plugin>:<slug>`, so two plugins can both ship `code-review`. |
-| Agent | A named role (the *who*): system prompt, default model, default effort, and allowed tools. In v1, `default_model` holds a Claude alias (`opus`, `sonnet`, or `haiku`) that serves as the logical model id. |
-| Capability store | `<project>/.lamproom/skills/<plugin>/<commit>/`: per project, gitignored, one directory per commit. |
-| Capability pins | `tasks.capability_pins`: the plugin commits and agent rows a task records at start. Every step of that task runs those versions. |
-| Extra plugins | `step_defs.extra_plugin_ids`: plugins a step mounts beside its skill's plugin, so its prompt template can invoke a second `/<plugin>:<slug>`. |
-| Used by | The steps that reference a capability, counted over each flow's latest version plus any version a non-terminal task pins. A non-zero count blocks removal. |
-| Network tool (amber) | `Bash`, `WebFetch`, or `WebSearch`, or a plugin that ships `.mcp.json` or `hooks/`. Amber means the capability needs an egress allowlist change to work; it isn't a safety verdict. |
-| Seed | A plugin or agent that ships in Lamproom's repo and is copied into each project's store under Lamproom's commit. |
+| Plugin | The unit of install: one git repository at one commit. Its skills are installed, updated and removed together. |
+| Skill | A packaged instruction, described by a `SKILL.md`. A step invokes it fully qualified as `/<plugin>:<skill>`, so two plugins can both ship `code-review`. |
+| Library store | `<data>/skills/<plugin>/<commit>/`: one folder per installed commit, for the whole app. `<data>` is `LAMPROOM_DATA_DIR`, else `data/` in the app's folder. |
+| `plugins` table | One row per plugin in `lamproom.db`: its name, URL, installed commit, and the remote's HEAD at the last check. Skills are read from the plugin's files whenever they're shown, never stored. |
+| Used by | The steps of the recipes in the flows folder whose `skill:` names the plugin. A recipe's `defaults.skill` counts once, as step `defaults`. |
+| Amber | A mark on a plugin that ships `hooks/` or `.mcp.json`, and on a skill whose `allowed-tools` names `Bash`, `WebFetch` or `WebSearch`. It informs; it blocks nothing. |
 
 ### How it works
 
-A step definition of kind `ai` sets `agent_id`, `skill_id`, or both (D27). The agent supplies the system prompt; the skill, the slash invocation. The step's tools are the agent's list intersected with the skill's `allowed-tools`, narrowed further by the step's `allowed_tools` when set (D28). As designed, the flow editor warns at design time when the intersection drops a tool the skill declares. The built editor at `/flows` takes the skill as free text and has no such check.
+You install in two moves, so nothing reaches the library before you confirm.
 
-Flows reference capabilities by id, not by version. Tasks pin versions, so an update reaches every flow on its next task and never reaches a running task. The designed path from install to run is:
+1. **Preview.** The host clones the remote's default branch one commit deep into `<data>/skills/_staging/<uuid>/`, records the commit and deletes `.git`. The plugin's name is the `name` in `.claude-plugin/plugin.json`, else the URL's last part without `.git`. The preview lists every skill with its description, its tools and its `SKILL.md`.
+2. **Confirm.** The checkout moves to `<plugin>/<commit>/` and the row is written. Close the dialog instead and nothing is written. The next preview sweeps any preview older than an hour.
 
-1. **Install.** The host clones a git URL into `_staging/<uuid>/`, parses `.claude-plugin/plugin.json` and `skills/*/SKILL.md`, and checks the requested tools and any `.mcp.json` or `hooks/`. Nothing is written until you confirm; then the plugin lands in the store under its commit, and its skills become selectable in the step editor.
-2. **Task start.** The task records `capability_pins`.
-3. **Build the run.** The worker resolves the step's capability from the pinned flow version and the version from the pins. It places only the plugin of the step's skill plus the step's `extra_plugin_ids` in `RunSpec.capabilities` (D14).
-4. **Mount.** The `AgentProvider` adapter interprets each pack's `mount` union: `plugin_dir`, `system_prompt`, or `native` (D2).
-5. **Sandbox.** The step's pinned commit directories are mounted read-only into the task's container. On the host tier, without Docker, a step whose plugins came from a git URL doesn't run; seeds still run (D15).
-6. **Garbage collection.** After each update and each task that reaches a terminal state, Lamproom deletes a commit directory that is neither the installed commit nor pinned by a non-terminal task (D11).
+A preview of an installed plugin from its own URL is an *update*. It also lists the skills the new commit adds and drops. An update moves the row to the new commit and keeps the old folder, because a run that mounted it may still be going.
 
-In the prompt, part 4 is the fully qualified invocation, for example `/grill-me:grill-me`, followed by the step's `prompt_template`. As built (2026-10-18), the Claude Code adapter moves the invocation to the front of the prompt, because the CLI treats only a leading `/` as a slash command. OpenCode rewrites it as `Use the "grill-me" skill.`.
+git never waits for you. It runs with no terminal prompt, ssh in batch mode (no passphrase or host-key question, so an ssh key has to be in your agent), and a timeout on every call. A failure reports git's reason, or ssh's own when ssh failed.
+
+The preview refuses, and leaves nothing behind:
+
+- A URL that isn't `https://`, `ssh://`, `file:///`, or written `git@host:path`. Git's other transports can run commands, and plain `http` can be changed on the way.
+- A repository that holds a link leading out of it. Links inside the repository are allowed, and the check never follows them.
+- A plugin with no skill: each lives in `skills/<name>/SKILL.md`, or in a skills folder that `plugin.json` names.
+- A `plugin.json` that isn't JSON.
+- A name with anything but lowercase letters, digits, `-` and `_`, and the name `local`, which a step's `skills:` folders use.
+- A name already installed from another URL (`409`).
+
+Confirm refuses an update that drops a skill a step uses, and a plugin whose name another URL took after your preview (`409`).
+
+### Use in a step
+
+A step names a library skill as `skill: /<plugin>:<skill>`:
+
+```yaml
+steps:
+  review: { prompt: prompts/review.md, skill: /grill-me:grill-me }
+```
+
+When the step's `plugins:` list holds no plugin of that name, the check asks the library. If the plugin is installed, its commit folder is mounted like a `plugins:` folder and the skill must be in it. If it isn't, the check refuses the step: `no plugin "x" in plugins: or in the library; install it on the Library page`. A folder in `plugins:` wins over the library. A bare `/name` and `/local:<name>` mean a `skills:` folder, and the library is never asked for `local`. The flow designer's **Skill** field suggests every installed skill as `/<plugin>:<skill>` and links to the Library page. Every check asks the library: `lr-run-flow`, `lr-run-agent`, the flow designer and the run sheet.
+
+A run pins what it resolved. `flow.json` keeps each step's plugin folders as absolute paths, and `--resume` never reads the recipe again, so a run that started before an update keeps its commit to the end. Where the folder is mounted depends on the runtime:
+
+| Runtime | The plugin folder |
+|---|---|
+| Host | The agent reads it where it is. |
+| Docker | Mounted read-only at its own path. The data folder stays hidden behind a tmpfs, and the deeper mount shows through it. |
+| OpenSandbox | Copied into the box, like a `plugins:` folder. |
+
+Your project's trust decides where a step runs, and a plugin's hooks run as the agent does. In a Trusted project that is on this machine, so read the amber marks before you install. Plugin MCP servers don't start, whatever the plugin ships.
 
 ### Configure and use
 
-As built, no registry, library screen, or library API exists. The following tasks describe the decided v1 design for the route `/p/[slug]/library`.
+Open **Library** in the app-wide rail. The top bar counts plugins and skills and holds **Check for updates** and **+ Install from git**. The rail lists a plugin per row with a dot: amber for *update available*, solid for *in use*, hollow for *used by nothing*. The detail shows the source, the commit, each skill and *Used by*.
 
-To install a plugin from git, do the following:
+To install a plugin, do the following:
 
-1. On the library screen, click **+ Install from git** (proposed label; the mockup reads **+ Install from GitHub**).
-2. Paste any git URL, including a `file:///…` URL for a skill you're writing, and click **Fetch**. If the repository has a dirty working tree, commit first; uncommitted work doesn't install.
-3. Review what was found: name, commit, `SKILL.md`, the tools it asks for, and every skill as `/<plugin>:<slug>`.
-4. Click **Install `<id>`**. To abandon the install, click **Close** or press `esc`.
-
-The screen calls `POST /api/projects/:id/plugins/preview` with `{url}`, then `POST /api/projects/:id/plugins` with `{previewId}`. A skill's frontmatter looks like this mockup example:
-
-```yaml
-name: dependency-audit
-version: 1.0.2
-description: Audit dependencies for advisories and unpinned versions.
-invokes: set_outcome
-allowed-tools: Read, Bash, WebFetch
-```
-
-To wire a network-capable skill into a step, do the following:
-
-1. In the flow editor, pick an agent, a skill, or both for the step.
-2. Add the host that the skill needs to that step's egress allowlist. If you skip this step, the first run fails closed, because egress is default-deny at the step, not the capability.
-
-To define an agent, click **+ Define agent** and enter the name, description, prompt, default model, default effort, and allowed tools. Seeded agents are read-only; to change one, click **Duplicate to edit**.
+1. Click **+ Install from git**, paste a URL, and click **Fetch**. It takes the remote's default branch only.
+2. Read what the preview found: the name, the commit, and every skill as `/<plugin>:<skill>`, with its tools and amber marks.
+3. Click **Install `<name>`**, or close the dialog to write nothing.
 
 To update a plugin, do the following:
 
-1. Click **Check for updates**. Updates are found only this way; nothing polls.
-2. On a row with an amber dot, click **Update to n**, and then read the update note and the list of skills added and removed.
-3. Confirm the update. If the new commit drops a skill that a step uses, Lamproom refuses the update (`409`).
+1. Click **Check for updates**. It runs one `git ls-remote` per plugin. Nothing polls, and an unreachable remote's reason shows against its plugin.
+2. On a plugin with an amber dot, click **Update to `<commit>`**, and read the skills it adds and drops.
+3. Confirm. Lamproom refuses the update (`409`) when the new commit drops a skill that a step uses.
 
-To remove a plugin or agent, click **Remove** and confirm. The button stays disabled while any step uses it, and `DELETE /api/plugins/:id` returns `409` while it's referenced. A running task is unaffected: it runs from its own pinned commit directory, as this store layout shows:
+To remove a plugin, click **Remove** and confirm. The button stays disabled while any step uses the plugin. Lamproom also refuses (`409`) while an unfinished run in the app's runs folder has the plugin's folder mounted. A run that has ended is never affected.
+
+The routes under `/api/library` are in [[Capability Library API And Routes]]. The store on disk:
 
 ```
-<project>/.lamproom/skills/            # gitignored, per project (D5)
-├── _staging/<uuid>/                    # install preview; deleted on confirm or close (D24)
-├── code-review/                        # a seed plugin
-│   └── <lamproom-sha>/                # seeds are filed under Lamproom's commit (D6)
-└── lr-dependency-audit/                # a git-installed plugin
-    ├── b62f10d…/                       # installed commit
-    └── 9c41e07…/                       # older commit, kept while a live task pins it (D10, D11)
+<data>/skills/
+├── _staging/<uuid>/        # one preview, deleted on confirm or close
+└── lr-dependency-audit/
+    ├── b62f10d…/           # installed commit
+    └── 9c41e07…/           # older commit, kept after an update
 ```
 
 ### Limits and status
 
-- **Designed, not built (decided 2026-10-15):** the library screen, the v1 API, the `plugins`, `skills`, and `agents` tables, `capability_pins`, garbage collection, update checks, used-by, and seed copying. Every v1 roadmap item is open.
-- **Stand-in:** `lr-run-agent`, and each agent step of `lr-run-flow`, replace the registry and worker. Their YAML `plugins:` become `plugin_dir` packs, and their `skills:` folders are copied into a temporary plugin named `local`, so `/name` becomes `/local:name`.
+- **Built (2026-12-06):** the store, the `plugins` table, install, update and remove with their refusals, update checks, used-by, the `/library` page, the `/api/library` routes, the check of `/<plugin>:<skill>` in every runner, and the designer's Skill suggestions.
+- **Skills only.** There are no agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt`, and a step mounts only the plugin its `skill:` names.
+- **Old commit folders are never deleted.** Nothing removes a folder once an update leaves it behind.
+- **Used by is partial.** It sees only the flows folder and the app's runs folder, not recipes elsewhere on disk or runs that `lr-run-flow` started in other folders.
+- **One kind of URL.** Any git URL over https, ssh or `file:///`, at the remote's default branch. There's no branch, tag or subfolder, and a repository whose only skill is a `SKILL.md` at its root doesn't install.
+- **Plugin MCP servers don't start.** The Claude Code adapter sets `strictMcpConfig: true`, and OpenCode mounts only a plugin's `skills/` folder.
+- **Stand-in kept:** `lr-run-agent` and each agent step of `lr-run-flow` build their runs from the YAML. Their `plugins:` folders become `plugin_dir` packs, and their `skills:` folders are copied into a temporary plugin named `local`, so `/name` becomes `/local:name`.
 - **Built (2026-10-18):** the Claude Code adapter passes each `plugin_dir` to the Agent SDK's `plugins` option and fails a run whose plugin doesn't load. A live test confirmed `/<plugin>:<slug>` invokes headless.
-- **As built (checked 2026-10-22), plugin MCP servers don't start.** The adapter sets `strictMcpConfig: true`, so D8's mount-as-is doesn't hold for `.mcp.json`. OpenCode mounts only a plugin's `skills/` folder.
-- **As built, the agent prompt travels as `RunSpec.systemPrompt`**, not `--append-system-prompt`. `lr-run-agent` injects the ask-user server as `lamproom`, and the adapter pre-approves each injected server, so the tools are allowed as `mcp__lamproom__*`, not the designed `mcp__vibe__*`.
-- **As built, `lr-run-flow` mounts a step's plugin folders into its sandbox**, read-only under Docker and copied in under OpenSandbox. There are no pinned commits yet, and the host tier doesn't refuse any plugin.
-- **Provider scope:** v1 is Claude-only (D1), but OpenCode was built as a second provider on 2026-10-18; whether it's in v1 is Agent Providers open question #38. Provider packs, the coverage counter, the provider filter, and the provider-match check are deferred. Codex is designed, not built.
-- **Deferred or out of scope:** bundle packs (D3), the `researcher` flow template (D31), and a plugin marketplace.
-- **Open:** how an agent's default model and effort reach a run (#21), whether a plugin's own agents become library agents (#22), whose allowlist an amber mark points at (#23), reusing steps across projects (#20), and a plugin's author (#26).
+- **Provider scope:** OpenCode reads a plugin's skills, so it needs no pack format of its own. Provider packs and Codex are deferred.
+- **Left for later:** [[Deferred Work#Skills library]].
 
 ### Related notes
 
-- [[Capability Library Decisions|The v1 design decisions, D1–D31]]
+- [[Capability Library Decisions|The design decisions, and what shipped as written]]
+- [[Capability Library Screen|The /library page]]
+- [[Capability Library API And Routes|The /api/library routes]]
+- [[Capability Storage On Disk|The store under the data folder]]
 - [[Capability Versus Provider Pack|Capability versus provider pack: the core split]]
 - [[Capabilities In Flows|How steps reference skills and agents]]
 - [[Capability Runtime Mounting|How a capability reaches a running agent]]
 - [[Installing A Capability From GitHub|Install a plugin: clone, parse, check, confirm]]
-- [[Updating And Removing Capabilities|Task pins, update preview, and blocked removal]]
+- [[Updating And Removing Capabilities|Update preview and blocked removal]]
 - [[Capability Tools And Egress|Network tools and the egress allowlist]]
-- [[Seeded Capabilities|The seed set and the Software delivery flow]]
 - [[Capability Library Open Questions|Open questions about the library]]
 
 ## Sandboxing
