@@ -2,7 +2,6 @@
  * The flow designer's files: a folder of recipes, each `<name>.yaml`, checked the way `lr-run-flow --check` checks
  * one. A save writes the edit into the file's own YAML, so the lines it leaves alone stay as they were written.
  */
-import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isCollection, isMap, isScalar, isSeq, Pair, parse, parseDocument } from 'yaml';
@@ -10,14 +9,21 @@ import type { Document } from 'yaml';
 import { isDir, isFile } from './config.ts';
 import type { ModelRules } from './config.ts';
 import { loadFlow } from './flow-config.ts';
+import { currentVersion, recordVersion, versionOf } from './flow-versions.ts';
+import type { FlowVersion } from './flow-versions.ts';
+
+export { versionOf };
 
 /** A recipe's name is its file name less `.yaml`, and follows the rule for step names. */
 export const FLOW_NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
 /** `--check`'s verdict as `<field>: <message>` lines: errors stop a save, warnings do not. */
 export interface FlowCheck { errors: string[]; warnings: string[] }
-/** A recipe as read; `version` names its text, so a save can tell that the file changed under it. */
-export interface FlowFile { name: string; text: string; version: string; raw: unknown; check: FlowCheck }
+/**
+ * A recipe as read; `version` names its text, so a save can tell that the file changed under it. `saved` is the
+ * recorded version the file is, or null when it is not one: it was edited by hand since (or no data folder was given).
+ */
+export interface FlowFile { name: string; text: string; version: string; raw: unknown; check: FlowCheck; saved: FlowVersion | null }
 /** A library entry; `description` is the file's first line, when that is a comment. */
 export interface FlowSummary {
   name: string;
@@ -30,7 +36,6 @@ export interface FlowSummary {
 }
 export type SaveResult = { ok: true; file: FlowFile } | { ok: false; conflict: string } | { ok: false; check: FlowCheck };
 
-const versionOf = (text: string) => createHash('sha1').update(text).digest('hex').slice(0, 12);
 const pathOf = (dir: string, name: string) => join(dir, `${name}.yaml`);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const parsed = (text: string): unknown => {
@@ -44,6 +49,8 @@ const parsed = (text: string): unknown => {
 /**
  * Checks `text` as the recipe `name` in `dir`, on its own, as `lr-run-flow --check <dir>/<name>.yaml` would. `models`,
  * here and below: the app's approved OpenCode models, which the routes always pass.
+ * `dataDir`, last of `readFlow`, `createFlow` and `saveFlow`: Lamproom's data folder, where each saved text is kept as a
+ * version (flow-versions.ts). Without it nothing is recorded.
  */
 export function checkFlow(dir: string, name: string, text: string, models?: ModelRules): FlowCheck {
   const r = loadFlow(`${name}.yaml`, dir, undefined, text, models);
@@ -52,11 +59,12 @@ export function checkFlow(dir: string, name: string, text: string, models?: Mode
   return { errors: r.errors.map((l) => (l.startsWith(prefix) ? l.slice(prefix.length) : l)), warnings: [] };
 }
 
-export function readFlow(dir: string, name: string, models?: ModelRules): FlowFile | undefined {
+export function readFlow(dir: string, name: string, models?: ModelRules, dataDir?: string): FlowFile | undefined {
   const path = pathOf(dir, name);
   if (!isFile(path)) return undefined;
   const text = readFileSync(path, 'utf8');
-  return { name, text, version: versionOf(text), raw: parsed(text), check: checkFlow(dir, name, text, models) };
+  const saved = dataDir === undefined ? null : currentVersion(dataDir, path, text);
+  return { name, text, version: versionOf(text), raw: parsed(text), check: checkFlow(dir, name, text, models), saved };
 }
 
 export function listFlows(dir: string, models?: ModelRules): FlowSummary[] {
@@ -85,7 +93,7 @@ export function listFlows(dir: string, models?: ModelRules): FlowSummary[] {
 const NEW_FLOW = 'budget_usd: 0 # the most the whole flow may spend, in dollars; 0 for no ceiling\n';
 
 /** Undefined when the name is taken. `text`: what it starts as, an empty recipe unless given. */
-export function createFlow(dir: string, name: string, text = NEW_FLOW, models?: ModelRules): FlowFile | undefined {
+export function createFlow(dir: string, name: string, text = NEW_FLOW, models?: ModelRules, dataDir?: string): FlowFile | undefined {
   mkdirSync(dir, { recursive: true });
   try {
     writeFileSync(pathOf(dir, name), text, { flag: 'wx' });
@@ -93,7 +101,8 @@ export function createFlow(dir: string, name: string, text = NEW_FLOW, models?: 
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') return undefined;
     throw e;
   }
-  return readFlow(dir, name, models);
+  if (dataDir !== undefined) recordVersion(dataDir, pathOf(dir, name), text, 'designer');
+  return readFlow(dir, name, models, dataDir);
 }
 
 /** What saving `draft` over the recipe would write, and what `--check` says of it. */
@@ -105,7 +114,7 @@ export function draftFlow(dir: string, name: string, draft: unknown, models?: Mo
 }
 
 /** Writes `draft` over the recipe opened at `version`, unless the file changed since or the result fails the check. */
-export function saveFlow(dir: string, name: string, draft: unknown, version: string, models?: ModelRules): SaveResult {
+export function saveFlow(dir: string, name: string, draft: unknown, version: string, models?: ModelRules, dataDir?: string): SaveResult {
   const path = pathOf(dir, name);
   if (!isFile(path)) return { ok: false, conflict: `${name}.yaml is no longer in ${dir}` };
   const now = readFileSync(path, 'utf8');
@@ -113,8 +122,12 @@ export function saveFlow(dir: string, name: string, draft: unknown, version: str
   const text = toYaml(now, draft);
   const check = checkFlow(dir, name, text, models);
   if (check.errors.length) return { ok: false, check };
+  // A hand edit since the last save stays in the history: record the file as it is before it is written over.
+  let saved: FlowVersion | null = null;
+  if (dataDir !== undefined) recordVersion(dataDir, path, now, 'disk');
   writeFileSync(path, text);
-  return { ok: true, file: { name, text, version: versionOf(text), raw: parsed(text), check } };
+  if (dataDir !== undefined) saved = recordVersion(dataDir, path, text, 'designer');
+  return { ok: true, file: { name, text, version: versionOf(text), raw: parsed(text), check, saved } };
 }
 
 /**

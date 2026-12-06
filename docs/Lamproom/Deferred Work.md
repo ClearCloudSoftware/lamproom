@@ -56,7 +56,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 |---|---|---|
 | `--resume` runs the pinned `flow.json`, not the edited YAML | A prompt or setting fixed partway through a flow takes a new run; only `--budget-usd`, `--max-runs`, `--page` and `--over-project-budget` can be given again | `cli/src/flow-run.ts` (`resume`). Re-read the prompt files on resume if restarting for a prompt fix becomes a habit |
 | Skills and plugins are not pinned | `flow.json` pins the flow with its task and prompt text, but each launch reads a step's `skills:` and `plugins:` folders afresh, `--resume` included, so an edit to one partway through a flow reaches the runs after it (Claude's call, 2026-10-23) | `cli/src/run.ts` (`withAsking`). Pinning comes with the capability library's pins |
-| No hash names the recipe a run ran | `flow.json` pins each run's copy of the flow, but no version names it, so runs of one recipe can be matched only by comparing their copies. Now that a flow file is a reusable recipe, a hash of it would name its version; the flow library now hashes each recipe it opens (`versionOf`, for its save conflict check), but a run does not record that hash in `flow.json`, and nothing reads a run's recipe version (Claude's call, 2026-10-23, open to Alex's review) | `cli/src/flow-files.ts` (`versionOf`); `cli/src/flow-run.ts` (the `flow.json` pin). Write the hash into the pin when a reader of a run's recipe version, such as the Monitor, needs it |
 
 ### Run flow rough edges
 

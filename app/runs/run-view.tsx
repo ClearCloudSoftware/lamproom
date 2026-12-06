@@ -552,7 +552,10 @@ function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
           <span>folder</span>
           <span title={run.folder}>{run.folder.replace(/^\/Users\/[^/]+/, '~')}</span>
           <span>flow</span>
-          <span>{run.flow} · pinned copy</span>
+          <span>
+            {run.flow}
+            {run.recipe && ` v${run.recipe.version}`} · pinned copy
+          </span>
           <span>decisions</span>
           <span>{run.page ? 'here and in its terminal' : 'its terminal only'}</span>
         </div>

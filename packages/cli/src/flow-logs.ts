@@ -19,7 +19,16 @@ import { findProject } from './isolation.ts';
  */
 export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** `folder`: where the run works; `spentUsd`: what its step runs cost so far. */
-export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number }
+/** The recipe version a run started on: its file's path and the version number (flow-versions.ts); absent when none was recorded. */
+export interface RunRecipe { path: string; version: number }
+export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; recipe?: RunRecipe }
+
+/** `recipe` of a run's pin, read for the pages; undefined for a run from before versions, or one whose database failed. */
+function recipeOf(pin: { config?: { yamlPath?: string }; recipe?: { version?: unknown } } | undefined): RunRecipe | undefined {
+  const version = pin?.recipe?.version;
+  const path = pin?.config?.yamlPath;
+  return typeof path === 'string' && typeof version === 'number' && Number.isInteger(version) && version > 0 ? { path, version } : undefined;
+}
 /** One step run's log: `lines` are its JSONL lines parsed, the unreadable ones left out. */
 export interface StepLog { run: number; step: string; lines: Record<string, unknown>[] }
 
@@ -45,10 +54,10 @@ export function listRuns(runsDir: string): RunSummary[] {
     .sort()
     .reverse()
     .map((name) => {
-      const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string } } | undefined;
+      const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string; yamlPath?: string }; recipe?: { version?: unknown } } | undefined;
       const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
       const spentUsd = (state?.runs ?? []).reduce((n, r) => n + countedCost(r.costUsd), 0);
-      return { name, flow: pin?.config?.name ?? '', status: statusOf(join(runsDir, name)), folder: pin?.config?.folder ?? '', spentUsd };
+      return { name, flow: pin?.config?.name ?? '', status: statusOf(join(runsDir, name)), folder: pin?.config?.folder ?? '', spentUsd, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
     });
 }
 
@@ -147,6 +156,8 @@ export interface RunDetail {
   /** The host was asked to pause: the runs going finish and nothing new starts. */
   pausing: boolean;
   folder: string;
+  /** The recipe version the run started on. */
+  recipe?: RunRecipe;
   budgetUsd: number;
   sandbox: string;
   steps: StepView[];
@@ -197,7 +208,7 @@ const PATCH_MAX = 300_000;
 export function readRun(runsDir: string, name: string): RunDetail | undefined {
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
-  const pin = json(join(dir, 'flow.json')) as { config: FlowConfig; artifactsDir: string } | undefined;
+  const pin = json(join(dir, 'flow.json')) as { config: FlowConfig; artifactsDir: string; recipe?: { version?: unknown } } | undefined;
   if (!pin?.config) return undefined;
   const { config } = pin;
   const state = json(join(dir, 'state.json')) as FlowState | undefined;
@@ -245,6 +256,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     page: !!hostOf(dir)?.page && alive(hostOf(dir)?.pid),
     pausing: !!hostOf(dir)?.pausing && alive(hostOf(dir)?.pid),
     folder: config.folder,
+    ...(recipeOf(pin) && { recipe: recipeOf(pin) }),
     budgetUsd: config.budgetUsd,
     sandbox,
     steps,

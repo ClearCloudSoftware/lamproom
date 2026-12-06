@@ -27,6 +27,8 @@ import { approver } from './approvals.ts';
 import { budgetState, monthName, monthOf, nextMonthName, usd } from './budget.ts';
 import { listRuns } from './flow-logs.ts';
 import { addMemories, readMemories, recall, runNotes } from './memory.ts';
+import { recordVersion } from './flow-versions.ts';
+import type { FlowVersion } from './flow-versions.ts';
 import { openRunQueue, type RunQueue } from './run-queue.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
@@ -149,7 +151,9 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
   const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;
   // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
   const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
-  let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }) } : undefined, undefined, models);
+  // A run reads its recipe once: the text it is checked on, and the text its version is recorded for.
+  const recipe = !v.check && !v.mermaid ? recipeText(yaml, deps.cwd) : undefined;
+  let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }) } : undefined, recipe, models);
   // Where a run works is its project's to say, before a workspace changes the repo; a check or a diagram runs nothing.
   let isolated: Isolated | undefined;
   let capped: Capped | undefined;
@@ -183,7 +187,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
       return 2;
     }
     print(`-- workspace ${ws.path} on branch ${ws.branch}${ws.reused ? ', picked up again' : ', new'}`);
-    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }) }, undefined, models);
+    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }) }, recipe, models);
   }
   if (!loaded.ok) {
     loaded.errors.forEach((l) => printErr(l));
@@ -303,7 +307,8 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
       if (maps.serena) s.run.spec.tools = [...(s.run.spec.tools ?? []), maps.serena];
       if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
     }
-    const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null }, null, 2) + '\n';
+    const version = recipe === undefined ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
+    const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null, ...(version && { recipe: { version: version.version, hash: version.hash } }) }, null, 2) + '\n';
     try {
       writePin(dataDir, runDir, pinned);
     } catch (e) {
@@ -435,6 +440,25 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
  * `knowledge`: its knowledge setting, the commit its maps were last built from, and whether that build made them.
  */
 interface Isolated { sandbox?: Sandbox; isolation: Isolation; line: string; repoPath: string; knowledge: { kn: Knowledge; commit?: string | null; built: boolean } }
+
+/** The recipe at `yaml`, read once for a run; undefined when it cannot be read, as loadFlow then says. */
+function recipeText(yaml: string, cwd: string): string | undefined {
+  try {
+    return readFileSync(toAbs(yaml, cwd), 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** The recipe's version for its text, recording a file edited by hand since its last save; a database that fails costs the run its `recipe`, not the run. */
+function recordRecipe(dataDir: string, path: string, text: string, print: (line: string) => void): FlowVersion | undefined {
+  try {
+    return recordVersion(dataDir, path, text, 'disk');
+  } catch (e) {
+    print(`-- warning: the recipe's version was not recorded: ${(e as Error).message}`);
+    return undefined;
+  }
+}
 
 /** Whether the project `folder` is in has draft mode on (app → type → project); false for a folder in no project. */
 function draftFor(dataDir: string, folder: string): boolean {

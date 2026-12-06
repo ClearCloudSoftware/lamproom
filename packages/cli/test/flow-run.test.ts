@@ -16,6 +16,8 @@ import { processStart } from '../src/flow-exec.ts';
 import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
 import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
+import { versionOf } from '../src/flow-files.ts';
+import { recordVersion } from '../src/flow-versions.ts';
 import { writePin } from '../src/pin.ts';
 import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
@@ -2362,4 +2364,12 @@ test('a retry that comes due never starves an earlier run in the machine-wide li
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
   assert.ok(out.includes('-- a waits its turn: this machine runs 2 at once (Settings → General → Runs at once)'), out.join('\n'));
   assert.ok(out.includes('-- join waits its turn: this machine runs 2 at once (Settings → General → Runs at once)'), out.join('\n'));
+});
+
+test('a run pins the recipe version it started on, recording a hand-edited file first', async () => {
+  const { base, out, deps, runDir } = setup(ONE_BUILD);
+  recordVersion(deps.dataDir!, join(base, 'flow.yaml'), 'an older text', 'designer');
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const pin = JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8'));
+  assert.deepEqual(pin.recipe, { version: 2, hash: versionOf(readFileSync(join(base, 'flow.yaml'), 'utf8')) });
 });

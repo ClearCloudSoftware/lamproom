@@ -43,7 +43,10 @@ export function Runs() {
         </div>
         {picked && (
           <span className="vchip">
-            <b>{picked.flow || picked.name}</b>
+            <b>
+              {picked.flow || picked.name}
+              {picked.recipe && ` v${picked.recipe.version}`}
+            </b>
             <span className="lbl ident">runs/{picked.name}</span>
             <span className={`rv-pill ${tone(run.data?.status ?? picked.status)}`}>{PILL[run.data?.status ?? picked.status]}</span>
           </span>
@@ -67,7 +70,10 @@ export function Runs() {
           {runs.data?.map((r) => (
             <button key={r.name} type="button" className="rn-row" aria-current={r.name === picked?.name} onClick={() => show(r.name)}>
               <i className={`lg-dot ${tone(r.status)}`} />
-              <b>{r.flow || '?'}</b>
+              <b>
+                {r.flow || '?'}
+                {r.recipe && ` v${r.recipe.version}`}
+              </b>
               <small>
                 {r.name.slice(0, 19).replace('T', ' ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2')} · {r.status}
               </small>
