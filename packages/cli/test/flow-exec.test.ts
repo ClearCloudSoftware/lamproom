@@ -429,7 +429,7 @@ test("an agent step's start line names the box's env but never holds its values"
   process.env.LR_PROBE = 'probe-value-123';
   try {
     const { provider } = agent({ write: ['plan'] });
-    const sandbox = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_PROBE'] }, tmp('art'), tmp('repo'), tmp('data'), tmp('runs'));
+    const sandbox = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_PROBE'], egress: [] }, tmp('art'), tmp('repo'), tmp('data'), tmp('runs'));
     const s = stepSetup({ makeProvider: () => provider, sandbox });
     await execAi(aiConfig(s.folder), PLAN, ['plan'], s.ctx).ended;
     const log = readFileSync(join(s.ctx.logDir, '007-plan.jsonl'), 'utf8');

@@ -30,13 +30,13 @@ export interface AiStep { kind: 'ai'; run: RunConfig; timeoutMinutes?: number; v
 export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: number; fromProject?: true }
 /**
  * Where steps run. `docker`: a throwaway, non-root container from `image` per step; `env` names this machine's
- * variables it gets, such as the agents' auth. `opensandbox`: one OpenSandbox box per run holding the folder;
- * only `egress` hosts are reachable, and `credentials` are injected on the way out, never put in the box.
+ * variables it gets, such as the agents' auth, and `egress` the hosts it may reach besides its agents' model APIs.
+ * `opensandbox`: one OpenSandbox box per run holding the folder; only `egress` hosts are reachable, and `credentials` are injected on the way out, never put in the box.
  * `limits` are the project's (`.lamproom.yaml`), set as a run starts and pinned with it; a recipe has none.
  * `gvisor`: the containers run under gVisor's runsc, as an Untrusted project's do (`isolation.ts`); a recipe sets none.
  */
 export type Sandbox =
-  | { runtime: 'docker'; image: string; env: string[]; limits?: Limits; gvisor?: true }
+  | { runtime: 'docker'; image: string; env: string[]; egress: string[]; limits?: Limits; gvisor?: true }
   | { runtime: 'opensandbox'; image: string; egress: string[]; credentials: string[]; limits?: Limits };
 /**
  * `folder`: the run's; `budgetUsd`: the most the whole flow may spend, 0 for no ceiling; `isolation`: where the run
@@ -342,11 +342,12 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
     sandbox = { runtime: 'opensandbox', image: y.sandbox.image, egress: y.sandbox.egress ? (run?.draft ? merge(y.sandbox.egress, hosts) : y.sandbox.egress) : hosts, credentials: y.sandbox.credentials ? (run?.draft ? merge(y.sandbox.credentials, keys) : y.sandbox.credentials) : keys };
     warnings.push("sandbox: agents' edits stay in the sandbox; the run ends with changes.patch to review");
   } else if (y.sandbox) {
-    for (const key of ['egress', 'credentials'] as const) if (y.sandbox[key]) return fail([`sandbox.${key}: only for runtime opensandbox`]);
+    if (y.sandbox.credentials) return fail(['sandbox.credentials: only for runtime opensandbox']);
     const env = y.sandbox.env ?? [];
-    sandbox = { runtime: 'docker', image: y.sandbox.image, env: run?.draft ? merge(env, agentNeeds(steps).flatMap((n) => n.credential ?? [])) : env };
-    // ponytail: no egress proxy for docker, so agents' boxes are online and hold the keys sandbox.env names (Sandboxing Roadmap)
-    if (Object.values(steps).some((s) => s.kind === 'ai')) warnings.push('sandbox: ai steps have open network access and the variables in sandbox.env');
+    // a docker box's egress takes no NEEDS hosts: model APIs go through routes, and Ollama through a forward
+    sandbox = { runtime: 'docker', image: y.sandbox.image, env: run?.draft ? merge(env, agentNeeds(steps).flatMap((n) => n.credential ?? [])) : env, egress: y.sandbox.egress ?? [] };
+    const keys = Object.values(NEEDS).flatMap((n) => n.credential ?? []);
+    for (const name of env) if (!keys.includes(name)) warnings.push(`sandbox: ${name} goes into agents' boxes as it is; the proxy keeps out only CLAUDE_CODE_OAUTH_TOKEN and OPENROUTER_API_KEY`);
   }
   return { ok: true, config: { yamlPath: read.abs, name: basename(read.abs, extname(read.abs)), folder, budgetUsd, flow, steps, warnings, ...(sandbox && { sandbox }) } };
 }

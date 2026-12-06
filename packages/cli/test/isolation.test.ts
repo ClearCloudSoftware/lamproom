@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Sandbox } from '../src/flow-config.ts';
-import { findProject, isolationFor } from '../src/isolation.ts';
+import { SandboxSchema, findProject, isolationFor } from '../src/isolation.ts';
 import { dockerDefaultMemoryMb, dockerDefaultMemoryMbAsync, dockerHasGvisor, dockerHasGvisorAsync, dockerNotReady, dockerNotReadyAsync } from '../src/project.ts';
 
 /** A stand-in `docker`: an executable that prints `runtimes` for `info`, and exits `info`/`inspect` as told. */
@@ -48,7 +48,7 @@ test('the Docker twins do not block the event loop', async () => {
 });
 
 const NO_GVISOR = 'Untrusted runs need gVisor, and this machine\'s Docker has no runsc runtime; set the project to Normal, or run it on a Linux host with gVisor';
-const DOCKER: Sandbox = { runtime: 'docker', image: 'my-image', env: ['X'] };
+const DOCKER: Sandbox = { runtime: 'docker', image: 'my-image', env: ['X'], egress: [] };
 const OPEN: Sandbox = { runtime: 'opensandbox', image: 'box', egress: [], credentials: [] };
 const NEEDS = ['CLAUDE_CODE_OAUTH_TOKEN'];
 
@@ -59,7 +59,7 @@ test('isolationFor: trusted runs on this machine with approvals, or in the flow\
 });
 
 test('isolationFor: normal boxes a flow with no sandbox in lamproom:cli, with the credentials its agents need', () => {
-  assert.deepEqual(isolationFor('normal', undefined, NEEDS, false), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: NEEDS }, tier: 'container', approvals: false });
+  assert.deepEqual(isolationFor('normal', undefined, NEEDS, false), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: NEEDS, egress: [] }, tier: 'container', approvals: false });
 });
 
 test("isolationFor: normal keeps the flow's own sandbox", () => {
@@ -68,9 +68,23 @@ test("isolationFor: normal keeps the flow's own sandbox", () => {
 });
 
 test("isolationFor: untrusted runs under gVisor, in the flow's image or lamproom:cli", () => {
-  assert.deepEqual(isolationFor('untrusted', undefined, NEEDS, true), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: NEEDS, gvisor: true }, tier: 'gvisor', approvals: false });
+  assert.deepEqual(isolationFor('untrusted', undefined, NEEDS, true), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: NEEDS, egress: [], gvisor: true }, tier: 'gvisor', approvals: false });
   // the flow's image, but never its sandbox.env: only what the agents need
-  assert.deepEqual(isolationFor('untrusted', DOCKER, NEEDS, true), { sandbox: { ...DOCKER, env: NEEDS, gvisor: true }, tier: 'gvisor', approvals: false });
+  assert.deepEqual(isolationFor('untrusted', DOCKER, NEEDS, true), { sandbox: { ...DOCKER, env: NEEDS, egress: [], gvisor: true }, tier: 'gvisor', approvals: false });
+});
+
+test("isolationFor: a project's accepted hosts join a docker box's egress", () => {
+  const hosts = ['registry.npmjs.org'];
+  const normal = isolationFor('normal', undefined, NEEDS, false, hosts);
+  assert.deepEqual('sandbox' in normal && normal.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: NEEDS, egress: hosts });
+  const trusted = isolationFor('trusted', DOCKER, NEEDS, false, hosts);
+  assert.deepEqual('sandbox' in trusted && trusted.sandbox, { ...DOCKER, egress: hosts });
+  const untrusted = isolationFor('untrusted', undefined, NEEDS, true, hosts);
+  assert.deepEqual('sandbox' in untrusted && untrusted.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: NEEDS, egress: hosts, gvisor: true });
+});
+
+test('an older pin of a docker sandbox reads with egress []', () => {
+  assert.deepEqual(SandboxSchema.parse({ runtime: 'docker', image: 'x', env: [] }), { runtime: 'docker', image: 'x', env: [], egress: [] });
 });
 
 test("isolationFor: untrusted refuses an OpenSandbox box, which is not gVisor", () => {
@@ -100,7 +114,7 @@ test('isolationFor: on Windows every sandboxed result is refused with a way forw
   assert.deepEqual(isolationFor('trusted', OPEN, NEEDS, false, [], 'win32'), WIN_FLOW_REFUSED);
   assert.deepEqual(isolationFor('trusted', DOCKER, NEEDS, false, [], 'win32'), WIN_FLOW_REFUSED);
   // macOS and Linux refuse nothing of this
-  assert.deepEqual(isolationFor('normal', undefined, [], false, [], 'darwin'), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: [] }, tier: 'container', approvals: false });
+  assert.deepEqual(isolationFor('normal', undefined, [], false, [], 'darwin'), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: [], egress: [] }, tier: 'container', approvals: false });
   assert.deepEqual(isolationFor('trusted', OPEN, NEEDS, false, [], 'linux'), { sandbox: OPEN, tier: 'opensandbox', approvals: false });
 });
 
@@ -143,20 +157,20 @@ test('findProject: a repo inside another is its own project, whichever was regis
   assert.equal(findProject(data, join(base, 'outer', 'vendor'))?.id, 'outer');
 });
 
-test("a project's network hosts join an OpenSandbox box's egress, once each; a docker box has none to join", () => {
+test("a project's network hosts join an OpenSandbox box's egress, once each; a docker box's too", () => {
   const box = { runtime: 'opensandbox' as const, image: 'i', egress: ['api.anthropic.com', 'pypi.org'], credentials: [] };
   const r = isolationFor('normal', box, [], false, ['pypi.org', 'registry.npmjs.org']);
   assert.ok(!('refused' in r));
   assert.deepEqual(r.sandbox, { ...box, egress: ['api.anthropic.com', 'pypi.org', 'registry.npmjs.org'] });
   const d = isolationFor('normal', undefined, [], false, ['pypi.org']);
-  assert.ok(!('refused' in d) && d.sandbox?.runtime === 'docker' && !('egress' in d.sandbox));
+  assert.ok(!('refused' in d) && d.sandbox?.runtime === 'docker' && d.sandbox.egress.join() === 'pypi.org');
 });
 
 test('the box image is LAMPROOM_IMAGE when set, else lamproom:cli', (t) => {
   const was = process.env.LAMPROOM_IMAGE;
   t.after(() => (was === undefined ? delete process.env.LAMPROOM_IMAGE : (process.env.LAMPROOM_IMAGE = was)));
   delete process.env.LAMPROOM_IMAGE;
-  assert.deepEqual(isolationFor('normal', undefined, [], false), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: [] }, tier: 'container', approvals: false });
+  assert.deepEqual(isolationFor('normal', undefined, [], false), { sandbox: { runtime: 'docker', image: 'lamproom:cli', env: [], egress: [] }, tier: 'container', approvals: false });
   process.env.LAMPROOM_IMAGE = 'lamproom:cli-knowledge';
   assert.equal((isolationFor('normal', undefined, [], false) as { sandbox: Sandbox }).sandbox.image, 'lamproom:cli-knowledge');
 });

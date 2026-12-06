@@ -50,7 +50,7 @@ test('doctorNeeds: Normal project needs Docker, image and token; Untrusted adds 
 
 test('doctorNeeds: a flow docker sandbox makes Docker needed and adds its image', () => {
   const n = doctorNeeds(
-    setup({ newProject: { trust: 'trusted', knowledge: KN }, projects: [proj('s', 'trusted')], flows: [flow('b', [], { runtime: 'docker', image: 'my:img', env: [] })] }),
+    setup({ newProject: { trust: 'trusted', knowledge: KN }, projects: [proj('s', 'trusted')], flows: [flow('b', [], { runtime: 'docker', image: 'my:img', env: [], egress: [] })] }),
     'lamproom:cli',
   );
   assert.equal(n.container, 'yes');
@@ -460,7 +460,7 @@ test('runDoctor: a warning says why it is not a failure', async () => {
 
 test('doctorNeeds: an unrelated docker-sandbox flow does not make the Claude token needed', () => {
   const n = doctorNeeds(setup({ newProject: { trust: 'trusted', knowledge: KN }, projects: [proj('s', 'trusted')],
-    flows: [flow('a', ['claude']), flow('b', ['openrouter'], { runtime: 'docker', image: 'my:img', env: [] })] }));
+    flows: [flow('a', ['claude']), flow('b', ['openrouter'], { runtime: 'docker', image: 'my:img', env: [], egress: [] })] }));
   assert.equal(n.container, 'yes');
   assert.equal(n.tokenClaude, 'no');
   assert.equal(n.openrouterInBox, true);
@@ -468,7 +468,7 @@ test('doctorNeeds: an unrelated docker-sandbox flow does not make the Claude tok
 
 test('doctorNeeds: a docker-sandbox flow that uses claude needs the token', () => {
   const n = doctorNeeds(setup({ newProject: { trust: 'trusted', knowledge: KN }, projects: [proj('s', 'trusted')],
-    flows: [flow('b', ['claude'], { runtime: 'docker', image: 'my:img', env: [] })] }));
+    flows: [flow('b', ['claude'], { runtime: 'docker', image: 'my:img', env: [], egress: [] })] }));
   assert.equal(n.tokenClaude, 'yes');
   assert.equal(n.openrouterInBox, false);
 });

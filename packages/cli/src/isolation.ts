@@ -19,7 +19,7 @@ export interface Isolation { projectId: string; trust: Trust; tier: (typeof TIER
 const TIERS = ['host', 'container', 'gvisor', 'opensandbox'] as const;
 /** A pinned `Sandbox`, as `--resume` reads it back from a flow.json an agent may have written. */
 export const SandboxSchema = z.discriminatedUnion('runtime', [
-  z.strictObject({ runtime: z.literal('docker'), image: z.string().min(1), env: z.array(z.string()), limits: LimitsSchema.optional(), gvisor: z.literal(true).optional() }),
+  z.strictObject({ runtime: z.literal('docker'), image: z.string().min(1), env: z.array(z.string()), egress: z.array(z.string()).default([]), limits: LimitsSchema.optional(), gvisor: z.literal(true).optional() }),
   z.strictObject({ runtime: z.literal('opensandbox'), image: z.string().min(1), egress: z.array(z.string()), credentials: z.array(z.string()), limits: LimitsSchema.optional() }),
 ]);
 /** A pinned `Isolation`, likewise. */
@@ -69,16 +69,14 @@ export function isolationFor(
   if (runtime !== undefined && runtime !== 'docker' && runtime !== 'opensandbox') return { refused: `sandbox: no runtime ${runtime}; a run works in docker or opensandbox` };
   if (platform === 'win32' && flow) return { refused: 'sandboxes need Linux paths: this flow runs in its own sandbox, which Windows cannot give; run Lamproom inside WSL2' };
   if (platform === 'win32' && trust !== 'trusted') return { refused: 'sandboxes need Linux paths: on Windows run this project as Trusted, or run Lamproom inside WSL2' };
-  // The project's own hosts (the repo analyst's, accepted) join an OpenSandbox box's egress; a docker box is online.
-  const own = (sb: Sandbox) =>
-    sb.runtime === 'docker'
-      ? { sandbox: sb, tier: 'container' as const, approvals: false }
-      : { sandbox: hosts.length ? { ...sb, egress: [...new Set([...sb.egress, ...hosts])] } : sb, tier: 'opensandbox' as const, approvals: false };
-  const box: Sandbox = { runtime: 'docker', image: boxImage(), env: needs };
+  // The project's own hosts (the repo analyst's, accepted) join a box's egress, docker's and OpenSandbox's alike.
+  const withHosts = <S extends Sandbox>(sb: S): S => (hosts.length ? { ...sb, egress: [...new Set([...sb.egress, ...hosts])] } : sb);
+  const own = (sb: Sandbox) => ({ sandbox: withHosts(sb), tier: sb.runtime === 'docker' ? ('container' as const) : ('opensandbox' as const), approvals: false });
+  const box: Sandbox = { runtime: 'docker', image: boxImage(), env: needs, egress: [] };
   if (trust === 'trusted') return flow ? own(flow) : { tier: 'host', approvals: true };
   if (trust === 'normal') return own(flow ?? box);
   if (flow?.runtime === 'opensandbox') return { refused: "Untrusted runs need gVisor; this flow's OpenSandbox box is not gVisor" };
   if (!gvisor) return { refused: "Untrusted runs need gVisor, and this machine's Docker has no runsc runtime; set the project to Normal, or run it on a Linux host with gVisor" };
   // The box gets the agents' credentials only: a flow's sandbox.env could copy any of this machine's variables in.
-  return { sandbox: { ...(flow ?? box), env: needs, gvisor: true }, tier: 'gvisor', approvals: false };
+  return { sandbox: { ...withHosts(flow ?? box), env: needs, gvisor: true }, tier: 'gvisor', approvals: false };
 }

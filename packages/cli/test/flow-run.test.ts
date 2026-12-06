@@ -1199,7 +1199,7 @@ test('an artifact a running agent produces is never pushed over its copy in the 
 test('a docker sandbox gives sandbox.env to agents only: a check gets none of it', () => {
   process.env.LR_TEST_TOKEN = 'secret';
   try {
-    const box = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_TEST_TOKEN'] }, '/art', tmpdir(), '/data', '/runs');
+    const box = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_TEST_TOKEN'], egress: [] }, '/art', tmpdir(), '/data', '/runs');
     assert.deepEqual(box({ online: true }).profile?.env, ['LR_TEST_TOKEN']);
     assert.deepEqual(box({}).profile?.env, []);
   } finally {
@@ -1211,7 +1211,7 @@ test("a docker box never sees Lamproom's data folder, where its API key and secr
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'lr-root-')));
   const data = join(root, 'data');
   mkdirSync(data);
-  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), data, '/runs');
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), data, '/runs');
   const tmpfs = (args: string[]) => args.flatMap((a, i) => (a === '--tmpfs' ? [args[i + 1]] : []));
   // the AI step's read-only mount of Lamproom's own code (flow-exec.ts), which is the repo the data folder sits in
   assert.ok(tmpfs(dockerArgs(box({ online: true, mounts: [root] }).profile!, 'claude', [], '/work', [])).includes(data));
@@ -1225,7 +1225,7 @@ test('a docker box never sees the runs folder, even when its folder holds it', (
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'lr-root-')));
   const runs = join(root, 'runs');
   mkdirSync(runs);
-  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), '/data', runs);
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', runs);
   const tmpfs = (args: string[]) => args.flatMap((a, i) => (a === '--tmpfs' ? [args[i + 1]] : []));
   assert.ok(tmpfs(dockerArgs(box({}).profile!, 'sh', [], root, [])).includes(runs)); // a check whose folder holds it
   assert.ok(tmpfs(dockerArgs(box({ online: true, mounts: [root] }).profile!, 'claude', [], '/work', [])).includes(runs));
@@ -1237,7 +1237,7 @@ test("a data folder named in another letter case than on disk is still hidden fr
   mkdirSync(join(root, 'data'));
   const typed = join(root, 'DATA');
   if (!existsSync(typed)) return t.skip('this disk is case-sensitive');
-  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), typed, '/runs');
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), typed, '/runs');
   const tmpfs = (args: string[]) => args.flatMap((a, i) => (a === '--tmpfs' ? [args[i + 1]] : []));
   // the mount of Lamproom's own code is on-disk case (import.meta.url), as is this one
   assert.ok(tmpfs(dockerArgs(box({ online: true, mounts: [root] }).profile!, 'claude', [], '/work', [])).includes(join(root, 'data')));
@@ -1264,7 +1264,7 @@ test('a .lamproom.yaml lr-run-flow cannot read stops the run before it starts', 
 });
 
 test('a docker sandbox puts the run\'s limits on every container', () => {
-  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], limits: { memoryMb: 2048 } }, '/art', tmpdir(), '/data', '/runs');
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [], limits: { memoryMb: 2048 } }, '/art', tmpdir(), '/data', '/runs');
   assert.deepEqual(box({}).profile?.limits, { memoryMb: 2048 });
   assert.deepEqual(box({ online: true }).profile?.limits, { memoryMb: 2048 });
 });
@@ -1391,7 +1391,7 @@ test('normal boxes a flow with no sandbox', async (t) => {
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
   assert.deepEqual(fd.calls, ['notReady:lamproom:cli']);
   const { config } = JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8'));
-  assert.deepEqual(config.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], limits: {} });
+  assert.deepEqual(config.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: [], limits: {} });
   assert.deepEqual(config.isolation, { projectId: 'p-1', trust: 'normal', tier: 'container', approvals: false });
   const i = out.indexOf('-- isolation: Normal (container), from project proj');
   assert.ok(i !== -1 && out[i + 1].startsWith('-- sandbox limits: '), out.join('\n'));
@@ -1641,19 +1641,19 @@ test("--resume refuses a pin naming another project than the folder's own", { ti
 test("a docker box mounts the repo's git dir read-only over the folder, so host-side git never runs a box's hooks", () => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'lr-gitdir-')));
   execFileSync('git', ['init', '-q'], { cwd: repo });
-  const profile = sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', repo, '/data', '/runs')({}).profile!;
+  const profile = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', repo, '/data', '/runs')({}).profile!;
   const gitDir = join(repo, '.git');
   assert.ok(profile.mounts?.some((m) => m.source === gitDir && m.target === gitDir && m.readOnly), JSON.stringify(profile.mounts));
   const args = dockerArgs(profile, 'sh', [], repo, []);
   assert.ok(args.indexOf(`${repo}:${repo}`) < args.indexOf(`${gitDir}:${gitDir}:ro`), args.join(' '));
   // Not a repo: nothing to mount.
-  assert.deepEqual(sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), '/data', '/runs')({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
+  assert.deepEqual(sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', '/runs')({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
 });
 
 test('an untrusted sandbox runs its containers under gVisor', () => {
-  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], gvisor: true }, '/art', tmpdir(), '/data', '/runs');
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [], gvisor: true }, '/art', tmpdir(), '/data', '/runs');
   assert.equal(box({}).profile?.tier, 'gvisor');
-  assert.equal(sandboxFor({ runtime: 'docker', image: 'x', env: [] }, '/art', tmpdir(), '/data', '/runs')({}).profile?.tier, 'container');
+  assert.equal(sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', '/runs')({}).profile?.tier, 'container');
 });
 
 test('a .git a box planted in the folder refuses the run before anything runs, --allow-dirty or not, and its config never runs', async (t) => {
