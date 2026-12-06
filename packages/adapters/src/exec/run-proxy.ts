@@ -1,0 +1,231 @@
+/**
+ * This machine's side of the egress proxy: one proxy container per run, on the run's own internal network,
+ * controlled over its stdin (see egress-proxy-main.ts). The run's boxes join that network and reach the
+ * outside only through the proxy. See docs/Lamproom/Sandboxing/Egress Allowlist.md.
+ */
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
+import { CREDENTIALS } from './credentials.ts';
+import { COMPOSE_PROJECT_LABEL, DOCKER_HOST_NAME, SANDBOX_USER } from './docker.ts';
+import type { ProxyConfig, ProxyEvent, Route } from './egress-proxy.ts';
+
+export const PROXY_PORTS = { connect: 3128, anthropic: 8081, openrouter: 8082, inbound: 9000 } as const;
+
+/**
+ * What each credential's route lets a box call; its upstream is `https://` + the credential's host.
+ * ponytail: the plan's defaults; patch the lists here once the spike has recorded what the CLIs really call.
+ */
+const ROUTES: Record<string, { port: number; allow: string[]; checksModels?: boolean }> = {
+  CLAUDE_CODE_OAUTH_TOKEN: { port: PROXY_PORTS.anthropic, allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'] },
+  OPENROUTER_API_KEY: { port: PROXY_PORTS.openrouter, allow: ['POST /api/v1/chat/completions'], checksModels: true },
+};
+
+export interface RunProxyOptions {
+  image: string;
+  packagesDir: string;
+  egress: string[];
+  /** Names from CREDENTIALS. */
+  credentials: string[];
+  /** OpenRouter ids the OpenRouter route allows, without "openrouter/". */
+  models: string[];
+  /** This machine's ports, open from the start (Ollama's). */
+  forwards: number[];
+  onEvent(e: ProxyEvent): void;
+  docker?: string;
+}
+
+export interface RunProxy {
+  id: string;
+  network: string;
+  hostName: string;
+  boxPrefix: string;
+  /** A box's env: HTTPS_PROXY, HTTP_PROXY and NO_PROXY in both cases, ANTHROPIC_BASE_URL, the fakes, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1. */
+  env: Record<string, string>;
+  /** By API host, for the credentials given: { 'api.anthropic.com': 'http://lr-proxy-<id>:8081', 'openrouter.ai': 'http://lr-proxy-<id>:8082' }. */
+  routes: Record<string, string>;
+  inbound: { url: string; token: string };
+  /** Credentials named but not set on this machine. */
+  missing: string[];
+  allow(hosts: string[]): Promise<void>;
+  /** Makes this machine's `port` reachable at hostName:port until the returned function runs. */
+  forward(port: number): Promise<() => Promise<void>>;
+  close(): Promise<void>;
+}
+
+const LABELS = ['--label', 'lamproom=proxy', '--label', `${COMPOSE_PROJECT_LABEL}=lamproom`];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const run = async (docker: string, args: string[]) => (await promisify(execFile)(docker, args)).stdout.trim();
+
+export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
+  const docker = o.docker ?? 'docker';
+  for (const c of o.credentials) if (!ROUTES[c]) throw new Error(`egress proxy: no route for ${c}`);
+  const id = randomBytes(4).toString('hex');
+  const network = `lr-net-${id}`;
+  const hostName = `lr-proxy-${id}`;
+  const boxPrefix = `lr-box-${id}-`;
+  const token = randomBytes(32).toString('hex');
+  const routeList: Route[] = o.credentials.map((c) => ({
+    port: ROUTES[c].port,
+    upstream: `https://${CREDENTIALS[c].host}`,
+    credential: c,
+    allow: ROUTES[c].allow,
+    ...(ROUTES[c].checksModels ? { models: o.models } : {}),
+  }));
+  const config: ProxyConfig = {
+    connectPort: PROXY_PORTS.connect,
+    inboundPort: PROXY_PORTS.inbound,
+    boxPrefix,
+    egress: o.egress,
+    routes: routeList,
+    forwardHost: DOCKER_HOST_NAME,
+    forwards: o.forwards,
+  };
+  // The real values stay in this process's env: the container gets them by name only.
+  const set = o.credentials.filter((c) => process.env[c]);
+  const missing = o.credentials.filter((c) => !process.env[c]);
+
+  await run(docker, ['network', 'create', '--internal', ...LABELS, network]);
+  const child = spawn(
+    docker,
+    [
+      'run', '--rm', '-i', '--init', '--name', hostName, '--network', network, ...LABELS,
+      '-p', `127.0.0.1::${PROXY_PORTS.inbound}`, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+      '--read-only', '--tmpfs', '/tmp', '--user', SANDBOX_USER,
+      ...['LAMPROOM_PROXY_CONFIG', 'LAMPROOM_PROXY_TOKEN', ...set].flatMap((k) => ['-e', k]),
+      '-v', `${o.packagesDir}:${o.packagesDir}:ro`, '--entrypoint', 'node', o.image,
+      `${o.packagesDir}/adapters/src/exec/egress-proxy-main.ts`,
+    ],
+    { env: { ...process.env, LAMPROOM_PROXY_CONFIG: JSON.stringify(config), LAMPROOM_PROXY_TOKEN: token }, stdio: 'pipe' },
+  );
+
+  let stderr = '';
+  child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-8192)));
+  child.stdin.on('error', () => {}); // a write after the proxy exited
+  const pending = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
+  let exited = false;
+  const exit = new Promise<void>((resolve) => {
+    const ended = () => {
+      if (exited) return;
+      exited = true;
+      for (const p of pending.values()) p.reject(new Error(`egress proxy: the proxy exited ${stderr.trim()}`.trim()));
+      pending.clear();
+      resolve();
+    };
+    child.on('close', ended);
+    child.on('error', (e) => ((stderr += e.message), ended()));
+  });
+
+  let onReady = () => {};
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    let m: (ProxyEvent & { id?: undefined }) | { kind?: undefined; id: number; ok: boolean; error?: string };
+    try {
+      m = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (m.kind) {
+      if (m.kind === 'ready') onReady();
+      return o.onEvent(m);
+    }
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    if (m.ok) p.resolve();
+    else p.reject(new Error(`egress proxy: ${m.error}`));
+  });
+
+  const write = (line: object) => {
+    if (!exited) child.stdin.write(`${JSON.stringify(line)}\n`);
+  };
+  let seq = 0;
+  // ponytail: no reply timeout; a hung proxy is caught by the run's own step timeout, and an exit rejects all.
+  const send = (op: object) =>
+    new Promise<void>((resolve, reject) => {
+      if (exited) return reject(new Error('egress proxy: the proxy exited'));
+      const n = ++seq;
+      pending.set(n, { resolve, reject });
+      write({ id: n, ...op });
+    });
+
+  const ping = setInterval(() => write({ op: 'ping' }), 5000);
+  ping.unref();
+  let closing: Promise<void> | undefined;
+  const close = () =>
+    (closing ??= (async () => {
+      clearInterval(ping);
+      child.stdin.end();
+      await Promise.race([exit, sleep(5000)]);
+      await run(docker, ['rm', '-f', hostName]).catch(() => {});
+      await run(docker, ['network', 'rm', network]).catch(() => {});
+    })());
+
+  let inboundUrl: string;
+  try {
+    let timer: NodeJS.Timeout | undefined;
+    const started = await new Promise<boolean>((resolve) => {
+      onReady = () => resolve(true);
+      void exit.then(() => resolve(false));
+      timer = setTimeout(() => resolve(false), 30_000);
+    });
+    clearTimeout(timer);
+    if (!started) throw new Error(`egress proxy did not start: ${stderr.trim() || 'no ready in 30 s'}`);
+    // Joined to bridge only now: the proxy reaches the outside and this machine, and its published port starts working.
+    await run(docker, ['network', 'connect', 'bridge', hostName]);
+    inboundUrl = `http://${(await run(docker, ['port', hostName, `${PROXY_PORTS.inbound}/tcp`])).split('\n')[0]}`;
+  } catch (e) {
+    await close();
+    throw e;
+  }
+
+  // A port's forward stays open while anyone holds it; the start forwards are held for the whole run.
+  const forwards = new Map<number, { held: number; ready: Promise<void> }>(o.forwards.map((p) => [p, { held: 1, ready: Promise.resolve() }]));
+  const forward = async (port: number) => {
+    let f = forwards.get(port);
+    if (!f) forwards.set(port, (f = { held: 0, ready: send({ op: 'forward', port }) }));
+    const held = f;
+    held.held++;
+    try {
+      await held.ready;
+    } catch (e) {
+      if (--held.held === 0 && forwards.get(port) === held) forwards.delete(port);
+      throw e;
+    }
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      if (--held.held > 0 || forwards.get(port) !== held) return;
+      forwards.delete(port);
+      await send({ op: 'unforward', port });
+    };
+  };
+
+  const proxyUrl = `http://${hostName}:${PROXY_PORTS.connect}`;
+  const noProxy = `${hostName},localhost,127.0.0.1,::1`;
+  const routes = Object.fromEntries(routeList.map((r) => [CREDENTIALS[r.credential].host, `http://${hostName}:${r.port}`]));
+  return {
+    id,
+    network,
+    hostName,
+    boxPrefix,
+    env: {
+      HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, HTTP_PROXY: proxyUrl, http_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy,
+      ...(routes['api.anthropic.com'] ? { ANTHROPIC_BASE_URL: routes['api.anthropic.com'] } : {}),
+      ...Object.fromEntries(o.credentials.map((c) => [c, CREDENTIALS[c].fake])),
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    },
+    routes,
+    inbound: { url: inboundUrl, token },
+    missing,
+    allow: (hosts) => send({ op: 'allow', hosts }),
+    forward,
+    close,
+  };
+}
+
+/** Removes the networks dead runs left: unused ones labelled lamproom=proxy. */
+export async function pruneProxyNetworks(docker = 'docker'): Promise<void> {
+  await run(docker, ['network', 'prune', '-f', '--filter', 'label=lamproom=proxy']);
+}
