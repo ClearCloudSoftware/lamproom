@@ -9,6 +9,12 @@ import { esc } from '../docs/render.ts';
 const OUTSIDE = /^(?:https?|mailto):/i;
 
 const marked = new Marked({
+  // After an inline <pre>, <code>, <kbd> or <script> marked flags the text that follows as already escaped, and the
+  // default text renderer then emits it as is. Clear the flag so it is escaped like all other text. (A task list's
+  // `escaped` is set while rendering, after this, so checkboxes are unaffected.)
+  walkTokens(t) {
+    if (t.type === 'text' && t.escaped) t.escaped = false;
+  },
   renderer: {
     html: ({ text }) => esc(text),
     link({ href, tokens }) {

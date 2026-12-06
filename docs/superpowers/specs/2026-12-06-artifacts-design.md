@@ -60,9 +60,12 @@ dependency, in a private instance) emits only what markdown itself makes:
 - An image becomes a link to its URL under the same rule. It is never loaded, so opening an artifact fetches nothing.
 - Code is escaped, as `marked` already does.
 
-No sanitizer dependency: overriding `marked`'s `html`, `link` and `image` renderers covers everything it emits. A spike
-against `marked` 16.4.2 confirmed it for script tags, event-handler attributes, `javascript:` and `data:` targets
-(entity-encoded and mixed-case too), reference-style links, tables and task lists.
+No sanitizer dependency: overriding `marked`'s `html`, `link` and `image` renderers, and resetting the `escaped` flag on
+text tokens, covers everything it emits. The reset matters because after an inline `<pre>`, `<code>`, `<kbd>` or
+`<script>`, `marked` flags the following text as already escaped and emits it as is, so `<pre> <img onerror=…>` would
+otherwise come out live. A spike against `marked` 16.4.2 confirmed it for script tags, event-handler attributes, text
+after those inline tags, `javascript:` and `data:` targets (entity-encoded and mixed-case too), reference-style links,
+tables and task lists.
 
 ## Look
 

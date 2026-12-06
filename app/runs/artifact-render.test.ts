@@ -10,6 +10,16 @@ test('renderArtifact: raw HTML, block or inline, shows as text', () => {
   assert.equal(renderArtifact('<script>alert(1)</script>'), '&lt;script&gt;alert(1)&lt;/script&gt;');
 });
 
+test('renderArtifact: text after an inline <pre>, <code>, <kbd> or <script> is escaped too', () => {
+  for (const open of ['<pre>', '<code>', '<kbd>', '<script>']) {
+    for (const bad of ['<img/src=x onerror=alert(1)>', '<details/open/ontoggle=alert(1)>']) {
+      const html = renderArtifact(`Notes ${open} ${bad}`);
+      assert.doesNotMatch(html, /<(img|details)[\s/>]/, open + bad);
+      assert.match(html, /&lt;(img|details)/, open + bad);
+    }
+  }
+});
+
 test('renderArtifact: only http(s) and mailto stay links, and they open outside the app; any other target keeps its text', () => {
   for (const md of ['[x](javascript:alert(1))', '[x](JaVaScRiPt:alert(1))', '[x](&#106;avascript:alert(1))', '[x](data:text/html,hi)', '[x](src/foo.ts)', '[x][r]\n\n[r]: javascript:alert(1)'])
     assert.equal(renderArtifact(md), '<p>x</p>\n', md);
@@ -30,6 +40,7 @@ test('renderArtifact: markdown still renders: headings, task lists, tables and e
   assert.match(html, /<input checked="" disabled="" type="checkbox">/);
   assert.match(html, /<td>1<\/td>/);
   assert.match(html, /<code class="language-html">&lt;b&gt;x&lt;\/b&gt;/);
+  for (const md of ['- [x] one\n- [ ] two', '- [x] one\n\n- [ ] two']) assert.match(renderArtifact(md), /<input checked="" disabled="" type="checkbox">/, md);
 });
 
 test("startsRaw: a shell step's output and JSON open as text; prose opens formatted", () => {
