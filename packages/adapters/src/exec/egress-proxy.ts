@@ -2,7 +2,10 @@
  * The egress proxy a run's docker boxes reach the outside through. It runs in its own container, standard
  * library only. Default deny: a CONNECT gets through only to port 443 of a host on the run's list, whose one
  * address is outside, and whose TLS ClientHello names that same host. See docs/Lamproom/Sandboxing/Egress Allowlist.md.
+ * A route sends a listed `METHOD path` on to a model API with the real credential, which no box holds; a forward
+ * reaches a port on this machine; inbound reaches a server in a box of this run.
  */
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -106,8 +109,78 @@ function refuse(socket: Socket, reason: string) {
   socket.end(`HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
 }
 
-export function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, emit: (e: ProxyEvent) => void, deps: Partial<ProxyDeps> = {}): Promise<Proxy> {
-  void env; // ponytail: the credential routes (next task) read it
+/** A route's or inbound's own answer, in the shape the agent CLIs print as an API error. */
+function answer(res: http.ServerResponse, status: number, message: string) {
+  if (res.headersSent) return void res.destroy();
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { type: 'lamproom_proxy', message: `lamproom: ${message}` } }));
+}
+
+/** Headers for one hop only, never sent on, plus the names the Connection header lists. */
+const HOP = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+/** Where a box could put a key of its own; a route sends only the real one. */
+const BOX_KEYS = ['authorization', 'x-api-key', 'proxy-authorization', 'cookie'];
+
+function without(headers: http.IncomingHttpHeaders, drop: string[]): http.OutgoingHttpHeaders {
+  const named = String(headers.connection ?? '').split(',').map((h) => h.trim().toLowerCase());
+  const out: http.OutgoingHttpHeaders = {};
+  for (const [k, v] of Object.entries(headers)) if (v !== undefined && !drop.includes(k) && !named.includes(k)) out[k] = v;
+  return out;
+}
+
+/**
+ * `METHOD path` is on the list: exactly, or below an entry ending in `*`. A path a URL parser would rewrite
+ * (a dot segment, `//`, an absolute URL) matches nothing, so a prefix can't be climbed out of.
+ */
+function routeAllows(allow: string[], method: string, path: string): boolean {
+  if (!path.startsWith('/') || new URL(path, 'http://x').pathname !== path) return false;
+  const line = `${method} ${path}`;
+  return allow.some((a) => (a.endsWith('*') ? line.startsWith(a.slice(0, -1)) : line === a));
+}
+
+/** The most of a body a route with `models` reads to find its model. */
+const BODY_MAX = 32 * 1024 * 1024;
+
+/** Pipes `out`'s response into `res` once `head` has written its head; either side failing or leaving tears down the other. */
+function relay(out: http.ClientRequest, res: http.ServerResponse, head: (up: http.IncomingMessage) => void, failed: () => void) {
+  out.on('response', (up) => {
+    head(up);
+    up.pipe(res);
+    up.on('close', () => !up.complete && res.destroy());
+  });
+  out.on('error', () => (res.headersSent ? res.destroy() : failed()));
+  res.on('close', () => !res.writableFinished && out.destroy());
+}
+
+/** Pipes two sockets both ways, half-closes included; either one closing or failing closes the other. */
+function join(a: Socket, b: Socket, ...tracks: Set<Socket>[]) {
+  for (const [s, other] of [[a, b], [b, a]]) {
+    for (const t of tracks) t.add(s);
+    s.on('error', () => s.destroy());
+    s.on('close', () => {
+      for (const t of tracks) t.delete(s);
+      other.destroy();
+    });
+  }
+  a.pipe(b).pipe(a);
+}
+
+const digest = (s: string) => createHash('sha256').update(s).digest();
+/** The header holds exactly `want`, compared in constant time. */
+const sameSecret = (given: unknown, want: string) => typeof given === 'string' && timingSafeEqual(digest(given), digest(want));
+
+const listenOn = (s: net.Server, port: number) =>
+  new Promise<void>((resolve, reject) => {
+    s.once('error', reject);
+    s.listen(port, () => (s.off('error', reject), resolve()));
+  });
+
+const closeServer = (s: net.Server) =>
+  new Promise<void>((resolve) => {
+    s.close(() => resolve());
+    if (s instanceof http.Server) s.closeAllConnections();
+  });
+
+export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, emit: (e: ProxyEvent) => void, deps: Partial<ProxyDeps> = {}): Promise<Proxy> {
   const d: ProxyDeps = {
     lookup: async (host) => (await dnsLookup(host)).address,
     connect: (ip, port) => net.connect(port, ip),
@@ -169,23 +242,142 @@ export function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, emit: (e
     if (head.length) onData(Buffer.alloc(0));
   });
 
+  // A route: a listed request goes on to its upstream with the real credential and none of the box's.
+  async function onRoute(route: Route, upstream: URL, req: http.IncomingMessage, res: http.ServerResponse) {
+    const host = upstream.host;
+    const method = req.method ?? '';
+    const target = req.url ?? '';
+    const q = target.indexOf('?');
+    const path = q < 0 ? target : target.slice(0, q);
+    let model: string | undefined;
+    const called = (status: number) => emit({ kind: 'call', host, method, path, status, ...(model === undefined ? {} : { 'gen_ai.request.model': model }) });
+    const deny = (reason: string) => {
+      emit({ kind: 'denied', host, method, path, reason });
+      answer(res, 403, reason);
+      called(403);
+    };
+
+    if (!routeAllows(route.allow, method, path)) return deny(`${method} ${path} is not on this route's list`);
+    const secret = env[route.credential];
+    if (!secret) return answer(res, 502, `${route.credential} is not set on this machine`), called(502);
+    let body: Buffer | undefined;
+    if (route.models) {
+      if (Number(req.headers['content-length']) > BODY_MAX) return deny('the body is over 32 MiB');
+      const chunks: Buffer[] = [];
+      let size = 0;
+      // ponytail: a chunked body past the cap ends the loop, which resets the box's connection before the 403 lands.
+      for await (const chunk of req as AsyncIterable<Buffer>) {
+        if ((size += chunk.length) > BODY_MAX) return deny('the body is over 32 MiB');
+        chunks.push(chunk);
+      }
+      body = Buffer.concat(chunks);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(body.toString('utf8'));
+      } catch {
+        return deny('the body is not JSON');
+      }
+      const named = (parsed as { model?: unknown } | null)?.model;
+      if (typeof named !== 'string') return deny('the body names no model');
+      model = named;
+      if (!route.models.includes(named)) return deny(`model ${named} is not approved`);
+    }
+
+    const headers = without(req.headers, [...HOP, ...BOX_KEYS, 'host']);
+    headers.host = host;
+    headers.authorization = `Bearer ${secret}`;
+    if (body) headers['content-length'] = body.length;
+    const out = d.request({ hostname: upstream.hostname, port: Number(upstream.port) || 443, method, path: target, headers });
+    relay(
+      out,
+      res,
+      (up) => {
+        res.writeHead(up.statusCode ?? 502, without(up.headers, HOP));
+        called(up.statusCode ?? 502);
+      },
+      () => (answer(res, 502, `${host} did not answer`), called(502)),
+    );
+    req.on('error', () => out.destroy());
+    if (body) out.end(body);
+    else req.pipe(out);
+  }
+
+  const routeServers = config.routes.map((route) => {
+    const upstream = new URL(route.upstream);
+    // A handler that throws must not take the proxy down: its request just ends.
+    return http.createServer((req, res) => void onRoute(route, upstream, req, res).catch(() => res.destroy()));
+  });
+
+  // Inbound: this machine reaches a server in a box of this run, by the box's name and port.
+  async function onInbound(req: http.IncomingMessage, res: http.ServerResponse) {
+    const token = env.LAMPROOM_PROXY_TOKEN;
+    if (!token || !sameSecret(req.headers['x-lamproom-token'], token)) return answer(res, 403, 'the inbound token is wrong');
+    // A box's name has no dot: the proxy, joined to bridge, would resolve an outside name too.
+    const box = /^([\w-]+):(\d{1,5})$/.exec(String(req.headers['x-lamproom-box'] ?? ''));
+    const port = Number(box?.[2]);
+    if (!box || !config.boxPrefix || !box[1].startsWith(config.boxPrefix) || port < 1 || port > 65535) return answer(res, 403, 'not a box of this run');
+    const name = box[1];
+    let ip: string;
+    try {
+      ip = await d.lookup(name); // boxes are internal, so no address check
+    } catch {
+      return answer(res, 502, `${name} does not resolve`);
+    }
+    const headers = { ...req.headers };
+    delete headers['x-lamproom-token'];
+    delete headers['x-lamproom-box'];
+    const out = http.request({ host: ip, port, method: req.method, path: req.url, headers });
+    relay(out, res, (up) => res.writeHead(up.statusCode ?? 502, up.headers), () => answer(res, 502, `${name}:${port} did not answer`));
+    req.on('error', () => out.destroy());
+    req.pipe(out);
+  }
+  const inbound = http.createServer((req, res) => void onInbound(req, res).catch(() => res.destroy()));
+
+  // Forwards: a box reaches a port on this machine at the same number on the proxy.
+  const own = new Set([config.connectPort, config.inboundPort, ...config.routes.map((r) => r.port)]);
+  const forwards = new Map<number, { server: net.Server; sockets: Set<Socket>; ready: Promise<void> }>();
+  const forward = async (port: number, at = port) => {
+    if (own.has(at)) throw new Error(`egress proxy: ${at} is its own port`);
+    const known = forwards.get(port);
+    if (known) return known.ready;
+    const sockets = new Set<Socket>();
+    const server = net.createServer({ allowHalfOpen: true }, (s) => join(s, net.connect({ port, host: config.forwardHost, allowHalfOpen: true }), sockets, open));
+    const ready = listenOn(server, at);
+    forwards.set(port, { server, sockets, ready });
+    try {
+      await ready;
+    } catch (e) {
+      forwards.delete(port);
+      throw e;
+    }
+  };
+  const unforward = async (port: number) => {
+    const f = forwards.get(port);
+    if (!f) return;
+    forwards.delete(port);
+    await f.ready.catch(() => {});
+    for (const s of f.sockets) s.destroy();
+    await closeServer(f.server);
+  };
+
   const proxy: Proxy = {
     allow: (hosts) => void egress.push(...hosts),
-    forward: () => Promise.reject(new Error('egress proxy: forwards are not implemented yet')),
-    unforward: () => Promise.reject(new Error('egress proxy: forwards are not implemented yet')),
-    close: () =>
-      new Promise<void>((resolve) => {
-        for (const s of open) s.destroy();
-        server.close(() => resolve());
-        server.closeAllConnections();
-      }),
+    forward,
+    unforward,
+    close: async () => {
+      for (const s of open) s.destroy();
+      await Promise.all([...[server, inbound, ...routeServers].map(closeServer), ...[...forwards.keys()].map(unforward)]);
+    },
   };
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(config.connectPort, () => {
-      server.off('error', reject);
-      emit({ kind: 'ready' });
-      resolve(proxy);
-    });
-  });
+  try {
+    await listenOn(server, config.connectPort);
+    await listenOn(inbound, config.inboundPort);
+    for (const [i, route] of config.routes.entries()) await listenOn(routeServers[i], route.port);
+    for (const port of config.forwards) await forward(port);
+  } catch (e) {
+    await proxy.close();
+    throw e;
+  }
+  emit({ kind: 'ready' });
+  return proxy;
 }
