@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkUpdates, installedDir, installPreview, listPlugins, previewPlugin, removePlugin, urlName, usedBy } from '../src/library.ts';
+import { modelRules } from '../src/models.ts';
 
 const git = (cwd: string, ...args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8' }).stdout.trim();
 const skill = (name: string, more = '') => `---\nname: ${name}\ndescription: ${name} it.\n${more}---\nDo ${name}.\n`;
@@ -240,4 +241,14 @@ test('check for updates records what each remote has now, and reports an unreach
   assert.ok(audit.checkedAt);
   assert.deepEqual(Object.keys(errors), ['lost']);
   assert.match(errors.lost, /does not appear to be a git repository/);
+});
+
+test('the rules every check uses find the library plugins, and nothing else', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id));
+  const rules = modelRules(s.data);
+  assert.equal(rules.libraryPlugin?.('audit'), join(s.data, 'skills', 'audit', r.head));
+  assert.equal(rules.libraryPlugin?.('ghost'), undefined);
+  assert.equal(rules.libraryPlugin?.('../../etc'), undefined);
 });

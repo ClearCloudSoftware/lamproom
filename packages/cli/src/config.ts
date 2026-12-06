@@ -35,17 +35,20 @@ export interface RunConfig {
 export type LoadResult = { ok: true; config: RunConfig } | { ok: false; errors: string[] };
 
 /**
- * The app's rules for OpenCode's models (`models.ts` builds them from the approved list): `problem` says why a model
+ * The app's rules a check reads from the data folder: OpenCode's models, and the library's plugins (`models.ts` builds
+ * them from the approved list and the library): `problem` says why a model
  * may not run, `warning` what a step on it should be warned of (a free model's privacy, a local one's small window).
  * `resolveClass`: the model and effort a class gives on a CLI under the profile in use, or why it gives none.
  * `efforts`: the levels `model` takes on `cli`; undefined when the list is unknown or the model is not in it.
- * Absent, as in tests, no model is checked and no class is resolved.
+ * `libraryPlugin`: the installed commit's folder of library plugin `name`; undefined when the library has none.
+ * Absent, as in tests, no model is checked, no class is resolved and the library is not asked.
  */
 export interface ModelRules {
   problem(model: string): string | undefined;
   warning(model: string): string | undefined;
   resolveClass?(cls: ModelClass, cli: Harness): { model: string; effort?: Effort; profile: Profile } | { error: string };
   efforts?(cli: Harness, model: string): Effort[] | undefined;
+  libraryPlugin?(name: string): string | undefined;
 }
 
 export const RunSchema = z.strictObject({
@@ -278,6 +281,7 @@ export function configFromObject(
     pluginDirs.forEach((d, i) => basename(d) === SKILLS_PLUGIN && errors.push(`plugins.${i}: plugin folder name "${SKILLS_PLUGIN}" is reserved for skills`));
   }
   let invocation = y.skill;
+  let library: { name: string; dir: string; plugin: Plugin } | undefined;
   if (y.skill !== undefined && !y.skill.startsWith('/')) errors.push('skill: must start with "/"');
   else if (y.skill !== undefined && !y.skill.includes(':')) {
     const name = y.skill.slice(1);
@@ -285,9 +289,15 @@ export function configFromObject(
     if (skills.some((s) => s.name === name)) invocation = `/${SKILLS_PLUGIN}:${name}`;
     else if (!(y.skills ?? []).some((p) => basename(toAbs(p, baseDir)) === name)) errors.push(`skill: no skill "${name}" in skills`);
   } else if (y.skill !== undefined) {
-    // A plugin not in plugins: is the agent's own, and goes unchecked.
+    // A plugin not in plugins: is looked up in the library, which mounts its installed commit. Without the library
+    // (tests, callers that pass no rules) it is the agent's own, and goes unchecked.
     const [plugin, name] = y.skill.slice(1).split(':');
-    const p = plugins.find((x) => x?.name === plugin);
+    let p = plugins.find((x) => x?.name === plugin);
+    if (!p && plugin !== SKILLS_PLUGIN && models?.libraryPlugin) {
+      const dir = models.libraryPlugin(plugin);
+      if (dir) library = { name: plugin, dir, plugin: (p = readPlugin(dir)) };
+      else errors.push(`skill: no plugin "${plugin}" in plugins: or in the library; install it on the Library page`);
+    }
     if (p && !p.skills.includes(name)) {
       if (!p.commands.includes(name)) errors.push(`skill: plugin "${plugin}" has no skill or command "${name}"`);
       else if (y.adapter === 'opencode') errors.push(`skill: "${name}" is a command of plugin "${plugin}", and OpenCode loads only skills (SKILL.md)`);
@@ -334,8 +344,9 @@ export function configFromObject(
   };
   if (y.effort) spec.effort = y.effort;
   if (y.system_prompt !== undefined) spec.systemPrompt = y.system_prompt;
-  if (y.plugins) {
+  if (y.plugins || library) {
     spec.capabilities = pluginDirs.map((p, i) => ({ id: plugins[i]!.name, provider: y.adapter, mount: { kind: 'plugin_dir', path: real(p), skills: plugins[i]!.skillRoots } }));
+    if (library) spec.capabilities.push({ id: library.name, provider: y.adapter, mount: { kind: 'plugin_dir', path: real(library.dir), skills: library.plugin.skillRoots } });
   }
   if (y.permissions?.allow || y.permissions?.deny) {
     spec.toolPolicy = {

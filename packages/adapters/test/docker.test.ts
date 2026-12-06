@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -84,4 +84,24 @@ test('killing the docker client stops the container and what it started', { skip
   await new Promise((r) => setTimeout(r, 1000));
   const left = spawnSync('docker', ['ps', '--no-trunc', '--filter', 'status=running', '--format', '{{.Command}}'], { encoding: 'utf8' }).stdout;
   assert.ok(!left.includes(marker), 'its container is still running');
+});
+
+test('dockerArgs: a read-only mount below a hidden folder is still mounted, over the tmpfs that hides the rest', () => {
+  const plugin = { source: '/app/data/skills/audit/abc', target: '/app/data/skills/audit/abc', readOnly: true };
+  const a = dockerArgs({ ...PROFILE, hide: ['/app/data'], mounts: [{ source: '/app', target: '/app', readOnly: true }, plugin] }, 'sh', [], '/w', []).join(' ');
+  assert.ok(a.includes('--tmpfs /app/data'), a);
+  assert.ok(a.includes('-v /app/data/skills/audit/abc:/app/data/skills/audit/abc:ro'), a);
+});
+
+test('a box sees a plugin mounted below the hidden data folder, and nothing else of that folder', { skip: noDocker }, async () => {
+  const app = realpathSync(mkdtempSync(join(tmpdir(), 'lr-docker-app-')));
+  const work = realpathSync(mkdtempSync(join(tmpdir(), 'lr-docker-work-')));
+  const plugin = join(app, 'data', 'skills', 'audit', 'abc');
+  mkdirSync(plugin, { recursive: true });
+  writeFileSync(join(plugin, 'SKILL.md'), 'audit');
+  writeFileSync(join(app, 'data', 'api-key'), 'secret');
+  const host = dockerExecHost({ ...PROFILE, hide: [join(app, 'data')], mounts: [{ source: app, target: app, readOnly: true }, { source: plugin, target: plugin, readOnly: true }] });
+  const { out, code } = await done(host.spawn('sh', ['-c', `cat ${plugin}/SKILL.md; echo; ls ${app}/data`], { cwd: work }));
+  assert.equal(code, 0, out);
+  assert.deepEqual(out.trim().split('\n'), ['audit', 'skills']);
 });

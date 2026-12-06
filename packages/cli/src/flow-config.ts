@@ -250,7 +250,8 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
     }
     const plugin = merged.skill?.includes(':') ? merged.skill.slice(1).split(':')[0] : undefined;
     const listed = (merged.plugins ?? []).map((p) => toAbs(p, recipeDir)).filter(isDir);
-    if (plugin && !listed.some((d) => readPlugin(d).name === plugin)) {
+    // With the library, configFromObject looks the plugin up there and refuses it when it is in neither.
+    if (plugin && !models?.libraryPlugin && !listed.some((d) => readPlugin(d).name === plugin)) {
       warnings.push(`${at}.skill: plugin "${plugin}" is not in plugins:, so nothing checks it; the agent must already have it`);
     }
     // A recipe runs in many folders: its write roots are paths inside whichever one, relative to it.
