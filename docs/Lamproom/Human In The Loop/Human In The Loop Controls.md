@@ -61,7 +61,7 @@ Keys are ignored while focus is in an input or textarea, or with `⌘`/`Ctrl`/`A
 > - **Accessibility is thin.** The mockup gives `aria-label`s to the number and text fields and the pips, `aria-expanded` to card headers and `aria-pressed` to the filter chips, and has a `:focus-visible` outline, `prefers-reduced-motion` support and `aria-hidden` icons. Option buttons have no group role, the toast has no `role="status"` or `aria-live`, and the 1 s re-render resets focus. Backlog Story 9.4 asks for *"labels for every control"*. See #35.
 
 > [!check] As built (2026-12-06, feature/inbox)
-> All three are fixed in `/inbox`. `↵` never approves or retries: it sends a question or batch and opens a paused card's run, and a gate takes `a` (approve) and `r` (send back, which needs a reason). `⌘↵` or `Ctrl+↵` sends from inside a field, and `esc` leaves the field. A key typed into a field always stays there (`keyAction` in `app/inbox/model.ts`). React keeps focus across updates, option groups have `role="group"` with `aria-pressed` options, and the line saying a card closed elsewhere is `aria-live`.
+> All three are fixed in `/inbox`. `↵` never approves or retries: it sends a question or batch and opens a paused card's run, and a gate takes `a` (approve) and `r` (send back: it opens the note, and `↵` there sends back once the reason is typed; `↵` in a note you clicked into does nothing). `⌘↵` or `Ctrl+↵` sends from inside a field, and `esc` leaves the field. A key typed into a field always stays there (`keyAction` in `app/inbox/model.ts`). React keeps focus across updates, option groups have `role="group"` with `aria-pressed` options, and the line saying a card closed elsewhere is `aria-live`.
 
 ## The key maps across sources
 

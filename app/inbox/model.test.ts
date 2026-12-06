@@ -72,3 +72,9 @@ test('how long a card has waited', () => {
   const ago = (s: number) => new Date(now - s * 1000).toISOString();
   assert.deepEqual([waited(ago(41), now), waited(ago(9 * 60 + 41), now), waited(ago(95 * 60), now), waited('', now)], ['41s', '9m 41s', '1h 35m', '']);
 });
+
+test('an optional question counts when left blank or answered, never with text that is not an answer', () => {
+  const opt: Question = { ...num, required: false };
+  assert.deepEqual([isAnswered(opt, undefined), isAnswered(opt, ''), isAnswered(opt, ' 12 '), isAnswered(opt, '12abc'), isAnswered(opt, '50,000')], [true, true, true, false, false]);
+  assert.deepEqual([isAnswered(text, '  '), isAnswered({ ...many, required: false }, [])], [true, true]);
+});

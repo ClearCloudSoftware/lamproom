@@ -76,6 +76,8 @@ export function Inbox() {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [hosts, setHosts] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // ↵ in a gate's note sends it back only after `r` opened the note for that: a note typed to go with an approval must not reject.
+  const [armed, setArmed] = useState<string>();
 
   const card = cards.find((c) => c.key === open);
   // The host a failed sandboxed step was likely refused, read from its run only while its card is open.
@@ -158,6 +160,7 @@ export function Inbox() {
     } else if (action === 'sendBack') {
       if (card.kind !== 'gate' || !offers(card, 'reject')) return;
       noteRef.current?.focus();
+      setArmed(card.key);
     }
     e.preventDefault();
   });
@@ -280,6 +283,8 @@ export function Inbox() {
                         host={hostOf(c)}
                         noteRef={noteRef}
                         busy={busy}
+                        armed={armed === c.key}
+                        onDisarm={() => setArmed(undefined)}
                         onNote={(v) => setNotes((m) => ({ ...m, [c.key]: v }))}
                         onHost={(v) => setHosts((m) => ({ ...m, [c.key]: v }))}
                         onDecide={(d) => decide(c, d)}
@@ -451,6 +456,9 @@ function GateBody({ noteRef, ...p }: {
   host: string;
   noteRef: RefObject<HTMLInputElement | null>;
   busy: boolean;
+  /** `r` opened the note: ↵ in it sends back. */
+  armed: boolean;
+  onDisarm: () => void;
   onNote: (v: string) => void;
   onHost: (v: string) => void;
   onDecide: (decision: string) => void;
@@ -476,13 +484,14 @@ function GateBody({ noteRef, ...p }: {
           className="mt-[9px] flex max-w-[62ch]"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!failure && sendsBack && p.note.trim()) p.onDecide('reject');
+            if (!failure && sendsBack && p.armed && p.note.trim()) p.onDecide('reject');
           }}
         >
           <Input
             ref={noteRef}
             value={p.note}
             onChange={(e) => p.onNote(e.target.value)}
+            onBlur={p.onDisarm}
             placeholder={failure ? 'A note for the next run' : 'Why it goes back, or a note for the next run'}
             aria-label={noteQ.prompt}
             className="bg-card"

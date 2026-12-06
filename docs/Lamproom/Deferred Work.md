@@ -364,11 +364,18 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 3. **Oldest first** (OQ #2), with paused cards after the live ones.
 4. **No *Waiting on me / Everyone*** and no *waiting on <who>* (OQ #4). Lamproom has no people.
 5. **`↵` never spends money** (OQ #29). It sends a question or batch and opens a paused card's run. A gate takes `a` and `r`; Retry and Fail are buttons you Tab to.
-6. **Send back needs a reason** (OQ #27). The button stays off until the note has text.
+6. **Send back needs a reason** (OQ #27). The button stays off until the note has text. `↵` in the note sends back only after `r` opened it; a note you clicked into and typed (meant for an approval, say) never sends back on `↵`. The plan had any `↵` there send back, which broke call 5.
 7. **`⌘↵` or `Ctrl+↵` sends from inside a field, and `esc` leaves the field** (OQ #30).
 8. **The side panel shows only *running now*** (OQ #32). *Costing you*, *next decision*, *answered today* and *recently answered* need figures Lamproom doesn't keep; the costs page (not built) brings the burn rate.
 9. **An *escalated* chip, but no countdown.** A card shows *escalated* once Slack has it.
 10. **No number default, unit or placeholder** (OQ #12). `Question` has no such fields.
 11. **Runs started without `--page`** write no asks, so they don't reach the inbox, just as they don't escalate.
 
-Known limit: the rail's Inbox count and the page are read a few seconds apart, since the rail polls every 5 s and the page follows the push.
+Known limits, and the final review's minor findings, not fixed:
+
+- The rail's Inbox count and the page are read a few seconds apart, since the rail polls every 5 s and the page follows the push. The rail also counts asks of a run whose host doesn't take page answers, and runs the page skips as unreadable.
+- `answerAsk` and `stopRun` still read the whole run with `readRun`, logs included (`packages/cli/src/flow-logs.ts`). A run with an unreadable log shows a card that answers with a 500. `readBrief` has all `answerAsk` needs.
+- The server's `answerAsk` accepts `[]` for a required pick-many and blank text for required text. The inbox never sends those; the run page and a direct POST could.
+- A number is read with `Number()`, so `0x10` counts as 16.
+- When a host dies while you're on its gate, the status bar says the card closed, though the same gate comes back at the bottom as a paused card.
+- The *no longer waiting on you* line can show for your own answer, if the host takes it and the pushed refetch lands before the POST returns.

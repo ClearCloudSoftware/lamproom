@@ -21,8 +21,11 @@ function fits(q: Question, v: unknown): boolean {
   }
 }
 
-/** True when `v` answers `q`. An optional question always counts. Text needs non-blank text; a number, text that parses as a finite number (or a number); a pick-many, at least one of its options; a pick-one, one of its options; a yes/no, a boolean. */
-export const isAnswered = (q: Question, v: unknown): boolean => q.required === false || fits(q, v);
+/** Nothing given: unset, blank text, or no options picked. */
+const blank = (v: unknown) => v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
+
+/** True when `v` answers `q`. An optional question counts when left blank, never with text that isn't an answer (`12abc` in a number). Text needs non-blank text; a number, text that parses as a finite number (or a number); a pick-many, at least one of its options; a pick-one, one of its options; a yes/no, a boolean. */
+export const isAnswered = (q: Question, v: unknown): boolean => fits(q, v) || (q.required === false && blank(v));
 
 /** Every question is answered: this lights up Send and Submit all. */
 export const ready = (questions: Question[], values: Record<string, unknown>): boolean => questions.every((q) => isAnswered(q, values[q.id]));

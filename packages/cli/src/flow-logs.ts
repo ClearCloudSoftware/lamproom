@@ -49,7 +49,7 @@ export function listRuns(runsDir: string): RunSummary[] {
     .map((name) => {
       const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string } } | undefined;
       const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[]; steps?: Record<string, { state?: string; gate?: unknown }> } | undefined;
-      const spentUsd = (state?.runs ?? []).reduce((n, r) => n + countedCost(r.costUsd), 0);
+      const spentUsd = (Array.isArray(state?.runs) ? state.runs : []).reduce((n, r) => n + countedCost(r?.costUsd), 0); // a box can write state.json: any shape
       const status = statusOf(join(runsDir, name));
       const inbox =
         status === 'waiting'

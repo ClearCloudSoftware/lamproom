@@ -34,6 +34,10 @@ export interface RunningStep { run: string; flow: string; project?: string; step
 export interface Inbox { cards: InboxCard[]; running: RunningStep[] }
 
 const LIVE = new Set(['starting', 'running', 'waiting']);
+/** A run folder is writable by an agent in a Trusted run, so every field the page renders is checked to be text. */
+const text = (v: unknown) => (typeof v === 'string' ? v : '');
+const clean = (g: Gate | undefined): Gate | undefined =>
+  g && { ...g, reason: text(g.reason), evidence: Array.isArray(g.evidence) && g.evidence.every((e) => typeof e === 'string') ? g.evidence : [] };
 
 export function readInbox(runsDir: string, dataDir: string): Inbox {
   const escalations = readEscalations(dataDir).asks;
@@ -41,35 +45,49 @@ export function readInbox(runsDir: string, dataDir: string): Inbox {
   const running: RunningStep[] = [];
   for (const summary of listRuns(runsDir)) {
     if (summary.inbox === 0 && !LIVE.has(summary.status)) continue;
-    const run = readBrief(runsDir, summary.name);
-    if (!run) continue;
+    try {
+      cardsOf(summary.name);
+    } catch {
+      // a run folder of an odd shape (pinned by an older Lamproom, or written by an agent) hides only its own cards
+    }
+  }
+  function cardsOf(name: string) {
+    const run = readBrief(runsDir, name);
+    if (!run) return;
     let project: string | undefined;
     try {
-      project = findProject(dataDir, run.folder)?.name;
+      project = text(findProject(dataDir, run.folder)?.name) || undefined;
     } catch {
       // a projects.json that does not parse: the card goes without its project
     }
-    const base = { run: run.name, flow: run.flow, ...(project && { project }) };
+    const base = { run: run.name, flow: text(run.flow), ...(project && { project }) };
+    const found: InboxCard[] = [];
+    const live: RunningStep[] = [];
     if (LIVE.has(run.status))
-      for (const s of run.steps) if (s.state === 'running') running.push({ ...base, step: s.name, model: s.kind === 'ai' ? (s.model ?? '') : 'shell' });
+      for (const s of run.steps) if (s.state === 'running') live.push({ ...base, step: s.name, model: s.kind === 'ai' ? text(s.model) : 'shell' });
     if (run.status === 'paused') {
-      for (const s of run.steps)
-        if (s.state === 'awaiting_approval' && s.gate) cards.push({ ...base, key: `${run.name}/${s.name}`, kind: 'paused', step: s.name, since: '', summary: s.gate.reason, gate: s.gate, escalated: false });
-      continue;
+      for (const s of run.steps) {
+        const gate = s.state === 'awaiting_approval' ? clean(s.gate) : undefined;
+        if (gate) found.push({ ...base, key: `${run.name}/${s.name}`, kind: 'paused', step: s.name, since: '', summary: gate.reason, gate, escalated: false });
+      }
+    } else if (run.status === 'waiting' && run.page) {
+      for (const ask of run.asks) {
+        if (!ask.questions.length) continue; // nothing to answer
+        const step = askStep(ask) ?? '';
+        const key = `${run.name}/${ask.id}`;
+        const escalated = !!escalations[key]?.ts && !escalations[key]?.closed;
+        const common = { ...base, key, step, since: ask.at, ask, escalated };
+        if (isGateAsk(ask)) {
+          const gate = clean(run.steps.find((s) => s.name === step)?.gate);
+          const kind = gate?.kind === 'escalation' || gate?.kind === 'run_failed' ? 'failure' : 'gate';
+          found.push({ ...common, kind, summary: gate?.reason || ask.questions[0].prompt.slice(step.length + 2), ...(gate && { gate }) });
+        } else if (ask.questions.length === 1) found.push({ ...common, kind: 'question', summary: ask.questions[0].prompt });
+        else found.push({ ...common, kind: 'batch', summary: `${ask.questions.length} questions from one step — answer them together` });
+      }
     }
-    if (run.status !== 'waiting' || !run.page) continue;
-    for (const ask of run.asks) {
-      const step = askStep(ask) ?? '';
-      const key = `${run.name}/${ask.id}`;
-      const escalated = !!escalations[key]?.ts && !escalations[key]?.closed;
-      const common = { ...base, key, step, since: ask.at, ask, escalated };
-      if (isGateAsk(ask)) {
-        const gate = run.steps.find((s) => s.name === step)?.gate;
-        const kind = gate?.kind === 'escalation' || gate?.kind === 'run_failed' ? 'failure' : 'gate';
-        cards.push({ ...common, kind, summary: gate?.reason ?? ask.questions[0].prompt.slice(step.length + 2), ...(gate && { gate }) });
-      } else if (ask.questions.length === 1) cards.push({ ...common, kind: 'question', summary: ask.questions[0].prompt });
-      else cards.push({ ...common, kind: 'batch', summary: `${ask.questions.length} questions from one step — answer them together` });
-    }
+    // Pushed only once the whole run read cleanly: a throw part-way leaves none of its cards.
+    cards.push(...found);
+    running.push(...live);
   }
   // Timed cards oldest first, then live ones without a time, then paused ones; ties by key.
   const rank = (c: InboxCard) => (c.kind === 'paused' ? 2 : Number.isNaN(Date.parse(c.since)) ? 1 : 0);
