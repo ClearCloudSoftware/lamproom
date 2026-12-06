@@ -34,7 +34,13 @@ test('dockerArgs: the gvisor tier runs under runsc, the container tier does not'
   assert.ok(!pair(dockerArgs(PROFILE, 'sh', [], '/w', [])));
 });
 
-test('dockerArgs refuses an egress allowlist: there is no proxy to enforce it', () => {
+test('dockerArgs: a box on the proxy joins the run network under its name and publishes nothing', () => {
+  const a = dockerArgs({ ...PROFILE, egressAllow: ['registry.npmjs.org'] }, 'x', [], '/w', [], [4096], { network: 'lr-net-1', name: 'lr-box-1-aaaaaa' }).join(' ');
+  assert.ok(a.includes('--network lr-net-1') && a.includes('--name lr-box-1-aaaaaa'));
+  assert.ok(!a.includes('-p ') && !a.includes('--network none'));
+});
+
+test('dockerArgs refuses an allowlist without the run proxy', () => {
   assert.throws(() => dockerArgs({ ...PROFILE, egressAllow: ['api.anthropic.com'] }, 'sh', [], '/w', []), /egress proxy/);
   assert.throws(() => dockerArgs({ ...PROFILE, image: undefined }, 'sh', [], '/w', []), /no image/);
 });
@@ -84,4 +90,53 @@ test('killing the docker client stops the container and what it started', { skip
   await new Promise((r) => setTimeout(r, 1000));
   const left = spawnSync('docker', ['ps', '--no-trunc', '--filter', 'status=running', '--format', '{{.Command}}'], { encoding: 'utf8' }).stdout;
   assert.ok(!left.includes(marker), 'its container is still running');
+});
+
+/** A stand-in `docker` that prints its argv and the token it was given. */
+function fakeDocker(): string {
+  const path = join(mkdtempSync(join(tmpdir(), 'lr-fake-docker-')), 'docker');
+  writeFileSync(path, '#!/usr/bin/env node\nconsole.log(JSON.stringify({ argv: process.argv.slice(2), token: process.env.CLAUDE_CODE_OAUTH_TOKEN }));\n', { mode: 0o755 });
+  return path;
+}
+
+const PROXY = {
+  network: 'lr-net-ab12cd34',
+  hostName: 'lr-proxy-ab12cd34',
+  boxPrefix: 'lr-box-ab12cd34-',
+  env: { CLAUDE_CODE_OAUTH_TOKEN: 'fake', HTTPS_PROXY: 'http://lr-proxy-ab12cd34:3128' },
+  routes: { 'api.anthropic.com': 'http://lr-proxy-ab12cd34:8081' },
+  inbound: { url: 'http://127.0.0.1:49152', token: 'tok' },
+  forward: async (port: number) => {
+    forwarded.push(port);
+    return async () => {};
+  },
+};
+const forwarded: number[] = [];
+
+test('a proxied box gets the fake even when this machine and the caller hold the real token', async () => {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = 'real';
+  try {
+    const host = dockerExecHost({ ...PROFILE, egressAllow: ['registry.npmjs.org'], env: ['CLAUDE_CODE_OAUTH_TOKEN'] }, { docker: fakeDocker(), proxy: PROXY });
+    const { out } = await done(host.spawn('sh', [], { cwd: '/w', env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: 'real' } }));
+    const seen = JSON.parse(out);
+    assert.equal(seen.token, 'fake');
+    assert.ok(seen.argv.some((x: string, i: number) => x === '-e' && seen.argv[i + 1] === 'CLAUDE_CODE_OAUTH_TOKEN'));
+    assert.ok(!out.includes('real'));
+  } finally {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  }
+});
+
+test("endpoint names the box the last spawn started; expose asks the proxy; hostName and routes are the proxy's", async () => {
+  const host = dockerExecHost({ ...PROFILE, egressAllow: ['registry.npmjs.org'] }, { docker: fakeDocker(), proxy: PROXY });
+  await assert.rejects(host.endpoint!(4096), /no box/);
+  const { out } = await done(host.spawn('sh', [], { cwd: '/w' }));
+  const { argv } = JSON.parse(out);
+  const name = argv[argv.indexOf('--name') + 1];
+  assert.match(name, /^lr-box-ab12cd34-[0-9a-f]{6}$/);
+  assert.deepEqual(await host.endpoint!(4096), { url: 'http://127.0.0.1:49152', headers: { 'x-lamproom-token': 'tok', 'x-lamproom-box': `${name}:4096` } });
+  await host.expose!(11434);
+  assert.deepEqual(forwarded, [11434]);
+  assert.equal(host.hostName, 'lr-proxy-ab12cd34');
+  assert.deepEqual(host.routes, PROXY.routes);
 });

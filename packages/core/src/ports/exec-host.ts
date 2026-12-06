@@ -20,7 +20,7 @@ export interface SandboxProfile {
   tier: IsolationTier;
   /** Base image for container/microVM tiers. */
   image?: string;
-  /** Domains reachable from inside; default-deny everything else. `[]` = fully offline; `['*']` = open, until the egress proxy exists. */
+  /** Domains reachable from inside; default-deny everything else. `[]` = offline; a list = only these hosts, through the run's egress proxy; `['*']` = open, until the proxy is the only way. */
   egressAllow: string[];
   /** Physical backstop to the logical max_turns / max_budget_usd caps. */
   limits?: { memoryMb?: number; cpus?: number; pids?: number; wallClockMs?: number };
@@ -42,6 +42,8 @@ export interface ExecHost {
   readonly tmpDir?: string;
   /** The name the process reaches this machine by, for a server here such as Ollama. Absent: the process runs here, and uses the server's own address. */
   readonly hostName?: string;
+  /** Where the process reaches a model API through a proxy that adds its credential, by API host. */
+  readonly routes?: Readonly<Record<string, string>>;
   /**
    * Every tier spawns a local process (the CLI itself, or `docker exec -i …`),
    * so a Node child process with piped stdio is the handle. Providers need
@@ -59,6 +61,8 @@ export interface ExecHost {
   exists?(path: string): Promise<boolean>;
   /** How this machine reaches a port the process listens on; absent: 127.0.0.1 (published, for docker). */
   endpoint?(port: number): Promise<{ url: string; headers?: Record<string, string> }>;
+  /** Makes this machine's `port` reachable from the process at `hostName`:`port` until the returned function runs. Absent: the process reaches it directly. */
+  expose?(port: number): Promise<() => Promise<void>>;
   /**
    * For a sandbox that cannot dial this machine: connections to `boxSocket` inside it reach `hostSocket` here.
    * Absent where the box can reach this machine itself.
