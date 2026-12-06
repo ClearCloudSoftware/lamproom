@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
-import { killTree, posixShell } from '@lamproom/adapters';
+import { DOCKER_HOST_NAME, killTree, posixShell } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, ApprovalCall, ExecHost, Outcome, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
@@ -55,8 +55,8 @@ export interface ExecContext {
   temps?: Set<string>;
   /** The project's recalled memory for an attempt of `step` (prompt part 7), from its task and prompt; absent when memory is off. */
   recall?(step: string, query: string): string | undefined;
-  /** OpenCode config a step's model needs beyond the step's own (`models.ts`), for where the step runs; absent: none. */
-  opencodeConfig?(model: string, hostName?: string): Record<string, unknown> | undefined;
+  /** OpenCode config a step's model needs beyond the step's own (`models.ts`), for where the step runs and its proxy's routes; absent: none. */
+  opencodeConfig?(model: string, hostName?: string, routes?: Readonly<Record<string, string>>): Record<string, unknown> | undefined;
 }
 
 /** Lamproom's own code an agent box mounts read-only: the shim and the adapters' plugins, and their dependencies (pnpm's links stay inside these two). */
@@ -291,6 +291,7 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
     let hostDir: string | undefined;
     let tunnel: { close(): void } | undefined;
     let broker: Awaited<ReturnType<typeof startBroker>> | undefined;
+    let unexpose: (() => Promise<void>) | undefined;
     const noRun = (error: string): RunEnd => {
       const result: RunResult = { usage: ZERO_USAGE, exitCode: 1, error };
       log('result', { result });
@@ -329,7 +330,8 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
           tunnel = await exec.tunnel!(join(tmp, 'ask.sock'), askAddress(hostDir!));
           spec.exec = exec;
         } else if (token) {
-          spec = await withAsking(config, `host.docker.internal:${broker.port}`, tmp, { ...outcome, LAMPROOM_ASK_TOKEN: token }, 'node');
+          // A box behind its run's egress proxy dials the proxy, which forwards the broker's port to this machine.
+          spec = await withAsking(config, `${ctx.sandbox!({ online: true }).hostName ?? DOCKER_HOST_NAME}:${broker.port}`, tmp, { ...outcome, LAMPROOM_ASK_TOKEN: token }, 'node');
         } else {
           spec = await withAsking(config, askAddress(tmp), tmp, outcome);
         }
@@ -337,10 +339,11 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
           // Lamproom's own code (the ask_user shim, OpenCode's guard plugin) and the step's plugins, at their host paths.
           const plugins = (spec.capabilities ?? []).flatMap((c) => (c.mount.kind === 'plugin_dir' && !inside(tmp!, c.mount.path) ? [c.mount.path] : []));
           spec.exec = ctx.sandbox({ online: true, tmpDir: tmp, mounts: [...LAMPROOM_CODE, ...plugins] });
+          unexpose = await spec.exec.expose?.(broker.port!); // this run's broker only, while it runs
         }
-        // A local model's provider, pointed at Ollama from where the step runs, known only now that spec.exec is.
-        const native = config.adapter === 'opencode' && ctx.opencodeConfig?.(spec.model, spec.exec?.hostName);
-        if (native) spec.capabilities = [...(spec.capabilities ?? []), { id: 'ollama', provider: 'opencode', mount: { kind: 'native', config: native } }];
+        // The model's provider, pointed at Ollama or the proxy's route from where the step runs, known only now that spec.exec is.
+        const native = config.adapter === 'opencode' && ctx.opencodeConfig?.(spec.model, spec.exec?.hostName, spec.exec?.routes);
+        if (native) spec.capabilities = [...(spec.capabilities ?? []), { id: isLocal(spec.model) ? 'ollama' : 'openrouter', provider: 'opencode', mount: { kind: 'native', config: native } }];
       } catch (e) {
         return noRun(`cannot set up the run: ${(e as Error).message}`);
       }
@@ -410,6 +413,7 @@ export function execAi(config: RunConfig, run: RunCommand, produces: string[], c
       approving.abort();
       tunnel?.close();
       await broker?.close();
+      await unexpose?.().catch(() => {}); // a proxy that has exited has dropped the forward already
       logger?.close();
       if (hostDir) rmSync(hostDir, { recursive: true, force: true });
       if (tmp) {

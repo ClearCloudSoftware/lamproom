@@ -20,7 +20,7 @@ export interface SandboxProfile {
   tier: IsolationTier;
   /** Base image for container/microVM tiers. */
   image?: string;
-  /** Domains reachable from inside; default-deny everything else. `[]` = offline; a list = only these hosts, through the run's egress proxy; `['*']` = open, until the proxy is the only way. */
+  /** Domains reachable from inside; default-deny everything else. `[]` = offline; a list = only these hosts, through the run's egress proxy. */
   egressAllow: string[];
   /** Physical backstop to the logical max_turns / max_budget_usd caps. */
   limits?: { memoryMb?: number; cpus?: number; pids?: number; wallClockMs?: number };

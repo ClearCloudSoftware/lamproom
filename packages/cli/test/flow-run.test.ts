@@ -9,8 +9,8 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, FlowState, NormalizedEvent, Question, RunResult, RunSpec } from '@lamproom/core';
-import { dockerArgs, hostExecHost, ReplayProvider } from '@lamproom/adapters';
-import type { Box } from '@lamproom/adapters';
+import { CREDENTIALS, DOCKER_HOST_NAME, dockerArgs, hostExecHost, ReplayProvider } from '@lamproom/adapters';
+import type { Box, BoxProxy, ProxyEvent, RunProxyOptions } from '@lamproom/adapters';
 import { askBroker } from '@lamproom/ask-user';
 import { processStart } from '../src/flow-exec.ts';
 import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
@@ -121,6 +121,7 @@ function setup(yaml = DELIVERY, plays: Record<string, Play[]> = {}) {
     signals,
     exit: (c) => exits.push(c),
     now: () => new Date(2026, 9, 18, 9, 5, 7),
+    ...fakeProxy().deps, // a docker run never starts a real proxy here
   };
   const runDir = join(base, 'runs', STAMPED);
   const state = () => JSON.parse(readFileSync(join(runDir, 'state.json'), 'utf8')) as FlowState;
@@ -1188,6 +1189,110 @@ test('a missing credential is a warning, not an error', async () => {
   assert.ok(s.out.includes('-- warning: sandbox: CLAUDE_CODE_OAUTH_TOKEN is not set; steps that need it will fail'), s.out.join('\n'));
 });
 
+// --- runtime: docker, with a fake egress proxy: every call is recorded, and `events` reach the run as it opens.
+
+function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[] } = {}) {
+  const opened: RunProxyOptions[] = [];
+  const calls: string[] = [];
+  const deps: Pick<RunDeps, 'openRunProxy' | 'pruneProxyNetworks'> = {
+    pruneProxyNetworks: async () => void calls.push('prune'),
+    openRunProxy: async (opts) => {
+      opened.push(opts);
+      calls.push('open');
+      for (const e of o.events ?? []) opts.onEvent(e);
+      return {
+        id: 'test',
+        network: 'lr-net-test',
+        hostName: 'lr-proxy-test',
+        boxPrefix: 'lr-box-test-',
+        env: {},
+        routes: {},
+        inbound: { url: 'http://127.0.0.1:1', token: 't' },
+        missing: o.missing ?? [],
+        allow: async (hosts) => void calls.push(`allow:${hosts.join(',')}`),
+        forward: async () => (calls.push('forward'), async () => void calls.push('unforward')),
+        close: async () => void calls.push('close'),
+      };
+    },
+  };
+  return { opened, calls, deps };
+}
+
+/** `setup` for a Normal project, so the run is boxed in docker, with Docker, the token and the proxy faked. */
+function normalSetup(t: { after: (fn: () => void) => void }, yaml: string, plays: Record<string, Play[]> = {}, proxy = fakeProxy()) {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(yaml, plays);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  Object.assign(s.deps, proxy.deps);
+  return { ...s, proxy };
+}
+
+test("a docker flow with an agent opens one proxy with the run's lists, prints it and closes it at the end", async (t) => {
+  const s = normalSetup(t, ONE_BUILD);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.equal(s.proxy.opened.length, 1);
+  const [o] = s.proxy.opened;
+  assert.deepEqual([o.egress, o.credentials, o.forwards], [[], ['CLAUDE_CODE_OAUTH_TOKEN'], []]);
+  assert.equal(o.image, 'lamproom:cli');
+  assert.ok(s.out.includes('-- sandbox: proxy lr-proxy-test; egress model APIs only'), s.out.join('\n'));
+  assert.deepEqual(s.proxy.calls.filter((c) => c !== 'forward' && c !== 'unforward'), ['prune', 'open', 'close']);
+  // the agent's box reached the proxy: its ask broker was forwarded for that run only
+  assert.deepEqual(s.proxy.calls.filter((c) => c === 'forward' || c === 'unforward'), ['forward', 'unforward']);
+  assert.equal(s.script.specs[0].exec?.hostName, 'lr-proxy-test');
+});
+
+test('a docker flow with checks only opens no proxy', async (t) => {
+  const s = normalSetup(t, SHELL_ONLY);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.deepEqual(s.proxy.calls, []);
+});
+
+test('a refused host is shown and kept in egress.jsonl', async (t) => {
+  const denied: ProxyEvent = { kind: 'denied', host: 'example.com', reason: 'not on the egress list' };
+  const s = normalSetup(t, ONE_BUILD, {}, fakeProxy({ events: [denied], missing: ['CLAUDE_CODE_OAUTH_TOKEN'] }));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes('-- sandbox: refused example.com: not on the egress list'), s.out.join('\n'));
+  assert.ok(s.out.includes('-- warning: sandbox: CLAUDE_CODE_OAUTH_TOKEN is not set; steps that need it will fail'), s.out.join('\n'));
+  assert.deepEqual(readFileSync(join(s.runDir, 'egress.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), [denied]);
+});
+
+test('a failed docker step can be retried with a host let through first; the proxy allows it and the run pins it', async (t) => {
+  const s = normalSetup(t, ONE_PLAN, { plan: ['error', 'pass'] });
+  const asked: Question[][] = [];
+  s.deps.answer = async (questions) => {
+    asked.push(questions);
+    return { decision: 'retry', note: null, allow_host: 'Registry.npmjs.org ' };
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(asked[0].some((q) => q.id === 'allow_host'), JSON.stringify(asked[0]));
+  assert.ok(s.proxy.calls.includes('allow:registry.npmjs.org'), s.proxy.calls.join());
+  assert.ok(s.out.includes('-- sandbox: egress now allows registry.npmjs.org'), s.out.join('\n'));
+  assert.deepEqual(JSON.parse(readFileSync(join(s.runDir, 'flow.json'), 'utf8')).config.sandbox.egress, ['registry.npmjs.org']);
+});
+
+test('--resume opens a fresh proxy with the pinned egress', { timeout: 10_000 }, async (t) => {
+  const s = normalSetup(t, GATE, { review: ['none'] });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  editPin(s, (c) => void ((c.sandbox as { egress: string[] }).egress = ['registry.npmjs.org']));
+  s.deps.answer = deciding('approve').answer;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(s.proxy.opened.map((o) => o.egress), [[], ['registry.npmjs.org']]);
+  assert.equal(s.proxy.calls.filter((c) => c === 'close').length, 2);
+  assert.ok(s.out.includes('-- sandbox: proxy lr-proxy-test; egress registry.npmjs.org'), s.out.join('\n'));
+});
+
+test('a proxy that cannot start stops the run before any step', async (t) => {
+  const s = normalSetup(t, ONE_BUILD);
+  s.deps.openRunProxy = async () => {
+    throw new Error('egress proxy did not start: no ready in 30 s');
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.deepEqual(s.err, ['flow.yaml: sandbox: cannot start the egress proxy: egress proxy did not start: no ready in 30 s']);
+  assert.equal(s.script.specs.length, 0);
+});
+
 test('an artifact a running agent produces is never pushed over its copy in the box', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-push-'));
   for (const f of ['plan.md', 'notes.md', 'check_output.md']) writeFileSync(join(dir, f), f);
@@ -1205,6 +1310,24 @@ test('a docker sandbox gives sandbox.env to agents only: a check gets none of it
   } finally {
     delete process.env.LR_TEST_TOKEN;
   }
+});
+
+test('sandboxFor with a proxy: an agent box never names the real credentials; a check box is offline', () => {
+  const proxy: BoxProxy = {
+    network: 'lr-net-t',
+    hostName: 'lr-proxy-t',
+    boxPrefix: 'lr-box-t-',
+    env: { CLAUDE_CODE_OAUTH_TOKEN: CREDENTIALS.CLAUDE_CODE_OAUTH_TOKEN.fake },
+    routes: { 'api.anthropic.com': 'http://lr-proxy-t:8081' },
+    inbound: { url: 'http://127.0.0.1:1', token: 't' },
+    forward: async () => async () => {},
+  };
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: ['CLAUDE_CODE_OAUTH_TOKEN', 'LR_TEST_TOKEN'], egress: ['registry.npmjs.org'] }, '/art', tmpdir(), '/data', '/runs', proxy);
+  const agent = box({ online: true });
+  assert.deepEqual([agent.profile?.env, agent.profile?.egressAllow, agent.hostName, agent.routes], [['LR_TEST_TOKEN'], ['registry.npmjs.org'], 'lr-proxy-t', proxy.routes]);
+  const check = box({});
+  assert.deepEqual([check.profile?.env, check.profile?.egressAllow, check.hostName, check.expose], [[], [], DOCKER_HOST_NAME, undefined]);
+  assert.ok(dockerArgs(check.profile!, 'sh', [], '/w', []).join(' ').includes('--network none'));
 });
 
 test("a docker box never sees Lamproom's data folder, where its API key and secrets are, even inside a mount", () => {

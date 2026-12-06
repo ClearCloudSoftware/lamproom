@@ -21,15 +21,13 @@ export type BoxProxy = Pick<RunProxy, 'network' | 'hostName' | 'boxPrefix' | 'en
  */
 export function dockerArgs(profile: SandboxProfile, command: string, args: string[], cwd: string, envNames: string[], ports: number[] = [], box?: { network: string; name: string }): string[] {
   if (!profile.image) throw new Error('sandbox: no image');
-  // ponytail: ['*'] stays open until Task 7 removes it; any other list needs the run's proxy
-  const open = !box && profile.egressAllow.length === 1 && profile.egressAllow[0] === '*';
-  if (!box && profile.egressAllow.length && !open) throw new Error("sandbox: egressAllow needs the run's egress proxy");
+  if (!box && profile.egressAllow.length) throw new Error("sandbox: egressAllow needs the run's egress proxy");
   const l = profile.limits ?? {};
   return [
     'run', '--rm', '-i', '--init', '--label', box ? 'lamproom=proxy' : 'lamproom=sandbox',
     // ponytail: Docker Desktop groups containers by compose project, so every box sits under one "lamproom" entry
     '--label', `${COMPOSE_PROJECT_LABEL}=lamproom`,
-    ...(box ? ['--network', box.network, '--name', box.name] : open ? [] : ['--network', 'none']),
+    ...(box ? ['--network', box.network, '--name', box.name] : ['--network', 'none']),
     ...(box ? [] : ports).flatMap((p) => ['-p', `127.0.0.1:${p}:${p}`]),
     ...(profile.tier === 'gvisor' ? ['--runtime', 'runsc'] : []),
     '--cap-drop', 'ALL',

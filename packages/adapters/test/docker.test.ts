@@ -22,12 +22,6 @@ test('dockerArgs: every box is in the "lamproom" compose project, so Docker Desk
   assert.ok(dockerArgs(PROFILE, 'sh', [], '/w', []).join(' ').includes('--label com.docker.compose.project=lamproom'));
 });
 
-test("dockerArgs: ['*'] is the open network; ports are published on loopback only", () => {
-  const a = dockerArgs({ ...PROFILE, egressAllow: ['*'] }, 'x', [], '/w', [], [4096]).join(' ');
-  assert.ok(!a.includes('--network'));
-  assert.ok(a.includes('-p 127.0.0.1:4096:4096'));
-});
-
 test('dockerArgs: the gvisor tier runs under runsc, the container tier does not', () => {
   const pair = (a: string[]) => a.some((x, i) => x === '--runtime' && a[i + 1] === 'runsc');
   assert.ok(pair(dockerArgs({ ...PROFILE, tier: 'gvisor' }, 'sh', [], '/w', [])));
