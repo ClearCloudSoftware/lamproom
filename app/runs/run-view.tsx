@@ -460,10 +460,13 @@ function Ask({ run, ask }: { run: string; ask: PageAsk }) {
   );
 }
 
+/** On a rework only: keep the old text while the new version loads, never another artifact's under this one's name. Key: ['artifact', run, type, version]. */
+const sameArtifact = (run: string, type: string) => <T,>(prev: T | undefined, q?: { queryKey: readonly unknown[] }) => (q && q.queryKey[1] === run && q.queryKey[2] === type ? prev : undefined);
+
 function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
   const [open, setOpen] = useState<string>();
   const art = run.artifacts.find((a) => a.type === open);
-  const artifact = useQuery({ ...artifactQuery(run.name, open ?? '', art?.modifiedAt), enabled: !!open && open !== 'patch' });
+  const artifact = useQuery({ ...artifactQuery(run.name, open ?? '', art?.modifiedAt), enabled: !!open && open !== 'patch', placeholderData: sameArtifact(run.name, open ?? '') });
   const byStep = run.steps.map((s) => ({ s, cost: run.runs.filter((r) => r.step === s.name).reduce((n, r) => n + (r.costUsd ?? 0), 0), n: run.runs.filter((r) => r.step === s.name).length })).filter((x) => x.n);
   const failed = run.runs.filter((r) => r.error && r.error !== 'superseded' && r.error !== 'not launched');
   return (
@@ -625,7 +628,7 @@ export function Compare({ run, onClose }: { run: RunDetail; onClose: () => void 
   const ref = useRef<HTMLDialogElement>(null);
   const planArt = run.artifacts.find((a) => a.type === 'plan') ?? run.artifacts.find((a) => a.by === run.steps[0]?.name);
   const plan = planArt?.type;
-  const planText = useQuery({ ...artifactQuery(run.name, plan ?? '', planArt?.modifiedAt), enabled: !!plan });
+  const planText = useQuery({ ...artifactQuery(run.name, plan ?? '', planArt?.modifiedAt), enabled: !!plan, placeholderData: sameArtifact(run.name, plan ?? '') });
   const built = useQuery(builtQuery(run.name));
   useEffect(() => ref.current?.showModal(), []);
   return (

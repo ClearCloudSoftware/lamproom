@@ -144,6 +144,7 @@
   table {
     display: block;
     overflow-x: auto;
+    overflow-wrap: normal; /* `anywhere` on .doc would shrink min-content and wrap cells mid-word instead of scrolling */
     border-collapse: collapse;
     font-size: 13.5px;
   }
@@ -196,6 +197,9 @@
     margin: 14px 0 6px;
     padding-top: 0;
     border-top: 0;
+  }
+  > h2:first-child {
+    margin-top: 0;
   }
   h3 {
     font-size: 12.5px;

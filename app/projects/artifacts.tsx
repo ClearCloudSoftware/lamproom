@@ -51,7 +51,7 @@ export function ArtifactsPage() {
   }
   const gone = list.data?.gone ?? 0;
   const pane = (key: string, close: () => void) => (
-    <Pane key={key} id={key} item={items.find((it) => keyOf(it) === key)} loaded={!!list.data} onClose={close} />
+    <Pane key={key} id={key} item={items.find((it) => keyOf(it) === key)} loaded={!!list.data || list.isError} onClose={close} />
   );
 
   return (
@@ -81,7 +81,7 @@ export function ArtifactsPage() {
                   <i className={`size-[7px] shrink-0 ${DOT[g.status]}`} aria-hidden />
                   <span className="min-w-0 flex-1 truncate">
                     <b className="font-semibold">{g.flow}</b>
-                    <span className="text-muted-foreground"> · {when(g.run)}</span>
+                    <span className="text-muted-foreground"> · <span className="font-mono">{when(g.run)}</span></span>
                   </span>
                   <Link href={`/runs?run=${encodeURIComponent(g.run)}`} aria-label="Open the run" title="Open the run" className="text-muted-foreground hover:text-foreground">
                     <ArrowUpRight className="size-4" aria-hidden />
@@ -161,7 +161,7 @@ function Pane({ id, item, loaded, onClose }: { id: string; item?: RunArtifact; l
           <b className="font-mono font-semibold">{item?.type ?? id}</b>
           {item && (
             <span className="text-muted-foreground">
-              {' '}· {item.by ?? '?'} · {item.flow} · {when(item.run)}
+              {' '}· {item.by ?? '?'} · {item.flow} · <span className="font-mono">{when(item.run)}</span>
             </span>
           )}
         </span>
