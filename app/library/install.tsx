@@ -5,7 +5,7 @@
  * preview of an installed plugin from its own URL says so (`installed`), and confirming it updates in place.
  */
 import { useState } from 'react';
-import { useForm } from '@tanstack/react-form';
+import { useForm, useStore } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
 import { Loader } from '@/components/loader';
@@ -103,7 +103,10 @@ function Install({ onOpenChange, url, onInstalled }: { onOpenChange: (open: bool
     },
   });
 
+  const typed = useStore(form.store, (s) => s.values.url);
   const pv = preview.isFetching ? undefined : preview.data;
+  // The preview belongs to the URL that was fetched; once the field says something else, confirming would install a repo the field no longer names.
+  const stale = typed.trim() !== asked;
   const changes = pv?.installed && skillChanges(pv.installed.skills, pv.skills.map((s) => s.slug));
   const refusal = preview.isFetching ? undefined : (confirm.error ?? preview.error)?.message;
 
@@ -173,7 +176,7 @@ function Install({ onOpenChange, url, onInstalled }: { onOpenChange: (open: bool
         <Button variant="outline" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
-        <Button disabled={!pv || confirm.isPending} onClick={() => pv && confirm.mutate(pv.id)}>
+        <Button disabled={!pv || stale || confirm.isPending} onClick={() => pv && confirm.mutate(pv.id)}>
           {pv?.installed ? `Update to ${short(pv.commit)}` : `Install ${pv?.name ?? ''}`.trim()}
         </Button>
       </DialogFooter>

@@ -17,7 +17,7 @@ export async function GET(request: Request) {
 
 const Install = z.object({ previewId: z.string().min(1, 'a previewId is required') });
 
-/** Installs what `/preview` fetched, `{ previewId }`; 404 when that preview is gone, 409 when the plugin is already there. */
+/** Installs what `/preview` fetched, `{ previewId }`; 404 when that preview is gone, 409 when another repo has the name or the update drops a skill a step uses (the URL of an installed plugin updates it, 201). */
 export async function POST(request: Request) {
   const no = refused(request);
   if (no) return no;
