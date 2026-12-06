@@ -8,6 +8,13 @@ import { checkToolCall, DEFAULT_DENY_COMMANDS } from '../src/guard.ts';
 const rules = { writeRoots: ['/repo/wt'], denyPaths: ['docs/**'], denyCommands: DEFAULT_DENY_COMMANDS };
 const cwd = '/repo/wt';
 
+test('Monitor runs a shell command, so it is guarded as Bash is', () => {
+  const r = { writeRoots: [cwd], denyCommands: ['^git push'] };
+  assert.match(checkToolCall(r, 'Monitor', { command: 'git push origin main' }, cwd)!, /Command blocked by policy/);
+  assert.ok(checkToolCall(r, 'Monitor', { command: 'rm -rf /Users' }, cwd));
+  assert.equal(checkToolCall(r, 'Monitor', { command: 'tail -f log.txt' }, cwd), undefined);
+});
+
 test('allows writes inside the worktree, absolute or relative', () => {
   assert.equal(checkToolCall(rules, 'Write', { file_path: '/repo/wt/src/a.ts' }, cwd), undefined);
   assert.equal(checkToolCall(rules, 'Edit', { file_path: 'src/a.ts' }, cwd), undefined);

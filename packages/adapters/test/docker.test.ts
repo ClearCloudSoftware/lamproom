@@ -48,14 +48,29 @@ function done(child: ChildProcessWithoutNullStreams): Promise<{ out: string; cod
   return new Promise((r) => child.on('close', (code) => r({ out, code })));
 }
 
-test('a container sees the folder, runs as 1000, has no network, and gets only the env the caller added', { skip: noDocker }, async () => {
+test('a box profile names its env, so a serialised exec host holds no value', () => {
+  process.env.LR_PROBE = 'probe-value-123';
+  try {
+    const host = dockerExecHost({ tier: 'container', image: 'x', egressAllow: [], env: ['LR_PROBE'] });
+    assert.ok(!JSON.stringify(host).includes('probe-value-123'));
+  } finally {
+    delete process.env.LR_PROBE;
+  }
+});
+
+test('a container sees the folder, runs as 1000, has no network, and gets the env the caller added and the profile names', { skip: noDocker }, async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lr-docker-')));
   writeFileSync(join(dir, 'f.txt'), 'hello');
-  const host = dockerExecHost(PROFILE);
-  const script = 'cat f.txt; echo; id -u; echo "[$ADDED][$PATH_FROM_HOST]"; wget -q -T 3 -O- http://example.com >/dev/null 2>&1 && echo online || echo offline';
-  const { out, code } = await done(host.spawn('sh', ['-c', script], { cwd: dir, env: { ...process.env, ADDED: 'yes' } }));
-  assert.equal(code, 0, out);
-  assert.deepEqual(out.trim().split('\n'), ['hello', '1000', '[yes][]', 'offline']);
+  process.env.LR_PROBE = 'probe-value-123';
+  try {
+    const host = dockerExecHost({ ...PROFILE, env: ['LR_PROBE'] });
+    const script = 'cat f.txt; echo; id -u; echo "[$ADDED][$PATH_FROM_HOST][$LR_PROBE]"; wget -q -T 3 -O- http://example.com >/dev/null 2>&1 && echo online || echo offline';
+    const { out, code } = await done(host.spawn('sh', ['-c', script], { cwd: dir, env: { ...process.env, ADDED: 'yes' } }));
+    assert.equal(code, 0, out);
+    assert.deepEqual(out.trim().split('\n'), ['hello', '1000', '[yes][][probe-value-123]', 'offline']);
+  } finally {
+    delete process.env.LR_PROBE;
+  }
 });
 
 test('killing the docker client stops the container and what it started', { skip: noDocker }, async () => {

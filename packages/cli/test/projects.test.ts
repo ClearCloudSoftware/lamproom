@@ -286,6 +286,18 @@ test('approvals: saved on the record without repeats, replaced by an edit, and a
   assert.deepEqual(addApproval(data, 'nope', rule), { ok: false, status: 404, error: 'no such project' });
 });
 
+test('approvals: a dead rule already on the record goes with an edit that removes another, a new one that fails is a 400', () => {
+  const data = temp();
+  const lib = flows();
+  const p = value(createProject(data, lib, { type: 'software', name: 'A', repoPath: repo() }));
+  const dead = { kind: 'shell', prefix: 'git config' } as const;
+  writeFileSync(join(data, 'projects.json'), JSON.stringify(readProjects(data).map((r) => ({ ...r, approvals: [dead, { kind: 'shell', prefix: 'pnpm test' }] }))));
+  assert.deepEqual(value(updateProject(data, lib, p.id, { approvals: [dead] })).approvals, []);
+  assert.deepEqual(readProjects(data)[0].approvals, []);
+  const bad = { ok: false, status: 400, error: "an approval is { kind: 'edit' } or { kind: 'shell', prefix }" };
+  assert.deepEqual(updateProject(data, lib, p.id, { approvals: [{ kind: 'shell', prefix: 'git submodule' }] }), bad);
+});
+
 test("a submodule's .git a box replaced is never read by the checkout check; a repo whose .git is a file is a problem", (t) => {
   const base = temp();
   t.after(() => rmSync(base, { recursive: true, force: true }));

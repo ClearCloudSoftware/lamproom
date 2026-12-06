@@ -150,7 +150,7 @@ class RelayChild extends EventEmitter {
 
 /**
  * The `container` tier on a sandbox reached only through a relay (OpenSandbox): each spawn is one upgrade.
- * As with docker, only env the caller set on top of this process's env goes in, plus `profile.env`.
+ * As with docker, only env the caller set on top of this process's env goes in, plus the variables `profile.env` names.
  */
 export function relayExecHost(o: RelayOptions): ExecHost {
   return {
@@ -159,7 +159,7 @@ export function relayExecHost(o: RelayOptions): ExecHost {
     ...(o.tmpDir && { tmpDir: o.tmpDir }),
     ...(o.mapPath && { mapPath: o.mapPath }),
     spawn(command, args, { cwd, env = process.env }) {
-      const extra = { ...Object.fromEntries(Object.entries(env).filter(([k, v]) => process.env[k] !== v)), ...o.profile.env };
+      const extra = { ...Object.fromEntries(Object.entries(env).filter(([k, v]) => process.env[k] !== v)), ...Object.fromEntries((o.profile.env ?? []).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) };
       const spec = Buffer.from(JSON.stringify({ command, args, cwd, env: extra }));
       const start = (async () => {
         await o.beforeSpawn?.();

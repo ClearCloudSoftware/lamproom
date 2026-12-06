@@ -11,8 +11,9 @@ import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, execShell, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
+import { artifactPath, execAi, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
+import { sandboxFor } from '../src/flow-run.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
 
 const RUN: RunCommand = { type: 'run', run: 7, step: 'check', attempt: 1, inputs: [] };
@@ -346,6 +347,16 @@ test('a :free model costs $0 and says what can stop it, instead of "no price"', 
   assert.deepEqual(lines, ['-- plan: openrouter/x/y:free is free, $0, so only limits.max_turns or a timeout stops it']);
 });
 
+test("an agent box mounts Lamproom's packages and node_modules, not the repo root or the run folder", async () => {
+  const calls: { online?: boolean; mounts?: string[] }[] = [];
+  const { provider } = agent({ write: ['plan'] });
+  const fakeBox = { id: 'container', profile: { tier: 'container', egressAllow: [] }, spawn: () => assert.fail('the fake agent spawns nothing') } as unknown as ExecHost;
+  const s = stepSetup({ makeProvider: () => provider, sandbox: (o) => (calls.push({ online: o.online, mounts: o.mounts }), fakeBox) });
+  await execAi(aiConfig(s.folder), PLAN, ['plan'], s.ctx).ended;
+  assert.deepEqual(calls.find((c) => c.online)?.mounts, LAMPROOM_CODE);
+  assert.deepEqual(LAMPROOM_CODE, ['packages', 'node_modules'].map((d) => join(resolve(SHIM_ENTRY, '../../../..'), d)));
+});
+
 test("a step's model gets the OpenCode config it needs, for where the step runs: the sandbox's name for this machine", async () => {
   const { provider, specs } = agent({ write: ['plan'] });
   const asked: [string, string | undefined][] = [];
@@ -414,6 +425,21 @@ test('each agent run logs start, pid, event and result lines', async () => {
   assert.equal(lines[1].pid, -1);
 });
 
+test("an agent step's start line names the box's env but never holds its values", async () => {
+  process.env.LR_PROBE = 'probe-value-123';
+  try {
+    const { provider } = agent({ write: ['plan'] });
+    const sandbox = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_PROBE'] }, tmp('art'), tmp('repo'), tmp('data'), tmp('runs'));
+    const s = stepSetup({ makeProvider: () => provider, sandbox });
+    await execAi(aiConfig(s.folder), PLAN, ['plan'], s.ctx).ended;
+    const log = readFileSync(join(s.ctx.logDir, '007-plan.jsonl'), 'utf8');
+    assert.ok(log.includes('LR_PROBE'), log);
+    assert.ok(!log.includes('probe-value-123'), 'a value reached the step log');
+  } finally {
+    delete process.env.LR_PROBE;
+  }
+});
+
 test('a step run reports its end even when its log cannot be written', async () => {
   // No log folder: the run cannot be set up, and says so instead of throwing.
   const missing = stepSetup({ logDir: '/nonexistent/lr-logs' });
@@ -465,7 +491,7 @@ test('a shim in an agent box reaches the host broker over TCP, through Lamproom 
     const root = resolve(SHIM_ENTRY, '../../../..');
     const client = join(root, 'packages/ask-user/src/broker-client.ts');
     const script = `import { askBroker } from '${client}'; console.log(JSON.stringify(await askBroker('host.docker.internal:${broker.port}', { questions: [{ id: 'a', prompt: 'a?', kind: 'text' }] })));`;
-    const host = dockerExecHost({ tier: 'container', image: 'lamproom:cli', egressAllow: ['*'], mounts: [{ source: root, target: root, readOnly: true }] });
+    const host = dockerExecHost({ tier: 'container', image: 'lamproom:cli', egressAllow: ['*'], mounts: LAMPROOM_CODE.map((m) => ({ source: m, target: m, readOnly: true })) });
     const child = host.spawn('node', ['--input-type=module', '-e', script], { cwd: tmp('box'), env: { ...process.env, LAMPROOM_ASK_TOKEN: 't0k' } });
     child.stdin.end();
     let out = '';
@@ -474,6 +500,14 @@ test('a shim in an agent box reaches the host broker over TCP, through Lamproom 
     const code = await new Promise((r) => child.on('close', r));
     assert.equal(code, 0, out);
     assert.deepEqual(JSON.parse(out.trim()), { answers: { a: 'from the host' } });
+    // pnpm's links resolve with only packages/ and node_modules/ mounted
+    const load = host.spawn('node', ['--input-type=module', '-e', `const m = await import('${join(root, 'packages/ask-user/src/server.ts')}'); console.log(typeof m.createAskServer)`], { cwd: tmp('box') });
+    load.stdin.end();
+    let loaded = '';
+    load.stdout.on('data', (d) => (loaded += d));
+    load.stderr.on('data', (d) => (loaded += d));
+    assert.equal(await new Promise((r) => load.on('close', r)), 0, loaded);
+    assert.equal(loaded.trim(), 'function');
   } finally {
     await broker.close();
   }

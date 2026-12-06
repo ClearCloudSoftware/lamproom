@@ -28,8 +28,8 @@ export interface SandboxProfile {
   mounts?: Array<{ source: string; target: string; readOnly?: boolean }>;
   /** Host folders the process must never see, such as Lamproom's data folder: one inside the cwd or a mount is covered by an empty tmpfs. */
   hide?: string[];
-  /** Run-scoped env (model/CLI auth). Never bake secrets into the image. */
-  env?: Record<string, string>;
+  /** Names of this machine's environment variables the process gets, passed by name; never values, never baked into the image. */
+  env?: string[];
   /** Default true; `bypassPermissions` requires this. */
   nonRoot?: boolean;
 }

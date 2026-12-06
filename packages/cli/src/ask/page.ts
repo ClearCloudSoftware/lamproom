@@ -25,6 +25,9 @@ export const QuestionsSchema = z
     }),
   )
   .refine((qs) => !qs.length || checkQuestions(qs) === undefined); // ids once, prompts set, selects with options
+/** The kinds whose answers are one of the asker's own options; a typed answer can be anything (a token, a password). */
+export const CHOICES: ReadonlySet<Question['kind']> = new Set(['yes_no', 'single_select', 'multi_select']);
+
 /** An ask as the page reads it: `heading` says who asks (a step's gate, or a step's agent). */
 export interface PageAsk { id: string; heading: string; questions: Question[]; at: string }
 

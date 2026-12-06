@@ -31,8 +31,17 @@ test('a write from another site is refused, even one a browser sends without ask
 test('the app’s own pages and a typed URL still get through', () => {
   assert.equal(status(req('POST', { origin: 'http://localhost:3001', 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', ...withKey })), 'ok');
   assert.equal(status(req('POST', withKey)), 'ok'); // curl with the key sends neither header
-  assert.equal(status(req('GET', { 'sec-fetch-site': 'cross-site' })), 'ok'); // reads change nothing; the Host check still applies
   assert.equal(status(new Request('http://x/api', { headers: { host: 'evil.example' } })), 403);
+});
+
+test('a read from another site is refused; a typed URL and curl still read', () => {
+  assert.equal(status(req('GET', { 'sec-fetch-site': 'cross-site' })), 403);
+  assert.equal(status(req('GET', { 'sec-fetch-site': 'same-site' })), 403);
+  assert.equal(status(req('HEAD', { 'sec-fetch-site': 'cross-site' })), 403);
+  assert.equal(status(req('GET', { origin: 'https://evil.example' })), 403);
+  assert.equal(status(req('GET', { 'sec-fetch-site': 'none' })), 'ok');
+  assert.equal(status(req('GET', { 'sec-fetch-site': 'same-origin' })), 'ok');
+  assert.equal(status(req('GET', {})), 'ok'); // curl sends neither header
 });
 
 const box = (headers: Record<string, string>) => new Request('http://host.docker.internal:3210/api/projects/x', { method: 'PATCH', headers: { host: 'localhost:3210', ...headers } });

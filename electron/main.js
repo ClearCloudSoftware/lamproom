@@ -53,23 +53,47 @@ async function serve(port) {
   if (server) fail(`The Next server did not answer at ${url} within two minutes.`);
 }
 
+let appUrl; // the one origin a window may show; set before the first window opens
+// Only these schemes go to the system; the docs page links Obsidian, so it is here.
+const EXTERNAL = new Set(['https:', 'http:', 'mailto:', 'obsidian:']);
+const ours = (to) => {
+  try {
+    return new URL(to).origin === appUrl;
+  } catch {
+    return false;
+  }
+};
+const handOver = (to) => {
+  try {
+    if (EXTERNAL.has(new URL(to).protocol)) shell.openExternal(to);
+  } catch {} // not a URL: dropped
+};
+
 function open(url) {
-  const win = new BrowserWindow({ width: 1440, height: 900, title: 'Lamproom', show: false });
-  const ours = (to) => new URL(to).origin === url;
-  // Links to other sites open in the default browser, never inside the app.
-  win.webContents.setWindowOpenHandler(({ url: to }) => {
-    if (ours(to)) return { action: 'allow' };
-    shell.openExternal(to);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e, to) => {
-    if (ours(to)) return;
-    e.preventDefault();
-    shell.openExternal(to);
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    title: 'Lamproom',
+    show: false,
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false }, // no preload script, so the sandbox costs nothing
   });
   win.once('ready-to-show', () => win.show());
   win.loadURL(url);
 }
+
+// Guards every web contents, not just the first window. Links to other sites open in the default browser, never inside the app.
+app.on('web-contents-created', (_e, contents) => {
+  contents.setWindowOpenHandler(({ url: to }) => {
+    if (ours(to)) return { action: 'allow' };
+    handOver(to);
+    return { action: 'deny' };
+  });
+  contents.on('will-navigate', (e, to) => {
+    if (ours(to)) return;
+    e.preventDefault();
+    handOver(to);
+  });
+});
 
 app.on('window-all-closed', () => app.quit()); // ponytail: quits on macOS too; the server dies with the window, and the app's runs notice within a second and stop within a few (`watchStop`)
 app.on('will-quit', () => {
@@ -95,7 +119,21 @@ async function handKey(url) {
   return true;
 }
 
-app.whenReady().then(async () => {
-  const url = await serve(await pickPort());
-  if (url && (await handKey(url))) open(url);
-});
+// One instance: a second launch would start a second server, scheduler and Slack escalation on the same data folder.
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return; // still starting
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  app.whenReady().then(async () => {
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+    const url = await serve(await pickPort());
+    if (url && (await handKey(url))) {
+      appUrl = url;
+      open(url);
+    }
+  });
+}

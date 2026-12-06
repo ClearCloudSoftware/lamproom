@@ -9,6 +9,7 @@ import { excludeLamproom, hostGit } from '@lamproom/adapters';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
@@ -223,7 +224,10 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
   if (badFlow) return fail(400, badFlow);
   const badOverrides = edit.overrides !== undefined ? overridesError(edit.overrides) : undefined;
   if (badOverrides) return badOverrides;
-  const approvals = edit.approvals !== undefined ? z.array(ApprovalRuleSchema).safeParse(edit.approvals) : undefined;
+  // A rule on the record that no longer passes (a runner list that grew) is dead: an edit drops it instead of failing on it.
+  const approvals = edit.approvals !== undefined
+    ? z.array(ApprovalRuleSchema).safeParse(edit.approvals.filter((r) => ApprovalRuleSchema.safeParse(r).success || !(projects[at].approvals ?? []).some((h) => isDeepStrictEqual(h, r))))
+    : undefined;
   if (approvals && !approvals.success) return fail(400, BAD_APPROVAL);
   // Host names are not case-sensitive: a stored `PyPI.org` and an accepted `pypi.org` are one entry.
   const hosts = edit.networkHosts && [...new Set(edit.networkHosts.map((h) => h.toLowerCase()))].sort();

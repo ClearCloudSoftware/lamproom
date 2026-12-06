@@ -20,7 +20,7 @@ import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { artifactPath, execAi, execShell, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
-import { appSettingsForRun, appSettingsProblem, readAppSettings } from './app-settings.ts';
+import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
@@ -37,6 +37,7 @@ import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, q, SERENA_PROJECT, serenaToo
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, stamp } from './run.ts';
 import type { RunDeps } from './run.ts';
+import { pinIntact, publish, writePin } from './pin.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import { applySavedKey } from './openrouter.ts';
 
@@ -280,7 +281,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
     // that is --folder itself would deny every file, so then only this run's.
     const runsIn = inFolder === undefined ? undefined : dirname(inFolder) === '.' ? inFolder : dirname(inFolder);
     const denyRun = runsIn === undefined ? undefined : `${runsIn}/**`;
-    publish(lockPath, { pid: process.pid, runDir }, true);
+    publish(lockPath, JSON.stringify({ pid: process.pid, runDir }), true);
     const artifactsDir = join(lamproomDir, name);
     try {
       mkdirSync(artifactsDir, { recursive: true });
@@ -297,7 +298,14 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
       if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
     }
     const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null }, null, 2) + '\n';
-    writeFileSync(join(runDir, 'flow.json'), pinned);
+    try {
+      writePin(dataDir, runDir, pinned);
+    } catch (e) {
+      printErr(`${yaml}: ${(e as Error).message}`);
+      rmSync(runDir, { recursive: true, force: true });
+      rmSync(artifactsDir, { recursive: true, force: true });
+      return 2;
+    }
 
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
@@ -387,7 +395,7 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
   };
   let last: Budget | undefined;
   const budget = () => {
-    if (last && appSettingsProblem(dataDir)) return last;
+    if (last && appSettingsFallback(dataDir)) return last;
     const p = known().find((x) => x.id === project.id) ?? project;
     return (last = resolveSettings(readAppSettings(dataDir), p.type, p.overrides).budget.value);
   };
@@ -466,23 +474,6 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** `$0.12`, or `cost unknown` when the provider reported none. */
 const cost = (n: number | null) => (n === null ? 'cost unknown' : usd(n));
 
-/** Writes `content` to `path` whole, through a temp file: linked, so only if `path` is free, or renamed over it. */
-function publish(path: string, content: object, replace: boolean): void {
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(content));
-  try {
-    if (replace) renameSync(tmp, path);
-    else linkSync(tmp, path);
-  } catch (e) {
-    // ponytail: a disk without hard links (FAT, some network mounts) gets a plain exclusive create; a reader that
-    // catches it half-written refuses, as for any unreadable lock, rather than taking the folder.
-    if (replace || !['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
-    writeFileSync(path, JSON.stringify(content), { flag: 'wx' });
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-}
-
 /**
  * Takes the folder's lock for this process, or says why not. A lock left by a process that is gone is moved
  * aside, then checked: a lock another host took meanwhile, moved by mistake, is put back. `stale` is the lock
@@ -500,7 +491,7 @@ function takeLock(path: string): { refused: string } | { stale?: { pid: unknown;
   let stale: { pid: unknown; runDir: unknown } | undefined;
   for (;;) {
     try {
-      publish(path, { pid: process.pid }, false);
+      publish(path, JSON.stringify({ pid: process.pid }), false);
       return { stale };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return { refused: `cannot take the lock: ${(e as Error).message}` };
@@ -646,11 +637,11 @@ function parseJson(text: string | undefined): unknown {
 
 /**
  * A `settings.json` that does not parse refuses a run, start or resume: on the defaults it would quietly lose the
- * app's trust, cap, draft mode and models. One the schema refuses runs on the defaults, as it always has, said so.
+ * app's trust, cap, draft mode and models. A key the schema refuses runs on its default alone, said so.
  */
 function settingsRefused(dataDir: string, print: (line: string) => void): string | undefined {
   const { refused, invalid } = appSettingsForRun(dataDir);
-  if (invalid) print(`-- settings.json is not valid: ${invalid}; this run uses the defaults`);
+  if (invalid) print(`-- settings.json: ${invalid}; this run uses Lamproom's default for each`);
   return refused && `${refused}; fix or delete it`;
 }
 
@@ -666,6 +657,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     return 2;
   };
   const runDir = resolve(deps.cwd, typed);
+  const dataDir = dataDirOf(deps);
   // A file there but unusable is said so: only an absent one is missing.
   const stateText = readText(join(runDir, 'state.json'));
   if (stateText === undefined) return refuse('no state.json');
@@ -675,6 +667,14 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const state = parsed as FlowState;
   const text = readText(join(runDir, 'flow.json'));
   if (text === undefined) return refuse('no flow.json');
+  // Before any field is read: a flow.json this run did not write (edited, or a run paused before they were signed) is not trusted at all.
+  let intact: boolean;
+  try {
+    intact = pinIntact(dataDir, runDir, text);
+  } catch (e) {
+    return refuse((e as Error).message); // an unusable run-key or data folder
+  }
+  if (!intact) return refuse('flow.json is not the one this run wrote (edited, or from before runs were signed); start the flow again');
   const pinned = parseJson(text) as { version?: unknown; config: FlowConfig; artifactsDir: string; maxRuns?: number | null } | undefined;
   if (!pinned) return refuse('flow.json is not JSON');
   if (pinned.version !== 1) return refuse('made by a different version of lr-run-flow');
@@ -687,7 +687,6 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   // The pin is checked against its project as it is now: a run folder inside --folder is the agents' to write, and a
   // pin they edited must not take the run below its project's tier. A run pinned before isolation was has no project
   // id: it is its folder's project's, and its sandbox was the flow's own.
-  const dataDir = dataDirOf(deps);
   const bad = settingsRefused(dataDir, print);
   if (bad) return refuse(`${bad}, then resume again`);
   const was = pinned.config.isolation;
@@ -731,7 +730,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const taken = takeLock(lockPath);
   if ('refused' in taken) return refuse(taken.refused);
   try {
-    publish(lockPath, { pid: process.pid, runDir }, true);
+    publish(lockPath, JSON.stringify({ pid: process.pid, runDir }), true);
     await cleanUpAfter(taken.stale, deps.cwd, print);
     // Its own runs too, should the lock of the host that died with them have been deleted by hand.
     const { stopped, unsure } = await stopLeftovers(runDir);
@@ -754,7 +753,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     const runs = given.maxRuns ?? pinned.maxRuns ?? Infinity;
     // A new budget goes into the pin, for the next resume.
     const pin = given.budget === undefined ? text! : JSON.stringify({ ...pinned, config }, null, 2) + '\n';
-    if (pin !== text) writeFileSync(join(runDir, 'flow.json'), pin);
+    if (pin !== text) writePin(dataDir, runDir, pin);
     return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(capped.cap && { project: capped.cap }), ...(box && { box }) }, deps);
   } finally {
     releaseLock(lockPath);
@@ -799,13 +798,14 @@ const BOX_SECONDS = 86_400;
  * The git dir of the project's repo at `repoPath` (its worktrees' too) is mounted read-only over the folder:
  * Lamproom's own git calls on this machine use only it (`hostGit`), and would run a hook or `core.fsmonitor` a box
  * wrote there. Flows commit on the host (workspace-git.ts), never in a box.
- * Lamproom's data folder (`dataDir`) is hidden from every box: it holds the API key and `secrets.json`, and sits inside
- * the repo an AI step mounts for Lamproom's own code. A box needs nothing from it.
+ * Lamproom's data folder (`dataDir`) and the runs folder (`runsDir`) are hidden from every box, wherever the cwd or a mount
+ * brings them in (a project on Lamproom's own repo holds both): the data folder holds the API key and `secrets.json`, the
+ * runs folder every run's logs, questions and answers, and a paused run's `flow.json`. A box needs nothing from either.
  */
-export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string): NonNullable<ExecContext['sandbox']> => {
+export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
-  const hide = [...new Set([dataDir, existsSync(dataDir) ? realpathSync.native(dataDir) : dataDir])]; // native: on-disk case, as mounts are
+  const hide = [...new Set([dataDir, runsDir].flatMap((p) => [p, existsSync(p) ? realpathSync.native(p) : p]))]; // native: on-disk case, as mounts are
   return ({ online, tmpDir, mounts = [] }) => dockerExecHost(
     {
       tier: sb.gvisor ? 'gvisor' : 'container',
@@ -815,7 +815,7 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
-      env: online ? Object.fromEntries(sb.env.flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) : {},
+      env: online ? sb.env : [], // names: the exec host reads the values, so the step log holds none
     },
     { ...(tmpDir && { tmpDir }) },
   );
@@ -942,7 +942,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     onInterrupt: () => interrupt(), // Ctrl+C at an agent's question
     temps,
     opencodeConfig: opencodeConfigFor(d.dataDir),
-    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir) }),
+    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir)) }),
     ...(d.box && {
       sandbox: ({ tmpDir, mounts }) => d.box!.exec({ ...(tmpDir && { tmpDir }), ...(mounts && { mounts }), push: () => pushable(d.artifactsDir, producing) }),
       pull: (files) => d.box!.pullFiles(files),
@@ -963,7 +963,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const pin = JSON.parse(d.pinned) as { config: FlowConfig };
     pin.config.sandbox = sb;
     d.pinned = JSON.stringify(pin, null, 2) + '\n';
-    writeFileSync(join(d.runDir, 'flow.json'), d.pinned);
+    writePin(d.dataDir, d.runDir, d.pinned);
     show(`-- sandbox: egress now allows ${host}`);
   };
 
@@ -1020,7 +1020,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const save = () => {
     mkdirSync(d.runDir, { recursive: true });
     const pin = join(d.runDir, 'flow.json');
-    if (!existsSync(pin)) writeFileSync(pin, d.pinned);
+    if (!existsSync(pin)) writePin(d.dataDir, d.runDir, d.pinned);
     const file = join(d.runDir, 'state.json');
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n');
@@ -1033,7 +1033,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         // there already, or the folder itself has gone
       }
       try {
-        publish(d.lockPath, { pid: process.pid, runDir: d.runDir }, false);
+        publish(d.lockPath, JSON.stringify({ pid: process.pid, runDir: d.runDir }), false);
       } catch {
         // taken meanwhile, or the folder has gone: the next save looks again
       }

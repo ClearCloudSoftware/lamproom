@@ -30,7 +30,7 @@ module: Sandboxing
 | `egressAllow` | `string[]` | *"Domains reachable from inside; default-deny everything else. `[]` = fully offline."* |
 | `limits` | `{ memoryMb?, cpus?, pids?, wallClockMs? }` | *"Physical backstop to the logical max_turns / max_budget_usd caps."* |
 | `mounts` | `{ source, target, readOnly? }[]` | *"Extra mounts beyond the task worktree. Never mount host secrets or the Docker socket."* |
-| `env` | `Record<string,string>?` | *"Run-scoped env (model/CLI auth). Never bake secrets into the image."* |
+| `env` | `string[]?` | The reference file's `Record<string,string>` with *"Run-scoped env (model/CLI auth). Never bake secrets into the image."* is now a list of names (since 2026-12-06): *"Names of this machine's environment variables the process gets, passed by name; never values, never baked into the image."* A docker run passes each as `-e NAME`, so no value reaches a command line or a step log |
 | `nonRoot` | `boolean?` | *"Default true; `bypassPermissions` requires this."* |
 
 Other types: `ExecHost` ([[ExecHost Port]]; the reference port's `ChildHandle` is gone from the shipped port, whose `spawn` returns Node's `ChildProcessWithoutNullStreams`), `RunSpec.exec` and `RunSpec.limits` (`agent-provider.ts`), the `tool_hooks` capability flag (in the shipped port's `Capability` union since 2026-10-18).

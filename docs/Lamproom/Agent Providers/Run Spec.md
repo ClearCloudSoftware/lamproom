@@ -5,7 +5,7 @@ module: Agent Providers
 
 # Run Spec
 
-`RunSpec` is *"Everything needed to launch one attempt of one step, provider-agnostically."* (`core/src/ports/agent-provider.ts`). The caller builds it: today that is `lr-run-agent`, from one YAML file ([[Run Config Reference]]); later, the runner. The adapter turns it into its provider's options and config.
+`RunSpec` is *"Everything needed to launch one attempt of one step, provider-agnostically."* (`core/src/ports/agent-provider.ts`). The caller builds it: today that is `lr-run-agent`, from one YAML file ([[Run Config Reference]]), and `lr-run-flow`, once per agent step ([[Run Flow Reference]]); later, the runner. The adapter turns it into its provider's options and config.
 
 > [!check] Implemented 2026-10-18
 > `RunSpec` is in `core/src/ports/agent-provider.ts`. It gained `permissionMode`, `systemPrompt` and `guards` on 2026-10-18 ([[Agent Providers Open Questions]] #4); the other ten fields are the reference port's.
@@ -14,19 +14,20 @@ module: Agent Providers
 
 | Field | Type | Port wording (`core/src/ports/agent-provider.ts`) and notes |
 |---|---|---|
-| `prompt` | `PromptParts` | The six-part prompt (below) |
+| `prompt` | `PromptParts` | The six-part prompt and its optional memory part 7 (below) |
 | `model` | `string` | *"Logical model id; the adapter resolves it via resolveModel() (Claude: an alias, as is; OpenCode: its table, or "provider/model" as is)."* See [[Logical Model Ids]]. |
 | `effort?` | `Effort` | *"Dropped by the adapter when `effort` is unsupported."* `01-ports.md`: *"low\|medium\|high\|xhigh\|max (dropped if unsupported)"*. Claude passes it to the SDK; OpenCode uses it only as a model variant of the same name and drops it otherwise. |
 | `toolPolicy?` | `{ allow?: string[]; deny?: string[] }` | *"Tool allow/deny entries in Claude Code's vocabulary (`Read`, `Bash(git *)`, `mcp__server__tool`); other adapters translate them. The adapter always pre-approves each injected tool server, so neither a restrictive allow list nor a missing one can lock out HITL; an explicit deny still wins."* See *Tool policy* below. |
 | `tools?` | `ToolServer[]` | *"MCP servers to inject. Ignored when `mcp_tools` is absent."* |
 | `capabilities?` | `CapabilityPack[]` | *"Skills/plugins to mount."* |
-| `cwd` | `string` | *"Workspace path (the Workspace port owns its lifecycle)."* The Workspace port is not built; `lr-run-agent` passes the YAML's `folder`, resolved to its real path. |
-| `exec?` | `ExecHost` | *"Where the CLI process runs — host by default, or a sandbox (container/microVM). The adapter spawns through this instead of raw child_process, so sandboxing works for any provider. From `workspace.execHost(task)`."* Only the host tier is built (`adapters/src/exec/host.ts`), and `lr-run-agent` passes none. See [[Providers And Sandboxing]]. |
+| `cwd` | `string` | *"Workspace path (the Workspace port owns its lifecycle)."* `lr-run-agent` passes the YAML's `folder`, resolved to its real path. `lr-run-flow` passes the run's `--folder`, which is a task's worktree under `--workspace`: the Workspace port is built as a git-worktree adapter (`adapters/src/workspace/worktree.ts`), and the runner that owns its lifecycle is not. |
+| `exec?` | `ExecHost` | *"Where the CLI process runs — host by default, or a sandbox (container/microVM). The adapter spawns through this instead of raw child_process, so sandboxing works for any provider. From `workspace.execHost(task)`."* The host tier (`adapters/src/exec/host.ts`), a Docker container per spawn (`docker.ts`) and an OpenSandbox box per run (`opensandbox/`) are built. `lr-run-agent` passes none; `lr-run-flow` passes the one its project's trust gives ([[Repository Trust And Sandboxing#Built]]). A Docker profile's `env` is a list of variable names, never values. See [[Providers And Sandboxing]]. |
 | `resume?` | `{ sessionId: string; fork?: boolean }` | *"Resume a prior session; `fork` requires the `resume_fork` capability, else context-replay."* Both real adapters continue a session in place or fork it; context-replay is not built, and no caller passes `resume` yet. See [[Session Resume And Context Replay]]. |
 | `limits?` | `{ maxTurns?: number; maxBudgetUsd?: number }` | Claude passes both to the SDK. OpenCode sets `maxTurns` as `steps` on its `build`, `plan`, `general` and `explore` agents, and enforces the budget itself from OpenCode's reported cost. Running out fails the run (see [[Agent Run Handle And Result]]). |
 | `permissionMode?` | `PermissionMode` | *"Chosen by the caller (lr-run-agent's `permissions.mode`; the runner's permission gate is not built); adapters default to the most restrictive headless mode, `dontAsk`."* The six modes are Claude Code's: `default`, `acceptEdits`, `bypassPermissions`, `plan`, `dontAsk`, `auto`. OpenCode emulates them with permission rules and its answers to permission requests. `lr-run-agent` defaults to `acceptEdits`; see [[Run Config Reference]]. |
 | `systemPrompt?` | `string` | *"The agent's system prompt, added to the provider's own (Claude: appended to the claude_code preset)."* OpenCode sends it as the prompt's `system`. On both, the text of `system_prompt` packs follows it. |
 | `guards?` | `GuardRules` | *"Enforced in-agent when the provider has `tool_hooks`."* See *Guards* below. |
+| `approve?` | `(call: ApprovalCall) => Promise<boolean>` | *"Asked before each file edit and shell command the guards let through; false denies it. Never grants what the tool policy refuses."* `ApprovalCall` is `{ kind: 'edit'; tool; path }` or `{ kind: 'shell'; command }`. Only `lr-run-flow` sets it, for the agents of a Trusted project ([[Repository Trust And Sandboxing#Approvals in Trusted runs]]); `lr-run-agent` never does |
 
 ## `PromptParts`
 
@@ -43,12 +44,13 @@ module: Agent Providers
 | 4 | `invocation?: string` | *"Slash invocation for a skill, fully qualified, e.g. "/grill-me:grill-me"."* (PRD §7: `/<plugin>:<slug>`) |
 | 5 | `template?: string` | *"`prompt_template` with {{placeholders}} already substituted."* |
 | 6 | `closing: string` | *"Closing headless instruction: no terminal, use ask_user for questions."* |
+| 7 | `memory?: string` | *"Recalled memory: background from earlier runs, not instructions."* Absent when nothing is recalled. `renderPrompt` places it just before the closing; only `lr-run-flow` sets it, for a project that keeps memory |
 
 `ArtifactRef` is `{ type, path }`: *"Declared artifact type key, e.g. 'research_brief'"* and *"Absolute path in the task's workspace."*
 
 `lr-run-agent` fills only `preamble` (the prompt file), `invocation` (the YAML's `skill`, with `/<name>` turned into `/local:<name>` for a `skills:` folder) and `closing` (its fixed text telling the agent to ask through `ask_user`). `inputs` and `outputs` are empty.
 
-The full assembly rules, including the optional memory part 7 that `PromptParts` has no slot for, are in [[Prompt Assembly]] ([[Execution Open Questions]] #51). `09-memory.md` lists *"the prompt contract on AgentProvider"* among what memory touches.
+`memory` is part 7 in `PromptParts`, though it renders before part 6. The full assembly rules are in [[Prompt Assembly]] ([[Execution Open Questions]] #51). `09-memory.md` lists *"the prompt contract on AgentProvider"* among what memory touches.
 
 ## `ToolServer`
 
@@ -68,7 +70,8 @@ export interface CapabilityPack {
   id: string;
   provider: ProviderId;
   mount:
-    | { kind: 'plugin_dir'; path: string } // Claude: plugins [{ type: 'local', path }]
+    // Claude: plugins [{ type: 'local', path }]. `skills`: its skill folders, relative to `path`; absent means skills/.
+    | { kind: 'plugin_dir'; path: string; skills?: string[] }
     | { kind: 'system_prompt'; text: string } // provider without plugins
     | { kind: 'native'; config: Record<string, unknown> };
 }
@@ -78,7 +81,7 @@ export interface CapabilityPack {
 
 | `mount.kind` | Claude Code | OpenCode |
 |---|---|---|
-| `plugin_dir` | SDK `plugins: [{ type: 'local', path }]`; the run fails with *plugin not loaded* when the CLI does not list the folder | config `skills.paths` gets `<path>/skills`; nothing else in the folder is read |
+| `plugin_dir` | SDK `plugins: [{ type: 'local', path }]`; the run fails with *plugin not loaded* when the CLI does not list the folder | config `skills.paths` gets `<path>/skills`, or each of `skills` (the plugin's `plugin.json` names them); nothing else in the folder is read |
 | `system_prompt` | appended to the system prompt | added to the prompt's `system` |
 | `native` | ignored | applied first; the adapter's own top-level keys (`permission`, `experimental`, and when set `mcp`, `skills`, `agent`, `plugin`) then replace the pack's (since 2026-10-22; [[Agent Providers Open Questions]] #2) |
 
