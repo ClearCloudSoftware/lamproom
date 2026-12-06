@@ -140,6 +140,7 @@ test('an update moves the plugin to the new commit and keeps the old folder; one
   rmSync(join(s.flows, 'uses-b.yaml'));
   const v = ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id));
   assert.equal(v.commit, next);
+  assert.equal(v.latest, next, 'a plugin just updated shows no update until the next check');
   assert.equal(installedDir(s.data, 'audit'), join(s.data, 'skills', 'audit', next));
   assert.ok(existsSync(join(s.data, 'skills', 'audit', r.head)), 'the old commit stays for runs that mounted it');
 });
@@ -187,6 +188,16 @@ test('a link to a folder outside the repo is refused, and leaves nothing in stag
   assert.deepEqual(s.staging(), []);
 });
 
+test('a link to a path that does not exist is refused, and leaves nothing in staging', async () => {
+  const s = setup();
+  const r = s.repo('dangling', { 'skills/a/SKILL.md': skill('a') });
+  symlinkSync(join(s.base, 'no-such-path'), join(r.dir, 'skills', 'gone'));
+  s.commit(r.dir, {});
+  const refused = await previewPlugin(s.data, r.url);
+  assert.ok(!refused.ok && refused.status === 400 && /skills\/gone is a link that leads out of the plugin/.test(refused.error), JSON.stringify(refused));
+  assert.deepEqual(s.staging(), []);
+});
+
 test('listPlugins shows every plugin by name, with its marks and uses, and says when its files are gone', async () => {
   const s = setup();
   for (const [name, extra] of [['zeta', { '.mcp.json': '{}' }], ['alpha', {}]] as const) {
@@ -226,6 +237,24 @@ test('remove is refused while a recipe uses the plugin or an unfinished run moun
   assert.ok(!existsSync(join(s.data, 'skills', 'audit')));
   const gone = removePlugin(s.data, s.flows, runs, 'audit');
   assert.ok(!gone.ok && gone.status === 404, JSON.stringify(gone));
+});
+
+test('remove finds an unfinished run when the data folder is reached through a link', async () => {
+  const s = setup();
+  const runs = join(s.base, 'runs');
+  const linked = join(s.base, 'linked-data');
+  symlinkSync(s.data, linked);
+  mkdirSync(s.data, { recursive: true });
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  ok(installPreview(linked, s.flows, ok(await previewPlugin(linked, r.url)).id));
+  // A run pins the real path of the plugin, as config.ts resolves it.
+  const run = join(runs, '2026-12-06T10-00-00-x');
+  mkdirSync(run, { recursive: true });
+  const mount = { kind: 'plugin_dir', path: realpathSync(installedDir(linked, 'audit')!) };
+  writeFileSync(join(run, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'x', steps: { s: { kind: 'ai', run: { spec: { capabilities: [{ id: 'audit', mount }] } } } } } }));
+  writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  const live = removePlugin(linked, s.flows, runs, 'audit');
+  assert.ok(!live.ok && live.status === 409 && /is not finished/.test(live.error), JSON.stringify(live));
 });
 
 test('check for updates records what each remote has now, and reports an unreachable one without failing', async () => {

@@ -251,7 +251,7 @@ export function installPreview(dataDir: string, flowsDir: string, id: string): R
     db(dataDir)
       .insert(P)
       .values({ name: p.name, url: p.url, commit: p.commit, installedAt })
-      .onConflictDoUpdate({ target: P.name, set: { url: p.url, commit: p.commit, installedAt } })
+      .onConflictDoUpdate({ target: P.name, set: { url: p.url, commit: p.commit, latest: p.commit, installedAt } })
       .run();
     return { ok: true, value: viewOf(dataDir, flowsDir, rowOf(dataDir, p.name)!) };
   } finally {
@@ -269,8 +269,9 @@ export function removePlugin(dataDir: string, flowsDir: string, runsDir: string,
   if (!FLOW_NAME.test(name) || !rowOf(dataDir, name)) return fail(404, `no plugin ${name} in the library`);
   const uses = usedBy(flowsDir, name);
   if (uses.length) return fail(409, `used by ${uses.map((u) => `${u.flow} · ${u.step}`).join(', ')}; take it out of those steps first`);
-  // The plugin's folder as a run's flow.json holds it: JSON escapes a Windows path's backslashes, and any commit matches.
-  const mounted = JSON.stringify(join(storeDir(dataDir), name) + sep).slice(1, -1);
+  // The plugin's folder as a run's flow.json holds it: resolved through links (config.ts pins the real path), JSON-escaped for a Windows path's backslashes, and any commit matches.
+  const folder = join(storeDir(dataDir), name);
+  const mounted = JSON.stringify((existsSync(folder) ? realpathSync(folder) : folder) + sep).slice(1, -1);
   // ponytail: this sees only the app's runs folder; runs `lr-run-flow` started elsewhere aren't checked
   const run = listRuns(runsDir).find((r) => r.status !== 'done' && r.status !== 'failed' && readFileSync(join(runsDir, r.name, 'flow.json'), 'utf8').includes(mounted));
   if (run) return fail(409, `run ${run.name} is not finished and mounts ${name}; let it end, or stop it, first`);
