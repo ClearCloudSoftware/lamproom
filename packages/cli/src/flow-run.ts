@@ -815,7 +815,7 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
-      env: online ? Object.fromEntries(sb.env.flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) : {},
+      env: online ? sb.env : [], // names: the exec host reads the values, so the step log holds none
     },
     { ...(tmpDir && { tmpDir }) },
   );

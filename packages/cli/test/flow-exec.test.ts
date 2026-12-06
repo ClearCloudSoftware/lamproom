@@ -13,6 +13,7 @@ import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
 import { artifactPath, execAi, execShell, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
+import { sandboxFor } from '../src/flow-run.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
 
 const RUN: RunCommand = { type: 'run', run: 7, step: 'check', attempt: 1, inputs: [] };
@@ -412,6 +413,21 @@ test('each agent run logs start, pid, event and result lines', async () => {
   const lines = readFileSync(join(ctx.logDir, '007-plan.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((l) => l.kind), ['start', 'pid', 'event', 'result']);
   assert.equal(lines[1].pid, -1);
+});
+
+test("an agent step's start line names the box's env but never holds its values", async () => {
+  process.env.LR_PROBE = 'probe-value-123';
+  try {
+    const { provider } = agent({ write: ['plan'] });
+    const sandbox = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_PROBE'] }, tmp('art'), tmp('repo'), tmp('data'));
+    const s = stepSetup({ makeProvider: () => provider, sandbox });
+    await execAi(aiConfig(s.folder), PLAN, ['plan'], s.ctx).ended;
+    const log = readFileSync(join(s.ctx.logDir, '007-plan.jsonl'), 'utf8');
+    assert.ok(log.includes('LR_PROBE'), log);
+    assert.ok(!log.includes('probe-value-123'), 'a value reached the step log');
+  } finally {
+    delete process.env.LR_PROBE;
+  }
 });
 
 test('a step run reports its end even when its log cannot be written', async () => {

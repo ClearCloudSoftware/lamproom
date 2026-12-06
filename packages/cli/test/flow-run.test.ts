@@ -1196,8 +1196,8 @@ test('a docker sandbox gives sandbox.env to agents only: a check gets none of it
   process.env.LR_TEST_TOKEN = 'secret';
   try {
     const box = sandboxFor({ runtime: 'docker', image: 'x', env: ['LR_TEST_TOKEN'] }, '/art', tmpdir(), '/data');
-    assert.deepEqual(box({ online: true }).profile?.env, { LR_TEST_TOKEN: 'secret' });
-    assert.deepEqual(box({}).profile?.env, {});
+    assert.deepEqual(box({ online: true }).profile?.env, ['LR_TEST_TOKEN']);
+    assert.deepEqual(box({}).profile?.env, []);
   } finally {
     delete process.env.LR_TEST_TOKEN;
   }
