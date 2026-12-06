@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { installedDir, installPreview, previewPlugin, urlName, usedBy } from '../src/library.ts';
+import { checkUpdates, installedDir, installPreview, listPlugins, previewPlugin, removePlugin, urlName, usedBy } from '../src/library.ts';
 
 const git = (cwd: string, ...args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8' }).stdout.trim();
 const skill = (name: string, more = '') => `---\nname: ${name}\ndescription: ${name} it.\n${more}---\nDo ${name}.\n`;
@@ -184,4 +184,60 @@ test('a link to a folder outside the repo is refused, and leaves nothing in stag
   const refused = await previewPlugin(s.data, r.url);
   assert.ok(!refused.ok && refused.status === 400 && /skills\/out is a link that leads out of the plugin/.test(refused.error), JSON.stringify(refused));
   assert.deepEqual(s.staging(), []);
+});
+
+test('listPlugins shows every plugin by name, with its marks and uses, and says when its files are gone', async () => {
+  const s = setup();
+  for (const [name, extra] of [['zeta', { '.mcp.json': '{}' }], ['alpha', {}]] as const) {
+    const r = s.repo(name, { 'skills/go/SKILL.md': skill('go'), ...extra });
+    ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id));
+  }
+  writeFileSync(join(s.flows, 'f.yaml'), 'budget_usd: 0\nsteps:\n  s: { skill: /zeta:go }\n');
+  const [alpha, zeta] = listPlugins(s.data, s.flows);
+  assert.deepEqual([alpha.name, alpha.mcp, alpha.usedBy, alpha.problem], ['alpha', false, [], undefined]);
+  assert.deepEqual([zeta.name, zeta.mcp, zeta.usedBy], ['zeta', true, [{ flow: 'f', step: 's', skill: 'go' }]]);
+  rmSync(join(s.data, 'skills', 'alpha'), { recursive: true });
+  const gone = listPlugins(s.data, s.flows)[0];
+  assert.deepEqual(gone.skills, []);
+  assert.match(gone.problem ?? '', /files are missing/);
+});
+
+test('remove is refused while a recipe uses the plugin or an unfinished run mounts it, and then deletes it', async () => {
+  const s = setup();
+  const runs = join(s.base, 'runs');
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id));
+  writeFileSync(join(s.flows, 'x.yaml'), 'budget_usd: 0\nsteps:\n  s: { skill: /audit:a }\n');
+  const used = removePlugin(s.data, s.flows, runs, 'audit');
+  assert.ok(!used.ok && used.status === 409 && /used by x · s/.test(used.error), JSON.stringify(used));
+  rmSync(join(s.flows, 'x.yaml'));
+  // A run's flow.json as JSON writes it, so a Windows path would have its backslashes escaped. No host is alive: paused.
+  const run = join(runs, '2026-12-06T10-00-00-x');
+  mkdirSync(run, { recursive: true });
+  const mount = { kind: 'plugin_dir', path: installedDir(s.data, 'audit') };
+  writeFileSync(join(run, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'x', steps: { s: { kind: 'ai', run: { spec: { capabilities: [{ id: 'audit', mount }] } } } } } }));
+  writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  const live = removePlugin(s.data, s.flows, runs, 'audit');
+  assert.ok(!live.ok && live.status === 409 && /2026-12-06T10-00-00-x is not finished/.test(live.error), JSON.stringify(live));
+  writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
+  assert.deepEqual(ok(removePlugin(s.data, s.flows, runs, 'audit')), { removed: 'audit' });
+  assert.equal(installedDir(s.data, 'audit'), undefined);
+  assert.ok(!existsSync(join(s.data, 'skills', 'audit')));
+  const gone = removePlugin(s.data, s.flows, runs, 'audit');
+  assert.ok(!gone.ok && gone.status === 404, JSON.stringify(gone));
+});
+
+test('check for updates records what each remote has now, and reports an unreachable one without failing', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  const lost = s.repo('lost', { 'skills/a/SKILL.md': skill('a') });
+  for (const u of [r.url, lost.url]) ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, u)).id));
+  const next = s.commit(r.dir, { 'skills/b/SKILL.md': skill('b') });
+  rmSync(lost.dir, { recursive: true });
+  const { plugins, errors } = await checkUpdates(s.data, s.flows);
+  const audit = plugins.find((p) => p.name === 'audit')!;
+  assert.deepEqual([audit.commit, audit.latest], [r.head, next]);
+  assert.ok(audit.checkedAt);
+  assert.deepEqual(Object.keys(errors), ['lost']);
+  assert.match(errors.lost, /does not appear to be a git repository/);
 });

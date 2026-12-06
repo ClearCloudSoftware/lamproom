@@ -6,14 +6,15 @@
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { basename, dirname, join, relative, sep } from 'node:path';
+import { asc, eq } from 'drizzle-orm';
 import { parse } from 'yaml';
 import { frontMatter, isDir, isFile, readPlain, readPlugin, SKILLS_PLUGIN, writeJsonFile } from './config.ts';
 import { openDb } from './db.ts';
 import { inside } from './flow-config.ts';
+import { listRuns } from './flow-logs.ts';
 import { FLOW_NAME } from './flow-files.ts';
-import { cloneAt, gitUrlProblem } from './library-git.ts';
+import { cloneAt, gitUrlProblem, remoteHead } from './library-git.ts';
 import type { Result } from './projects.ts';
 import { pluginsTable as P, type PluginRow } from './schema.ts';
 
@@ -102,7 +103,7 @@ function contents(dir: string, manifest: Record<string, unknown>) {
   };
 }
 
-/** A plugin's row as the library shows it; Task 3's list reuses it. */
+/** A plugin's row as the library shows it. */
 function viewOf(dataDir: string, flowsDir: string, row: PluginRow): PluginView {
   const dir = commitDir(dataDir, row);
   const base = { ...row, usedBy: usedBy(flowsDir, row.name) };
@@ -256,4 +257,42 @@ export function installPreview(dataDir: string, flowsDir: string, id: string): R
   } finally {
     rmSync(at, { recursive: true, force: true });
   }
+}
+
+/** Every installed plugin, by name. */
+export function listPlugins(dataDir: string, flowsDir: string): PluginView[] {
+  return db(dataDir).select().from(P).orderBy(asc(P.name)).all().map((row) => viewOf(dataDir, flowsDir, row));
+}
+
+/** Deletes plugin `name` unless a recipe uses it or an unfinished run has it mounted. */
+export function removePlugin(dataDir: string, flowsDir: string, runsDir: string, name: string): Result<{ removed: string }> {
+  if (!FLOW_NAME.test(name) || !rowOf(dataDir, name)) return fail(404, `no plugin ${name} in the library`);
+  const uses = usedBy(flowsDir, name);
+  if (uses.length) return fail(409, `used by ${uses.map((u) => `${u.flow} · ${u.step}`).join(', ')}; take it out of those steps first`);
+  // The plugin's folder as a run's flow.json holds it: JSON escapes a Windows path's backslashes, and any commit matches.
+  const mounted = JSON.stringify(join(storeDir(dataDir), name) + sep).slice(1, -1);
+  // ponytail: this sees only the app's runs folder; runs `lr-run-flow` started elsewhere aren't checked
+  const run = listRuns(runsDir).find((r) => r.status !== 'done' && r.status !== 'failed' && readFileSync(join(runsDir, r.name, 'flow.json'), 'utf8').includes(mounted));
+  if (run) return fail(409, `run ${run.name} is not finished and mounts ${name}; let it end, or stop it, first`);
+  // Files first, so a failed delete leaves the plugin listed and Remove can be tried again.
+  rmSync(join(storeDir(dataDir), name), { recursive: true, force: true });
+  db(dataDir).delete(P).where(eq(P.name, name)).run();
+  return { ok: true, value: { removed: name } };
+}
+
+/** Asks every plugin's remote for its HEAD and records it; an unreachable remote is reported by name, not thrown. */
+export async function checkUpdates(dataDir: string, flowsDir: string): Promise<{ plugins: PluginView[]; errors: Record<string, string> }> {
+  const errors: Record<string, string> = {};
+  // ponytail: every remote is asked at once; queue them if a library ever holds hundreds
+  await Promise.all(
+    db(dataDir).select().from(P).all().map(async (row) => {
+      try {
+        const latest = await remoteHead(row.url);
+        db(dataDir).update(P).set({ latest, checkedAt: new Date().toISOString() }).where(eq(P.name, row.name)).run();
+      } catch (e) {
+        errors[row.name] = (e as Error).message;
+      }
+    }),
+  );
+  return { plugins: listPlugins(dataDir, flowsDir), errors };
 }
