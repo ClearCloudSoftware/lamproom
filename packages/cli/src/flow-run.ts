@@ -128,7 +128,8 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
     budget = Number(v['budget-usd']);
   }
 
-  // A resumed run keeps the models it was checked with when it started; it still needs the key.
+  // A resumed run's steps keep the models they were checked with at the start, though a docker run's proxy lets
+  // through only today's approved ones; it still needs the key.
   if (v.resume !== undefined) {
     if (deps.dataDir !== undefined) applySavedKey(deps.dataDir);
     return resume(v.resume, { maxRuns, budget, page: v.page, over: !!v['over-project-budget'] }, deps);
@@ -374,11 +375,19 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
     image: boxImage(),
     packagesDir: LAMPROOM_CODE[0],
     egress: sb.egress,
-    credentials: sb.env.filter((k) => k in CREDENTIALS),
+    credentials: sb.env.filter((k) => Object.hasOwn(CREDENTIALS, k)),
     models: [...new Set(models)],
     // An Ollama elsewhere is refused when the step sets up; nothing to forward to then.
     forwards: agents.some((s) => isLocal(s.run.spec.model)) && !('error' in ollama) ? [ollama.port] : [],
     onEvent,
+    // A proxy that dies mid-run fails the steps after it; this says why.
+    onExit: (stderr) => {
+      try {
+        print(`-- sandbox: the egress proxy stopped: ${stderr.replace(/\s+/g, ' ') || 'no message'}; resume the run to start a new one`);
+      } catch {
+        // as onEvent: a closed terminal must not end lr-run-flow
+      }
+    },
   });
   return {
     proxy,
@@ -883,7 +892,7 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
-      env: online ? sb.env.filter((k) => !proxy || !(k in CREDENTIALS)) : [], // names: the exec host reads the values, so the step log holds none
+      env: online ? sb.env.filter((k) => !proxy || !Object.hasOwn(CREDENTIALS, k)) : [], // names: the exec host reads the values, so the step log holds none
     },
     { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy }) },
   );

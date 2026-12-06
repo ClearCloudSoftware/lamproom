@@ -172,10 +172,15 @@ const digest = (s: string) => createHash('sha256').update(s).digest();
 /** The header holds exactly `want`, compared in constant time. */
 const sameSecret = (given: unknown, want: string) => typeof given === 'string' && timingSafeEqual(digest(given), digest(want));
 
+// A server listening keeps an 'error' listener: an accept that fails (EMFILE) is logged, and the proxy keeps running.
 const listenOn = (s: net.Server, port: number, host?: string) =>
   new Promise<void>((resolve, reject) => {
     s.once('error', reject);
-    s.listen({ port, host }, () => (s.off('error', reject), resolve()));
+    s.listen({ port, host }, () => {
+      s.off('error', reject);
+      s.on('error', (e) => process.stderr.write(`egress proxy: port ${port}: ${e.message}\n`));
+      resolve();
+    });
   });
 
 const closeServer = (s: net.Server) =>
@@ -198,7 +203,9 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     res.writeHead(403, { 'Content-Type': 'text/plain' }).end('lamproom: only HTTPS goes through this proxy');
   });
 
-  server.on('connect', async (req: http.IncomingMessage, socket: Socket, head: Buffer) => {
+  // A handler that throws must not take the proxy down: its tunnel just closes.
+  server.on('connect', (req: http.IncomingMessage, socket: Socket, head: Buffer) => void onConnect(req, socket, head).catch(() => socket.destroy()));
+  async function onConnect(req: http.IncomingMessage, socket: Socket, head: Buffer) {
     open.add(socket);
     socket.on('close', () => open.delete(socket));
     socket.on('error', () => socket.destroy());
@@ -244,7 +251,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     };
     socket.on('data', onData);
     if (head.length) onData(Buffer.alloc(0));
-  });
+  }
 
   // A route: a listed request goes on to its upstream with the real credential and none of the box's.
   async function onRoute(route: Route, upstream: URL, req: http.IncomingMessage, res: http.ServerResponse) {

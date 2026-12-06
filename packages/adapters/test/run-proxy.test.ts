@@ -246,6 +246,35 @@ test("a box's env and routes name the proxy and the fakes; an unset credential i
   assert.equal(docker(['network', 'ls', '-q', '--filter', `name=${rp.network}`]), '');
 });
 
+test('the proxy runs with no capabilities, a read-only root, no new privileges and the sandbox user', { skip: noDocker }, async () => {
+  const rp = await open({ credentials: ['CLAUDE_CODE_OAUTH_TOKEN'] });
+  try {
+    const host = JSON.parse(docker(['inspect', '--format', '{{json .HostConfig}}', rp.hostName])) as { CapDrop: string[]; ReadonlyRootfs: boolean; SecurityOpt: string[] };
+    const config = JSON.parse(docker(['inspect', '--format', '{{json .Config}}', rp.hostName])) as { User: string; Env: string[] };
+    assert.deepEqual(host.CapDrop.map((c) => c.toUpperCase()), ['ALL']);
+    assert.equal(host.ReadonlyRootfs, true);
+    assert.ok(host.SecurityOpt.includes('no-new-privileges'), host.SecurityOpt.join());
+    assert.equal(config.User, '1000:1000');
+  } finally {
+    await rp.close();
+  }
+});
+
+test('onExit hears a proxy that stops on its own, and not the stop close() makes', { skip: noDocker }, async () => {
+  const heard: string[] = [];
+  const closed = await open({ onExit: (e) => heard.push(e) });
+  await closed.close();
+  const killed = await open({ onExit: (e) => heard.push(e) });
+  try {
+    docker(['kill', killed.hostName]);
+    await waitFor(() => heard[0], 10_000);
+    assert.equal(heard.length, 1);
+    await assert.rejects(killed.allow(['x.test']), /the proxy exited/);
+  } finally {
+    await killed.close();
+  }
+});
+
 test('a killed lr-run-flow takes its proxy with it, and the next start prunes the network', { skip: noDocker }, async () => {
   const code = `import { openRunProxy } from ${JSON.stringify(RUN_PROXY)};
 const rp = await openRunProxy({ image: ${JSON.stringify(IMAGE)}, packagesDir: ${JSON.stringify(PACKAGES)}, egress: [], credentials: [], models: [], forwards: [], onEvent() {} });

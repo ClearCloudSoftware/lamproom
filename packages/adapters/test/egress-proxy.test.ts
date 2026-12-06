@@ -24,7 +24,10 @@ async function capture(servername?: string): Promise<Buffer> {
       let buf = Buffer.alloc(0);
       s.on('data', (d: Buffer) => {
         buf = Buffer.concat([buf, d]);
-        if (buf.length >= 5 && buf.length >= 5 + buf.readUInt16BE(3)) r(buf), s.destroy();
+        if (buf.length >= 5 && buf.length >= 5 + buf.readUInt16BE(3)) {
+          r(buf);
+          s.destroy();
+        }
       });
     }),
   );
@@ -167,7 +170,10 @@ async function open(target: string): Promise<{ s: net.Socket; reply: string }> {
   await new Promise<void>((resolve, reject) => {
     const on = (d: Buffer) => {
       buf = Buffer.concat([buf, d]);
-      if (buf.toString().startsWith('HTTP/1.1 200') && buf.includes('\r\n\r\n')) s.off('data', on), resolve();
+      if (buf.toString().startsWith('HTTP/1.1 200') && buf.includes('\r\n\r\n')) {
+        s.off('data', on);
+        resolve();
+      }
     };
     s.on('data', on);
     s.once('end', resolve);

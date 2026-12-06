@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -1191,7 +1192,7 @@ test('a missing credential is a warning, not an error', async () => {
 
 // --- runtime: docker, with a fake egress proxy: every call is recorded, and `events` reach the run as it opens.
 
-function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[] } = {}) {
+function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[]; exit?: string } = {}) {
   const opened: RunProxyOptions[] = [];
   const calls: string[] = [];
   const deps: Pick<RunDeps, 'openRunProxy' | 'pruneProxyNetworks'> = {
@@ -1200,6 +1201,7 @@ function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[] } = {}) {
       opened.push(opts);
       calls.push('open');
       for (const e of o.events ?? []) opts.onEvent(e);
+      if (o.exit !== undefined) opts.onExit?.(o.exit); // as if it died once the run had it
       return {
         id: 'test',
         network: 'lr-net-test',
@@ -1281,6 +1283,55 @@ test('--resume opens a fresh proxy with the pinned egress', { timeout: 10_000 },
   assert.deepEqual(s.proxy.opened.map((o) => o.egress), [[], ['registry.npmjs.org']]);
   assert.equal(s.proxy.calls.filter((c) => c === 'close').length, 2);
   assert.ok(s.out.includes('-- sandbox: proxy lr-proxy-test; egress registry.npmjs.org'), s.out.join('\n'));
+});
+
+test('a proxy that stops on its own says so with what it said; a run whose proxy only closes at the end says nothing', async (t) => {
+  const s = normalSetup(t, ONE_BUILD, {}, fakeProxy({ exit: 'egress proxy: port 3128: accept EMFILE\nmore' }));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes('-- sandbox: the egress proxy stopped: egress proxy: port 3128: accept EMFILE more; resume the run to start a new one'), s.out.join('\n'));
+  const quiet = normalSetup(t, ONE_BUILD);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], quiet.deps), 0, quiet.out.join('\n'));
+  assert.ok(!quiet.out.some((l) => l.includes('egress proxy stopped')), quiet.out.join('\n'));
+});
+
+test("the proxy's models are the approved OpenRouter ids without openrouter/, plus the router in draft mode, once each; Ollama is forwarded for a local step only", async (t) => {
+  const approve = (s: { base: string }, ids: string[]) => {
+    const data = join(s.base, 'data');
+    const listed = ids.filter((id) => id.startsWith('openrouter/')).map((id) => ({ id, name: id, free: true, price: { in: 0, out: 0 }, context: 200_000 }));
+    writeFileSync(join(data, 'openrouter-models.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), models: listed })); // fresh: nothing is fetched
+    assert.ok(updateAppSettings(data, { opencodeModels: ids.map((id) => ({ id, free: true, price: { in: 0, out: 0 }, approvedAt: '2026-12-06T00:00:00.000Z', ...(id.startsWith('ollama/') && { local: true as const }) })) }).ok);
+  };
+  // The proxy is the last thing a run opens before its steps: stop there, with what it was given.
+  const stopAtProxy = (s: { deps: RunDeps }) => {
+    const got: RunProxyOptions[] = [];
+    s.deps.openRunProxy = async (o) => (got.push(o), Promise.reject(new Error('stop')));
+    return got;
+  };
+
+  withEnv(t, 'OPENROUTER_API_KEY', 'k');
+  const drafted = normalSetup(t, DRAFTED);
+  draftProject(drafted.base);
+  approve(drafted, ['openrouter/a/x', DRAFT_MODEL, 'openrouter/a/x2']);
+  const d = stopAtProxy(drafted);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], drafted.deps), 2, drafted.err.join('\n'));
+  assert.ok(d[0], drafted.err.join('\n'));
+  assert.deepEqual([d[0].models, d[0].forwards], [['a/x', 'openrouter/free', 'a/x2'], []]);
+
+  // A fake Ollama on this machine, with one tool-capable model.
+  const ollama = http.createServer((req, res) => {
+    const replies: Record<string, unknown> = { '/api/version': { version: '0.40.16' }, '/api/tags': { models: [{ name: 'q', size: 1, capabilities: ['completion', 'tools'], details: {} }] }, '/api/show': { parameters: 'num_ctx 65536' }, '/api/ps': { models: [] } };
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(replies[req.url ?? ''] ?? {}));
+  });
+  await new Promise<void>((r) => ollama.listen(0, '127.0.0.1', r));
+  t.after(() => ollama.close());
+  const port = (ollama.address() as { port: number }).port;
+  withEnv(t, 'OLLAMA_HOST', `127.0.0.1:${port}`);
+  const local = normalSetup(t, `${HEAD}steps:\n  build: { prompt: prompts/build.md, adapter: opencode, model: ollama/q }\n`);
+  approve(local, ['openrouter/a/x', 'ollama/q']);
+  const l = stopAtProxy(local);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], local.deps), 2, local.err.join('\n'));
+  assert.ok(l[0], local.err.join('\n'));
+  assert.deepEqual([l[0].models, l[0].forwards], [['a/x'], [port]]);
 });
 
 test('a proxy that cannot start stops the run before any step', async (t) => {

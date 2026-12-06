@@ -33,6 +33,8 @@ export interface RunProxyOptions {
   /** This machine's ports, open from the start (Ollama's). */
   forwards: number[];
   onEvent(e: ProxyEvent): void;
+  /** The proxy exited on its own, after it started: not the exit `close()` causes. `stderr` is the tail of what it said. */
+  onExit?(stderr: string): void;
   docker?: string;
 }
 
@@ -55,12 +57,11 @@ export interface RunProxy {
 }
 
 const LABELS = ['--label', 'lamproom=proxy', '--label', `${COMPOSE_PROJECT_LABEL}=lamproom`];
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const run = async (docker: string, args: string[]) => (await promisify(execFile)(docker, args)).stdout.trim();
 
 export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
   const docker = o.docker ?? 'docker';
-  for (const c of o.credentials) if (!ROUTES[c]) throw new Error(`egress proxy: no route for ${c}`);
+  for (const c of o.credentials) if (!Object.hasOwn(ROUTES, c)) throw new Error(`egress proxy: no route for ${c}`);
   const id = randomBytes(4).toString('hex');
   const network = `lr-net-${id}`;
   const hostName = `lr-proxy-${id}`;
@@ -105,12 +106,16 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
   child.stdin.on('error', () => {}); // a write after the proxy exited
   const pending = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
   let exited = false;
+  let started = false;
+  let closing: Promise<void> | undefined;
+  const exitedError = () => new Error(`egress proxy: the proxy exited ${stderr.trim()}`.trim());
   const exit = new Promise<void>((resolve) => {
     const ended = () => {
       if (exited) return;
       exited = true;
-      for (const p of pending.values()) p.reject(new Error(`egress proxy: the proxy exited ${stderr.trim()}`.trim()));
+      for (const p of pending.values()) p.reject(exitedError());
       pending.clear();
+      if (started && !closing) o.onExit?.(stderr.trim().slice(-500));
       resolve();
     };
     child.on('close', ended);
@@ -143,7 +148,7 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
   // ponytail: no reply timeout; a hung proxy is caught by the run's own step timeout, and an exit rejects all.
   const send = (op: object) =>
     new Promise<void>((resolve, reject) => {
-      if (exited) return reject(new Error('egress proxy: the proxy exited'));
+      if (exited) return reject(exitedError());
       const n = ++seq;
       pending.set(n, { resolve, reject });
       write({ id: n, ...op });
@@ -151,12 +156,13 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
 
   const ping = setInterval(() => write({ op: 'ping' }), 5000);
   ping.unref();
-  let closing: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
       clearInterval(ping);
       child.stdin.end();
-      await Promise.race([exit, sleep(5000)]);
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([exit, new Promise((r) => (timer = setTimeout(r, 5000)))]);
+      clearTimeout(timer); // else lr-run-flow lingers until it fires
       await run(docker, ['rm', '-f', hostName]).catch(() => {});
       await run(docker, ['network', 'rm', network]).catch(() => {});
     })());
@@ -164,16 +170,17 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
   let inboundUrl: string;
   try {
     let timer: NodeJS.Timeout | undefined;
-    const started = await new Promise<boolean>((resolve) => {
+    const ready = await new Promise<boolean>((resolve) => {
       onReady = () => resolve(true);
       void exit.then(() => resolve(false));
       timer = setTimeout(() => resolve(false), 30_000);
     });
     clearTimeout(timer);
-    if (!started) throw new Error(`egress proxy did not start: ${stderr.trim() || 'no ready in 30 s'}`);
+    if (!ready) throw new Error(`egress proxy did not start: ${stderr.trim() || 'no ready in 30 s'}`);
     // Joined to bridge only now: the proxy reaches the outside and this machine, and its published port starts working.
     await run(docker, ['network', 'connect', 'bridge', hostName]);
     inboundUrl = `http://${(await run(docker, ['port', hostName, `${PROXY_PORTS.inbound}/tcp`])).split('\n')[0]}`;
+    started = true;
   } catch (e) {
     await close();
     throw e;
