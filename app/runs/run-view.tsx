@@ -10,6 +10,8 @@ import type { ApiError } from '../flows/api.ts';
 import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
 import type { Entry, Filter, ToolEntry } from './log-lines.ts';
 import { Loader } from '@/components/loader';
+import { startsRaw } from './artifact-render.ts';
+import { ArtifactText } from './artifact-text.tsx';
 
 const usd = (n: number | null | undefined) => (typeof n === 'number' ? dollars(n) : '—');
 const span = (from?: string, to?: string) => {
@@ -460,7 +462,8 @@ function Ask({ run, ask }: { run: string; ask: PageAsk }) {
 
 function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
   const [open, setOpen] = useState<string>();
-  const artifact = useQuery({ ...artifactQuery(run.name, open ?? ''), enabled: !!open && open !== 'patch' });
+  const art = run.artifacts.find((a) => a.type === open);
+  const artifact = useQuery({ ...artifactQuery(run.name, open ?? '', art?.modifiedAt), enabled: !!open && open !== 'patch' });
   const byStep = run.steps.map((s) => ({ s, cost: run.runs.filter((r) => r.step === s.name).reduce((n, r) => n + (r.costUsd ?? 0), 0), n: run.runs.filter((r) => r.step === s.name).length })).filter((x) => x.n);
   const failed = run.runs.filter((r) => r.error && r.error !== 'superseded' && r.error !== 'not launched');
   return (
@@ -483,7 +486,11 @@ function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
           </button>
         )}
         {open === 'patch' && run.patch && <Diff text={run.patch.text} cut={run.patch.cut} />}
-        {open && open !== 'patch' && <pre className="rv-file">{artifact.data?.text ?? (artifact.isError ? artifact.error.message : <Loader inline />)}</pre>}
+        {open && open !== 'patch' && (
+          <div className="rv-file">
+            {artifact.data ? <ArtifactText text={artifact.data.text} raw={startsRaw(art?.kind, artifact.data.text)} compact /> : artifact.isError ? artifact.error.message : <Loader inline />}
+          </div>
+        )}
       </div>
       <div className="rv-sec">
         <h3>spend</h3>
@@ -616,8 +623,9 @@ export function RunActions({ run }: { run: RunDetail }) {
 /** The run's plan beside what it built (task-detail's "Compare plan vs built"), in a modal sheet. */
 export function Compare({ run, onClose }: { run: RunDetail; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const plan = run.artifacts.find((a) => a.type === 'plan')?.type ?? run.artifacts.find((a) => a.by === run.steps[0]?.name)?.type;
-  const planText = useQuery({ ...artifactQuery(run.name, plan ?? ''), enabled: !!plan });
+  const planArt = run.artifacts.find((a) => a.type === 'plan') ?? run.artifacts.find((a) => a.by === run.steps[0]?.name);
+  const plan = planArt?.type;
+  const planText = useQuery({ ...artifactQuery(run.name, plan ?? '', planArt?.modifiedAt), enabled: !!plan });
   const built = useQuery(builtQuery(run.name));
   useEffect(() => ref.current?.showModal(), []);
   return (
@@ -632,7 +640,9 @@ export function Compare({ run, onClose }: { run: RunDetail; onClose: () => void 
       <div className="rv-cmp-b">
         <section>
           <h3>plan{plan ? ` · ${plan}` : ''}</h3>
-          <pre className="rv-file">{!plan ? 'This run has no plan artifact.' : (planText.data?.text ?? (planText.isError ? planText.error.message : <Loader inline />))}</pre>
+          <div className="rv-file">
+            {!plan ? 'This run has no plan artifact.' : planText.data ? <ArtifactText text={planText.data.text} raw={startsRaw(planArt?.kind, planText.data.text)} /> : planText.isError ? planText.error.message : <Loader inline />}
+          </div>
         </section>
         <section>
           <h3>built · {built.data?.from === 'patch' ? 'changes.patch' : built.data?.from === 'folder' ? `${run.folder} against its last commit` : 'no changes'}</h3>
