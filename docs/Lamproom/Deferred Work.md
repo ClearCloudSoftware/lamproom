@@ -28,6 +28,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#License]]
 - [[#Model classes]]
 - [[#Draft mode]]
+- [[#Run engine gaps]]
 - [[#Real runs]]
 
 ## Run flow engine
@@ -359,7 +360,6 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 2. **Missing tests.** Claude's default list is untested: the SDK needs a CLI that speaks its control protocol.
 3. **Tab strips without panels.** The tab strips in `app/settings/models.tsx`, `JiraPage.tsx` and `app/runs/run-view.tsx` declare tab roles without tabpanels (or arrow-key movement), as the Model classes page did before it moved to the shadcn `Tabs`.
 4. **Dead `data-open:`/`data-closed:` styles in `components/ui/select.tsx`.** About line 71 styles the popup with `data-open:`/`data-closed:`, but Radix Select sets `data-state`, so those rules never apply (as `tabs.tsx` did with `data-active:`).
-5. **Flow designer: no Class select.** The step and flow forms have no Class field: the chip and the summary show the class, and a class is set in the YAML. Typing a model removes the class on that level.
 
 ## Draft mode
 
@@ -374,11 +374,45 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 7. **Small gaps.**
    - **Limits left in `doctor-needs.ts`** (a `ponytail:` comment there): draft needs are not told per project (they also feed `openrouterInBox`); an OpenCode step with no resolvable cell lists no need; claude steps still count `token.claude` and `claude` under draft.
 
+## Run engine gaps
+
+Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run and pause, manual steps, a machine-wide run queue with **Runs at once**, park and resume, flow versions and the designer's new fields. The handoff is [[Run Engine Gaps Handoff]]. Left open:
+
+1. **The retry classifier reads error text** (a `ponytail:` comment in `isTransient`, `cli/src/flow-exec.ts`). One pattern matches a rate limit, an overload or a network error, so a `500` or `529` in unrelated text matches too, and a kill by a signal or another nonzero exit is not retried. Let each adapter classify its own failures.
+2. **A reused pid keeps a dead host's queue rows** (a `ponytail:` comment in `sweep`, `cli/src/run-queue.ts`). Compare the process's start time (`processStart`) if it bites. Until then a killed host's slots stay held while another process has its pid.
+3. **A queue that cannot be opened lets the run go uncapped** (a `ponytail:` comment in `drive`, `cli/src/flow-run.ts`): `-- run queue: not opened: <why>; this run starts without waiting its turn`. The cap is not kept then.
+4. **Docker resumes a parked run only by replay.** The container took the session with it, so the answer starts a fresh run with the notes and the answers, not a fork. Keeping the session outside the container would let it fork.
+5. **Approval questions are not parked.** A Trusted project's *ask before edits* never reaches the broker, so a run waiting on one holds its slot and its process however long it waits.
+6. **An unreachable branch in `park`** (a `ponytail:` comment in `execAi`, `cli/src/flow-exec.ts`): the case where the broker parks with no batch open should never run. Delete it if a test proves it dead.
+7. **Quitting the app on Windows does not park a waiting agent.** `taskkill /T /F` ends the tree, so the agent is cut off and `--resume` reruns it (D4 says quit parks it). On macOS and Linux the run sees `LAMPROOM_APP_PID` go and parks. Needs a graceful stop on Windows.
+8. **A forked resume fails once an OpenSandbox box has expired.** The box lives 24 h unattended, and there is no replay fallback when the session is gone.
+9. **A question asked during a Pause waits the full 20 minutes before it parks**, holding the pause until then.
+10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
+11. **The page cannot discard one parked run by its id.**
+12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
+13. **A resumed run that then fails for another reason goes to the *run failed* gate**, and a person's Retry starts fresh without the answers, so they answer again.
+14. **Untested:** a grace-stopped agent that ends parked; the Docker replay branch; a Pause while a retry waits out its backoff; `--max-runs` not counting a manual step; the version routes and the DB-error warning in `recordRecipe`; `guards` surviving a designer round trip; the designer's `egressError` and a run with no runtime.
+15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
+16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
+17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
+18. **A manual step can write its note after a stop.** `execManual`'s answer handler has no `if (done) return` before it saves the note, so a stop that races the answer can still leave the note file behind.
+19. **A manual step's note is saved to project memory** as a non-agent step's output (`ai: false`) with an artifact; whether it should be is not decided. A failed manual run has no fingerprint, so the same **Not done** twice never escalates as *failed the same way twice*.
+20. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
+21. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
+22. **A retry prints "waits its turn" again for each of its runs**, and an entry whose claim failed and is then skipped because this flow's `--max-runs` is full keeps its place in the line, blocking other hosts until this host ends.
+23. **Saving can fail after the file is written.** If the second `recordVersion` fails after the write, Save answers 500 though the file is saved, and the next Save gets 409 (`saveFlow` in `cli/src/flow-files.ts`). A broken database blocks every Save, by design.
+24. **Every recipe that existed before shows `edited on disk`** until its first Save or run records it. A version is found by the file's absolute path, so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
+25. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
+26. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
+27. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
+28. **Not checked:** two real `lr-run-flow` processes claiming the last slot at once (the claim is one immediate transaction, tested with an injected `alive` and one connection, not two processes), and any of this on Windows (the pid check, the stop and pause files, the quit path in item 7).
+
 ## Real runs
 
 Paths that have only run against fakes and stand-ins. Each needs one real run, which spends money or a subscription or needs a real account, so none is part of the test suites.
 
 - **OpenCode in an OpenSandbox box may not know the free router.** Draft mode runs every AI step on `openrouter/free`. Nothing checked that OpenCode inside a box knows that model when models.dev is blocked. Run one draft step in an OpenSandbox box with outbound traffic limited to OpenRouter, and see whether OpenCode finds the model.
+- **Park and resume have run only with scripted agents.** Run a real Claude and a real OpenCode through a question left unanswered for 20 minutes, then answer it, and check the notes file, the forked resume and the replay. Check too what a Claude run costs after a forked resume: the cost may include the parked session's earlier turns, counting them twice ([[Cost And Control Open Questions]] #16). Only a live run shows it.
 - **Project memory has run only with scripted agents.** Run a real agent through the commit and recall paths once, and check the notes it commits and the ones a later run recalls.
 - **Slack escalation has never run against a real workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
 - **The two Slack tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive. A real workspace is needed to confirm which field names the bot's app; then the check is code.

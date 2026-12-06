@@ -111,8 +111,8 @@ The screen is `/flows` in the web app, `app/flows/` (`pnpm dev`, then `http://lo
 
 | Region | As built |
 |---|---|
-| Topbar | `lamproom/flows`, the version chip, then **+ Step**, **Save** and **Run** ([[#Run hands off to the runs page]]) |
-| Version chip | The flow's name, its file (`flows/delivery.yaml`), and `saved`, or `edited — not saved` in amber. There are no versions: see [[Editing And Saving A Flow]] |
+| Topbar | `lamproom/flows`, the version chip, then **History**, **+ Step**, **Save** and **Run** ([[#Run hands off to the runs page]]) |
+| Version chip | The flow's name, its file (`flows/delivery.yaml`), then `v<n>` (the version the file is) or `edited on disk` (the file is not a recorded version: it was changed by hand since the last save or run), and `saved`, or `edited — not saved` in amber. Since 2026-12-06 there are versions: see [[#Versions and History]] |
 | Notice | A line under the topbar when a flow cannot be opened (the server's reason), or when the open file changed on disk while you have unsaved edits, with **Load the file from disk** ([[Editing And Saving A Flow#Leaving without saving]]) |
 | Library | Every `<name>.yaml` in the flows folder: its shape glyph, worked out from the routes; its first line, when that is a comment, as the description; steps, gates and budget; and a problem count when `--check` refuses it, or `open now` on the open flow. Search matches name and description. A name field and **New flow** at the foot start a new recipe, holding only `budget_usd: 0`. There are no domains, authors, variants, preview or **Use this flow**: there is no shared library to draw them from, and authors wait on accounts ([[Flow Design Roadmap#Out of scope (v1)]]). See [[Flow Library]] |
 | Canvas | Drag a step to arrange it; drag from a step's right edge to another step to draw a route; click a route's label to cycle its condition, `always → on_pass → on_fail`; `Delete` or `Backspace` removes the selected step or route. The labels read `passed`, `failed`, or `failed ↺` on a rework; an `always` route shows `always` only while selected. A route drawn back to a step before it starts as `on_fail`, a rework. The hint reads *"drag to arrange · drag from a step’s right edge to route it · click to edit"*. The layout: [[Canvas Layout And Board Order]]. A **yaml** tab shows the file as saved, or what Save will write |
@@ -123,7 +123,22 @@ The screen is `/flows` in the web app, `app/flows/` (`pnpm dev`, then `http://lo
 
 The address names the open flow: `/flows?flow=<name>`. On arrival the designer opens the flow the address names, or else the first in the library, and opening another flow rewrites the address. `/` redirects to `/flows`.
 
-Not built: draft mode ([[Flow Design Open Questions]] #28), versions, the board order and the library's metadata. The flow's `sandbox:` has no field: the designer keeps it as written ([[Flow Design Controls]]). The flows API answers only requests addressed to `localhost` ([[Flow Design API And Routes]]).
+Not built: draft mode ([[Flow Design Open Questions]] #28), adoption of a version, the board order and the library's metadata. Since 2026-12-06 the flow's `sandbox:` has a field block, and a step's class, permissions and skills have fields ([[#Fields added on 2026-12-06]]); `guards` have none and are kept as written ([[Flow Design Controls]]). The flows API answers only requests addressed to `localhost` ([[Flow Design API And Routes]]).
+
+### Versions and History
+
+As of 2026-12-06, every save is kept as a numbered version of the recipe (`flow_versions` in `lamproom.db`), and a run records the version it started on ([[Flows And Flow Versions]]). The chip reads `v<n>`, or `edited on disk` for a hand-edited file until the next save or run records it. **History** in the topbar opens a sheet, *History of <name>.yaml*, newest first: for each version, `v<n>`, when it was saved, `designer` or `disk`, and how many runs started on it and what they cost. **View** shows the version's text read-only. **Restore** asks *Load v<n> as an edit? Save makes it the newest version.*, and then loads the old text into the editor as an edit; the file does not change until **Save**, and the older versions stay. Restore is disabled on the version the file already is, asks the usual discard question first when you have an unsaved edit, and says why when the old text cannot be drawn. The runs page shows `<flow> v<n>` on a run. A save that cannot record its version is refused (HTTP 500, nothing written), so the history stays complete and the draft stays in the editor. A restored text goes through the draft, so comments and layout in it may come back different from the old text, though not its meaning. Claude's call (D6), open to Alex's review.
+
+### Fields added on 2026-12-06
+
+Claude's call (D7), open to Alex's review. The inspector gains, in its own groups:
+
+- **A person step.** **Runs** offers *a person*. Its **Task** group has **Instructions**, which write `manual:` ([[Step Kinds]]).
+- **Class** on an agent step, before **Model**: `deep`, `standard` or `fast`. Picking a class empties **Model** and typing a model empties **Class**, since a step may name one only.
+- **Permissions**: **Mode**, **Allowed tools**, **Denied tools** and **Unrestricted shell**, with a summary such as `acceptEdits · allows 0 · denies 0`.
+- **Skills**: **Skill**, **Skill folders** and **Plugin folders**. **Skill** moved here from **Prompt**.
+- With nothing selected, the flow's **Class** in its defaults, and a **Sandbox** block: **Runs in** (the project's isolation, `docker` or `opensandbox`), **Image**, **Env** for Docker, and **Egress** and **Credentials** for OpenSandbox.
+- Not in the designer: `guards` (`deny_paths`, `deny_commands`), which stay YAML-only and are kept as written.
 
 ### Prompt files
 
