@@ -111,7 +111,7 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 
 - **An invalid `trust` or `budget` key in `settings.json` falls back to its default** (Normal, no cap), which quietly lowers protection. A key that guards something could refuse the run instead of falling back.
 - **Bad `agents` or `internal` values are replaced by the defaults without a warning.** `upgradeOld` turns a value that is not an object into the defaults first, so the "must be an object" branch in `packages/cli/src/app-settings.ts` is dead.
-- **Any problem with a settings key freezes two readers.** `budget()` in `packages/cli/src/flow-run.ts` keeps the last good value for the rest of the run, and `listAllAgentModels` (`packages/cli/src/agent-models.ts`) stops listing models.
+- **Any settings key that falls back freezes two readers.** `budget()` in `packages/cli/src/flow-run.ts` keeps the last good value for the rest of the run, and `listAllAgentModels` (`packages/cli/src/agent-models.ts`) stops listing models, even when the key that fell back is not theirs. A key Lamproom does not know freezes neither.
 
 ### Electron window
 

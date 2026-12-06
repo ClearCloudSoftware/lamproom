@@ -1813,6 +1813,16 @@ test('a capped run keeps its last good app-level cap when settings.json breaks m
   assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
 });
 
+test('a settings key Lamproom does not know leaves a cap edited mid-run in force', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'), { plan: ['slow'] });
+  assert.ok(updateAppSettings(join(s.base, 'data'), { budget: { capUsd: 10, alertAt: 80, onLimit: 'pause' } }).ok);
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  const lowered = JSON.stringify({ budget: { capUsd: 1, alertAt: 80, onLimit: 'pause' }, someNewKey: 1 });
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'settings.json'), lowered));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+});
+
 test('a settings.json that does not parse refuses a start and a resume, naming the file and what to do', { timeout: 10_000 }, async () => {
   const s = setup(CHAIN('0'));
   capProject(s, 1, 'pause');

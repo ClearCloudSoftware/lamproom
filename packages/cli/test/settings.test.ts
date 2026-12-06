@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
+import { appSettingsFallback, appSettingsForRun, appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
 import type { ProviderModel } from '@lamproom/core';
 import { APP_DEFAULTS, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
 
@@ -51,6 +51,18 @@ test('one bad key falls back alone: the rest of the file still applies', () => {
   assert.equal(s.budget.capUsd, 50);
   assert.deepEqual(s.knowledge, APP_DEFAULTS.knowledge);
   assert.match(appSettingsProblem(data)!, /knowledge/);
+  assert.match(appSettingsFallback(data)!, /knowledge/);
+});
+
+test('a key Lamproom does not know is ignored and named, for the page and for a run', () => {
+  const data = temp();
+  writeFileSync(join(data, 'settings.json'), JSON.stringify({ budjet: { capUsd: 10, alertAt: 80, onLimit: 'pause' }, draft: true }));
+  const s = readAppSettings(data);
+  assert.equal(s.draft, true);
+  assert.equal(s.budget.capUsd, null);
+  assert.match(appSettingsProblem(data)!, /budjet: unknown setting/);
+  assert.match(appSettingsForRun(data).invalid!, /budjet: unknown setting/);
+  assert.equal(appSettingsFallback(data), undefined); // nothing reads as a default, so nothing keeps a last good value
 });
 
 test('a save keeps what it did not set: the cap and an unknown key survive a save of the address', () => {

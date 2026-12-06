@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -149,6 +149,17 @@ test('app start: a settings.json that does not parse is logged, not thrown', asy
   await listAllAgentModels(data, async () => assert.fail('listed with no settings'), (l) => lines.push(l));
   assert.equal(lines.length, 1);
   assert.match(lines[0], /could not list the agent CLIs' models/);
+});
+
+test('app start: a settings key Lamproom does not know does not stop the listing', async () => {
+  const data = temp();
+  stubs(data);
+  const file = join(data, 'settings.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), someNewKey: 1 }));
+  let listed = 0;
+  const lines: string[] = [];
+  await listAllAgentModels(data, async () => (listed++, [m('sonnet')]), (l) => lines.push(l));
+  assert.equal(listed, 2, lines.join('\n'));
 });
 
 test('the models route lists approved ids for OpenCode, falls back to the saved list with an error, and has no fetchedAt before the first list', async () => {

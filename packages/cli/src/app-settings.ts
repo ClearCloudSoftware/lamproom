@@ -29,11 +29,12 @@ function upgradeOld(raw: unknown): unknown {
 
 /**
  * The file read and checked, each key on its own: `raw` is the file's own object, `data` what its keys that pass set
- * (`agents` and `internal` per entry; unknown keys and entries are ignored, not a problem), `invalid` each key or entry
- * that fails and so falls back to its default, `problem` the whole message. `unparsed` is set when the file is not
- * JSON, or JSON that is not an object. No file is no problem.
+ * (`agents` and `internal` per entry; an unknown entry is ignored), `invalid` each key or entry that fails and so falls
+ * back to its default, and each unknown key, which is ignored; `problem` the whole message, `fallback` the message for
+ * the keys that fall back alone. `unparsed` is set when the file is not JSON, or JSON that is not an object. No file is
+ * no problem.
  */
-function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<AppSettings>; problem?: string; unparsed?: true; invalid?: string } {
+function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<AppSettings>; problem?: string; unparsed?: true; invalid?: string; fallback?: string } {
   const file = fileOf(dataDir);
   if (!isFile(file)) return {};
   let parsed: unknown;
@@ -69,17 +70,26 @@ function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<
     const defaults = APP_DEFAULTS[key] as Record<string, unknown>;
     data[key] = Object.fromEntries(Object.entries(entries).map(([id, s]) => [id, (id in mine && check(`${key}.${id}`, s as z.ZodType, (mine as Record<string, unknown>)[id])) || defaults[id]]));
   }
-  const invalid = bad.join('; ');
-  return { raw, data: data as Partial<AppSettings>, ...(bad.length && { invalid, problem: `${file}: ${invalid}; Lamproom uses the default for each` }) };
+  // A key the schema does not know changes nothing read, but is named: a misspelt `budjet` would drop the cap unseen.
+  const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(AppSettingsSchema.shape, k)).map((k) => `${k}: unknown setting, ignored`);
+  const all = [...bad, ...unknown];
+  const say = (keys: string[]) => `${file}: ${keys.join('; ')}; Lamproom uses the default for each`;
+  return { raw, data: data as Partial<AppSettings>, ...(all.length && { invalid: all.join('; '), problem: say(all) }), ...(bad.length && { fallback: say(bad) }) };
 }
 
-/** What is wrong with `settings.json`, if anything: it does not parse, or a key breaks a rule of the schema and reads as its default. */
+/** What is wrong with `settings.json`, if anything: it does not parse, a key breaks a rule of the schema and reads as its default, or a key is not one Lamproom knows and is ignored. */
 export const appSettingsProblem = (dataDir: string): string | undefined => load(dataDir).problem;
+
+/** What in `settings.json` reads as a default, if anything: the file does not parse, or a key breaks its rule. An unknown key changes nothing read, so it is left out: a reader that keeps its last good value checks this. */
+export const appSettingsFallback = (dataDir: string): string | undefined => {
+  const l = load(dataDir);
+  return l.unparsed ? l.problem : l.fallback;
+};
 
 /**
  * What a run makes of `settings.json`: `refused` (the whole message) when it does not parse, since a run would
- * otherwise drop to the defaults' trust, cap and models unseen; `invalid` (each key that falls back, `key: rule; …`)
- * when keys break the schema, which runs on the default of each, said.
+ * otherwise drop to the defaults' trust, cap and models unseen; `invalid` (each key that falls back, `key: rule; …`,
+ * and each unknown key) when keys break the schema or are unknown, which runs on the default of each, said.
  */
 export function appSettingsForRun(dataDir: string): { refused?: string; invalid?: string } {
   const l = load(dataDir);

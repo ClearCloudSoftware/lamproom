@@ -20,7 +20,7 @@ import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { artifactPath, execAi, execShell, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
-import { appSettingsForRun, appSettingsProblem, readAppSettings } from './app-settings.ts';
+import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
@@ -395,7 +395,7 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
   };
   let last: Budget | undefined;
   const budget = () => {
-    if (last && appSettingsProblem(dataDir)) return last;
+    if (last && appSettingsFallback(dataDir)) return last;
     const p = known().find((x) => x.id === project.id) ?? project;
     return (last = resolveSettings(readAppSettings(dataDir), p.type, p.overrides).budget.value);
   };
