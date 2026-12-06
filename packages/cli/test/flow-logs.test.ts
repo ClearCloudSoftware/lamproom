@@ -251,3 +251,27 @@ test("a project's artifacts: newest run first, in step order within a run, with 
   // The run page lists a run's artifacts in the same order.
   assert.deepEqual(readRun(runs, '2026-12-01T10-00-00-delivery')!.artifacts.map((a) => a.type), ['plan', 'check_output', 'aa_notes']);
 });
+
+test("a run whose flow.json is a bare pin is skipped, not counted as gone, and doesn't break the project's artifacts", () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-arts-bare-'));
+  const runs = join(root, 'runs');
+  const repo = join(root, 'repo');
+  const flow = { steps: [{ id: 'plan', requires: [], produces: ['plan'], approval: false, maxAttempts: 1 }], edges: [] };
+  const steps = { plan: { kind: 'ai', verdict: false, run: { adapter: 'claude-code', spec: { model: 'opus' } } } };
+  const good = join(repo, '.lamproom', 'good');
+  mkdirSync(join(runs, '2026-12-01T10-00-00-delivery'), { recursive: true });
+  mkdirSync(good, { recursive: true });
+  writeFileSync(join(good, 'plan.md'), '# Plan');
+  writeFileSync(join(runs, '2026-12-01T10-00-00-delivery', 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: repo, budgetUsd: 0, warnings: [], flow, steps }, artifactsDir: good }));
+  const bare = join(repo, '.lamproom', 'bare');
+  mkdirSync(join(runs, '2026-12-02T10-00-00-delivery'), { recursive: true });
+  mkdirSync(bare, { recursive: true });
+  writeFileSync(join(bare, 'plan.md'), '# Plan');
+  writeFileSync(join(runs, '2026-12-02T10-00-00-delivery', 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: repo }, artifactsDir: bare }));
+
+  const { artifacts, gone } = listArtifacts(runs, (folder) => folder === repo);
+  assert.deepEqual(artifacts.map((a) => a.run.slice(0, 10)), ['2026-12-01']);
+  assert.equal(gone, 0);
+  assert.equal(readRun(runs, '2026-12-02T10-00-00-delivery'), undefined);
+  assert.equal(readArtifact(runs, '2026-12-02T10-00-00-delivery', 'plan'), undefined);
+});

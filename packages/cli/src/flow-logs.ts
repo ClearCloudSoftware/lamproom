@@ -194,7 +194,9 @@ function pinOf(runsDir: string, name: string): Pin | undefined {
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
   const pin = json(join(dir, 'flow.json')) as Pin | undefined;
-  return pin?.config ? pin : undefined;
+  // A pin without its flow, steps or artifacts folder is not one a reader can use: a 404, not a throw.
+  const ok = Array.isArray(pin?.config?.flow?.steps) && typeof pin?.config?.steps === 'object' && !!pin.config.steps && typeof pin.artifactsDir === 'string';
+  return ok ? pin : undefined;
 }
 
 /** A run's artifacts in step order (those no step makes last, then by type); undefined when its folder is gone. */
@@ -209,7 +211,7 @@ function artifactsOf(pin: Pin): ArtifactView[] | undefined {
       const at = lstatSync(file, { throwIfNoEntry: false });
       if (!at?.isFile()) return []; // never a link: the page would show its target
       const type = f.slice(0, -3);
-      const by = flow.steps.find((s) => s.produces.includes(type))?.id;
+      const by = flow.steps.find((s) => s.produces?.includes(type))?.id;
       return [{ type, file, bytes: at.size, by, kind: by ? steps[by]?.kind : undefined, modifiedAt: at.mtimeMs }];
     })
     .sort((a, b) => order(a) - order(b) || a.type.localeCompare(b.type));
@@ -287,7 +289,8 @@ export function listArtifacts(runsDir: string, owned: (folder: string) => boolea
   for (const r of listRuns(runsDir)) {
     if (!owned(r.folder)) continue;
     const pin = pinOf(runsDir, r.name);
-    const found = pin && artifactsOf(pin);
+    if (!pin) continue; // not a pin the page can read: skipped, not "gone"
+    const found = artifactsOf(pin);
     if (!found) gone++;
     else artifacts.push(...found.map((a) => ({ ...a, run: r.name, flow: r.flow, status: r.status })));
   }
