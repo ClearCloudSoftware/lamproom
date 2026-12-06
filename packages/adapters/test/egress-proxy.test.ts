@@ -332,6 +332,20 @@ test('a route with models refuses another model and passes an approved body byte
   assert.equal(seen.length, before);
 });
 
+test('a route with models checks the fallback models too', NET, async () => {
+  const before = seen.length;
+  for (const body of ['{"model":"x/approved","models":["x/approved","x/expensive"]}', '{"model":"x/approved","models":"x/expensive"}', '{"model":"x/approved","models":[1]}']) {
+    const res = await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, body);
+    assert.equal(res.status, 403, body);
+  }
+  assert.equal((await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, '{"model":"x/approved","models":["x/expensive"]}')).body, refusal('model x/expensive is not approved'));
+  assert.partialDeepStrictEqual(denied('openrouter.ai').at(-1), { reason: 'model x/expensive is not approved' });
+  assert.equal(seen.length, before);
+  const ok = '{"model":"x/approved","models":["x/approved"]}';
+  assert.equal((await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, ok)).status, 200);
+  assert.deepEqual(seen.at(-1)!.body, Buffer.from(ok));
+});
+
 test('a route streams: the first SSE event arrives before the upstream ends', NET, async () => {
   const started = Date.now();
   const first = await new Promise<string>((resolve, reject) => {

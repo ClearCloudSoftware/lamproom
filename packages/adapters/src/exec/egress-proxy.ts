@@ -281,6 +281,14 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       if (typeof named !== 'string') return deny('the body names no model');
       model = named;
       if (!route.models.includes(named)) return deny(`model ${named} is not approved`);
+      // OpenRouter also takes fallback models; each must be approved too.
+      const approved = route.models;
+      const fallbacks = (parsed as { models?: unknown }).models;
+      if (fallbacks !== undefined) {
+        if (!Array.isArray(fallbacks) || !fallbacks.every((m) => typeof m === 'string')) return deny('the body\'s models is not a list of names');
+        const off = fallbacks.find((m: string) => !approved.includes(m));
+        if (off !== undefined) return deny(`model ${off} is not approved`);
+      }
     }
 
     const headers = without(req.headers, [...HOP, ...BOX_KEYS, 'host']);
