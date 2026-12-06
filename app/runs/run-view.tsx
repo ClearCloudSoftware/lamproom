@@ -11,6 +11,7 @@ import type { ApiError } from '../flows/api.ts';
 import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
 import type { Entry, Filter, ToolEntry } from './log-lines.ts';
 import { Loader } from '@/components/loader';
+import { gateAnswers } from '../inbox/model.ts';
 
 const usd = (n: number | null | undefined) => (typeof n === 'number' ? dollars(n) : '—');
 const span = (from?: string, to?: string) => {
@@ -185,7 +186,7 @@ function Gate({ run, ask, logs, keys, onCompare }: { run: RunDetail; ask: PageAs
   const kind = instance?.gate?.kind;
   const evidence = instance?.gate?.evidence ?? [];
   const decide = (value: string) =>
-    answer.mutate({ id: ask.id, answers: { decision: value, ...(noteQ && { note: note || null }), ...(hostQ && { allow_host: value === 'retry' && host.trim() ? host.trim() : null }) } });
+    answer.mutate({ id: ask.id, answers: gateAnswers(ask, value, note, host) });
   // An effect event reads the latest note and host, so the listener is added once rather than on every render.
   const press = useEffectEvent((e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey) return;
