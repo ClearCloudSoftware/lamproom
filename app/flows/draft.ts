@@ -37,10 +37,13 @@ export interface Step extends Launch {
   timeout_minutes?: number;
   write_roots?: string[];
 }
+/** The flow's `sandbox:`: docker takes `env`, opensandbox takes `egress` and `credentials`; the loader refuses the other's keys. */
+export interface Sandbox { runtime?: 'docker' | 'opensandbox'; image?: string; env?: string[]; egress?: string[]; credentials?: string[] }
 export interface Draft {
   budget_usd?: number;
   entry?: string;
   defaults?: Launch;
+  sandbox?: Sandbox;
   steps?: Record<string, Step>;
   edges?: Edge[];
   [key: string]: unknown;
@@ -290,30 +293,65 @@ export function fromValues(v: StepValues, s: Step): Step {
   });
 }
 
-/** The flow's own fields: its ceiling, its first step, and the defaults every agent step starts from. */
-export interface FlowValues { budget: string; entry: string; adapter: string; model: string; effort: string; run_budget: string; max_turns: string }
+/** The flow's own fields: its ceiling, its first step, the defaults every agent step starts from, and its sandbox. */
+export interface FlowValues {
+  budget: string;
+  entry: string;
+  adapter: string;
+  class: string;
+  model: string;
+  effort: string;
+  run_budget: string;
+  max_turns: string;
+  /** '': the project's isolation. */
+  sandbox: '' | 'docker' | 'opensandbox';
+  image: string;
+  env: string[];
+  egress: string[];
+  credentials: string[];
+}
+
+/** An environment variable name, as the loader reads `sandbox.env` and `sandbox.credentials`. */
+export const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A host name or `*.domain`, as the loader reads `sandbox.egress` (copied from flow-config.ts, whose module the browser cannot load). */
+export const EGRESS_HOST = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+/** Why an egress entry is refused, or undefined. */
+export const egressError = (v: string) => (EGRESS_HOST.test(v) && !/^[\d.]+$/.test(v) ? undefined : 'a host name or *.domain; IP addresses are not supported');
 
 export function toFlowValues(d: Draft): FlowValues {
   const l = d.defaults ?? {};
+  const box = d.sandbox;
   return {
     budget: text(d.budget_usd),
     entry: text(d.entry),
     adapter: text(l.adapter),
+    class: text(l.class),
     model: text(l.model),
     effort: text(l.effort),
     run_budget: text(l.limits?.budget_usd),
     max_turns: text(l.limits?.max_turns),
+    sandbox: typeof box !== 'object' || box === null ? '' : box.runtime === 'opensandbox' ? 'opensandbox' : 'docker', // the loader's default runtime is docker
+    image: text(box?.image),
+    env: names(box?.env),
+    egress: names(box?.egress),
+    credentials: names(box?.credentials),
   };
 }
 
 /** The order the lr-run-flow reference writes a flow's own keys in. */
-const FLOW_KEYS = ['budget_usd', 'entry', 'defaults', 'steps', 'edges'];
+const FLOW_KEYS = ['budget_usd', 'entry', 'defaults', 'sandbox', 'steps', 'edges'];
 
-/** `base` is the defaults the form opened with: typing a model drops the class only while it is typed, so clearing it brings the class back. */
+/** The `sandbox:` the form describes: only its runtime's keys, or undefined for the project's isolation. */
+const sandboxOf = (v: FlowValues): Sandbox | undefined =>
+  v.sandbox === ''
+    ? undefined
+    : assign<Sandbox>({ runtime: v.sandbox }, v.sandbox === 'docker' ? { image: str(v.image), env: list(v.env) } : { image: str(v.image), egress: list(v.egress), credentials: list(v.credentials) });
+
+/** `base` is the defaults the form opened with, whose keys the form has no field for stay. */
 export function fromFlowValues(v: FlowValues, d: Draft, base = d.defaults): Draft {
   const l = base ?? {};
-  const defaults = assign(l, { adapter: str(v.adapter), ...(str(v.model) && { class: undefined }), model: str(v.model), effort: str(v.effort), limits: limitsOf(l.limits, v.run_budget, v.max_turns) });
-  const out = assign(d, { budget_usd: num(v.budget), entry: str(v.entry), defaults: Object.keys(defaults).length ? defaults : undefined });
+  const defaults = assign(l, { adapter: str(v.adapter), class: str(v.model) ? undefined : str(v.class), model: str(v.model), effort: str(v.effort), limits: limitsOf(l.limits, v.run_budget, v.max_turns) });
+  const out = assign(d, { budget_usd: num(v.budget), entry: str(v.entry), defaults: Object.keys(defaults).length ? defaults : undefined, sandbox: sandboxOf(v) });
   // A key the flow did not have (or had, until its field was emptied) goes where the reference writes it, not last.
   const keys = Object.keys(out).filter((k) => k in d);
   for (const k of Object.keys(out).filter((x) => !(x in d))) {

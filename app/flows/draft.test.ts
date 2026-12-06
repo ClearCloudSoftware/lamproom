@@ -208,3 +208,18 @@ test('skill folders and plugin folders write skills: and plugins:', () => {
   const s = { prompt: 'p.md', skill: '/grill' };
   assert.deepEqual(fromValues({ ...toValues('a', s), skills: ['skills/grill'], plugins: ['plugins/review'] }, s), { prompt: 'p.md', skill: '/grill', skills: ['skills/grill'], plugins: ['plugins/review'] });
 });
+
+test("the sandbox fields write sandbox: with only its runtime's keys, and the project's isolation removes it", () => {
+  const d = { budget_usd: 1, steps: {} };
+  const docker = fromFlowValues({ ...toFlowValues(d), sandbox: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: ['x.dev'] }, d);
+  assert.deepEqual(docker.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'] });
+  assert.deepEqual(Object.keys(docker), ['budget_usd', 'sandbox', 'steps']);
+  const box = fromFlowValues({ ...toFlowValues(d), sandbox: 'opensandbox', image: 'lamproom:cli', egress: ['registry.npmjs.org'], credentials: ['OPENROUTER_API_KEY'] }, d);
+  assert.deepEqual(box.sandbox, { runtime: 'opensandbox', image: 'lamproom:cli', egress: ['registry.npmjs.org'], credentials: ['OPENROUTER_API_KEY'] });
+  assert.equal(fromFlowValues({ ...toFlowValues(docker), sandbox: '' }, docker).sandbox, undefined);
+});
+
+test('a class picked in the defaults drops the defaults model', () => {
+  const d = { budget_usd: 1, defaults: { adapter: 'claude-code', model: 'opus' }, steps: {} };
+  assert.deepEqual(fromFlowValues({ ...toFlowValues(d), class: 'deep', model: '' }, d).defaults, { adapter: 'claude-code', class: 'deep' });
+});

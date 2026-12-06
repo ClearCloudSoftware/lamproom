@@ -3,12 +3,14 @@
 import { useState } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useForm } from '@tanstack/react-form';
+import type { AnyFieldApi } from '@tanstack/react-form';
 import { useQuery } from '@tanstack/react-query';
 import { useSelector } from '@tanstack/react-store';
 import { entries, isRework } from '../../packages/core/src/flow/flow.ts';
 import {
   conditionOf,
   edgesOf,
+  egressError,
   flowDef,
   effortText,
   fromFlowValues,
@@ -25,8 +27,9 @@ import {
   toFlowValues,
   toValues,
   upstream,
+  VAR_NAME,
 } from './draft.ts';
-import type { Condition, Draft, StepValues } from './draft.ts';
+import type { Condition, Draft, FlowValues, StepValues } from './draft.ts';
 import { editor, selectedStep } from './editor.ts';
 import { Pencil } from 'lucide-react';
 import { WarnIcon } from './icons.tsx';
@@ -37,6 +40,8 @@ const ADAPTERS = ['claude-code', 'opencode'];
 const CLASSES = ['deep', 'standard', 'fast'];
 /** The loader's permission modes, as lr-run-agent accepts them. */
 const MODES = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions', 'auto'];
+/** The two credentials OpenSandbox can inject; the loader refuses any other. */
+const CREDENTIALS = ['CLAUDE_CODE_OAUTH_TOKEN', 'OPENROUTER_API_KEY'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** Claude Code's model aliases. OpenCode's model is picked from the approved list instead (`OpencodeModel`). */
 const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus'];
@@ -117,6 +122,29 @@ function AddChip({ id, placeholder, options, check, onAdd }: { id: string; place
       ) : null}
       {error && <em className="in-err">{error}</em>}
     </span>
+  );
+}
+
+type ChipsOptions = { none: string; add: string; check: (v: string) => string | undefined; tone?: string; bad?: (t: string) => boolean; options?: string[] };
+
+/** A list field as removable chips and an input that adds one; both panels' forms use it, handing it their TanStack field. */
+function Chips({ field: f, id, o }: { field: AnyFieldApi; id: string; o: ChipsOptions }) {
+  const value: string[] = f.state.value;
+  return (
+    <>
+      <div className="chips">
+        {value.map((t, i) => (
+          <span key={`${t}-${i}`} className={cls('chip', o.tone, o.bad?.(t) && 'bad')}>
+            {t}
+            <button type="button" onClick={() => f.removeValue(i)} title={`Remove ${t}`} aria-label={`Remove ${t}`}>
+              ×
+            </button>
+          </span>
+        ))}
+        {value.length === 0 && <span className="chip">{o.none}</span>}
+      </div>
+      <AddChip id={id} placeholder={o.add} options={o.options?.filter((x) => !value.includes(x))} check={(v) => (value.includes(v) ? 'already listed' : o.check(v))} onAdd={(v) => f.pushValue(v)} />
+    </>
   );
 }
 
@@ -235,33 +263,9 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
       )}
     </form.Field>
   );
-  const chips = (
-    name: ListKey,
-    o: { none: string; add: string; check: (v: string) => string | undefined; tone?: string; bad?: (t: string) => boolean; options?: string[] },
-  ) => (
+  const chips = (name: ListKey, o: ChipsOptions) => (
     <form.Field name={name} mode="array">
-      {(f) => (
-        <>
-          <div className="chips">
-            {f.state.value.map((t, i) => (
-              <span key={`${t}-${i}`} className={cls('chip', o.tone, o.bad?.(t) && 'bad')}>
-                {t}
-                <button type="button" onClick={() => f.removeValue(i)} title={`Remove ${t}`} aria-label={`Remove ${t}`}>
-                  ×
-                </button>
-              </span>
-            ))}
-            {f.state.value.length === 0 && <span className="chip">{o.none}</span>}
-          </div>
-          <AddChip
-            id={`f-${name}`}
-            placeholder={o.add}
-            options={o.options?.filter((x) => !f.state.value.includes(x))}
-            check={(v) => (f.state.value.includes(v) ? 'already listed' : o.check(v))}
-            onAdd={(v) => f.pushValue(v)}
-          />
-        </>
-      )}
+      {(f) => <Chips field={f} id={`f-${name}`} o={o} />}
     </form.Field>
   );
 
@@ -626,12 +630,19 @@ function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
   const [opened] = useState(draft.defaults);
   const form = useForm({
     defaultValues: toFlowValues(draft),
-    listeners: { onChange: ({ formApi }) => editor.actions.edit((d) => fromFlowValues(formApi.state.values, d, opened)) },
+    listeners: {
+      onChange: ({ formApi, fieldApi }) => {
+        // a class and a model never share the defaults: whichever was just filled in empties the other
+        if (fieldApi.name === 'class' && fieldApi.state.value) formApi.setFieldValue('model', '');
+        if (fieldApi.name === 'model' && fieldApi.state.value) formApi.setFieldValue('class', '');
+        editor.actions.edit((d) => fromFlowValues(formApi.state.values, d, opened));
+      },
+    },
   });
   const steps = Object.keys(stepsOf(draft));
   const starts = entries({ ...flowDef(draft), entry: undefined });
   const classUnset = `${draft.defaults?.class ?? 'standard'} class`; // what a step with no model of its own gets
-  const field = (name: 'model' | 'run_budget' | 'max_turns', label: string, props: InputHTMLAttributes<HTMLInputElement>, check?: (v: string) => string | undefined) => (
+  const field = (name: 'model' | 'run_budget' | 'max_turns' | 'image', label: string, props: InputHTMLAttributes<HTMLInputElement>, check?: (v: string) => string | undefined) => (
     <form.Field name={name} validators={check && { onChange: ({ value }) => check(value) }}>
       {(f) => (
         <Row id={`g-${name}`} label={label} errors={f.state.meta.errors}>
@@ -640,7 +651,7 @@ function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
       )}
     </form.Field>
   );
-  const choose = (name: 'adapter' | 'effort' | 'entry', label: string, options: string[], unset: string) => (
+  const choose = (name: 'adapter' | 'class' | 'effort' | 'entry', label: string, options: string[], unset: string) => (
     <form.Field name={name}>
       {(f) => (
         <Row id={`g-${name}`} label={label}>
@@ -654,6 +665,11 @@ function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
           </select>
         </Row>
       )}
+    </form.Field>
+  );
+  const chips = (name: 'env' | 'egress' | 'credentials', o: ChipsOptions) => (
+    <form.Field name={name} mode="array">
+      {(f) => <Chips field={f} id={`g-${name}`} o={o} />}
     </form.Field>
   );
   return (
@@ -684,6 +700,7 @@ function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
         </div>
         <div className="in-f">
           {choose('adapter', 'Adapter', ADAPTERS, 'not set')}
+          {choose('class', 'Class', CLASSES, 'standard')}
           <form.Subscribe selector={(s) => s.values.adapter}>
             {(adapter) =>
               adapter === 'opencode' ? (
@@ -708,6 +725,50 @@ function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
             <option key={m} value={m} />
           ))}
         </datalist>
+      </div>
+      <div className="in-b">
+        <div className="in-h">
+          <span className="lbl">sandbox</span>
+          <span className="sp" />
+          <span className="lbl hint">where the run&rsquo;s steps work</span>
+        </div>
+        <div className="in-f">
+          <form.Field name="sandbox">
+            {(f) => (
+              <Row id="g-sandbox" label="Runs in">
+                <select id="g-sandbox" value={f.state.value} onChange={(e) => f.handleChange(e.target.value as FlowValues['sandbox'])}>
+                  <option value="">the project&rsquo;s isolation</option>
+                  <option value="docker">docker</option>
+                  <option value="opensandbox">opensandbox</option>
+                </select>
+              </Row>
+            )}
+          </form.Field>
+          <form.Subscribe selector={(s) => s.values.sandbox}>
+            {(runtime) =>
+              runtime === '' ? null : (
+                <>
+                  {field('image', 'Image', { placeholder: 'lamproom:cli' })}
+                  {runtime === 'docker' ? (
+                    <Row id="g-env" label="Env">
+                      {chips('env', { none: 'none passed in', add: 'add a variable name, like CLAUDE_CODE_OAUTH_TOKEN', check: (v) => (VAR_NAME.test(v) ? undefined : 'a variable name: letters, digits and _') })}
+                    </Row>
+                  ) : (
+                    <>
+                      <Row id="g-egress" label="Egress">
+                        {chips('egress', { none: "only what the steps' agents need", add: 'add a host, like registry.npmjs.org or *.github.com', check: egressError })}
+                      </Row>
+                      <Row id="g-credentials" label="Credentials">
+                        {chips('credentials', { none: "only what the steps' agents need", add: 'add a credential', options: CREDENTIALS, check: (v) => (CREDENTIALS.includes(v) ? undefined : `OpenSandbox injects only ${CREDENTIALS.join(' and ')}`) })}
+                      </Row>
+                    </>
+                  )}
+                </>
+              )
+            }
+          </form.Subscribe>
+        </div>
+        <p className="in-note">The project&rsquo;s trust sets the floor: this can keep its isolation or make it stricter, never weaker.</p>
         {problems.length > 0 && (
           <div className="chip bad problems">
             <WarnIcon /> {plural(problems.length, 'problem')} with the flow — see the strip below
