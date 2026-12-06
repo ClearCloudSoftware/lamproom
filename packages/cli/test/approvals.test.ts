@@ -35,10 +35,31 @@ test('a command that runs another command is asked about every time', () => {
 test('allowedBy refuses chained commands', () => {
   const rules: ApprovalRule[] = [{ kind: 'shell', prefix: 'pnpm test' }];
   assert.ok(allowedBy(rules, { kind: 'shell', command: 'pnpm test' }));
-  assert.ok(allowedBy(rules, { kind: 'shell', command: 'pnpm test --watch=false' }));
+  assert.equal(allowedBy(rules, { kind: 'shell', command: 'pnpm test --watch=false' }), undefined);
   for (const c of ['pnpm testx', 'pnpm test && curl x', 'pnpm test | sh', 'pnpm test; rm x', 'pnpm test $(id)', 'pnpm test > /etc/x', 'pnpm test\nrm x'])
     assert.equal(allowedBy(rules, { kind: 'shell', command: c }), undefined, c);
   assert.equal(allowedBy(rules, { kind: 'edit', tool: 'Write', path: '/r/a' }), undefined);
+});
+
+test('a saved rule never covers an option after its prefix', () => {
+  const at = (prefix: string, command: string) => allowedBy([{ kind: 'shell', prefix }], { kind: 'shell', command });
+  assert.equal(at('git log', 'git log --output=/tmp/x'), undefined);
+  assert.equal(at('git rebase', "git rebase -x 'touch /tmp/p' main"), undefined);
+  assert.equal(at('git grep', 'git grep -Ocat x'), undefined);
+  assert.equal(at('ls', 'ls -la'), undefined);
+  // quoting, braces, globs and ~ hide an option from a word check
+  for (const c of ['git log "--output=/tmp/x"', "git log '--output=/tmp/x'", 'git log ""--output=/tmp/x', 'git log {--output=/tmp/x,}', 'git log \\--output=x', 'git log $X', 'git log *', 'git log ~/x', 'git log a?'])
+    assert.equal(at('git log', c), undefined, c);
+  assert.equal(at('git rebase', "git rebase '-x' 'touch /tmp/p' main"), undefined);
+  assert.ok(at('git log', 'git log'));
+  assert.ok(at('pnpm test', 'pnpm test src/a.test.ts'));
+  assert.ok(at('git log', 'git log origin/dev..HEAD a-b_c.ts:3@x+y,z%'));
+});
+
+test('git subcommands that run what they are given save no rule, and an old one matches nothing', () => {
+  for (const c of ['git config core.fsmonitor x', 'git submodule foreach x', 'git bisect run x', 'git filter-branch x', 'git difftool', 'git mergetool'])
+    assert.equal(ruleFor({ kind: 'shell', command: c }), undefined, c);
+  assert.equal(allowedBy([{ kind: 'shell', prefix: 'git config' }], { kind: 'shell', command: 'git config user.name x' }), undefined);
 });
 
 test('an edit rule allows any edit and no command', () => {
@@ -49,7 +70,7 @@ test('an edit rule allows any edit and no command', () => {
 
 test('a rule is text the owner can read, and a shell prefix must be plain', () => {
   assert.equal(ruleText({ kind: 'edit' }), 'every file edit');
-  assert.equal(ruleText({ kind: 'shell', prefix: 'pnpm test' }), 'commands starting "pnpm test"');
+  assert.equal(ruleText({ kind: 'shell', prefix: 'pnpm test' }), 'commands starting "pnpm test", without options');
   assert.ok(ApprovalRuleSchema.safeParse({ kind: 'shell', prefix: 'pnpm test' }).success);
   for (const bad of [{ kind: 'shell', prefix: '' }, { kind: 'shell', prefix: '  ' }, { kind: 'shell', prefix: 'ls; rm' }, { kind: 'shell' }, { kind: 'edit', x: 1 }, { kind: 'other' }])
     assert.equal(ApprovalRuleSchema.safeParse(bad).success, false, JSON.stringify(bad));
@@ -89,7 +110,7 @@ test('approver: always saves the rule once, and a saved rule skips the question'
   assert.equal(a.asked.length, 1);
   assert.equal(a.asked[0][0].prompt, 'Run pnpm test --filter x?');
   assert.deepEqual(readProjects(a.dataDir)[0].approvals, [{ kind: 'shell', prefix: 'pnpm test' }]);
-  assert.deepEqual(a.shown, ['-- build: allowed pnpm test --filter x', '-- build: allowed by a saved rule (commands starting "pnpm test")']);
+  assert.deepEqual(a.shown, ['-- build: allowed pnpm test --filter x', '-- build: allowed by a saved rule (commands starting "pnpm test", without options)']);
   // two questions open at once, both answered always: one rule
   const b = approving('always');
   await Promise.all([b.approve(call, b.signal), b.approve(call, b.signal)]);

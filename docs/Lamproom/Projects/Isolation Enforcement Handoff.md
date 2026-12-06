@@ -181,7 +181,7 @@ These apply when the run works on your machine.
 - **What never asks.** Writes to the run's own output folder never ask, and neither do shell steps (the flow's or the project's check command).
 - **The question.** It reaches the terminal or the runs page like an agent's question, and the step's timeout clock stops while it waits. The prompt is `Edit <path>?` or `Run <command>?`, with three answers:
   - **Allow**
-  - **Allow from now on:** every file edit, or commands starting with a prefix such as `pnpm test`
+  - **Allow from now on:** every file edit, or commands starting with a prefix such as `pnpm test`, with plain words after it (a command with an option is asked each time)
   - **Deny**
 - **When Allow from now on is left out.** A command that can run other commands gets no "Allow from now on", only the note "This command can run other commands, so it can only be allowed once." These are:
   - chained or redirected commands: `;` `&` `|` `<` `>` `$` backtick `(` `)` `\` or a newline;
@@ -189,8 +189,9 @@ These apply when the run works on your machine.
   - `env`, `sudo`, `xargs`, `find`, `awk`, `sed`;
   - `npx`, and `pnpm exec`, `dlx` or `x`;
   - a path or `NAME=value` as the first word;
-  - `git` or a package manager followed by a flag.
-- **Saved rules.** They live on the project record in `data/projects.json`, never in the repo. They are read fresh at every question and listed on the project's Sandbox settings page under **Allowed from now on**, each with a remove button.
+  - `git` or a package manager followed by a flag;
+  - git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool`; a rule saved earlier for one matches nothing.
+- **Saved rules.** A rule covers its prefix with plain words after it; a command with an option, or a word holding a quote, brace, glob or `~`, is asked each time. They live on the project record in `data/projects.json`, never in the repo. They are read fresh at every question and listed on the project's Sandbox settings page under **Allowed from now on**, each with a remove button.
 - **When asking fails, the call is denied.** This covers a stopped step, an unreadable `projects.json`, and no one able to answer. The run log shows `-- <step>: denied <what>: no one could be asked`.
 - **An approval never grants more than the flow's own tool policy.** On Claude, a command the policy refuses may still be asked, then refused anyway.
 
@@ -217,7 +218,7 @@ These are the decisions taken while building, in the order they were made. They 
 |---|---|---|---|
 | 1 | Commands that run other commands (shells, interpreters, `env`, `sudo`, `xargs`, `find`, `awk`, `sed`, `npx`, `pnpm exec`…) can only be allowed once, never saved | A saved `bash` or `node` rule would allow anything, with no chaining characters needed | You re-approve e.g. `node script.js` every time |
 | 2 | Saved prefixes must be plain words: no paths, `NAME=value` or flags; version suffixes are stripped before the runner check | `/bin/bash`, `FOO=1 bash` and `python3.12` slipped past a name-only list | Odd but safe commands (`./gradlew`) can only be allowed once |
-| 3 | For package managers, `exec` or `dlx` anywhere, or `x` anywhere but last, makes the command a runner | Keeps `pnpm test --filter x` saveable as `pnpm test` | A trailing `x` argument passes, though it runs nothing on its own |
+| 3 | For package managers, `exec` or `dlx` anywhere, or `x` anywhere but last, makes the command a runner | Keeps `pnpm test --filter x` saveable as `pnpm test` (the rule then covers option-free forms only) | A trailing `x` argument passes, though it runs nothing on its own |
 | 4 | The `OPENROUTER_API_KEY` refusal wording was written to match Claude's | The plan only gave Claude's line | A wording change |
 | 5 | Resume works out the isolation again and refuses on any change; this replaces the plan's Decision 6, "keep the pinned tier" | A boxed agent could edit the pin so the next resume ran on your machine | A paused run whose project setting changed must be restarted, not resumed |
 | 6 | The app passes its data folder to lr-run-flow on New run and Resume | With `LAMPROOM_RUNS_DIR` set, lr-run-flow looked in the wrong folder and refused every run | None |

@@ -10,9 +10,9 @@ import { z } from 'zod';
 import { EFFORTS } from '../../core/src/ports/agent-provider.ts';
 import type { Effort, ProviderModel } from '../../core/src/ports/agent-provider.ts';
 
-/** What "Allow from now on" saves on a project (`approvals.ts` matches calls against it): every file edit, or commands starting with `prefix`. */
+/** What "Allow from now on" saves on a project (`approvals.ts` matches calls against it): every file edit, or commands starting with `prefix` and no option after it. */
 export type ApprovalRule = { kind: 'edit' } | { kind: 'shell'; prefix: string };
-export const ruleText = (r: ApprovalRule) => (r.kind === 'edit' ? 'every file edit' : `commands starting "${r.prefix}"`);
+export const ruleText = (r: ApprovalRule) => (r.kind === 'edit' ? 'every file edit' : `commands starting "${r.prefix}", without options`);
 
 export type Trust = 'trusted' | 'normal' | 'untrusted';
 /** `capUsd`: the most the project's runs may spend in a month, null for no cap; `alertAt`: a percent of it. */

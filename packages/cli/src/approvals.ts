@@ -1,8 +1,9 @@
 /**
  * What "Allow from now on" saves: a rule on the project record. An edit rule allows every file edit; a shell rule
- * allows commands starting with its prefix. A command that chains or redirects (`; & | < > $ ` ( ) \` or a newline)
- * is never matched by a rule and never saved as one, so a saved `pnpm test` cannot carry `&& rm -rf`. Neither is a
- * command that runs another command (`bash -c`, `node -e`, `pnpm exec`): a rule for it would allow anything.
+ * allows commands starting with its prefix, when every word after it is plain (no option, quote, brace, glob or `~`).
+ * A command that chains or redirects (`; & | < > $ ` ( ) \` or a newline) is never matched by a rule and never saved
+ * as one, so a saved `pnpm test` cannot carry `&& rm -rf`. Neither is a command that runs another command (`bash -c`,
+ * `node -e`, `pnpm exec`): a rule for it would allow anything.
  */
 import { relative } from 'node:path';
 import type { Answers, ApprovalCall, Question } from '@lamproom/core';
@@ -20,6 +21,10 @@ export const RUNNERS = new Set('sh bash zsh dash ksh csh tcsh fish busybox ssh e
 const PMS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 /** Their flags can run anything (`git -c core.fsmonitor=…`, `npm --prefix x install`): one before the subcommand saves no rule. */
 const FLAGGED = new Set(['git', ...PMS]);
+/** Git subcommands that run a command they are given (`config core.fsmonitor`, `submodule foreach`, `bisect run`). */
+const GIT_RUNNERS = new Set(['config', 'submodule', 'bisect', 'filter-branch', 'difftool', 'mergetool']);
+/** An argument a saved rule covers: no leading `-`, no quote, brace, glob, `~` (CHAINED already refuses `$`, backtick and a backslash). */
+const PLAIN_ARG = /^[A-Za-z0-9_./:=@+,%][A-Za-z0-9_./:=@+,%-]*$/;
 const WORD = /^[A-Za-z0-9][A-Za-z0-9._-]*$/; // no path, no NAME=value, no flag
 /**
  * True when the command starts with a runner: `python3.12` and `bash-5.1` are runners; a package manager runs anything
@@ -31,7 +36,8 @@ const runs = (words: string[]) => {
   return (
     RUNNERS.has(first.replace(/[-\d.]+$/, '')) ||
     (PMS.has(first) && words.some((w, i) => i > 0 && (w === 'exec' || w === 'dlx' || (w === 'x' && i < words.length - 1)))) ||
-    (FLAGGED.has(first) && !!words[1]?.startsWith('-'))
+    (FLAGGED.has(first) && !!words[1]?.startsWith('-')) ||
+    (first === 'git' && GIT_RUNNERS.has((words[1] ?? '').toLowerCase()))
   );
 };
 const wordsOf = (command: string) => command.trim().split(/\s+/);
@@ -58,7 +64,8 @@ export function allowedBy(rules: ApprovalRule[], call: ApprovalCall): ApprovalRu
   const words = wordsOf(call.command);
   if (!WORD.test(words[0]) || runs(words)) return undefined;
   const cmd = words.join(' ');
-  return rules.find((r) => r.kind === 'shell' && (cmd === r.prefix || cmd.startsWith(r.prefix + ' ')));
+  // Words after the prefix must be plain: one with a quote, brace, glob or `~` can turn into an option (`git log "--output=x"`).
+  return rules.find((r) => r.kind === 'shell' && (cmd === r.prefix || (cmd.startsWith(r.prefix + ' ') && cmd.slice(r.prefix.length + 1).split(' ').every((w) => PLAIN_ARG.test(w)))));
 }
 
 /**
