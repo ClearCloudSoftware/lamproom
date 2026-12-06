@@ -12,9 +12,10 @@ import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts
 import type { Entry, Filter, ToolEntry } from './log-lines.ts';
 import { Loader } from '@/components/loader';
 import { gateAnswers } from '../inbox/model.ts';
+import { usePush } from './push.ts';
 
 const usd = (n: number | null | undefined) => (typeof n === 'number' ? dollars(n) : '—');
-const span = (from?: string, to?: string) => {
+export const span = (from?: string, to?: string) => {
   if (!from) return '—';
   const s = Math.max(0, Math.round(((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000));
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
@@ -23,25 +24,13 @@ const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 
 /** A step's cell, from its engine state. */
 const CELL: Record<string, string> = { pending: 'pending', running: 'running', awaiting_approval: 'gate', done: 'done', failed: 'fail', skipped: 'pending' };
 
-/** Refetches the run whenever its folder changes (server-sent events); `lost` while the stream is down. */
-function usePush(name: string) {
-  const queryClient = useQueryClient();
-  const [lost, setLost] = useState(false);
-  useEffect(() => {
-    const es = new EventSource(`/api/runs/${encodeURIComponent(name)}/events`);
-    es.onopen = () => setLost(false);
-    es.onerror = () => setLost(true); // EventSource reconnects by itself; the first change it sends catches up
-    es.onmessage = () => {
-      void queryClient.invalidateQueries({ queryKey: ['run', name] });
-      void queryClient.invalidateQueries({ queryKey: ['logs', name] });
-    };
-    return () => es.close();
-  }, [name, queryClient]);
-  return lost;
-}
-
 export function RunView({ name }: { name: string }) {
-  const pushLost = usePush(name);
+  const queryClient = useQueryClient();
+  // Refetches the run whenever its folder changes (server-sent events).
+  const pushLost = usePush(`/api/runs/${encodeURIComponent(name)}/events`, () => {
+    void queryClient.invalidateQueries({ queryKey: ['run', name] });
+    void queryClient.invalidateQueries({ queryKey: ['logs', name] });
+  });
   const runs = useQuery(runQuery(name, false));
   const run = runs.data;
   const live = !!run && LIVE.has(run.status);
@@ -154,7 +143,7 @@ function useAnswer(run: string) {
   });
 }
 
-const DECISION: Record<string, { label: string; tone: string; key?: string }> = {
+export const DECISION: Record<string, { label: string; tone: string; key?: string }> = {
   approve: { label: 'Approve', tone: 'pri', key: 'a' },
   reject: { label: 'Send back', tone: 'wait', key: 'r' },
   retry: { label: 'Retry', tone: '' },
@@ -162,7 +151,7 @@ const DECISION: Record<string, { label: string; tone: string; key?: string }> = 
 };
 
 /** Host names in a failed run's error and failed tool output that its sandbox does not allow yet: the likely refusal. */
-function refusedHosts(run: RunDetail, step: string | undefined, logs: StepLog[] | undefined): string[] {
+export function refusedHosts(run: RunDetail, step: string | undefined, logs: StepLog[] | undefined): string[] {
   const r = run.runs.findLast((x) => x.step === step);
   const log = logs?.find((l) => l.run === r?.id);
   const failedOutput = (log?.lines ?? []).flatMap((l) => {
