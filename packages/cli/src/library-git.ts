@@ -18,13 +18,15 @@ export function gitUrlProblem(url: string): string | undefined {
   return 'not a git URL Lamproom can clone: use https://…, ssh://…, git@host:path or file:///…';
 }
 
-// ssh asks on /dev/tty for a passphrase or an unknown host, which GIT_TERMINAL_PROMPT=0 does not stop: BatchMode makes it fail, and a blank askpass keeps a GUI prompt from opening.
+// ssh asks on /dev/tty for a passphrase or an unknown host, which GIT_TERMINAL_PROMPT=0 does not stop: BatchMode makes it fail, a blank askpass keeps a GUI prompt from opening, GCM_INTERACTIVE=never stops Git Credential Manager's own window, and skipping the LFS smudge keeps a clone from running a filter on untrusted files.
 const ENV = {
   ...process.env,
   GIT_TERMINAL_PROMPT: '0',
   GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || 'ssh'} -o BatchMode=yes`,
   GIT_ASKPASS: '',
   SSH_ASKPASS: '',
+  GCM_INTERACTIVE: 'never',
+  GIT_LFS_SKIP_SMUDGE: '1',
 };
 
 /** git with `args`, ending after `seconds`; on failure an Error whose message is git's reason. */
