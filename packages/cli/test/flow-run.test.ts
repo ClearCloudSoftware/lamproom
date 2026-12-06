@@ -17,6 +17,7 @@ import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '
 import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { writePin } from '../src/pin.ts';
+import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
 import { addMemories, readMemories, RECALL_HEAD } from '../src/memory.ts';
 import { renderPrompt } from '@lamproom/core';
@@ -2282,4 +2283,41 @@ test("with Runs at once at 1, two flows' runs take turns on this machine", async
   assert.deepEqual(await Promise.all([run('a'), run('b')]), [0, 0], out.join('\n'));
   assert.equal(script.maxLive, 1);
   assert.equal(out.filter((l) => l === '-- build waits its turn: this machine runs 1 at once (Settings → General → Runs at once)').length, 1);
+});
+
+const FAN_AFTER = `${HEAD}steps:
+  plan: { prompt: prompts/plan.md }
+  a: { prompt: prompts/a.md }
+  b: { prompt: prompts/b.md }
+  join: { prompt: prompts/join.md }
+edges:
+  - { from: plan, to: a }
+  - { from: plan, to: b }
+  - { from: b, to: join }
+`;
+
+test('a retry that comes due never starves an earlier run in the machine-wide line', { timeout: 15_000 }, async () => {
+  const { out, deps } = setup(FAN_AFTER, { a: ['busy', 'pass'], b: ['slow'] });
+  updateAppSettings(deps.dataDir!, { maxRuns: 2 });
+  deps.infraBackoffMs = [1000];
+  deps.queuePollMs = 20;
+  // Another host takes each slot this flow frees, the moment it is freed: first a's (it will retry), then b's (join waits).
+  const other = openRunQueue(deps.dataDir!, { pid: process.pid, alive: () => true });
+  const hold = (id: number) => {
+    other.enqueue({ runDir: '/other', run: id });
+    assert.equal(other.claim({ runDir: '/other', run: id }, 2), true);
+  };
+  const print = deps.print!;
+  deps.print = (l) => {
+    print(l);
+    if (l.startsWith('-- a: retrying')) hold(1);
+    if (l.startsWith('-- b attempt 1:')) {
+      hold(2);
+      // join is pushed after a's retry, which comes due while both slots are held; the other host lets go later
+      setTimeout(() => [1, 2].forEach((id) => other.release({ runDir: '/other', run: id })), 1300);
+    }
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes('-- a waits its turn: this machine runs 2 at once (Settings → General → Runs at once)'), out.join('\n'));
+  assert.ok(out.includes('-- join waits its turn: this machine runs 2 at once (Settings → General → Runs at once)'), out.join('\n'));
 });

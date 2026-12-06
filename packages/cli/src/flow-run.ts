@@ -1171,8 +1171,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       const { cmd, due } = queued[i];
       if (!manual(cmd)) {
         const full = [...live.values()].filter((x) => !manual(x.cmd)).length >= d.maxRuns;
-        // still waiting, no room, or standing behind a run that waits for a slot (one line): the ones behind it may go
-        if (due > t || full || slotWait) {
+        // still waiting, or no room: the ones behind it may go. A run that waits for a slot does not hold the others
+        // back: this host's array is not its order in the line (a retry comes due behind later runs), and `claim`
+        // grants only the first in line, so each due run is tried, and first come, first served still holds.
+        if (due > t || full) {
           i++;
           continue;
         }
