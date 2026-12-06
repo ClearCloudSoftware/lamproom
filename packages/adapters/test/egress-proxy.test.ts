@@ -34,6 +34,20 @@ for (const name of ['registry.npmjs.org', 'allowed.test', 'evil.test', 'later.te
 const hello = (name: string) => hellos.get(name)!;
 const helloWithoutName = await capture();
 
+/** A captured hello with an encrypted_client_hello extension (0xfe0d) appended, its three lengths raised to match. */
+function withEch(h: Buffer): Buffer {
+  const ext = Buffer.from([0xfe, 0x0d, 0x00, 0x04, 0, 0, 0, 0]);
+  const out = Buffer.concat([h, ext]);
+  out.writeUInt16BE(out.readUInt16BE(3) + ext.length, 3); // record
+  out.writeUIntBE(out.readUIntBE(6, 3) + ext.length, 6, 3); // handshake
+  let p = 5 + 4 + 2 + 32;
+  p += 1 + out.readUInt8(p);
+  p += 2 + out.readUInt16BE(p);
+  p += 1 + out.readUInt8(p);
+  out.writeUInt16BE(out.readUInt16BE(p) + ext.length, p); // extensions, which end the hello
+  return out;
+}
+
 test('hostAllowed: exact names, and *.domain for the names below it only', () => {
   assert.ok(hostAllowed('registry.npmjs.org', ['registry.npmjs.org']));
   assert.ok(hostAllowed('Registry.NPMJS.org.', ['registry.npmjs.org']));
@@ -155,6 +169,18 @@ test('a ClientHello naming another host closes the tunnel and says so', NET, asy
   s.write(hello('evil.test'));
   await new Promise((r) => s.once('close', r));
   assert.deepEqual(denied('allowed.test').at(-1), { kind: 'denied', host: 'allowed.test', port: 443, reason: 'the TLS name is evil.test' });
+  assert.equal(dials.length, before.dials);
+  assert.equal(upstreamConnections, before.upstream);
+});
+
+test('a ClientHello that hides its name with ECH closes the tunnel, though its outer name matches', NET, async () => {
+  const before = { dials: dials.length, upstream: upstreamConnections };
+  const bytes = withEch(hello('allowed.test'));
+  const { s } = await open('allowed.test:443');
+  s.write(bytes);
+  await new Promise((r) => s.once('close', r));
+  assert.deepEqual(denied('allowed.test').at(-1), { kind: 'denied', host: 'allowed.test', port: 443, reason: 'the TLS hello is encrypted (ECH)' });
+  assert.equal(sniOf(bytes), undefined);
   assert.equal(dials.length, before.dials);
   assert.equal(upstreamConnections, before.upstream);
 });

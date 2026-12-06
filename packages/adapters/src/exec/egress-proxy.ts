@@ -49,8 +49,11 @@ export function isInternalAddress(ip: string): boolean {
   return v === 0 || INTERNAL.check(ip, v === 4 ? 'ipv4' : 'ipv6');
 }
 
-/** The server name in a TLS ClientHello; null while `hello` holds less than one whole record; undefined when it names none. */
-export function sniOf(hello: Buffer): string | undefined | null {
+/** The extension type of Encrypted Client Hello: the real server name rides inside, out of the proxy's sight. */
+const ECH = 0xfe0d;
+
+/** What the proxy judges in a ClientHello; null while `hello` holds less than one whole record; undefined when it isn't one. */
+function readHello(hello: Buffer): { sni?: string; ech: boolean } | undefined | null {
   if (hello.length < 5) return null;
   if (hello[0] !== 0x16) return undefined; // not a handshake record
   const end = 5 + hello.readUInt16BE(3);
@@ -64,27 +67,35 @@ export function sniOf(hello: Buffer): string | undefined | null {
     p += 1 + r.readUInt8(p); // compression methods
     const extEnd = p + 2 + r.readUInt16BE(p);
     p += 2;
+    const found: { sni?: string; ech: boolean } = { ech: false };
     while (p + 4 <= extEnd) {
       const type = r.readUInt16BE(p);
       const len = r.readUInt16BE(p + 2);
       p += 4;
+      if (type === ECH) found.ech = true;
       if (type === 0) {
         // server_name: a list of (name type, length, name); type 0 is a host name
         for (let q = p + 2; q + 3 <= p + len; ) {
           const kind = r.readUInt8(q);
           const n = r.readUInt16BE(q + 1);
           q += 3;
-          if (kind === 0 && q + n <= r.length) return r.toString('latin1', q, q + n);
+          if (kind === 0 && q + n <= r.length && found.sni === undefined) found.sni = r.toString('latin1', q, q + n);
           q += n;
         }
-        return undefined;
       }
       p += len;
     }
+    return found;
   } catch {
     // A field ran past the record: a malformed hello names nothing.
+    return undefined;
   }
-  return undefined;
+}
+
+/** The server name in a TLS ClientHello; null while `hello` holds less than one whole record; undefined when it names none (or hides the real one with ECH). */
+export function sniOf(hello: Buffer): string | undefined | null {
+  const h = readHello(hello);
+  return h === null ? null : h && !h.ech ? h.sni : undefined;
 }
 
 /** The most of a ClientHello the proxy reads before giving up on finding its name. */
@@ -139,10 +150,12 @@ export function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, emit: (e
     let hello = head;
     const onData = (chunk: Buffer) => {
       hello = Buffer.concat([hello, chunk]);
-      const name = sniOf(hello);
-      if (name === null && hello.length < HELLO_MAX) return;
+      const read = readHello(hello);
+      if (read === null && hello.length < HELLO_MAX) return;
       socket.off('data', onData);
-      if (name === null || name === undefined) return deny('the TLS hello names no host'), socket.destroy();
+      if (read?.ech) return deny('the TLS hello is encrypted (ECH)'), socket.destroy();
+      const name = read?.sni;
+      if (name === undefined) return deny('the TLS hello names no host'), socket.destroy();
       if (norm(name) !== norm(host)) return deny(`the TLS name is ${name}`), socket.destroy();
       const up = d.connect(ip, 443);
       open.add(up);
