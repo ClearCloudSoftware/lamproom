@@ -1,0 +1,163 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { installedDir, installPreview, previewPlugin, urlName, usedBy } from '../src/library.ts';
+
+const git = (cwd: string, ...args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8' }).stdout.trim();
+const skill = (name: string, more = '') => `---\nname: ${name}\ndescription: ${name} it.\n${more}---\nDo ${name}.\n`;
+const ok = <T,>(r: { ok: true; value: T } | { ok: false; error: string }): T => {
+  assert.ok(r.ok, JSON.stringify(r));
+  return r.value;
+};
+
+/** A temp base holding data/ and flows/; `repo` makes and commits a git repo there, `commit` adds a commit to one. */
+function setup() {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-lib-')));
+  const data = join(base, 'data');
+  const flows = join(base, 'flows');
+  mkdirSync(flows, { recursive: true });
+  const commit = (dir: string, files: Record<string, string>, drop: string[] = []) => {
+    for (const [p, t] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, p)), { recursive: true });
+      writeFileSync(join(dir, p), t);
+    }
+    for (const p of drop) rmSync(join(dir, p), { recursive: true, force: true });
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'c');
+    return git(dir, 'rev-parse', 'HEAD');
+  };
+  const repo = (name: string, files: Record<string, string>) => {
+    const dir = join(base, 'repos', name);
+    mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q', '-b', 'main');
+    for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['commit.gpgsign', 'false']]) git(dir, 'config', k, v);
+    return { dir, url: `file://${dir}`, head: commit(dir, files) };
+  };
+  const stagingDir = join(data, 'skills', '_staging');
+  return { base, data, flows, repo, commit, stagingDir, staging: () => (existsSync(stagingDir) ? readdirSync(stagingDir) : []) };
+}
+
+test('a preview clones into staging and shows the plugin, without installing it', async () => {
+  const s = setup();
+  const deps = skill('deps', 'allowed-tools: Read, Bash(git status:*), WebFetch\n');
+  const r = s.repo('lr-audit', {
+    '.claude-plugin/plugin.json': '{"name":"audit","version":"1.0.2"}',
+    'skills/lint/SKILL.md': skill('lint', 'allowed-tools: Read Grep\n'),
+    'skills/deps/SKILL.md': deps,
+    'hooks/hooks.json': '{}',
+  });
+  const p = ok(await previewPlugin(s.data, `  ${r.url} `));
+  assert.deepEqual([p.url, p.name, p.commit, p.hooks, p.mcp, p.installed], [r.url, 'audit', r.head, true, false, undefined]);
+  assert.deepEqual(p.skills, [
+    { slug: 'deps', description: 'deps it.', tools: ['Read', 'Bash(git status:*)', 'WebFetch'], manifest: deps },
+    { slug: 'lint', description: 'lint it.', tools: ['Read', 'Grep'], manifest: skill('lint', 'allowed-tools: Read Grep\n') },
+  ]);
+  assert.ok(existsSync(join(s.stagingDir, p.id, 'plugin', 'skills', 'deps', 'SKILL.md')));
+  assert.ok(!existsSync(join(s.stagingDir, p.id, 'plugin', '.git')));
+  assert.equal(installedDir(s.data, 'audit'), undefined);
+});
+
+test('a repo without plugin.json is named after its URL, and its copy gets one', async () => {
+  const s = setup();
+  const r = s.repo('lr-echo', { 'skills/echo/SKILL.md': skill('echo') });
+  const p = ok(await previewPlugin(s.data, r.url));
+  assert.equal(p.name, 'lr-echo');
+  assert.equal(JSON.parse(readFileSync(join(s.stagingDir, p.id, 'plugin', '.claude-plugin', 'plugin.json'), 'utf8')).name, 'lr-echo');
+});
+
+test('urlName takes the last part of any URL form, without .git or a trailing slash', () => {
+  for (const u of ['https://github.com/acme/lr-echo.git', 'https://github.com/acme/lr-echo/', 'git@github.com:acme/lr-echo.git', 'ssh://git@host/x/lr-echo', 'file:///Users/me/lr-echo']) {
+    assert.equal(urlName(u), 'lr-echo', u);
+  }
+});
+
+test('a preview refuses what it cannot install, and leaves nothing in staging', async () => {
+  const s = setup();
+  const secret = join(s.base, 'secret.txt');
+  writeFileSync(secret, 'TOP SECRET');
+  const linked = s.repo('linked', { 'skills/x/notes.md': 'x' });
+  symlinkSync(secret, join(linked.dir, 'skills', 'x', 'SKILL.md')); // git keeps the link; the clone makes it again
+  s.commit(linked.dir, {});
+  const cases: [string, RegExp][] = [
+    ['ext::sh -c touch% /tmp/x', /not a git URL/],
+    [s.repo('empty', { 'README.md': 'hi' }).url, /no skills/],
+    [s.repo('caps', { '.claude-plugin/plugin.json': '{"name":"My Plugin"}', 'skills/a/SKILL.md': skill('a') }).url, /lowercase/],
+    [s.repo('local', { 'skills/a/SKILL.md': skill('a') }).url, /"local" is Lamproom's own/],
+    [s.repo('broken', { '.claude-plugin/plugin.json': '{nope', 'skills/a/SKILL.md': skill('a') }).url, /not JSON/],
+    [linked.url, /link that leads out of the plugin/],
+  ];
+  for (const [url, why] of cases) {
+    const r = await previewPlugin(s.data, url);
+    assert.ok(!r.ok && r.status === 400 && why.test(r.error), `${url}: ${JSON.stringify(r)}`);
+  }
+  assert.deepEqual(s.staging(), []);
+});
+
+test('install moves the preview to <name>/<commit>, records it, and the store finds it', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/deps/SKILL.md': skill('deps') });
+  const p = ok(await previewPlugin(s.data, r.url));
+  const v = ok(installPreview(s.data, s.flows, p.id));
+  const dir = join(s.data, 'skills', 'audit', r.head);
+  assert.deepEqual([v.name, v.url, v.commit, v.latest, v.skills.map((k) => k.slug), v.usedBy], ['audit', r.url, r.head, null, ['deps'], []]);
+  assert.ok(existsSync(join(dir, 'skills', 'deps', 'SKILL.md')));
+  assert.equal(installedDir(s.data, 'audit'), dir);
+  assert.deepEqual(s.staging(), []);
+  const again = installPreview(s.data, s.flows, p.id);
+  assert.ok(!again.ok && again.status === 404, JSON.stringify(again));
+});
+
+test('a preview of an installed plugin is an update; one name from two repos is refused at preview and at install', async () => {
+  const s = setup();
+  const one = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a'), 'skills/b/SKILL.md': skill('b') });
+  const fork = s.repo('fork', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  const early = ok(await previewPlugin(s.data, fork.url)); // made before either is installed
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, one.url)).id));
+  const late = installPreview(s.data, s.flows, early.id);
+  assert.ok(!late.ok && late.status === 409 && /installed from/.test(late.error), JSON.stringify(late));
+  const refused = await previewPlugin(s.data, fork.url);
+  assert.ok(!refused.ok && refused.status === 409 && /installed from/.test(refused.error), JSON.stringify(refused));
+  assert.deepEqual(s.staging(), []);
+  const next = s.commit(one.dir, { 'skills/c/SKILL.md': skill('c') }, ['skills/b']);
+  const up = ok(await previewPlugin(s.data, one.url));
+  assert.deepEqual([up.commit, up.installed, up.skills.map((k) => k.slug)], [next, { commit: one.head, skills: ['a', 'b'] }, ['a', 'c']]);
+});
+
+test('an update moves the plugin to the new commit and keeps the old folder; one that drops a used skill is refused', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a'), 'skills/b/SKILL.md': skill('b') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id));
+  writeFileSync(join(s.flows, 'uses-b.yaml'), 'budget_usd: 0\nsteps:\n  scan: { skill: /audit:b }\n');
+  const next = s.commit(r.dir, {}, ['skills/b']);
+  const refused = installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id);
+  assert.ok(!refused.ok && refused.status === 409 && /drops b, used by uses-b · scan/.test(refused.error), JSON.stringify(refused));
+  assert.equal(installedDir(s.data, 'audit'), join(s.data, 'skills', 'audit', r.head));
+  rmSync(join(s.flows, 'uses-b.yaml'));
+  const v = ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id));
+  assert.equal(v.commit, next);
+  assert.equal(installedDir(s.data, 'audit'), join(s.data, 'skills', 'audit', next));
+  assert.ok(existsSync(join(s.data, 'skills', 'audit', r.head)), 'the old commit stays for runs that mounted it');
+});
+
+test('usedBy finds the steps and defaults that name the plugin, and skips other plugins and unreadable files', () => {
+  const s = setup();
+  writeFileSync(join(s.flows, 'a.yaml'), 'budget_usd: 0\ndefaults: { skill: /audit:a }\nsteps:\n  one: { prompt: p.md }\n  two: { skill: /audit:b }\n  three: { skill: /other:b }\n  four: { skill: /audit }\n');
+  writeFileSync(join(s.flows, 'broken.yaml'), 'steps: [');
+  writeFileSync(join(s.flows, 'Not-A-Recipe.yaml'), 'steps:\n  x: { skill: /audit:a }\n');
+  assert.deepEqual(usedBy(s.flows, 'audit'), [{ flow: 'a', step: 'defaults', skill: 'a' }, { flow: 'a', step: 'two', skill: 'b' }]);
+  assert.deepEqual(usedBy(join(s.base, 'no-such-folder'), 'audit'), []);
+});
+
+test('a preview sweeps any preview left for over an hour', async () => {
+  const s = setup();
+  const old = join(s.stagingDir, randomUUID());
+  mkdirSync(join(old, 'plugin'), { recursive: true });
+  const twoHoursAgo = new Date(Date.now() - 2 * 3600_000);
+  utimesSync(old, twoHoursAgo, twoHoursAgo);
+  const p = ok(await previewPlugin(s.data, s.repo('lr-echo', { 'skills/echo/SKILL.md': skill('echo') }).url));
+  assert.deepEqual(s.staging(), [p.id]);
+});

@@ -1,10 +1,10 @@
 /**
  * Lamproom's SQLite schema.
  *
- * Three tables: `tasks` (imported tickets), `imports` (history of import
- * runs, counters, state) and `memories` (project memory, memory.ts). Everything
- * else in Lamproom still lives in JSON (projects.json, settings.json, flow
- * YAMLs, runs/ folders).
+ * Four tables: `tasks` (imported tickets), `imports` (history of import
+ * runs, counters, state), `memories` (project memory, memory.ts) and `plugins`
+ * (the skills library, library.ts). Everything else in Lamproom still lives in
+ * JSON (projects.json, settings.json, flow YAMLs, runs/ folders).
  *
  * Primary key on tasks is `(project_id, source_id, import_key)` — matches
  * the port's acceptance test: re-importing is an upsert on that triple,
@@ -84,8 +84,19 @@ export const memoriesTable = sqliteTable(
   (t) => [index('memories_by_project').on(t.projectId)],
 );
 
+/** The skills library's installed plugins (library.ts): one row per plugin, its files in <data>/skills/<name>/<commit>/. */
+export const pluginsTable = sqliteTable('plugins', {
+  name: text('name').primaryKey(), // the folder under <data>/skills/ and the prefix of /<name>:<skill>
+  url: text('url').notNull(), // what it was installed from
+  commit: text('commit').notNull(), // the installed commit: <data>/skills/<name>/<commit>/
+  installedAt: text('installed_at').notNull(),
+  latest: text('latest'), // the remote's HEAD at the last Check for updates; null until then
+  checkedAt: text('checked_at'),
+});
+
 export type TaskRow = typeof tasksTable.$inferSelect;
 export type NewTaskRow = typeof tasksTable.$inferInsert;
 export type ImportRow = typeof importsTable.$inferSelect;
 export type NewImportRow = typeof importsTable.$inferInsert;
 export type ImportState = ImportRow['state'];
+export type PluginRow = typeof pluginsTable.$inferSelect;

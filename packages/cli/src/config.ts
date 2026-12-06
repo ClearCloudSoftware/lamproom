@@ -148,15 +148,21 @@ function checkSkill(path: string, earlier: { name: string }[]): string | undefin
   return undefined;
 }
 
+/** A markdown file's YAML front matter as a mapping; `{}` when there is none or it doesn't parse. */
+export function frontMatter(text: string): Record<string, unknown> {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
+  try {
+    const v: unknown = front === undefined ? undefined : parse(front);
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 /** The `name:` in a SKILL.md's front matter, or undefined. */
 function skillName(file: string): string | undefined {
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, 'utf8'))?.[1];
-  try {
-    const name: unknown = front === undefined ? undefined : (parse(front) as { name?: unknown } | null)?.name;
-    return typeof name === 'string' && name ? name : undefined;
-  } catch {
-    return undefined;
-  }
+  const name = frontMatter(readFileSync(file, 'utf8')).name;
+  return typeof name === 'string' && name ? name : undefined;
 }
 
 const strings = (v: unknown) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -172,6 +178,8 @@ export interface Plugin {
   /** Its skills by folder and by SKILL.md `name:`, and its commands, `commands/*.md` plus plugin.json's `commands`. */
   skills: string[];
   commands: string[];
+  /** The absolute folders that hold a SKILL.md. */
+  skillDirs: string[];
 }
 
 export function readPlugin(dir: string): Plugin {
@@ -196,7 +204,7 @@ export function readPlugin(dir: string): Plugin {
     if (abs.endsWith('.md') && isFile(abs)) return [basename(abs, '.md')];
     return isDir(abs) ? readdirSync(abs).filter((f) => f.endsWith('.md')).map((f) => basename(f, '.md')) : [];
   });
-  return { name, skillRoots, skills, commands };
+  return { name, skillRoots, skills, commands, skillDirs };
 }
 
 /** File, syntax and root-shape checks; error lines carry `yamlPath` as typed. `text`, when given, is read instead of the file. */

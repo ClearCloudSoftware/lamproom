@@ -1,0 +1,253 @@
+/**
+ * The skills library's store: Claude plugins cloned from git into `<data>/skills/<name>/<commit>/`, one row each in
+ * the `plugins` table. A plugin is cloned into `<data>/skills/_staging/<id>/` first and shown as a preview; only a
+ * confirmed preview is installed, or updates the plugin it names. A repository is refused when it holds a link that
+ * leads out of it, so nothing outside the clone is ever copied, shown or mounted.
+ */
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { parse } from 'yaml';
+import { frontMatter, isDir, isFile, readPlain, readPlugin, SKILLS_PLUGIN, writeJsonFile } from './config.ts';
+import { openDb } from './db.ts';
+import { inside } from './flow-config.ts';
+import { FLOW_NAME } from './flow-files.ts';
+import { cloneAt, gitUrlProblem } from './library-git.ts';
+import type { Result } from './projects.ts';
+import { pluginsTable as P, type PluginRow } from './schema.ts';
+
+export interface SkillView { slug: string; description: string; tools: string[]; manifest: string }
+/** A flow step (or the flow's `defaults`) that names one of a plugin's skills. */
+export interface Use { flow: string; step: string; skill: string }
+export interface Preview {
+  id: string;
+  url: string;
+  name: string;
+  commit: string;
+  hooks: boolean;
+  mcp: boolean;
+  skills: SkillView[];
+  /** Present only when the preview is an update. */
+  installed?: { commit: string; skills: string[] };
+}
+export interface PluginView {
+  name: string;
+  url: string;
+  commit: string;
+  installedAt: string;
+  latest: string | null;
+  checkedAt: string | null;
+  hooks: boolean;
+  mcp: boolean;
+  skills: SkillView[];
+  usedBy: Use[];
+  /** Why its files can't be read; it can still be removed. */
+  problem?: string;
+}
+
+export const storeDir = (dataDir: string) => join(dataDir, 'skills');
+// `_staging` fails FLOW_NAME, so no plugin is ever named like it.
+const stagingDir = (dataDir: string) => join(storeDir(dataDir), '_staging');
+const commitDir = (dataDir: string, row: { name: string; commit: string }) => join(storeDir(dataDir), row.name, row.commit);
+const db = (dataDir: string) => openDb(join(dataDir, 'lamproom.db'));
+const rowOf = (dataDir: string, name: string) => db(dataDir).select().from(P).where(eq(P.name, name)).get();
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const fail = (status: 400 | 404 | 409, error: string) => ({ ok: false as const, status, error });
+const otherRepo = (name: string, row: PluginRow) => `a plugin named "${name}" is installed from ${row.url}; remove it first`;
+const GONE = 'that preview is gone (an hour old, or already used); fetch it again';
+const HOUR_MS = 3600_000;
+
+/** The last `/` or `:` part of a git URL, without a trailing `/` or `.git`. */
+export function urlName(url: string): string {
+  return url.replace(/\/+$/, '').split(/[/:]/).at(-1)!.replace(/\.git$/, '');
+}
+
+function skillView(dir: string): SkillView {
+  const manifest = readPlain(join(dir, 'SKILL.md'), 64 * 1024) ?? '';
+  const front = frontMatter(manifest);
+  const tools = front['allowed-tools'];
+  return {
+    slug: typeof front.name === 'string' && front.name ? front.name : basename(dir),
+    description: typeof front.description === 'string' ? front.description : '',
+    // A string list splits at commas and at spaces outside brackets: `Read Bash(git status:*)` is two tools.
+    tools: Array.isArray(tools) ? tools.filter((t): t is string => typeof t === 'string') : typeof tools === 'string' ? tools.split(/\s*,\s*|\s+(?![^(]*\))/).filter(Boolean) : [],
+    manifest,
+  };
+}
+
+/** A plugin folder's skills, sorted by slug. */
+const skillsIn = (dir: string) => [...new Set(readPlugin(dir).skillDirs)].map(skillView).sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+
+/** `.claude-plugin/plugin.json` as an object, `{}` when there is none; throws when it is no JSON object. */
+function manifestOf(dir: string): Record<string, unknown> {
+  const file = join(dir, '.claude-plugin', 'plugin.json');
+  if (!existsSync(file)) return {};
+  let m: unknown;
+  try {
+    m = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new Error(`.claude-plugin/plugin.json is not JSON: ${(e as Error).message}`);
+  }
+  if (!isRecord(m)) throw new Error('.claude-plugin/plugin.json is not JSON: it holds no object');
+  return m;
+}
+
+/** What a plugin folder holds: its skills, and whether it brings hooks or MCP servers. */
+function contents(dir: string, manifest: Record<string, unknown>) {
+  return {
+    hooks: isDir(join(dir, 'hooks')) || manifest.hooks != null,
+    mcp: isFile(join(dir, '.mcp.json')) || manifest.mcpServers != null,
+    skills: skillsIn(dir),
+  };
+}
+
+/** A plugin's row as the library shows it; Task 3's list reuses it. */
+function viewOf(dataDir: string, flowsDir: string, row: PluginRow): PluginView {
+  const dir = commitDir(dataDir, row);
+  const base = { ...row, usedBy: usedBy(flowsDir, row.name) };
+  if (!isDir(dir)) return { ...base, hooks: false, mcp: false, skills: [], problem: `its files are missing from ${dir}; remove it, then install it again` };
+  let manifest: Record<string, unknown> = {};
+  try {
+    manifest = manifestOf(dir);
+  } catch {
+    // checked when it was previewed; a broken one now still shows its skills
+  }
+  return { ...base, ...contents(dir, manifest) };
+}
+
+/** Deletes the previews nobody confirmed within the hour. */
+function sweep(dataDir: string) {
+  const dir = stagingDir(dataDir);
+  for (const id of isDir(dir) ? readdirSync(dir) : []) {
+    try {
+      if (Date.now() - statSync(join(dir, id)).mtimeMs > HOUR_MS) rmSync(join(dir, id), { recursive: true, force: true });
+    } catch {
+      // another preview swept it first
+    }
+  }
+}
+
+/** The steps (and `defaults`) of the flows in `flowsDir` whose `skill` is one of plugin `name`'s, as `/<name>:<skill>`. */
+export function usedBy(flowsDir: string, name: string): Use[] {
+  if (!isDir(flowsDir)) return [];
+  const prefix = `/${name}:`;
+  const flows = readdirSync(flowsDir).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -'.yaml'.length));
+  return flows.filter((f) => FLOW_NAME.test(f)).sort().flatMap((flow) => {
+    let raw: unknown;
+    try {
+      raw = parse(readFileSync(join(flowsDir, `${flow}.yaml`), 'utf8'));
+    } catch {
+      return []; // the flow designer reports a broken recipe
+    }
+    if (!isRecord(raw)) return [];
+    const use = (step: string, v: unknown): Use[] =>
+      isRecord(v) && typeof v.skill === 'string' && v.skill.startsWith(prefix) ? [{ flow, step, skill: v.skill.slice(prefix.length) }] : [];
+    return [...use('defaults', raw.defaults), ...(isRecord(raw.steps) ? Object.entries(raw.steps).flatMap(([id, s]) => use(id, s)) : [])];
+  });
+}
+
+/** The installed commit's folder of plugin `name`, when it has a row and the folder is there. */
+export function installedDir(dataDir: string, name: string): string | undefined {
+  if (!FLOW_NAME.test(name)) return undefined;
+  const row = rowOf(dataDir, name);
+  return row && isDir(commitDir(dataDir, row)) ? commitDir(dataDir, row) : undefined;
+}
+
+/** Clones `url` into staging and says what installing it would add, or why it can't be installed. Nothing is installed. */
+export async function previewPlugin(dataDir: string, pasted: string): Promise<Result<Preview>> {
+  const url = pasted.trim();
+  const problem = gitUrlProblem(url);
+  if (problem) return fail(400, problem);
+  sweep(dataDir);
+  const id = randomUUID();
+  const at = join(stagingDir(dataDir), id);
+  const checkout = join(at, 'plugin');
+  const refuse = (status: 400 | 409, error: string) => {
+    rmSync(at, { recursive: true, force: true });
+    return fail(status, error);
+  };
+  let commit: string;
+  try {
+    commit = await cloneAt(url, checkout);
+  } catch (e) {
+    return refuse(400, (e as Error).message);
+  }
+  try {
+    const root = realpathSync(checkout);
+    for (const e of readdirSync(checkout, { recursive: true, withFileTypes: true })) {
+      if (!e.isSymbolicLink()) continue;
+      const path = join(e.parentPath, e.name);
+      let target: string | undefined;
+      try {
+        target = realpathSync(path);
+      } catch {
+        // a link to nothing leads nowhere Lamproom can check
+      }
+      if (target === undefined || !inside(root, target)) {
+        return refuse(400, `${relative(checkout, path)} is a link that leads out of the plugin; Lamproom installs only what the repository holds`);
+      }
+    }
+    const manifest = manifestOf(checkout);
+    const named = typeof manifest.name === 'string' && manifest.name !== '';
+    const name = named ? (manifest.name as string) : urlName(url);
+    if (name === SKILLS_PLUGIN) return refuse(400, `plugin name "${SKILLS_PLUGIN}" is Lamproom's own (a step's skills: folders); set another "name" in .claude-plugin/plugin.json`);
+    if (!FLOW_NAME.test(name)) return refuse(400, `plugin name "${name}" must be lowercase letters, digits, - and _; set "name" in .claude-plugin/plugin.json`);
+    // Claude Code names a plugin without one after its folder, which is the commit once installed.
+    if (!named) writeJsonFile(join(checkout, '.claude-plugin', 'plugin.json'), { ...manifest, name });
+    const { hooks, mcp, skills } = contents(checkout, manifest);
+    if (!skills.length) return refuse(400, 'no skills: a plugin keeps each skill in skills/<name>/SKILL.md');
+    const row = rowOf(dataDir, name);
+    if (row && row.url !== url) return refuse(409, otherRepo(name, row));
+    const dir = row && commitDir(dataDir, row);
+    const installed = row && { commit: row.commit, skills: isDir(dir!) ? skillsIn(dir!).map((s) => s.slug) : [] };
+    writeJsonFile(join(at, 'preview.json'), { url, name, commit });
+    return { ok: true, value: { id, url, name, commit, hooks, mcp, skills, ...(installed && { installed }) } };
+  } catch (e) {
+    return refuse(400, (e as Error).message);
+  }
+}
+
+/** Installs the preview `id`, or updates the plugin it names to its commit. The preview is used up either way. */
+export function installPreview(dataDir: string, flowsDir: string, id: string): Result<PluginView> {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return fail(404, GONE);
+  const at = join(stagingDir(dataDir), id);
+  try {
+    let p: { url: string; name: string; commit: string };
+    try {
+      p = JSON.parse(readFileSync(join(at, 'preview.json'), 'utf8'));
+    } catch {
+      return fail(404, GONE);
+    }
+    // Both become a path under the store.
+    if (!isRecord(p) || typeof p.url !== 'string' || !FLOW_NAME.test(p.name) || !/^[0-9a-f]{40,64}$/.test(p.commit)) return fail(404, GONE);
+    const checkout = join(at, 'plugin');
+    const row = rowOf(dataDir, p.name);
+    if (row && row.url !== p.url) return fail(409, otherRepo(p.name, row));
+    if (row) {
+      const old = commitDir(dataDir, row);
+      const now = new Set(skillsIn(checkout).map((s) => s.slug));
+      const dropped = isDir(old) ? skillsIn(old).map((s) => s.slug).filter((s) => !now.has(s)) : [];
+      const uses = usedBy(flowsDir, p.name).filter((u) => dropped.includes(u.skill));
+      if (uses.length) {
+        const skills = [...new Set(uses.map((u) => u.skill))].join(', ');
+        return fail(409, `the new commit drops ${skills}, used by ${uses.map((u) => `${u.flow} · ${u.step}`).join(', ')}; take it out of those steps first`);
+      }
+    }
+    const dest = commitDir(dataDir, p);
+    // An existing folder is the same commit; runs may have it mounted, so it stays as it is.
+    if (!existsSync(dest)) {
+      mkdirSync(dirname(dest), { recursive: true });
+      renameSync(checkout, dest);
+    }
+    const installedAt = new Date().toISOString();
+    db(dataDir)
+      .insert(P)
+      .values({ name: p.name, url: p.url, commit: p.commit, installedAt })
+      .onConflictDoUpdate({ target: P.name, set: { url: p.url, commit: p.commit, installedAt } })
+      .run();
+    return { ok: true, value: viewOf(dataDir, flowsDir, rowOf(dataDir, p.name)!) };
+  } finally {
+    rmSync(at, { recursive: true, force: true });
+  }
+}
