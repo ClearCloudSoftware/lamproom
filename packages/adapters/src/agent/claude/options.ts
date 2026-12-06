@@ -4,7 +4,7 @@
  *
  * See docs/Lamproom/Agent Providers/Claude Code Adapter.md.
  */
-import { checkToolCall, renderPrompt } from '@lamproom/core';
+import { checkToolCall, renderPrompt, SHELL_TOOLS, WRITE_TOOLS } from '@lamproom/core';
 import type { ApprovalCall, RunSpec } from '@lamproom/core';
 import type { HookCallback, Options, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 
@@ -100,12 +100,12 @@ export function buildQuery(spec: RunSpec, base: QueryBase): { prompt: string; op
 }
 
 /** Tools that edit files or run a shell command: each is asked, never waved through. */
-const ASKED = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'Monitor']);
+const ASKED = new Set([...Object.keys(WRITE_TOOLS), ...SHELL_TOOLS]);
 
 /** The owner-facing call for an asked tool; undefined when its path or command is missing. */
 function approvalCall(tool: string, input: unknown): ApprovalCall | undefined {
   const i = (input ?? {}) as Record<string, unknown>;
-  if (tool === 'Bash' || tool === 'Monitor') return typeof i.command === 'string' ? { kind: 'shell', command: i.command } : undefined;
+  if (SHELL_TOOLS.has(tool)) return typeof i.command === 'string' ? { kind: 'shell', command: i.command } : undefined;
   const path = tool === 'NotebookEdit' ? i.notebook_path : i.file_path;
   return typeof path === 'string' ? { kind: 'edit', tool, path } : undefined;
 }

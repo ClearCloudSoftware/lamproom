@@ -121,10 +121,10 @@ export function writeJsonFile(file: string, value: unknown, mode?: number) {
 }
 
 /**
- * Matches an allow entry that lets the agent run any shell command: `Bash`, or a pattern of only `*`, `:` and spaces.
+ * Matches an allow entry that lets the agent run any shell command: `Bash` or `Monitor`, or a pattern of only `*`, `:` and spaces.
  * That covers Claude, which names tools exactly in allow rules; OpenCode globs the name too, so its adapter decides.
  */
-const ANY_SHELL = /^\s*bash\s*(\(\s*[*:\s]*\))?\s*$/i;
+const ANY_SHELL = /^\s*(bash|monitor)\s*(\(\s*[*:\s]*\))?\s*$/i;
 const SHELL_TAIL = 'lets shell commands write outside folder; set permissions.allow_unrestricted_shell: true to allow it';
 
 /** One `field: message` per zod issue; unknown keys get one line each, missing keys say `required`. */

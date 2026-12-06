@@ -192,6 +192,15 @@ test('Monitor is asked as a shell command', async () => {
   assert.deepEqual(asked, [{ kind: 'shell', command: 'tail -f log' }]);
 });
 
+test('a guarded Monitor call is checked like Bash and never asked', async () => {
+  const asked: ApprovalCall[] = [];
+  const approve = async (c: ApprovalCall) => (asked.push(c), true);
+  const cb = buildQuery({ ...spec, approve }, base).options.hooks!.PreToolUse![0].hooks[0];
+  const out = (await cb(hookInput('Monitor', { command: 'rm -rf /' }), 't', { signal })) as { hookSpecificOutput?: { permissionDecisionReason?: string } };
+  assert.match(out.hookSpecificOutput?.permissionDecisionReason ?? '', /^Recursive rm outside the worktree/);
+  assert.deepEqual(asked, []);
+});
+
 test('a passing guard still asks; a denied Bash is not asked', async () => {
   const asked: ApprovalCall[] = [];
   const approve = async (c: ApprovalCall) => (asked.push(c), true);
