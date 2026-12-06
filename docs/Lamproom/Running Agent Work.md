@@ -163,7 +163,7 @@ Flow Design is where you define the *recipe* a task follows: a graph of steps, e
 
 ### How it works
 
-A flow is a dataflow graph, not a call sequence. Each step runs with a fresh context, so steps hand off through declared artifacts: a step with `produces: [plan]` writes `plan`, and a later step with `requires: [plan]` gets it in its prompt as a file to read first.
+A flow is a dataflow graph, not a call sequence. Each step runs with a fresh context, so steps hand off through declared artifacts: a step with `produces: [plan]` writes `plan`, and a later step with `requires: [plan]` gets it in its prompt as a file to read first. A project's **Artifacts** page lists every artifact its runs wrote and opens them rendered, one or two side by side.
 
 Every reader loads a flow through one loader, `loadFlow` (`cli/src/flow-config.ts`), which calls core's pure `validateFlow` (`core/src/flow/flow.ts`). `lr-run-flow --check`, every run start, and every `/api/flows` route call it, so the designer and the CLI report the same problems word for word, and nothing launches until the checks pass. Errors include an unproduced input, two producers of one type, a missing or competing entry step, an unreachable step, forward routes that loop, and an unknown key. Warnings, which block nothing, include a join behind a conditional route and a rework step that produces nothing for its target to read.
 
