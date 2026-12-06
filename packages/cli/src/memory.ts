@@ -14,7 +14,7 @@ import type { Answers, Question } from '../../core/src/hitl/question.ts';
 import { VISIBLE } from './analysis.ts';
 import { readPlain } from './config.ts';
 import { openDb } from './db.ts';
-import { QuestionsSchema } from './ask/page.ts';
+import { CHOICES, QuestionsSchema } from './ask/page.ts';
 import { looksSecret } from './secrets.ts';
 import { answerText } from './slack-blocks.ts';
 import type { Trust } from './settings.ts';
@@ -176,8 +176,6 @@ const lines = (file: string): Record<string, any>[] =>
         return [];
       }
     });
-
-const CHOICES = new Set(['yes_no', 'single_select', 'multi_select']);
 
 /** The choices a person made in the run, from its step logs (the host deletes the asks files once answered). */
 function answered(o: { run: string; runDir: string; trust: Trust }): Note[] {

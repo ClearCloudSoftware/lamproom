@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PageAsk } from '../src/ask/page.ts';
-import { answersFromView, askMessage, askModal, clip, closedMessage, escapeMrkdwn, noticeModal, stepOf } from '../src/slack-blocks.ts';
+import { answersFromView, askMessage, askModal, clip, closedMessage, escapeMrkdwn, noticeModal, secretAsk, stepOf } from '../src/slack-blocks.ts';
 
 const RUN = '2026-11-15T10-00-00-delivery';
 const ask = (questions: PageAsk['questions'], heading = '-- review asks:'): PageAsk => ({ id: '1700-0', heading, questions, at: '2026-11-15T10:00:00.000Z' });
@@ -124,12 +124,12 @@ test('the repaint says where and what, and has no buttons', () => {
   const texts = walk(m.blocks).filter((o) => o.type === 'plain_text').map((o) => o.text);
   assert.ok(texts.includes('Answered in Slack by alex'));
   assert.ok(texts.includes('review: the verdict says changes are needed: Approve'));
-  assert.ok(texts.includes('Note for the next run (optional): skipped'));
+  assert.ok(texts.includes('Note for the next run (optional)')); // exact match: a typed question shows its prompt alone
   assert.ok(!m.blocks.some((b: any) => b.type === 'actions'));
   assert.match(m.text, /Answered in Slack by alex/);
   const y = closedMessage({ project: 'S', run: RUN, ask: FIVE, by: 'Lamproom', answers: { ok: true, one: 'a', twelve: 'o1', many: ['x', 'y'], n: 3, why: 'because' } });
   const yt = walk(y.blocks).filter((o) => o.type === 'plain_text').map((o) => o.text);
-  assert.ok(yt.includes('Answered in Lamproom') && yt.includes('Ship it?: Yes') && yt.includes('Which ones?: X, Y') && yt.includes('How many?: 3'));
+  assert.ok(yt.includes('Answered in Lamproom') && yt.includes('Ship it?: Yes') && yt.includes('Which ones?: X, Y') && yt.includes('How many?') && !yt.includes('How many?: 3'));
   const t = closedMessage({ project: 'S', run: RUN, ask: GATE, by: 'the terminal' });
   assert.ok(walk(t.blocks).some((o) => o.text === 'Answered in the terminal'));
   const gone = closedMessage({ project: 'S', run: RUN, ask: GATE, by: null });
@@ -145,4 +145,32 @@ test('an ask of more than 99 questions is answered in Lamproom', () => {
   const v = askModal({ run: RUN, ask: ask(Array.from({ length: 100 }, (_, i) => ({ id: `q${i}`, kind: 'text' as const, prompt: `Question ${i}?` }))) });
   assert.equal(v.submit, undefined);
   assert.match(JSON.stringify(v.blocks), /Lamproom/);
+});
+
+test('a typed answer never reaches Slack: the repaint shows its question alone', () => {
+  const a = ask([{ id: 'pw', kind: 'text', prompt: 'Which database?' }, { id: 'go', kind: 'yes_no', prompt: 'Go on?' }]);
+  const m = JSON.stringify(closedMessage({ project: 'p', run: 'r', ask: a, by: 'Lamproom', answers: { pw: 'hunter2', go: true } }));
+  assert.ok(!m.includes('hunter2'));
+  assert.ok(m.includes('Go on?: Yes'));
+});
+
+test('an ask that looks like it holds a secret is posted as a link only, and repainted without prompts', () => {
+  const a = ask([{ id: 'k', kind: 'text', prompt: 'Is sk-or-v1-0123456789abcdefghij the key?' }]);
+  const m = JSON.stringify(askMessage({ project: 'p', run: 'r', ask: a, address: 'http://localhost:3000' }));
+  assert.ok(!m.includes('sk-or-v1-0123456789abcdefghij'));
+  assert.ok(!m.includes('lr_answer'));
+  assert.ok(m.includes('Open in Lamproom'));
+  assert.ok(!JSON.stringify(closedMessage({ project: 'p', run: 'r', ask: a, by: null })).includes('sk-or-v1'));
+});
+
+test('secretAsk also looks at help and option labels', () => {
+  assert.ok(secretAsk(ask([{ id: 'a', kind: 'text', prompt: 'ok', help: 'password: hunter2' }])));
+  assert.ok(secretAsk(ask([{ id: 'a', kind: 'single_select', prompt: 'ok', options: [{ value: 'x', label: 'ghp_0123456789abcdefghijk' }] }])));
+  assert.ok(!secretAsk(GATE));
+});
+
+test('a secret before the colon of a headingless prompt stays out of the where line', () => {
+  const a = ask([{ id: 'k', kind: 'text', prompt: 'sk-or-v1-0123456789abcdefghij: is it the key?' }], '');
+  assert.ok(!JSON.stringify(askMessage({ project: 'p', run: 'r', ask: a, address: 'http://localhost:3000' })).includes('sk-or-v1'));
+  assert.ok(!JSON.stringify(closedMessage({ project: 'p', run: 'r', ask: a, by: 'Lamproom', answers: { k: 'x' } })).includes('sk-or-v1'));
 });

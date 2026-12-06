@@ -5,7 +5,8 @@
  * their index, never their value. Only the notification's fallback `text` is mrkdwn, and it is escaped. Pure: no I/O.
  */
 import type { Answers, AnswerValue, Question } from '../../core/src/hitl/question.ts';
-import type { PageAsk } from './ask/page.ts';
+import { CHOICES, type PageAsk } from './ask/page.ts';
+import { looksSecret } from './secrets.ts';
 
 /** Where an answer came from, as the repaint says it. */
 export type Where = 'Slack' | 'Lamproom' | 'the terminal';
@@ -31,7 +32,8 @@ export function stepOf(ask: PageAsk): string {
   return p.includes(':') ? p.slice(0, p.indexOf(':')) : 'a gate';
 }
 
-const where = (project: string, run: string, ask: PageAsk) => pt(`${project} · run ${run} · ${stepOf(ask)}`, 2000);
+// A gate's step name is cut from its prompt, so a secret ask leaves it out.
+const where = (project: string, run: string, ask: PageAsk) => pt(`${project} · run ${run}${secretAsk(ask) ? '' : ` · ${stepOf(ask)}`}`, 2000);
 
 const describe = (q: Question) => {
   const lines = [q.prompt];
@@ -41,9 +43,25 @@ const describe = (q: Question) => {
   return lines.join('\n');
 };
 
+/** Some question's prompt, help or option label looks like a secret: Slack gets no text of it. */
+export const secretAsk = (ask: PageAsk): boolean => ask.questions.some((q) => [q.prompt, q.help ?? '', ...(q.options ?? []).map((o) => o.label)].some(looksSecret));
+
+const open = (a: { run: string; address: string }) => ({ type: 'button', action_id: 'lr_open', text: pt('Open in Lamproom', 75), url: clip(`${a.address}/runs?run=${encodeURIComponent(a.run)}`, 3000) });
+
 export function askMessage(a: { project: string; run: string; ask: PageAsk; address: string }): Blocks {
   const qs = a.ask.questions;
   const more = qs.length - MAX_SECTIONS;
+  if (secretAsk(a.ask)) {
+    return {
+      text: 'Lamproom: a question is waiting',
+      blocks: [
+        { type: 'header', text: pt('Lamproom: a question is waiting', 150) },
+        { type: 'context', elements: [where(a.project, a.run, a.ask)] },
+        { type: 'section', text: pt('This question may hold a secret, so it is shown only in Lamproom.') },
+        { type: 'actions', elements: [open(a)] },
+      ],
+    };
+  }
   return {
     text: escapeMrkdwn(clip(`Lamproom: ${a.project} asks: ${qs[0]?.prompt ?? ''}`, 300)),
     blocks: [
@@ -55,7 +73,7 @@ export function askMessage(a: { project: string; run: string; ask: PageAsk; addr
         type: 'actions',
         elements: [
           { type: 'button', action_id: 'lr_answer', style: 'primary', text: pt('Answer', 75), value: clip(`${a.run}/${a.ask.id}`, 2000) },
-          { type: 'button', action_id: 'lr_open', text: pt('Open in Lamproom', 75), url: clip(`${a.address}/runs?run=${encodeURIComponent(a.run)}`, 3000) },
+          open(a),
         ],
       },
     ],
@@ -145,12 +163,14 @@ export const answerText = (q: Question, v: AnswerValue | undefined) => {
 export function closedMessage(a: { project: string; run: string; ask: PageAsk; by: Where | null; answers?: Answers; slackUser?: string }): Blocks {
   const head = a.by === null ? 'No longer waiting: the run ended' : a.by === 'Slack' && a.slackUser ? `Answered in Slack by ${a.slackUser}` : `Answered in ${a.by}`;
   const answers = a.answers;
+  const hide = secretAsk(a.ask);
   return {
     text: escapeMrkdwn(clip(`Lamproom: ${head}`, 300)),
     blocks: [
       { type: 'header', text: pt(head, 150) },
       { type: 'context', elements: [where(a.project, a.run, a.ask)] },
-      ...a.ask.questions.slice(0, MAX_SECTIONS).map((q) => ({ type: 'section', text: pt(answers ? `${q.prompt}: ${answerText(q, answers[q.id])}` : q.prompt) })),
+      // A typed answer is never repainted, even from an old entry that holds one.
+      ...(hide ? [] : a.ask.questions.slice(0, MAX_SECTIONS).map((q) => ({ type: 'section', text: pt(answers && CHOICES.has(q.kind) ? `${q.prompt}: ${answerText(q, answers[q.id])}` : q.prompt) }))),
     ],
   };
 }
