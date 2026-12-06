@@ -29,6 +29,8 @@ const post = (url: string, body: unknown = {}) => call<{ ok: true }>(url, { meth
 export const answerRun = (run: string, id: string, answers: Record<string, unknown>) => post(`${at(run)}/answer`, { id, answers });
 /** Stops the whole flow, or only step run `stepRun`, whose step then waits for Retry or Fail. */
 export const stopRun = (run: string, stepRun?: number) => post(`${at(run)}/stop`, stepRun === undefined ? {} : { run: stepRun });
+/** Lets the runs going finish and starts nothing new; the flow then waits paused for Resume. */
+export const pauseRun = (run: string) => post(`${at(run)}/pause`);
 /** `overProjectBudget`: past an *ask me first* project's monthly cap, after the page asked. */
 export const resumeRun = (run: string, budgetUsd?: number, overProjectBudget?: boolean) =>
   post(`${at(run)}/resume`, { ...(budgetUsd !== undefined && { budgetUsd }), ...(overProjectBudget && { overProjectBudget }) });

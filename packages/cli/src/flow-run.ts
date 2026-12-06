@@ -883,6 +883,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const inbox: FlowEvent[] = [];
   let ended: 'done' | 'failed' | undefined;
   let stopping = false;
+  /** A page Pause: the runs going finish, nothing new starts, and the flow ends paused once none is live. */
+  let pausing = false;
   let crashed: { error: unknown } | undefined;
   let wake = () => {};
   const post = (event: FlowEvent) => {
@@ -1063,7 +1065,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     }
     else if (c.type === 'gate') {
       show(`-- ${c.step} needs a decision`);
-      if (asker && !stopping) askGate(c.step, c.gate, asker); // once stopping, --resume asks it again
+      if (asker && !stopping && !pausing) askGate(c.step, c.gate, asker); // once stopping or pausing, --resume asks it again
     }
     else if (c.type === 'stop') {
       for (const id of c.runs) {
@@ -1135,7 +1137,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       .catch(crash);
   };
   const pump = () => {
-    for (let i = 0; !stopping && i < queued.length && live.size < d.maxRuns; ) {
+    for (let i = 0; !stopping && !pausing && i < queued.length && live.size < d.maxRuns; ) {
       if (queued[i].due > Date.now()) i++; // still waiting: the ones behind it may go
       else launch(queued.splice(i, 1)[0].cmd);
     }
@@ -1180,10 +1182,19 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const sig of STOP_SIGNALS) signals.on(sig, interrupt);
   // The page sees which host drives this run, and stops it as a first Ctrl+C would.
-  writeFileSync(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page }) + '\n');
+  const writeHost = () => writeFileSync(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page, ...(pausing && { pausing }) }) + '\n');
+  writeHost();
   // A second Stop on the page is a repeat, not a second Ctrl+C: the page promises --resume can continue the run.
   const unwatch = watchStop(d.runDir, {
     stop: () => stopAsked || interrupt(),
+    pause: () => {
+      if (stopAsked || stopping || pausing) return;
+      pausing = true;
+      show('-- pausing: the runs going now finish, and nothing new starts');
+      writeHost();
+      for (const abort of asks.values()) abort.abort(); // --resume asks them again
+      wake();
+    },
     run: (id) => {
       if (stopAsked || stopping) return;
       // a launched run ends with that reason and its step waits at a gate; a queued one (a retry's wait included) never starts
@@ -1215,6 +1226,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       }
       pump();
       if (inbox.length) continue; // the launches pump just reported
+      if (pausing && !live.size) {
+        // what never launched is recorded as such, and --resume starts it
+        queued.splice(0).forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
+        break;
+      }
       if (!live.size && !queued.length && !asks.size) break; // ended, or waiting on a person who is not here
       // wakes for an event, or when the earliest waiting retry is due
       const next = Math.min(...queued.map((q) => q.due).filter((t) => t > Date.now()));

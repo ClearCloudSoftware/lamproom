@@ -104,7 +104,7 @@ const asksOf = (dir: string): PageAsk[] =>
           return a.success ? [a.data] : [];
         })
     : [];
-const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean } | undefined;
+const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean; pausing?: boolean } | undefined;
 
 function statusOf(dir: string): RunStatus {
   const state = json(join(dir, 'state.json')) as { status?: string } | undefined;
@@ -138,6 +138,8 @@ export interface RunDetail {
   status: RunStatus;
   /** The host takes decisions from the page (`--page`). */
   page: boolean;
+  /** The host was asked to pause: the runs going finish and nothing new starts. */
+  pausing: boolean;
   folder: string;
   budgetUsd: number;
   sandbox: string;
@@ -233,6 +235,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     flow: config.name,
     status: statusOf(dir),
     page: !!hostOf(dir)?.page && alive(hostOf(dir)?.pid),
+    pausing: !!hostOf(dir)?.pausing && alive(hostOf(dir)?.pid),
     folder: config.folder,
     budgetUsd: config.budgetUsd,
     sandbox,
@@ -301,6 +304,15 @@ export function stopRun(runsDir: string, name: string, stepRun?: number): string
     return undefined;
   }
   writeFileSync(join(runsDir, name, 'stop'), '');
+  return undefined;
+}
+
+/** Asks the host of run `name` to pause: the runs going finish, nothing new starts, and `--resume` continues it. Why not, or undefined when asked. */
+export function pauseRun(runsDir: string, name: string): string | undefined {
+  const run = readRun(runsDir, name);
+  if (!run) return `no run ${name}`;
+  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting') return `the run is ${run.status}; nothing to pause`;
+  writeFileSync(join(runsDir, name, 'pause'), '');
   return undefined;
 }
 

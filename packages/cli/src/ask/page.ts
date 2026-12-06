@@ -92,11 +92,16 @@ export function either(a: (q: Question[], s: AbortSignal, h?: string) => Promise
 /**
  * Calls `on.stop` once `<runDir>/stop` appears (the file is taken away), and once when the app that started the run
  * (`LAMPROOM_APP_PID`, set by the desktop shell) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that
- * appears (also taken away). Returns the function that stops watching.
+ * appears (also taken away); calls `on.pause` once `<runDir>/pause` appears (taken away too). A `pause` file or
+ * `stops/` folder a host that crashed left behind is removed first, so it cannot hit the run that resumes.
+ * Returns the function that stops watching.
  */
-export function watchStop(runDir: string, on: { stop(): void; run?(id: number): void }, appPid = Number(process.env.LAMPROOM_APP_PID) || undefined): () => void {
+export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void }, appPid = Number(process.env.LAMPROOM_APP_PID) || undefined): () => void {
   const file = join(runDir, 'stop');
   const stops = join(runDir, 'stops');
+  const pause = join(runDir, 'pause');
+  rmSync(pause, { force: true });
+  rmSync(stops, { recursive: true, force: true });
   const timer = setInterval(() => {
     if (appPid && !alive(appPid)) {
       appPid = undefined; // ponytail: a 400 ms poll; a reused pid keeps the run going until its own end or a Stop
@@ -108,6 +113,10 @@ export function watchStop(runDir: string, on: { stop(): void; run?(id: number): 
         rmSync(join(stops, name), { force: true });
         on.run?.(Number(name));
       }
+    }
+    if (existsSync(pause)) {
+      rmSync(pause, { force: true });
+      on.pause?.();
     }
     if (!existsSync(file)) return;
     rmSync(file, { force: true });

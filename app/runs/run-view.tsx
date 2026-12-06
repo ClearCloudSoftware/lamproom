@@ -2,10 +2,10 @@
 /** One run (docs/mockups/run-viewer.html): its summary, flow bar, what waits on you, its log, and the side panel. */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Square } from 'lucide-react';
+import { Pause, Square } from 'lucide-react';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
-import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, resumeRun, runQuery, stopRun } from './api.ts';
+import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, pauseRun, resumeRun, runQuery, stopRun } from './api.ts';
 import type { RunDetail, StepLog } from './api.ts';
 import type { ApiError } from '../flows/api.ts';
 import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
@@ -81,6 +81,7 @@ export function RunView({ name }: { name: string }) {
         })}
       </nav>
       {lost && <div className="rv-banner lost">⋯ lost the connection to the run; retrying, and the log catches up when it is back</div>}
+      {run.pausing && <div className="rv-banner">Pausing: the runs going now finish, and nothing new starts.</div>}
       {gates.map((a, i) => (
         <Gate key={a.id} run={run} ask={a} logs={logs.data} keys={i === 0} onCompare={() => setComparing(true)} />
       ))}
@@ -588,9 +589,10 @@ export function RunActions({ run }: { run: RunDetail }) {
   const queryClient = useQueryClient();
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['run', run.name] });
   const stop = useMutation({ mutationFn: () => stopRun(run.name), onSuccess: refresh });
+  const pause = useMutation({ mutationFn: () => pauseRun(run.name), onSuccess: refresh });
   // `over`: Resume anyway, past an ask-me-first project's monthly cap.
   const resume = useMutation({ mutationFn: ({ budget, over }: { budget?: number; over?: boolean }) => resumeRun(run.name, budget, over), onSuccess: refresh });
-  const error = stop.error?.message ?? resume.error?.message;
+  const error = stop.error?.message ?? pause.error?.message ?? resume.error?.message;
   const askOver = (resume.error as ApiError | null)?.askOver;
   return (
     <>
@@ -617,6 +619,11 @@ export function RunActions({ run }: { run: RunDetail }) {
             Resume with more budget…
           </button>
         </>
+      )}
+      {LIVE.has(run.status) && !run.pausing && (
+        <button type="button" className="act" disabled={pause.isPending} onClick={() => pause.mutate()}>
+          <Pause size={14} /> Pause
+        </button>
       )}
       {LIVE.has(run.status) && (
         <button type="button" className="act danger" disabled={stop.isPending} onClick={() => window.confirm('Stop this run? --resume or Resume continues it.') && stop.mutate()}>

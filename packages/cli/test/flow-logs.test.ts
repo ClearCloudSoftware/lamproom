@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { answerAsk, builtOf, readArtifact, listRuns, planOf, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { answerAsk, builtOf, readArtifact, listRuns, planOf, readLogs, pauseRun, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -219,4 +219,23 @@ test('stopRun with a run id asks for that run only, and only while it is live', 
   assert.equal(stopRun(runsDir, name, 2), undefined);
   assert.ok(existsSync(join(runsDir, name, 'stops', '2')));
   assert.equal(stopRun(runsDir, name, 1), 'run 1 is not going; nothing to stop');
+});
+
+test('pauseRun writes pause only while the run is going', () => {
+  const runsDir = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runsDir, 'r1');
+  mkdirSync(dir, { recursive: true });
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runsDir, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true }));
+  assert.equal(readRun(runsDir, 'r1')?.pausing, false);
+  assert.equal(pauseRun(runsDir, 'r1'), undefined);
+  assert.ok(existsSync(join(dir, 'pause')));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true, pausing: true }));
+  assert.equal(readRun(runsDir, 'r1')?.pausing, true);
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true, pausing: true }));
+  assert.equal(readRun(runsDir, 'r1')?.pausing, false); // its host is gone
+  assert.equal(pauseRun(runsDir, 'r1'), 'the run is paused; nothing to pause');
+  assert.equal(pauseRun(runsDir, 'nope'), 'no run nope');
 });

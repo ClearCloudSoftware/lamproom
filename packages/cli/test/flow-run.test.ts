@@ -31,7 +31,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'approve' | 'write-own' | 'busy';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -67,7 +67,7 @@ function scripted(plays: Record<string, Play[]>) {
       const stopped = new Promise<void>((r) => (stop = r)).then(() => (halted = true));
       const result = (async (): Promise<RunResult> => {
         const usage = { ...ZERO_USAGE, costUsd: 0.1 };
-        await delay(play === 'slow' ? 300 : 20); // long enough for parallel runs to overlap
+        await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : 20); // long enough for parallel runs to overlap
         if (play === 'hang') await stopped;
         if (play === 'ask' && !halted) await askBroker(env.LAMPROOM_ASK_SOCKET, { questions: [COLOUR] });
         if (play === 'approve' && !halted) approvals.push(await spec.approve!({ kind: 'shell', command: 'pnpm test' }).catch(() => false));
@@ -77,7 +77,7 @@ function scripted(plays: Record<string, Play[]>) {
         if (halted) return { usage: { ...ZERO_USAGE, input: 1000 }, exitCode: 1, error: 'stopped' };
         if (play === 'error') return { usage, exitCode: 1, error: 'boom' };
         if (play === 'busy') return { usage, exitCode: 1, error: 'API Error: 529 Overloaded' };
-        if (['pass', 'fail', 'none', 'ask', 'slow', 'approve', 'write-own'].includes(play)) for (const o of spec.prompt.outputs) writeFileSync(o.path, step);
+        if (['pass', 'fail', 'none', 'ask', 'slow', 'long', 'approve', 'write-own'].includes(play)) for (const o of spec.prompt.outputs) writeFileSync(o.path, step);
         // set_outcome is offered only where the verdict is read
         if (play !== 'none' && env.LAMPROOM_OUTCOME_FILE) writeFileSync(env.LAMPROOM_OUTCOME_FILE, JSON.stringify({ outcome: play === 'fail' ? 'fail' : 'pass' }));
         return { usage, exitCode: 0 };
@@ -677,6 +677,28 @@ function when(ready: () => boolean, then: () => void) {
     then();
   }, 5);
 }
+
+test('a page Pause lets the run going finish, starts nothing new, and exits paused for --resume', async () => {
+  const { out, deps, runDir, state } = setup(LINEAR, { plan: ['long'] });
+  when(() => existsSync(join(runDir, 'host.json')), () => writeFileSync(join(runDir, 'pause'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
+  assert.ok(out.includes('-- pausing: the runs going now finish, and nothing new starts'), out.join('\n'));
+  assert.equal(state().steps.plan.state, 'done');
+  assert.equal(state().runs.find((r) => r.step === 'build')?.error, 'not launched');
+  assert.equal(await runFlow(['--resume', runDir], deps), 0);
+});
+
+test('a pause file a crashed host left behind does not pause the run that resumes', async () => {
+  const { out, deps, runDir, state } = setup(LINEAR, { plan: ['long'] });
+  when(() => existsSync(join(runDir, 'host.json')), () => writeFileSync(join(runDir, 'pause'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
+  writeFileSync(join(runDir, 'pause'), ''); // as left by a host that died before it looked
+  mkdirSync(join(runDir, 'stops'));
+  writeFileSync(join(runDir, 'stops', '1'), '');
+  assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
+  assert.equal(state().status, 'done');
+  assert.equal(existsSync(join(runDir, 'pause')), false);
+});
 
 test('a rate-limited agent run is retried after the backoff, as the same attempt', async () => {
   const { out, deps, state } = setup(ONE_BUILD, { build: ['busy', 'pass'] });

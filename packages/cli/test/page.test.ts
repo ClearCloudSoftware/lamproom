@@ -79,3 +79,15 @@ test('a stops/<id> file stops that run once; the stop file still stops the flow'
   unwatch();
   assert.equal(all, 1);
 });
+
+test('a pause file calls on.pause once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  let pauses = 0;
+  const unwatch = watchStop(dir, { stop: () => assert.fail('no stop'), pause: () => pauses++ });
+  writeFileSync(join(dir, 'pause'), '');
+  await until(() => pauses > 0);
+  await new Promise((r) => setTimeout(r, 900));
+  unwatch();
+  assert.equal(pauses, 1);
+  assert.equal(existsSync(join(dir, 'pause')), false);
+});
