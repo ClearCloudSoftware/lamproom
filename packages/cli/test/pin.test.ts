@@ -30,6 +30,17 @@ test('a malformed run key is an error that says what to do, and is never replace
   assert.equal(readFileSync(join(data, 'run-key'), 'utf8'), 'nope');
 });
 
+test('a key that fails leaves the pin signed before it', () => {
+  const { data, run } = dirs();
+  writePin(data, run, 'old');
+  const key = readFileSync(join(data, 'run-key'), 'utf8');
+  writeFileSync(join(data, 'run-key'), 'nope');
+  assert.throws(() => writePin(data, run, 'new'), /not a Lamproom key/);
+  writeFileSync(join(data, 'run-key'), key);
+  assert.equal(readFileSync(join(run, 'flow.json'), 'utf8'), 'old');
+  assert.equal(pinIntact(data, run, 'old'), true);
+});
+
 test('publish on a disk without hard links makes the file with an exclusive create, and leaves no temp file', () => {
   const { run } = dirs();
   const path = join(run, 'key');

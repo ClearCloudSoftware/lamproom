@@ -50,10 +50,13 @@ function runKey(dataDir: string): string {
 
 const sign = (dataDir: string, text: string) => createHmac('sha256', runKey(dataDir)).update(text).digest('hex');
 
-/** Writes the run's `flow.json`, then `flow.json.sig`. */
+/** Writes the run's `flow.json`, then `flow.json.sig`, each whole. Signs first, so a key that fails leaves the old pair. */
 export function writePin(dataDir: string, runDir: string, text: string): void {
-  writeFileSync(join(runDir, 'flow.json'), text);
-  writeFileSync(join(runDir, 'flow.json.sig'), sign(dataDir, text));
+  const sig = sign(dataDir, text);
+  // ponytail: a crash between the two renames still leaves a pair that does not match, which --resume refuses; keep
+  // both in one file if that is ever seen.
+  publish(join(runDir, 'flow.json'), text, true);
+  publish(join(runDir, 'flow.json.sig'), sig, true);
 }
 
 /** Whether `text` is what `writePin` last signed here. A missing or unreadable signature is no. */
