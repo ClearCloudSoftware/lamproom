@@ -9,16 +9,19 @@ export type Condition = EdgeCondition;
 export const CONDITIONS: Condition[] = ['always', 'on_pass', 'on_fail'];
 
 export interface Edge { from: string; to: string; condition?: Condition }
-/** lr-run-agent's keys; the ones the designer has no field for (permissions, guards, plugins, skills) are kept as read. */
+/** lr-run-agent's keys; the one the designer has no field for (guards) is kept as read. */
 export interface Launch {
   adapter?: string;
-  /** deep, standard or fast: the profile in use picks the model. Set in YAML; the designer shows it and keeps it. */
+  /** deep, standard or fast: the profile in use picks the model. */
   class?: string;
   model?: string;
   effort?: string;
   prompt?: string;
   system_prompt?: string;
   skill?: string;
+  skills?: string[];
+  plugins?: string[];
+  permissions?: { mode?: string; allow?: string[]; deny?: string[]; allow_unrestricted_shell?: boolean };
   limits?: { budget_usd?: number; max_turns?: number };
   [key: string]: unknown;
 }
@@ -182,6 +185,12 @@ const limitsOf = (l: Launch['limits'], budget: string, turns: string) => {
   return Object.keys(out).length ? out : undefined;
 };
 
+/** `permissions` with the form's four fields set over it, or undefined once it is empty. */
+const permissionsOf = (p: Launch['permissions'], v: StepValues) => {
+  const out = assign(p ?? {}, { mode: str(v.mode), allow: list(v.allow), deny: list(v.deny), allow_unrestricted_shell: v.unrestricted ? true : undefined });
+  return Object.keys(out).length ? out : undefined;
+};
+
 /** A step's fields as the inspector's form holds them: text for inputs, lists for chips. */
 export interface StepValues {
   name: string;
@@ -189,10 +198,17 @@ export interface StepValues {
   shell: string;
   manual: string;
   adapter: string;
+  class: string;
   model: string;
   effort: string;
   prompt: string;
   skill: string;
+  skills: string[];
+  plugins: string[];
+  mode: string;
+  allow: string[];
+  deny: string[];
+  unrestricted: boolean;
   system_prompt: string;
   budget: string;
   max_turns: string;
@@ -211,10 +227,17 @@ export function toValues(id: string, s: Step): StepValues {
     shell: text(s.shell),
     manual: text(s.manual),
     adapter: text(s.adapter),
+    class: text(s.class),
     model: text(s.model),
     effort: text(s.effort),
     prompt: text(s.prompt),
     skill: text(s.skill),
+    skills: names(s.skills),
+    plugins: names(s.plugins),
+    mode: text(s.permissions?.mode),
+    allow: names(s.permissions?.allow),
+    deny: names(s.permissions?.deny),
+    unrestricted: s.permissions?.allow_unrestricted_shell === true,
     system_prompt: text(s.system_prompt),
     budget: text(s.limits?.budget_usd),
     max_turns: text(s.limits?.max_turns),
@@ -252,11 +275,14 @@ export function fromValues(v: StepValues, s: Step): Step {
     shell: undefined,
     manual: undefined,
     adapter: str(v.adapter),
-    ...(str(v.model) && { class: undefined }), // a model and a class on one level is refused
+    class: str(v.model) ? undefined : str(v.class), // a model and a class on one level is refused; the model wins
     model: str(v.model),
     effort: str(v.effort),
     prompt: str(v.prompt),
     skill: str(v.skill),
+    skills: list(v.skills),
+    plugins: list(v.plugins),
+    permissions: permissionsOf(s.permissions, v),
     system_prompt: str(v.system_prompt),
     limits: limitsOf(s.limits, v.budget, v.max_turns),
     write_roots: list(v.write_roots),

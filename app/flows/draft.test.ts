@@ -188,3 +188,23 @@ test("the defaults form keeps the flow's class when a model is typed and cleared
   assert.equal(effortText(d, {}), 'high');
   assert.equal(effortText(d, { class: 'fast', effort: 'low' }), 'low');
 });
+
+test('on a step, a class picked drops its model, and a model typed drops its class', () => {
+  const m = { prompt: 'p.md', model: 'opus' };
+  assert.deepEqual(fromValues({ ...toValues('a', m), class: 'deep', model: '' }, m), { prompt: 'p.md', class: 'deep' });
+  const c = { prompt: 'p.md', class: 'fast' };
+  assert.deepEqual(fromValues({ ...toValues('a', c), class: '', model: 'sonnet' }, c), { prompt: 'p.md', model: 'sonnet' });
+});
+
+test('the permissions fields write permissions:, and emptying them removes it', () => {
+  const s = { prompt: 'p.md' };
+  const v = { ...toValues('a', s), mode: 'plan', allow: ['Read', 'Bash(pnpm *)'], deny: ['WebFetch'] };
+  assert.deepEqual(fromValues(v, s).permissions, { mode: 'plan', allow: ['Read', 'Bash(pnpm *)'], deny: ['WebFetch'] });
+  const p = { prompt: 'p.md', permissions: { mode: 'plan', allow_unrestricted_shell: true } };
+  assert.equal(fromValues({ ...toValues('a', p), mode: '', unrestricted: false }, p).permissions, undefined);
+});
+
+test('skill folders and plugin folders write skills: and plugins:', () => {
+  const s = { prompt: 'p.md', skill: '/grill' };
+  assert.deepEqual(fromValues({ ...toValues('a', s), skills: ['skills/grill'], plugins: ['plugins/review'] }, s), { prompt: 'p.md', skill: '/grill', skills: ['skills/grill'], plugins: ['plugins/review'] });
+});

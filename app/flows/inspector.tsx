@@ -34,6 +34,9 @@ import { PromptFileEditor, SystemPromptEditor } from './prompt-editor.tsx';
 import { modelsQuery } from '../projects/api.ts';
 
 const ADAPTERS = ['claude-code', 'opencode'];
+const CLASSES = ['deep', 'standard', 'fast'];
+/** The loader's permission modes, as lr-run-agent accepts them. */
+const MODES = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions', 'auto'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** Claude Code's model aliases. OpenCode's model is picked from the approved list instead (`OpencodeModel`). */
 const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus'];
@@ -49,6 +52,7 @@ const whole = (v: string) => (v === '' || (Number.isInteger(Number(v)) && Number
 const typeName = (v: string) => (NAME.test(v) ? undefined : 'lowercase letters, digits, - and _ only');
 const inFolder = (v: string) =>
   v.startsWith('/') || v.startsWith('~') || v.split(/[\\/]/).includes('..') ? 'a path inside the folder, relative to it' : undefined;
+const TOOL_HINT = 'a tool or pattern, like Read or Bash(pnpm *)';
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const cls = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
 
@@ -151,6 +155,8 @@ function OpencodeModel({ id, value, unset, onChange }: { id: string; value: stri
 }
 
 type TextKey = 'shell' | 'model' | 'prompt' | 'skill' | 'budget' | 'max_turns' | 'timeout' | 'attempts';
+/** Every field of the step form that holds a list of chips. */
+type ListKey = { [K in keyof StepValues]: StepValues[K] extends string[] ? K : never }[keyof StepValues];
 
 /** The flow file's `sandbox:` key, which the designer keeps as written. */
 const sandboxed = (draft: Draft) => typeof draft.sandbox === 'object' && draft.sandbox !== null;
@@ -165,6 +171,9 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
     listeners: {
       onChange: ({ formApi, fieldApi }) => {
         if (fieldApi.name === 'name') return; // a rename lands when the field is left
+        // a class and a model never share a step: whichever was just filled in empties the other
+        if (fieldApi.name === 'class' && fieldApi.state.value) formApi.setFieldValue('model', '');
+        if (fieldApi.name === 'model' && fieldApi.state.value) formApi.setFieldValue('class', '');
         const at = selectedStep(); // read now: a rename may have moved it since this field was drawn
         if (at !== undefined) editor.actions.edit((d) => setStep(d, at, fromValues(formApi.state.values, selected)));
       },
@@ -178,6 +187,9 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
   const inherited = (v: unknown, none = 'not set') => (v === undefined ? none : `${String(v)} (flow default)`);
   // Left empty, the model comes from the step's class, else the defaults' model or class, else standard.
   const modelUnset = step.class !== undefined ? `${step.class} class` : inherited(defaults.model ?? (defaults.class === undefined ? undefined : `${defaults.class} class`), 'standard class');
+  // A step with any permissions of its own replaces the defaults' whole, so its mode is the loader's own again.
+  const modeOf = (own: boolean) => (own ? 'acceptEdits' : defaults.permissions?.mode ?? 'acceptEdits');
+  const modeUnset = step.permissions !== undefined ? 'acceptEdits' : inherited(defaults.permissions?.mode, 'acceptEdits');
   const supplied = upstream(draft, id);
   const attempts = reworked(draft).has(id) || step.max_attempts !== undefined;
   // ponytail: one group open at a time, all closed on a new selection (the panel remounts per step)
@@ -207,7 +219,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
       )}
     </form.Field>
   );
-  const select = (name: 'adapter' | 'effort', label: string, options: string[], unset: string) => (
+  const select = (name: 'adapter' | 'effort' | 'class' | 'mode', label: string, options: string[], unset: string) => (
     <form.Field name={name}>
       {(f) => (
         <Row id={`f-${name}`} label={label}>
@@ -224,7 +236,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
     </form.Field>
   );
   const chips = (
-    name: 'requires' | 'produces' | 'write_roots',
+    name: ListKey,
     o: { none: string; add: string; check: (v: string) => string | undefined; tone?: string; bad?: (t: string) => boolean; options?: string[] },
   ) => (
     <form.Field name={name} mode="array">
@@ -361,6 +373,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
                 <>
                   <div className="in-f">
                     {select('adapter', 'Adapter', ADAPTERS, inherited(defaults.adapter))}
+                    {select('class', 'Class', CLASSES, inherited(defaults.model === undefined ? defaults.class : `${defaults.model} model`, 'standard'))}
                     {adapter === 'opencode' ? (
                       <form.Field name="model">
                         {(f) => (
@@ -398,13 +411,12 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
               {group(
                 'prompt',
                 'Prompt',
-                (v) => [or(v.prompt, defaults.prompt) || 'no prompt', v.skill, v.system_prompt && 'system'].filter(Boolean).join(' · '),
+                (v) => [or(v.prompt, defaults.prompt) || 'no prompt', v.system_prompt && 'system'].filter(Boolean).join(' · '),
                 <>
                   <div className="in-f">
                     <form.Subscribe selector={(s) => or(s.values.prompt, defaults.prompt)}>
                       {(path) => input('prompt', 'Prompt', { placeholder: inherited(defaults.prompt, 'prompts/step.md') }, undefined, pencil('prompt', path ? `Edit ${path}` : 'Name a prompt file first', !path))}
                     </form.Subscribe>
-                    {input('skill', 'Skill', { placeholder: '/plugin:name' })}
                     <form.Field name="system_prompt">
                       {(f) => (
                         <Row id="f-system_prompt" label="System">
@@ -430,6 +442,62 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
                     </form.Field>
                   )}
                   <p className="in-note">The prompt is a file beside the flow file. The run&rsquo;s task comes first, then the prompt.</p>
+                </>,
+              )}
+              {group(
+                'permissions',
+                'Permissions',
+                (v) => `${v.mode || modeOf(v.allow.length > 0 || v.deny.length > 0 || v.unrestricted)} · allows ${v.allow.length} · denies ${v.deny.length}`,
+                <>
+                  <div className="in-f">{select('mode', 'Mode', MODES, modeUnset)}</div>
+                  <div className="in-h gap">
+                    <span className="lbl">Allowed tools</span>
+                  </div>
+                  {chips('allow', { none: 'only what the mode allows', add: TOOL_HINT, check: () => undefined })}
+                  <div className="in-h gap">
+                    <span className="lbl">Denied tools</span>
+                  </div>
+                  {chips('deny', { none: 'none denied', add: TOOL_HINT, check: () => undefined, tone: 'out' })}
+                  <div className="in-f">
+                    <form.Field name="unrestricted">
+                      {(f) => (
+                        <Row id="f-unrestricted" label="Unrestricted shell">
+                          <label className="check">
+                            <input id="f-unrestricted" type="checkbox" checked={f.state.value} onChange={(e) => f.handleChange(e.target.checked)} /> allow it
+                          </label>
+                        </Row>
+                      )}
+                    </form.Field>
+                  </div>
+                  <p className="in-note">Needed for bypassPermissions, auto, or an allowed tool that runs any shell command. Commands can then write outside the folder.</p>
+                </>,
+              )}
+              {group(
+                'skills',
+                'Skills',
+                (v) => `${v.skill || 'no skill'} · ${plural(v.skills.length + v.plugins.length, 'folder')}`,
+                <>
+                  <div className="in-f">
+                    {input('skill', 'Skill', { placeholder: '/plugin:name', list: 'skill-names' })}
+                    <form.Subscribe selector={(s) => s.values.skills}>
+                      {(folders) => (
+                        <datalist id="skill-names">
+                          {folders.map((f) => (
+                            <option key={f} value={`/${f.split(/[\\/]/).filter(Boolean).pop()}`} />
+                          ))}
+                        </datalist>
+                      )}
+                    </form.Subscribe>
+                  </div>
+                  <div className="in-h gap">
+                    <span className="lbl">Skill folders</span>
+                  </div>
+                  {chips('skills', { none: 'none', add: 'add a folder, like skills/grill', check: () => undefined })}
+                  <div className="in-h gap">
+                    <span className="lbl">Plugin folders</span>
+                  </div>
+                  {chips('plugins', { none: 'none', add: 'add a folder, like plugins/review', check: () => undefined })}
+                  <p className="in-note">Folders are relative to the flow file. The check below says when a skill is not in them.</p>
                 </>,
               )}
             </>
