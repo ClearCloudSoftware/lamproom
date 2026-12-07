@@ -1245,6 +1245,14 @@ test("a docker flow with an agent opens one proxy with the run's lists, prints i
   assert.equal(s.script.specs[0].exec?.hostName, 'lr-proxy-test');
 });
 
+test("a docker flow in its own image with an agent needs Lamproom's image too: the egress proxy runs in it", async (t) => {
+  const s = normalSetup(t, ONE_BUILD.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`));
+  s.deps.docker = { gvisor: () => false, notReady: (image) => (image === 'lamproom:cli' ? 'no image lamproom:cli' : undefined) };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2, s.out.join('\n'));
+  assert.ok(s.err.some((l) => l.endsWith('the egress proxy: no image lamproom:cli')), s.err.join('\n'));
+  assert.deepEqual(s.proxy.calls, []);
+});
+
 test('a docker flow with checks only opens no proxy', async (t) => {
   const s = normalSetup(t, SHELL_ONLY);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
