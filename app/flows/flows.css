@@ -1294,6 +1294,16 @@
     align-items: center;
     color: var(--ink);
   }
+  /* the link from the Skill field to the Library page, where plugins are installed */
+  .in-lib {
+    align-self: flex-start;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .in-lib:hover {
+    color: var(--ink);
+    text-decoration: underline;
+  }
   .in-err {
     font-style: normal;
     font-size: 11px;

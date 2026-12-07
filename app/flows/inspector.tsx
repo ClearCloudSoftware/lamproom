@@ -5,6 +5,7 @@ import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useForm } from '@tanstack/react-form';
 import type { AnyFieldApi } from '@tanstack/react-form';
 import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useSelector } from '@tanstack/react-store';
 import { entries, isRework } from '../../packages/core/src/flow/flow.ts';
 import {
@@ -35,6 +36,7 @@ import { Pencil } from 'lucide-react';
 import { WarnIcon } from './icons.tsx';
 import { PromptFileEditor, SystemPromptEditor } from './prompt-editor.tsx';
 import { modelsQuery } from '../projects/api.ts';
+import { pluginsQuery } from '../library/api.ts';
 
 const ADAPTERS = ['claude-code', 'opencode'];
 const CLASSES = ['deep', 'standard', 'fast'];
@@ -207,6 +209,10 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
       },
     },
   });
+  // Every skill the library holds, as the `/plugin:name` a step writes, offered after the step's own `skills:` folders.
+  // The field stays free text.
+  const library = useQuery(pluginsQuery);
+  const skillOptions = (library.data?.plugins ?? []).flatMap((p) => p.skills.map((s) => `/${p.name}:${s.slug}`));
   const names = Object.keys(stepsOf(draft));
   const rename = (to: string) => {
     if (to !== id && !stepNameError(to) && !names.includes(to)) editor.actions.rename(id, to);
@@ -482,12 +488,23 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
                 (v) => `${v.skill || 'no skill'} · ${plural(v.skills.length + v.plugins.length, 'folder')}`,
                 <>
                   <div className="in-f">
-                    {input('skill', 'Skill', { placeholder: '/plugin:name', list: 'skill-names' })}
+                    {input(
+                      'skill',
+                      'Skill',
+                      { placeholder: '/plugin:name', list: 'skill-names' },
+                      undefined,
+                      <Link href="/library" className="in-lib">
+                        Library
+                      </Link>,
+                    )}
                     <form.Subscribe selector={(s) => s.values.skills}>
                       {(folders) => (
                         <datalist id="skill-names">
                           {folders.map((f) => (
                             <option key={f} value={`/${f.split(/[\\/]/).filter(Boolean).pop()}`} />
+                          ))}
+                          {skillOptions.map((o) => (
+                            <option key={o} value={o} />
                           ))}
                         </datalist>
                       )}
@@ -501,7 +518,7 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
                     <span className="lbl">Plugin folders</span>
                   </div>
                   {chips('plugins', { none: 'none', add: 'add a folder, like plugins/review', check: () => undefined })}
-                  <p className="in-note">Folders are relative to the flow file. The check below says when a skill is not in them.</p>
+                  <p className="in-note">Folders are relative to the flow file. The check below says when a skill is in neither them nor the library.</p>
                 </>,
               )}
             </>

@@ -28,6 +28,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#License]]
 - [[#Model classes]]
 - [[#Draft mode]]
+- [[#Skills library]]
 - [[#Run engine gaps]]
 - [[#Real runs]]
 
@@ -56,7 +57,7 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | Issue | Effect | Where |
 |---|---|---|
 | `--resume` runs the pinned `flow.json`, not the edited YAML | A prompt or setting fixed partway through a flow takes a new run; only `--budget-usd`, `--max-runs`, `--page` and `--over-project-budget` can be given again | `cli/src/flow-run.ts` (`resume`). Re-read the prompt files on resume if restarting for a prompt fix becomes a habit |
-| Skills and plugins are not pinned | `flow.json` pins the flow with its task and prompt text, but each launch reads a step's `skills:` and `plugins:` folders afresh, `--resume` included, so an edit to one partway through a flow reaches the runs after it (Claude's call, 2026-10-23) | `cli/src/run.ts` (`withAsking`). Pinning comes with the capability library's pins |
+| Skills and plugins in folders are not pinned | Library plugins are pinned since 2026-12-06: `flow.json` keeps the commit folder's path, so an update never reaches a run that started. `flow.json` pins the flow with its task and prompt text, but each launch still reads a step's `skills:` and `plugins:` folders afresh, `--resume` included, so an edit to one partway through a flow reaches the runs after it (Claude's call, 2026-10-23) | `cli/src/run.ts` (`withAsking`). Copy those folders into the run, as the library's commit folders are kept, if that edit-mid-run case is felt |
 
 ### Run flow rough edges
 
@@ -373,6 +374,30 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 6. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked is under *Real runs*.
 7. **Small gaps.**
    - **Limits left in `doctor-needs.ts`** (a `ponytail:` comment there): draft needs are not told per project (they also feed `openrouterInBox`); an OpenCode step with no resolvable cell lists no need; claude steps still count `token.claude` and `claude` under draft.
+
+## Skills library
+
+Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-skills-library-design.md`, and the page is under *Capability Library* in [[Running Agent Work]]. Left open:
+
+1. **Old commit folders are never deleted.** An update keeps the folder it leaves, because a run may have mounted it. Delete one once no unfinished run's `flow.json` names it (`packages/cli/src/library.ts`).
+2. **The URL takes no branch, tag or subfolder.** Install takes the remote's default branch. A repository whose only skill is a `SKILL.md` at its root doesn't install (`packages/cli/src/library.ts`, `library-git.ts`).
+3. **Skills only (S1).** No agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt` ([[Capability Library Decisions]]).
+4. **Used by is partial.** It sees the recipes in the flows folder and the runs in the app's runs folder. Recipes elsewhere on disk, and runs that `lr-run-flow` started in other folders, aren't seen, so Remove can pass while one of them still names the plugin (`packages/cli/src/library.ts`, `usedBy` and `removePlugin`).
+5. **A step mounts one plugin.** D14's `extra_plugin_ids` isn't built, so a step can't mount a second plugin beside the one its `skill:` names (`packages/cli/src/config.ts`).
+6. **No size limit on a clone.** A preview clones whatever the remote holds, one commit deep (`packages/cli/src/library-git.ts`).
+7. **A trailing slash makes a second plugin.** A URL is compared exactly after trimming, so `https://h/a/x/` and `https://h/a/x` of one repository count as two. The second gets a `409` instead of an update (`packages/cli/src/library.ts`).
+8. **Two processes can install one name at once.** The app and a CLI can both pass the URL check before the upsert. One process can't interleave with itself, because install is synchronous (`packages/cli/src/library.ts`).
+9. **A stale preview rolls a plugin back.** A preview of a URL, confirmed after a newer install of the same URL, moves the plugin to its older commit without a warning (`packages/cli/src/library.ts`, `installPreview`).
+10. **Git's own ssh settings are overridden.** `GIT_SSH_COMMAND` is always set, to keep ssh from prompting, so git's `core.sshCommand` and `GIT_SSH` are overridden; a user's own `GIT_SSH_COMMAND` is kept, with `-o BatchMode=yes` appended. The user's `~/.ssh/config` still applies (`packages/cli/src/library-git.ts`).
+11. **`lr-doctor` doesn't see the library.** It builds its own rules without it, so it doesn't flag a step naming a plugin the library lacks (`packages/cli/src/doctor-needs.ts`).
+12. **Remove knows two run statuses.** It counts a run as unfinished unless it is `done` or `failed`. A future terminal status would block Remove until it is added (`packages/cli/src/library.ts`, `removePlugin`).
+13. **A pending confirm survives Cancel and Esc.** Its late `onOpenChange(false)` can close a dialog opened since (`app/library/install.tsx`).
+14. **"Select a plugin." shows for a moment after an install.** The detail pane has no selection until the list refetches (`app/library/install.tsx`, `library.tsx`).
+15. **Reopening the install dialog during its exit animation keeps the old state** (`app/library/install.tsx`).
+16. **The page borrows the runs screen's `rn-list` class for its layout** (`app/library/library.tsx`).
+17. **An unexpected error after the clone is answered `400`, not `500`** (`packages/cli/src/library.ts`).
+18. **A URL holding credentials is shown as is.** `https://user:token@…` is stored in the `plugins` row and printed on the page (`packages/cli/src/library.ts`, `app/library/library.tsx`).
+19. **A paused run blocks Remove until it ends.** A stopped, parked or crashed run can still be resumed onto the plugin's folder, so Remove waits for it (Alex's call, 2026-12-07). The app can't discard a run, so a run that will never be resumed has to be deleted from the runs folder by hand (`packages/cli/src/library.ts`, `removePlugin`).
 
 ## Run engine gaps
 

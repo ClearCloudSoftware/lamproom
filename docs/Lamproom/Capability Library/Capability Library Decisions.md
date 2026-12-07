@@ -6,6 +6,16 @@ decided: 2026-10-15
 
 # Capability Library Decisions
 
+> [!check] As built, 2026-12-06
+> A skills-only slice was built, and Alex settled three changes that day. Spec: `docs/superpowers/specs/2026-12-06-skills-library-design.md`. Plan: `docs/superpowers/plans/2026-12-06-skills-library.md`.
+>
+> - **S1, skills only.** No agents (D20, D21), no seed set (D6, D12, D22, D25–D31), and no bundle or provider packs (D1–D3 stay deferred). Replaces the v1 scope in [[Capability Library Roadmap]].
+> - **S2, one app-wide library** in the data folder, `<data>/skills/`, at `/library` in the app-wide rail. Flows are app-wide recipes, so the skills they name are app-wide too. Replaces D5 (a store per project) and `/p/[slug]/library`.
+> - **S3, the project's trust decides.** A Trusted project's steps, which run on this machine, may mount any installed plugin, hooks included. Replaces D15 (no git-installed plugin on the host tier).
+>
+> D4, D7 (narrowed to `https://`, `ssh://`, `file:///` and `git@host:path`), D8, D9, D13, D16, D18 and D19 shipped as written. D8 holds with one limit: plugin MCP servers don't start. D10, D11, D14, D17 and D23 shipped adapted: a run pins the commit folder in its `flow.json`, old folders are never deleted, and a step mounts only the plugin its `skill:` names. What's left is in [[Deferred Work#Skills library]].
+
+
 The v1 design, settled in a grilling session on 2026-10-15 that worked through [[Capability Library Open Questions]]. Where a decision overrides a source (PRD, backlog, architecture, mockup), the other notes say so and link here.
 
 > [!summary] v1 in one paragraph

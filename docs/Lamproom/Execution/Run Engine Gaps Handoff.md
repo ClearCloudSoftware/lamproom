@@ -103,9 +103,7 @@ What this work left unfixed or open is in [[Deferred Work#Run engine gaps]], the
 
 `docs/Lamproom/Deferred Work.md` in the shared `dev` checkout holds an uncommitted section for the Docker egress proxy, and this branch edits the committed copy. Keep both when merging.
 
-The migrations clash with `feature/skills-library`. This branch adds `0004_run-queue.sql` and `0005_flow-versions.sql` in `packages/cli/drizzle/`, and that branch adds `0004_plugins.sql`; both change `meta/_journal.json` and add a `meta/0004_snapshot.json`. Whichever branch merges second drops its own migrations (the SQL files, their snapshots and their journal entries), then runs `pnpm db:generate` again on the merged `schema.ts`.
-
-Until then, try either branch's app against a copy of the data folder, not the real one. Drizzle applies only the migrations newer than the last one a database has run, so a real `lamproom.db` that ran one branch's migrations could skip the other's, or fail when a regenerated migration creates a table that already exists.
+The migrations clashed with `feature/skills-library`, which merged second. On 2026-12-07 it dropped its `0004_plugins.sql` and regenerated it as `0006_plugins.sql` after this branch's `0004_run-queue.sql` and `0005_flow-versions.sql`. No `lamproom.db` on this machine had run the old `0004_plugins.sql`. One that had would fail at `0006_plugins.sql`, because `plugins` would already exist.
 
 ## Related
 

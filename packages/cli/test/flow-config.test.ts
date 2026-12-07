@@ -448,3 +448,37 @@ test("a plugin command, which only Claude Code runs, refuses a draft run instead
   assert.ok(loadFlow('flow.yaml', base, RUN_IN).ok);
   assert.deepEqual(loadFlow('flow.yaml', base, DRAFT_IN), { ok: false, errors: ['flow.yaml: steps.plan.skill: "plan" is a command of plugin "tools", and OpenCode loads only skills (SKILL.md)'] });
 });
+
+test('a skill the library holds mounts its installed commit; a plugin nowhere is refused when the library is asked', () => {
+  const lib = (dirs: Record<string, string>): ModelRules => ({ problem: () => undefined, warning: () => undefined, libraryPlugin: (n) => dirs[n] });
+  const audit = { 'store/audit/abc123/.claude-plugin/plugin.json': '{"name":"audit"}', 'store/audit/abc123/skills/deps/SKILL.md': '---\nname: deps\n---\nAudit.\n' };
+  const load = (keys: string, extra: Record<string, string> = audit) => {
+    const base = flowProject(change('{ prompt: prompts/plan.md,', `{ prompt: prompts/plan.md, ${keys},`), extra);
+    return { base, r: loadFlow('flow.yaml', base, undefined, undefined, lib({ audit: join(base, 'store/audit/abc123') })) };
+  };
+  const { base, r } = load('skill: /audit:deps');
+  assert.ok(r.ok, JSON.stringify(r));
+  const plan = r.config.steps.plan;
+  assert.ok(plan.kind === 'ai');
+  assert.deepEqual(plan.run.spec.capabilities, [{ id: 'audit', provider: 'claude-code', mount: { kind: 'plugin_dir', path: join(base, 'store/audit/abc123'), skills: ['skills'] } }]);
+  assert.equal(plan.run.spec.prompt.invocation, '/audit:deps');
+  assert.ok(!r.config.warnings.some((w) => w.includes('.skill')), r.config.warnings.join('\n'));
+
+  const nope = load('skill: /audit:nope').r;
+  assert.deepEqual(nope.ok ? [] : nope.errors, ['flow.yaml: steps.plan.skill: plugin "audit" has no skill or command "nope"']);
+  const ghost = load('skill: /ghost:x').r;
+  assert.deepEqual(ghost.ok ? [] : ghost.errors, ['flow.yaml: steps.plan.skill: no plugin "ghost" in plugins: or in the library; install it on the Library page']);
+
+  // A plugins: folder of that name wins over the library.
+  const listed = load('plugins: [tools], skill: /audit:deps', { ...audit, 'tools/.claude-plugin/plugin.json': '{"name":"audit"}', 'tools/skills/deps/SKILL.md': 'x' });
+  assert.ok(listed.r.ok, JSON.stringify(listed.r));
+  const step = listed.r.config.steps.plan;
+  assert.ok(step.kind === 'ai');
+  assert.deepEqual(step.run.spec.capabilities?.map((c) => c.mount.kind === 'plugin_dir' && c.mount.path), [join(listed.base, 'tools')]);
+
+  // /local:<name> is still a skills: folder: the library is never asked for local.
+  const local = load('skills: [mine/echo], skill: /local:echo', { 'mine/echo/SKILL.md': '---\nname: echo\n---\nEcho.\n' }).r;
+  assert.ok(local.ok, JSON.stringify(local));
+  const typo = load('skills: [mine/echo], skill: /local:typo', { 'mine/echo/SKILL.md': '---\nname: echo\n---\nEcho.\n' }).r;
+  assert.deepEqual(typo.ok ? [] : typo.errors, ['flow.yaml: steps.plan.skill: no skill "typo" in skills']);
+});

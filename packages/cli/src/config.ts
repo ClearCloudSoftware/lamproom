@@ -35,17 +35,20 @@ export interface RunConfig {
 export type LoadResult = { ok: true; config: RunConfig } | { ok: false; errors: string[] };
 
 /**
- * The app's rules for OpenCode's models (`models.ts` builds them from the approved list): `problem` says why a model
+ * The app's rules a check reads from the data folder: OpenCode's models, and the library's plugins (`models.ts` builds
+ * them from the approved list and the library): `problem` says why a model
  * may not run, `warning` what a step on it should be warned of (a free model's privacy, a local one's small window).
  * `resolveClass`: the model and effort a class gives on a CLI under the profile in use, or why it gives none.
  * `efforts`: the levels `model` takes on `cli`; undefined when the list is unknown or the model is not in it.
- * Absent, as in tests, no model is checked and no class is resolved.
+ * `libraryPlugin`: the installed commit's folder of library plugin `name`; undefined when the library has none.
+ * Absent, as in tests, no model is checked, no class is resolved and the library is not asked.
  */
 export interface ModelRules {
   problem(model: string): string | undefined;
   warning(model: string): string | undefined;
   resolveClass?(cls: ModelClass, cli: Harness): { model: string; effort?: Effort; profile: Profile } | { error: string };
   efforts?(cli: Harness, model: string): Effort[] | undefined;
+  libraryPlugin?(name: string): string | undefined;
 }
 
 export const RunSchema = z.strictObject({
@@ -148,15 +151,21 @@ function checkSkill(path: string, earlier: { name: string }[]): string | undefin
   return undefined;
 }
 
+/** A markdown file's YAML front matter as a mapping; `{}` when there is none or it doesn't parse. */
+export function frontMatter(text: string): Record<string, unknown> {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
+  try {
+    const v: unknown = front === undefined ? undefined : parse(front);
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 /** The `name:` in a SKILL.md's front matter, or undefined. */
 function skillName(file: string): string | undefined {
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, 'utf8'))?.[1];
-  try {
-    const name: unknown = front === undefined ? undefined : (parse(front) as { name?: unknown } | null)?.name;
-    return typeof name === 'string' && name ? name : undefined;
-  } catch {
-    return undefined;
-  }
+  const name = frontMatter(readFileSync(file, 'utf8')).name;
+  return typeof name === 'string' && name ? name : undefined;
 }
 
 const strings = (v: unknown) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -172,6 +181,8 @@ export interface Plugin {
   /** Its skills by folder and by SKILL.md `name:`, and its commands, `commands/*.md` plus plugin.json's `commands`. */
   skills: string[];
   commands: string[];
+  /** The absolute folders that hold a SKILL.md. */
+  skillDirs: string[];
 }
 
 export function readPlugin(dir: string): Plugin {
@@ -196,7 +207,7 @@ export function readPlugin(dir: string): Plugin {
     if (abs.endsWith('.md') && isFile(abs)) return [basename(abs, '.md')];
     return isDir(abs) ? readdirSync(abs).filter((f) => f.endsWith('.md')).map((f) => basename(f, '.md')) : [];
   });
-  return { name, skillRoots, skills, commands };
+  return { name, skillRoots, skills, commands, skillDirs };
 }
 
 /** File, syntax and root-shape checks; error lines carry `yamlPath` as typed. `text`, when given, is read instead of the file. */
@@ -270,16 +281,24 @@ export function configFromObject(
     pluginDirs.forEach((d, i) => basename(d) === SKILLS_PLUGIN && errors.push(`plugins.${i}: plugin folder name "${SKILLS_PLUGIN}" is reserved for skills`));
   }
   let invocation = y.skill;
+  let library: { name: string; dir: string; plugin: Plugin } | undefined;
   if (y.skill !== undefined && !y.skill.startsWith('/')) errors.push('skill: must start with "/"');
-  else if (y.skill !== undefined && !y.skill.includes(':')) {
-    const name = y.skill.slice(1);
-    // A skills: folder that failed its own check already has an error line.
-    if (skills.some((s) => s.name === name)) invocation = `/${SKILLS_PLUGIN}:${name}`;
-    else if (!(y.skills ?? []).some((p) => basename(toAbs(p, baseDir)) === name)) errors.push(`skill: no skill "${name}" in skills`);
-  } else if (y.skill !== undefined) {
-    // A plugin not in plugins: is the agent's own, and goes unchecked.
-    const [plugin, name] = y.skill.slice(1).split(':');
-    const p = plugins.find((x) => x?.name === plugin);
+  else if (y.skill !== undefined) {
+    // A bare /name is /local:<name>; both mean a skills: folder.
+    const [plugin, name] = y.skill.includes(':') ? y.skill.slice(1).split(':') : [SKILLS_PLUGIN, y.skill.slice(1)];
+    if (plugin === SKILLS_PLUGIN) {
+      // A skills: folder that failed its own check already has an error line.
+      if (skills.some((s) => s.name === name)) invocation = `/${SKILLS_PLUGIN}:${name}`;
+      else if (!(y.skills ?? []).some((p) => basename(toAbs(p, baseDir)) === name)) errors.push(`skill: no skill "${name}" in skills`);
+    }
+    // A plugin not in plugins: is looked up in the library, which mounts its installed commit. Without the library
+    // (tests, callers that pass no rules) it is the agent's own, and goes unchecked.
+    let p = plugin === SKILLS_PLUGIN ? undefined : plugins.find((x) => x?.name === plugin);
+    if (!p && plugin !== SKILLS_PLUGIN && models?.libraryPlugin) {
+      const dir = models.libraryPlugin(plugin);
+      if (dir) library = { name: plugin, dir, plugin: (p = readPlugin(dir)) };
+      else errors.push(`skill: no plugin "${plugin}" in plugins: or in the library; install it on the Library page`);
+    }
     if (p && !p.skills.includes(name)) {
       if (!p.commands.includes(name)) errors.push(`skill: plugin "${plugin}" has no skill or command "${name}"`);
       else if (y.adapter === 'opencode') errors.push(`skill: "${name}" is a command of plugin "${plugin}", and OpenCode loads only skills (SKILL.md)`);
@@ -326,8 +345,9 @@ export function configFromObject(
   };
   if (y.effort) spec.effort = y.effort;
   if (y.system_prompt !== undefined) spec.systemPrompt = y.system_prompt;
-  if (y.plugins) {
+  if (y.plugins || library) {
     spec.capabilities = pluginDirs.map((p, i) => ({ id: plugins[i]!.name, provider: y.adapter, mount: { kind: 'plugin_dir', path: real(p), skills: plugins[i]!.skillRoots } }));
+    if (library) spec.capabilities.push({ id: library.name, provider: y.adapter, mount: { kind: 'plugin_dir', path: real(library.dir), skills: library.plugin.skillRoots } });
   }
   if (y.permissions?.allow || y.permissions?.deny) {
     spec.toolPolicy = {

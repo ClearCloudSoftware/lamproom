@@ -7,25 +7,28 @@ module: Capability Library
 
 ## v1 scope
 
+> [!check] As built, 2026-12-06
+> A skills-only slice shipped ([[Capability Library Decisions]]). Ticked items shipped; the rest are *deferred (S1)* or listed in [[Deferred Work#Skills library]].
+
 From the feature map (§16 *The library*), the PRD milestone **M7 — Library and import**, and backlog **Epic 7**:
 
-- [ ] **Install skills** — feature map: *"Add a skill from a public repository; Lamproom reads its description and makes it available to use in steps"*; M7: *"Skills install from GitHub"*
-- [ ] Update and remove (with confirm)
-- [ ] **Define agents** — CRUD form; builtin agents read-only, with Duplicate to edit (backlog Story 7.2)
-- [ ] **A starter set** of skills and agents so sample recipes work
-- [ ] Loading and empty states (backlog BUG)
-- [ ] Stop storing frontmatter: read `SKILL.md` from the plugin dir when shown (backlog GAP)
-- [ ] One error-handling style for agent create and update (backlog BUG)
+- [x] **Install skills** — feature map: *"Add a skill from a public repository; Lamproom reads its description and makes it available to use in steps"*; M7: *"Skills install from GitHub"*
+- [x] Update and remove (with confirm)
+- [ ] **Define agents** — CRUD form; builtin agents read-only, with Duplicate to edit (backlog Story 7.2). *Deferred (S1).*
+- [ ] **A starter set** of skills and agents so sample recipes work. *Deferred (S1).*
+- [x] Loading and empty states (backlog BUG)
+- [x] Stop storing frontmatter: read `SKILL.md` from the plugin dir when shown (backlog GAP)
+- [ ] One error-handling style for agent create and update (backlog BUG). *Deferred (S1): there are no agents.*
 
 Settled on 2026-10-15 ([[Capability Library Decisions]]), v1 also takes on:
 
-- [ ] **Plugins as the unit of install**, from any git URL, into `<project>/.lamproom/skills/<plugin>/<commit>/` (D4, D5, D7)
-- [ ] **Task capability pins** and commit-dir garbage collection (D10, D11)
-- [ ] **Check for updates**, update preview with added/removed skills, refusal when an in-use skill is dropped (D13, D19)
-- [ ] Mount only the step's plugins, read-only; fail closed on the host tier for git plugins (D14, D15)
-- [ ] Fully qualified invocation `/<plugin>:<slug>` — verify in backlog Story 0.1 (D16); the headless probe passed on 2026-10-18 ([[Capability Library Open Questions]] #19)
-- [ ] Amber for `.mcp.json` / `hooks/` (D9)
-- [ ] **Duplicate to edit** for seeded agents (D21)
+- [x] **Plugins as the unit of install**, from a git URL, into `<data>/skills/<plugin>/<commit>/`, app-wide (D4, D7; D5 replaced by S2)
+- [ ] **Task capability pins** and commit-dir garbage collection (D10, D11). *Adapted:* a run's `flow.json` pins the commit folder, so the pin shipped. Garbage collection is deferred, and old folders stay.
+- [x] **Check for updates**, update preview with added/removed skills, refusal when an in-use skill is dropped (D13, D19)
+- [ ] Mount only the step's plugins, read-only; fail closed on the host tier for git plugins (D14, D15). *Adapted:* a step mounts the plugin its `skill:` names, read-only under Docker. The host tier doesn't refuse (S3). Extra plugins (D14) are deferred.
+- [x] Fully qualified invocation `/<plugin>:<slug>` — verify in backlog Story 0.1 (D16); the headless probe passed on 2026-10-18 ([[Capability Library Open Questions]] #19)
+- [x] Amber for `.mcp.json` / `hooks/` (D9)
+- [ ] **Duplicate to edit** for seeded agents (D21). *Deferred (S1).*
 
 M7 and Epic 7 also cover markdown backlog import (Story 7.3). That half is not a library feature and is left out here.
 
