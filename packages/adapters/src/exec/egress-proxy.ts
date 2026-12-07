@@ -109,8 +109,8 @@ export function sniOf(hello: Buffer): string | undefined | null {
   return h === null ? null : h && !h.ech ? h.sni : undefined;
 }
 
-/** The most of a ClientHello the proxy reads before giving up on finding its name. */
-const HELLO_MAX = 16 * 1024;
+/** The most of a ClientHello the proxy reads before giving up on finding its name: one whole TLS record, header and 16 KiB. */
+const HELLO_MAX = 5 + 16 * 1024;
 
 function refuse(socket: Socket, reason: string) {
   const body = `lamproom: ${reason}`;

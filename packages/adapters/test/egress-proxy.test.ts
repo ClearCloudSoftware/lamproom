@@ -45,9 +45,8 @@ for (const name of ['registry.npmjs.org', 'allowed.test', 'evil.test', 'later.te
 const hello = (name: string) => hellos.get(name)!;
 const helloWithoutName = await capture();
 
-/** A captured hello with an encrypted_client_hello extension (0xfe0d) appended, its three lengths raised to match. */
-function withEch(h: Buffer): Buffer {
-  const ext = Buffer.from([0xfe, 0x0d, 0x00, 0x04, 0, 0, 0, 0]);
+/** A captured hello with `ext` (its type, length and body) appended, its three lengths raised to match. */
+function withExtension(h: Buffer, ext: Buffer): Buffer {
   const out = Buffer.concat([h, ext]);
   out.writeUInt16BE(out.readUInt16BE(3) + ext.length, 3); // record
   out.writeUIntBE(out.readUIntBE(6, 3) + ext.length, 6, 3); // handshake
@@ -58,6 +57,8 @@ function withEch(h: Buffer): Buffer {
   out.writeUInt16BE(out.readUInt16BE(p) + ext.length, p); // extensions, which end the hello
   return out;
 }
+/** ... with an encrypted_client_hello extension (0xfe0d). */
+const withEch = (h: Buffer) => withExtension(h, Buffer.from([0xfe, 0x0d, 0x00, 0x04, 0, 0, 0, 0]));
 
 test('hostAllowed: exact names, and *.domain for the names below it only', () => {
   assert.ok(hostAllowed('registry.npmjs.org', ['registry.npmjs.org']));
@@ -256,6 +257,20 @@ test('a ClientHello split across two writes is still read', NET, async () => {
   await new Promise((r) => setTimeout(r, 50));
   s.write(bytes.subarray(100));
   assert.deepEqual(await read(s, bytes.length), bytes);
+  s.destroy();
+});
+
+test('a ClientHello that fills a whole TLS record is read, though its last bytes come late', NET, async () => {
+  const h = hello('allowed.test');
+  const fill = 16 * 1024 - h.readUInt16BE(3) - 4; // a GREASE extension (0x0a0a) takes the record to its 16 KiB limit
+  const bytes = withExtension(h, Buffer.concat([Buffer.from([0x0a, 0x0a, fill >> 8, fill & 0xff]), Buffer.alloc(fill)]));
+  assert.equal(bytes.length, 5 + 16 * 1024);
+  const { s } = await open('allowed.test:443');
+  const echoed = read(s, bytes.length);
+  s.write(bytes.subarray(0, -5));
+  await new Promise((r) => setTimeout(r, 50));
+  s.write(bytes.subarray(-5));
+  assert.deepEqual(await echoed, bytes);
   s.destroy();
 });
 
