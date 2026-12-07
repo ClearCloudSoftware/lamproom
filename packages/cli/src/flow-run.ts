@@ -1178,7 +1178,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     let left = minutes === undefined ? undefined : Math.min(minutes * 60_000, MAX_TIMER_MS);
     let timer: NodeJS.Timeout | undefined;
     let since = 0;
-    let over = false; // an answer coming in after the run ended must not start its clock again
+    let over = false; // the run ended or parked: an answer coming in after must not start its clock again
     const startClock = () => {
       if (left === undefined || over) return;
       since = Date.now();
@@ -1211,7 +1211,14 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const resume = was?.parked && { parked: was.parked, answers: was.answers ?? {}, replay: config.sandbox?.runtime === 'docker' };
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
       : step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx)
-      : execAi(step.run, cmd, produces, runCtx, { verdict: step.verdict, capUsd, parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }) });
+      : execAi(step.run, cmd, produces, runCtx, {
+        verdict: step.verdict, capUsd, parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }),
+        // A run saving its place is bounded by its park grace: its clock stops for good, so a timeout cannot fail the park.
+        onPark: () => {
+          over = true;
+          stopClock();
+        },
+      });
     live.set(cmd.run, { cmd, run });
     void run.ended.then(() => mine.forEach((f) => producing.delete(f))); // pulled back by now: the host's copy is current
     running.add(run);

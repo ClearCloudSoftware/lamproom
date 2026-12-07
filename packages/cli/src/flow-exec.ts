@@ -26,9 +26,12 @@ const KILL_AFTER_MS = 2000;
 /** How long a check's output may still arrive after its shell exits. */
 const DRAIN_MS = 200;
 
-/** An agent failure that waiting may cure: a rate limit, an overload, a dropped connection. */
+/**
+ * An agent failure that waiting may cure: a rate limit, an overload, a dropped connection. A number counts as an HTTP
+ * status only after "API Error", "HTTP" or "status": OpenCode's "reached the limit of 500 steps" is no server error.
+ */
 // ponytail: reads the error text, since no adapter classifies its failures yet (Running Agent Work: exit classification is crude)
-const TRANSIENT = /rate.?limit|\b429\b|too many requests|overloaded|\b(500|502|503|504|529)\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network error/i;
+const TRANSIENT = /rate.?limit|too many requests|overloaded|\b(?:api ?error|http(?:\/[\d.]+)?|status(?:[ _]?code)?)\W{0,3}(?:429|500|502|503|504|529)\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network error/i;
 export const isTransient = (error: string): boolean => TRANSIENT.test(error);
 
 /**
@@ -361,15 +364,15 @@ function writtenSince(path: string, since: number): boolean {
  * `verdict`: the step's routes or gate use the outcome; without it, set_outcome is not offered and no outcome kept.
  * `capUsd`: the most this run may spend, what the flow's budget has left; the step's own `budget_usd` if lower.
  * A question left unanswered for `parkAfterMs` parks the run: the agent writes notes and ends its turn, and the run ends
- * `parked`. `resume`: this run picks a parked one up with its answers, in a fork of its session where that survives and
- * the provider can fork, else (`replay`, or no session) afresh with its notes.
+ * `parked`; `onPark` is told when it starts saving its place. `resume`: this run picks a parked one up with its answers,
+ * in a fork of its session where that survives and the provider can fork, else (`replay`, or no session) afresh with its notes.
  */
 export function execAi(
   config: RunConfig,
   run: RunCommand,
   produces: string[],
   ctx: ExecContext,
-  opts: { verdict?: boolean; capUsd?: number; parkAfterMs?: number; parkGraceMs?: number; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
+  opts: { verdict?: boolean; capUsd?: number; parkAfterMs?: number; parkGraceMs?: number; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
 ): StepRun {
   const verdict = opts.verdict ?? true;
   let stopReason: string | undefined;
@@ -377,7 +380,7 @@ export function execAi(
   let agentPid: number | undefined;
   let sessionId: string | undefined;
   let broker: Awaited<ReturnType<typeof startBroker>> | undefined;
-  /** The agent's batches not yet answered or withdrawn, each with its park timer. */
+  /** The agent's batches still waiting for an answer, on screen or queued, each with its park timer. */
   const open = new Map<number, NodeJS.Timeout>();
   const notes = join(ctx.artifactsDir, '.parked', `${runName(run)}.md`);
   /** Set once parked: the questions the run waits on. `graceStopped`: the agent took too long to save its place. */
@@ -398,6 +401,7 @@ export function execAi(
       graceStopped = true;
       agent?.stop();
     }, opts.parkGraceMs ?? PARK_GRACE_MS);
+    opts.onPark?.();
     return true;
   };
   const closed = (batch: number) => {
@@ -452,14 +456,19 @@ export function execAi(
           onWithdrawn: (batch, shown) => {
             closed(batch);
             quietly('withdrawn', { batch });
-            if (!parkedQs) ctx.show(shown ? WITHDRAWN : WITHDRAWN_QUEUED); // a batch queued behind a parked one waits with it
+            ctx.show(shown ? WITHDRAWN : WITHDRAWN_QUEUED);
           },
           onParked: (batch) => {
             closed(batch);
             quietly('parked', { batch, notes });
           },
+          onFailed: closed, // nothing waits on it any more: its park time must not run on
           onDone: () => {},
-          onInterrupt: ctx.onInterrupt,
+          // Ctrl+C stops the flow, and a Stop parks an agent waiting on its question: this one parks now, while its batch is on screen.
+          onInterrupt: () => {
+            park();
+            ctx.onInterrupt();
+          },
         });
         const outcome: Record<string, string> = verdict ? { LAMPROOM_OUTCOME_FILE: outcomeFile } : {};
         if (ctx.pull) {

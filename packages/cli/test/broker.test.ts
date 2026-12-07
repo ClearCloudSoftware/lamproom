@@ -31,6 +31,7 @@ function recorder() {
     onDone: () => seen.push('done'),
     onInterrupt: () => seen.push('interrupt'),
     onParked: (batch) => seen.push(`parked:${batch}`),
+    onFailed: (batch) => seen.push(`failed:${batch}`),
   };
   return { seen, events };
 }
@@ -126,14 +127,18 @@ test('Ctrl+C in the prompt interrupts the run', async () => {
   const { seen, events } = recorder();
   const broker = await startBroker(path, async () => Promise.reject(Object.assign(new Error('x'), { name: 'ExitPromptError' })), events);
   assert.deepEqual(await askBroker(path, { questions: [q('a')] }), { error: 'stopped' });
-  assert.ok(seen.includes('interrupt'));
+  await until(() => seen.includes('done'));
+  assert.deepEqual(seen, ['question:1:a', 'interrupt', 'failed:1', 'done']);
   await broker.close();
 });
 
-test('an answerer failure becomes an error reply', async () => {
+test('an answerer failure becomes an error reply, and the batch is reported failed', async () => {
   const path = sock();
-  const broker = await startBroker(path, async () => Promise.reject(new Error('No one can answer questions in this run.')), recorder().events);
+  const { seen, events } = recorder();
+  const broker = await startBroker(path, async () => Promise.reject(new Error('No one can answer questions in this run.')), events);
   assert.deepEqual(await askBroker(path, { questions: [q('a')] }), { error: 'No one can answer questions in this run.' });
+  await until(() => seen.includes('done'));
+  assert.deepEqual(seen, ['question:1:a', 'failed:1', 'done']);
   await broker.close();
 });
 
@@ -168,7 +173,7 @@ test('a TCP broker answers a request with its token and drops one without', asyn
 
 const NO_ANSWER = { status: 'no_answer_yet', instruction: 'Write your notes.' } as const;
 
-test('park answers the batch on screen and every queued one with no_answer_yet, and returns the one on screen', async () => {
+test('park answers the batch on screen and every queued one with no_answer_yet, and returns all their questions as one batch', async () => {
   const path = sock();
   const { seen, events } = recorder();
   let signal: AbortSignal | undefined;
@@ -180,14 +185,27 @@ test('park answers the batch on screen and every queued one with no_answer_yet, 
   const broker = await startBroker(path, answer, events);
   const first = askBroker(path, { questions: [q('a')] });
   await until(() => signal !== undefined);
-  const second = askBroker(path, { questions: [q('b')] });
-  await until(() => seen.includes('question:2:b'));
-  assert.deepEqual(broker.park(NO_ANSWER), [q('a')]);
+  const second = askBroker(path, { questions: [q('b'), q('a')] }); // an id is unique within its batch only
+  await until(() => seen.includes('question:2:b,a'));
+  assert.deepEqual(broker.park(NO_ANSWER), [q('a'), q('b'), { ...q('a'), id: 'a-2' }]);
   assert.deepEqual(await Promise.all([first, second]), [NO_ANSWER, NO_ANSWER]);
   assert.equal(signal!.aborted, true);
   await until(() => seen.includes('done'));
-  assert.ok(seen.includes('parked:1') && seen.includes('withdrawn:2:queued'), seen.join(' '));
-  assert.ok(!seen.includes('withdrawn:1:shown'), seen.join(' '));
+  assert.ok(seen.includes('parked:1') && seen.includes('parked:2'), seen.join(' '));
+  assert.ok(!seen.some((e) => e.startsWith('withdrawn')), seen.join(' '));
+  await broker.close();
+});
+
+test('Ctrl+C whose interrupt parks the run gets its batch the park reply, as a Stop would', async () => {
+  const path = sock();
+  const { seen, events } = recorder();
+  const broker: Awaited<ReturnType<typeof startBroker>> = await startBroker(path, async () => Promise.reject(Object.assign(new Error('x'), { name: 'ExitPromptError' })), {
+    ...events,
+    onInterrupt: () => void broker.park(NO_ANSWER), // as lr-run-flow's first Ctrl+C: an agent waiting on a question parks
+  });
+  assert.deepEqual(await askBroker(path, { questions: [q('a')] }), NO_ANSWER);
+  await until(() => seen.includes('done'));
+  assert.deepEqual(seen, ['question:1:a', 'parked:1', 'done']);
   await broker.close();
 });
 

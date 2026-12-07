@@ -224,6 +224,7 @@ export async function runAgent(args: string[], deps: RunDeps): Promise<number> {
         },
         onInterrupt,
         onParked: () => {}, // lr-run-agent never parks: its question waits at the terminal
+        onFailed: () => {},
       });
       spec = await withAsking(loaded.config, askAddress(tmp), tmp);
       // lr-run-agent runs on this machine: a local model's provider points at Ollama's own address.

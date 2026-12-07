@@ -189,6 +189,15 @@ test('a save keeps the hand-edited file as a version first, then the saved text'
   assert.equal(readFlow(dir, 'a', undefined, data)!.saved?.version, 3);
 });
 
+test('a new recipe whose version cannot be recorded is not created: nothing is left behind, and the name stays free', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-flows-'));
+  const notAFolder = join(dir, 'data');
+  writeFileSync(notAFolder, ''); // a data "folder" that is a file: the database cannot open
+  assert.throws(() => createFlow(dir, 'a', DELIVERY, undefined, notAFolder));
+  assert.equal(existsSync(join(dir, 'a.yaml')), false);
+  assert.ok(createFlow(dir, 'a', DELIVERY, undefined, mkdtempSync(join(tmpdir(), 'lr-data-')))?.saved);
+});
+
 test('without a data folder nothing is recorded, and saved is null', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-flows-'));
   assert.equal(createFlow(dir, 'a')!.saved, null);

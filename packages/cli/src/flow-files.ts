@@ -2,7 +2,7 @@
  * The flow designer's files: a folder of recipes, each `<name>.yaml`, checked the way `lr-run-flow --check` checks
  * one. A save writes the edit into the file's own YAML, so the lines it leaves alone stay as they were written.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isCollection, isMap, isScalar, isSeq, Pair, parse, parseDocument } from 'yaml';
 import type { Document } from 'yaml';
@@ -112,7 +112,12 @@ export function createFlow(dir: string, name: string, text = NEW_FLOW, models?: 
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') return undefined;
     throw e;
   }
-  if (dataDir !== undefined) recordVersion(dataDir, pathOf(dir, name), text, 'designer');
+  try {
+    if (dataDir !== undefined) recordVersion(dataDir, pathOf(dir, name), text, 'designer');
+  } catch (e) {
+    rmSync(pathOf(dir, name), { force: true }); // as a save that cannot record its version: refused, and nothing written
+    throw e;
+  }
   return readFlow(dir, name, models, dataDir);
 }
 
