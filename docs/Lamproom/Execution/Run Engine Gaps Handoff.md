@@ -7,11 +7,12 @@ module: Execution
 
 Seven gaps in how Lamproom runs a flow are closed. A rate limit no longer stops a step until a person retries it. One run can be stopped, and a whole flow paused. A step can be a person's task. One queue and one cap hold the runs of every flow on the machine. An agent that waits a long time for an answer parks, and the answer resumes it. Every saved recipe is a numbered version, and the designer has fields for what it could only keep as written.
 
-This note is the state of branch `feature/run-engine-gaps` on 2026-12-06: cut from `dev` at `6cfb5de`, 14 commits `6cfb5de..feature/run-engine-gaps` (the build, this note and the fixes after its review), not merged or pushed. It records:
+This note is the state of branch `feature/run-engine-gaps` on 2026-12-07: cut from `dev` at `6cfb5de`, with the build, this note and the fixes after two reviews (`6cfb5de..feature/run-engine-gaps`), not merged or pushed. It records:
 
 - [[#What was built]], gap by gap, as decisions D1 to D7.
 - [[#Rulings made on your behalf]]: the smaller choices taken while building, with what each costs if wrong.
 - [[#Tests and what was not checked]]: the test counts, and four things no test reaches.
+- [[#Fixed after the second review]]: six bugs found on 2026-12-07.
 - [[#Left for later]] and [[#Merging]].
 
 The rules in full are in [[Run Flow Reference]]. The plan is `docs/superpowers/plans/2026-12-06-run-engine-gaps.md`.
@@ -65,7 +66,7 @@ Taken while building, in the order they were made. Each is Claude's call, open t
 
 ## Tests and what was not checked
 
-- `pnpm test:packages`: 1134 tests, 1125 pass, 1 fail, 8 skipped. The one failure is *cleans up the config dir on failure* in `packages/adapters/test/opencode-provider.test.ts`, already failing before this branch.
+- `pnpm test:packages` (2026-12-07, after the second review's fixes): 1143 tests, 1135 pass, 0 fail, 8 skipped. *Cleans up the config dir on failure* (`packages/adapters/test/opencode-provider.test.ts`), which failed on 2026-12-06 as it did before this branch, passed.
 - `pnpm test:app`: 66 tests, 66 pass.
 - `pnpm typecheck:packages` and `pnpm typecheck:app` were clean at the last task; lint holds the base's 77 problems, with none added in the files touched.
 - No test spends money: `pnpm test:live` was not run.
@@ -78,6 +79,19 @@ Not checked, and each needs a run of its own:
 - **Windows.** No Windows machine was in the loop: the pid check, the stop and pause files, and quitting the app, which cuts a waiting agent off there instead of parking it.
 
 The new pages and fields had not been seen in a browser when this note was written: **Stop this run**, **Pause**, the queued banner, **History**, the inspector's new groups and the **Runs at once** field passed typecheck, lint and unit tests only.
+
+## Fixed after the second review
+
+A review on 2026-12-07 found six bugs. Each fix came with a test that failed first.
+
+1. **A question no one could answer left its park timer running.** With no terminal and no page, 20 minutes later the agent's next question was told to park, though the run did not park, so the agent ended its turn with its work unfinished. The broker now reports a batch it answered with an error (`onFailed`), and its timer stops.
+2. **A bare 500 in the error text read as a server error.** OpenCode's `max_turns: reached the limit of 500 steps` was retried three times. A status number now counts only after `API Error`, `HTTP` or `status`.
+3. **A timeout during the park grace failed the parked run.** Parking ends the question, and that started the step's clock again. The clock now stops for good once the run parks.
+4. **Ctrl+C at an agent's question in the terminal stopped the run instead of parking it**, against D4. The broker answered `stopped` before the host could park the batch; the interrupt now parks it first, as **Stop** does.
+5. **Parking dropped the questions queued behind the one on screen** and printed them as withdrawn. They now park with it, as one batch, and an id that repeats an earlier one is numbered.
+6. **Creating a recipe whose version could not be recorded left the file behind**, so trying again said the name was taken. The file is now removed and the error stands, as Save's does (ruling 14).
+
+The run viewer's `retry <n> of 3` now reads `INFRA_RETRIES`.
 
 ## Left for later
 

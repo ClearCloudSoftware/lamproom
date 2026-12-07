@@ -378,7 +378,7 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 
 Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run and pause, manual steps, a machine-wide run queue with **Runs at once**, park and resume, flow versions and the designer's new fields. The handoff is [[Run Engine Gaps Handoff]]. Left open:
 
-1. **The retry classifier reads error text** (a `ponytail:` comment in `isTransient`, `cli/src/flow-exec.ts`). One pattern matches a rate limit, an overload or a network error, so a `500` or `529` in unrelated text matches too, and a kill by a signal or another nonzero exit is not retried. Let each adapter classify its own failures.
+1. **The retry classifier reads error text** (a `ponytail:` comment in `isTransient`, `cli/src/flow-exec.ts`). One pattern matches a rate limit, an overload or a network error (a status number only after `API Error`, `HTTP` or `status`), and a kill by a signal or another nonzero exit is not retried. Let each adapter classify its own failures.
 2. **A reused pid keeps a dead host's queue rows** (a `ponytail:` comment in `sweep`, `cli/src/run-queue.ts`). Compare the process's start time (`processStart`) if it bites. Until then a killed host's slots stay held while another process has its pid.
 3. **A queue that cannot be opened lets the run go uncapped** (a `ponytail:` comment in `drive`, `cli/src/flow-run.ts`): `-- run queue: not opened: <why>; this run starts without waiting its turn`. The cap is not kept then.
 4. **Docker resumes a parked run only by replay.** The container took the session with it, so the answer starts a fresh run with the notes and the answers, not a fork. Keeping the session outside the container would let it fork.
