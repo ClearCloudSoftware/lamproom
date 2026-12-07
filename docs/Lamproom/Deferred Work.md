@@ -398,6 +398,7 @@ Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/
 16. **The page borrows the runs screen's `rn-list` class for its layout** (`app/library/library.tsx`).
 17. **An unexpected error after the clone is answered `400`, not `500`** (`packages/cli/src/library.ts`).
 18. **A URL holding credentials is shown as is.** `https://user:token@…` is stored in the `plugins` row and printed on the page (`packages/cli/src/library.ts`, `app/library/library.tsx`).
+19. **A paused run blocks Remove until it ends.** A stopped or crashed run can still be resumed onto the plugin's folder, so Remove waits for it (Alex's call, 2026-12-07). The app can't discard a run, so a run that will never be resumed has to be deleted from the runs folder by hand (`packages/cli/src/library.ts`, `removePlugin`).
 
 ## Real runs
 

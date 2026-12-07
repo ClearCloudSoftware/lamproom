@@ -176,7 +176,8 @@ function Install({ onOpenChange, url, onInstalled }: { onOpenChange: (open: bool
         <Button variant="outline" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
-        <Button disabled={!pv || stale || confirm.isPending} onClick={() => pv && confirm.mutate(pv.id)}>
+        {/* A refused confirm used its preview up, so only a new Fetch (which resets `confirm`) can be confirmed. */}
+        <Button disabled={!pv || stale || confirm.isPending || confirm.isError} onClick={() => pv && confirm.mutate(pv.id)}>
           {pv?.installed ? `Update to ${short(pv.commit)}` : `Install ${pv?.name ?? ''}`.trim()}
         </Button>
       </DialogFooter>

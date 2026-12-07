@@ -520,8 +520,8 @@ The Capability Library is one app-wide library of Claude plugins, at `/library`.
 
 You install in two moves, so nothing reaches the library before you confirm.
 
-1. **Preview.** The host clones the remote's default branch one commit deep into `<data>/skills/_staging/<uuid>/`, records the commit and deletes `.git`. The plugin's name is the `name` in `.claude-plugin/plugin.json`, else the URL's last part without `.git`. The preview lists every skill with its description, its tools and its `SKILL.md`.
-2. **Confirm.** The checkout moves to `<plugin>/<commit>/` and the row is written. Close the dialog instead and nothing reaches the library. The checkout stays in `_staging` until the next preview sweeps it, once it is an hour old.
+1. **Preview.** The host clones the remote's default branch one commit deep into `<data>/skills/_staging/<uuid>/`, records the commit and deletes `.git`. The plugin's name is the `name` in `.claude-plugin/plugin.json`, else the URL's last part without `.git`, in lowercase, with any other character turned into `-`. The preview lists every skill with its description, its tools and its `SKILL.md`.
+2. **Confirm.** The checkout moves to `<plugin>/<commit>/` and the row is written. Close the dialog instead and nothing reaches the library. A preview lasts an hour: after that it can't be confirmed, and the next preview or confirm deletes it from `_staging`.
 
 A preview of an installed plugin from its own URL is an *update*. It also lists the skills the new commit adds and drops. An update moves the row to the new commit and keeps the old folder, because a run that mounted it may still be going.
 
@@ -533,10 +533,10 @@ The preview refuses, and leaves nothing behind:
 - A repository that holds a link leading out of it. Links inside the repository are allowed, and the check never follows them.
 - A plugin with no skill: each lives in `skills/<name>/SKILL.md`, or in a skills folder that `plugin.json` names.
 - A `plugin.json` that isn't JSON.
-- A name with anything but lowercase letters, digits, `-` and `_`, and the name `local`, which a step's `skills:` folders use.
+- A `plugin.json` name with anything but lowercase letters, digits, `-` and `_`, and the name `local`, which a step's `skills:` folders use.
 - A name already installed from another URL (`409`).
 
-Confirm refuses an update that drops a skill a step uses, and a plugin whose name another URL took after your preview (`409`).
+Confirm refuses an update that drops a skill or command a step uses, under any name the step's check accepts (a skill's folder or its `name:`), and a plugin whose name another URL took after your preview (`409`). After a refusal the preview is used up: fetch again.
 
 ### Use in a step
 
@@ -573,15 +573,15 @@ To update a plugin, do the following:
 
 1. Click **Check for updates**. It runs one `git ls-remote` per plugin. Nothing polls, and an unreachable remote's reason shows against its plugin.
 2. On a plugin with an amber dot, click **Update to `<commit>`**, and read the skills it adds and drops.
-3. Confirm. Lamproom refuses the update (`409`) when the new commit drops a skill that a step uses.
+3. Confirm. Lamproom refuses the update (`409`) when the new commit drops a skill or command that a step uses.
 
-To remove a plugin, click **Remove** and confirm. The button stays disabled while any step uses the plugin. Lamproom also refuses (`409`) while an unfinished run in the app's runs folder has the plugin's folder mounted. A run that has ended is never affected.
+To remove a plugin, click **Remove** and confirm. The button stays disabled while any step uses the plugin. Lamproom also refuses (`409`) while an unfinished run in the app's runs folder has the plugin's folder mounted. A stopped or crashed run is paused, and still counts: a resume mounts the folder again. Resume it to the end, or delete its run folder if you won't. A run that has ended is never affected.
 
 The routes under `/api/library` are in [[Capability Library API And Routes]]. The store on disk:
 
 ```
 <data>/skills/
-├── _staging/<uuid>/        # one preview, deleted on confirm, or by the next preview once it is an hour old
+├── _staging/<uuid>/        # one preview, deleted on confirm, or by the next preview or confirm once it is an hour old
 └── lr-dependency-audit/
     ├── b62f10d…/           # installed commit
     └── 9c41e07…/           # older commit, kept after an update

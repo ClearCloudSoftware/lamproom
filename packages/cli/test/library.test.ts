@@ -74,6 +74,10 @@ test('urlName takes the last part of any URL form, without .git or a trailing sl
   for (const u of ['https://github.com/acme/lr-echo.git', 'https://github.com/acme/lr-echo/', 'git@github.com:acme/lr-echo.git', 'ssh://git@host/x/lr-echo', 'file:///Users/me/lr-echo']) {
     assert.equal(urlName(u), 'lr-echo', u);
   }
+  // A plugin name is lowercase letters, digits, - and _, and starts with a letter or digit.
+  for (const [u, name] of [['https://github.com/acme/My-Skills.git', 'my-skills'], ['git@github.com:acme/Skills.For.Claude.git', 'skills-for-claude'], ['file:///Users/me/.dotfiles', 'dotfiles']]) {
+    assert.equal(urlName(u), name, u);
+  }
 });
 
 test('a preview refuses what it cannot install, and leaves nothing in staging', async () => {
@@ -143,6 +147,41 @@ test('an update moves the plugin to the new commit and keeps the old folder; one
   assert.equal(v.latest, next, 'a plugin just updated shows no update until the next check');
   assert.equal(installedDir(s.data, 'audit'), join(s.data, 'skills', 'audit', next));
   assert.ok(existsSync(join(s.data, 'skills', 'audit', r.head)), 'the old commit stays for runs that mounted it');
+});
+
+test('an update that drops a command, or a skill a step names by its folder, is refused while a step uses it', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', {
+    '.claude-plugin/plugin.json': '{"name":"audit"}',
+    'skills/dependency-audit/SKILL.md': skill('deps'),
+    'skills/lint/SKILL.md': skill('lint'),
+    'commands/review.md': 'Review it.\n',
+  });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id));
+  writeFileSync(join(s.flows, 'f.yaml'), 'budget_usd: 0\nsteps:\n  cmd: { skill: /audit:review }\n  dir: { skill: /audit:dependency-audit }\n');
+  s.commit(r.dir, {}, ['commands', 'skills/dependency-audit']);
+  const refused = installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id);
+  assert.ok(!refused.ok && refused.status === 409 && /drops review, dependency-audit, used by f · cmd, f · dir/.test(refused.error), JSON.stringify(refused));
+  assert.equal(installedDir(s.data, 'audit'), join(s.data, 'skills', 'audit', r.head));
+});
+
+test('a preview left for over an hour can no longer be installed', async () => {
+  const s = setup();
+  const p = ok(await previewPlugin(s.data, s.repo('lr-echo', { 'skills/echo/SKILL.md': skill('echo') }).url));
+  const twoHoursAgo = new Date(Date.now() - 2 * 3600_000);
+  utimesSync(join(s.stagingDir, p.id), twoHoursAgo, twoHoursAgo);
+  const r = installPreview(s.data, s.flows, p.id);
+  assert.ok(!r.ok && r.status === 404, JSON.stringify(r));
+  assert.equal(installedDir(s.data, 'lr-echo'), undefined);
+});
+
+test('a repo named with capitals or dots, and no name in plugin.json, installs under its name in lowercase', async () => {
+  const s = setup();
+  const r = s.repo('My.Skills', { 'skills/echo/SKILL.md': skill('echo') });
+  const p = ok(await previewPlugin(s.data, r.url));
+  assert.equal(p.name, 'my-skills');
+  ok(installPreview(s.data, s.flows, p.id));
+  assert.equal(installedDir(s.data, 'my-skills'), join(s.data, 'skills', 'my-skills', r.head));
 });
 
 test('usedBy finds the steps and defaults that name the plugin, and skips other plugins and unreadable files', () => {
@@ -229,8 +268,12 @@ test('remove is refused while a recipe uses the plugin or an unfinished run moun
   const mount = { kind: 'plugin_dir', path: installedDir(s.data, 'audit') };
   writeFileSync(join(run, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'x', steps: { s: { kind: 'ai', run: { spec: { capabilities: [{ id: 'audit', mount }] } } } } } }));
   writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  // Stopped or crashed: no live host. Stopping it does nothing more, so the refusal names what frees the plugin.
+  const paused = removePlugin(s.data, s.flows, runs, 'audit');
+  assert.ok(!paused.ok && paused.status === 409 && /run 2026-12-06T10-00-00-x is paused and mounts audit; resume it to the end, or delete /.test(paused.error) && paused.error.includes(run), JSON.stringify(paused));
+  writeFileSync(join(run, 'host.json'), JSON.stringify({ pid: process.pid }));
   const live = removePlugin(s.data, s.flows, runs, 'audit');
-  assert.ok(!live.ok && live.status === 409 && /2026-12-06T10-00-00-x is not finished/.test(live.error), JSON.stringify(live));
+  assert.ok(!live.ok && live.status === 409 && /run 2026-12-06T10-00-00-x is running and mounts audit; let it end first/.test(live.error), JSON.stringify(live));
   writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
   assert.deepEqual(ok(removePlugin(s.data, s.flows, runs, 'audit')), { removed: 'audit' });
   assert.equal(installedDir(s.data, 'audit'), undefined);
@@ -254,7 +297,7 @@ test('remove finds an unfinished run when the data folder is reached through a l
   writeFileSync(join(run, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'x', steps: { s: { kind: 'ai', run: { spec: { capabilities: [{ id: 'audit', mount }] } } } } } }));
   writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
   const live = removePlugin(linked, s.flows, runs, 'audit');
-  assert.ok(!live.ok && live.status === 409 && /is not finished/.test(live.error), JSON.stringify(live));
+  assert.ok(!live.ok && live.status === 409 && /is paused and mounts audit/.test(live.error), JSON.stringify(live));
 });
 
 test('check for updates records what each remote has now, and reports an unreachable one without failing', async () => {

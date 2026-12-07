@@ -59,9 +59,9 @@ const otherRepo = (name: string, row: PluginRow) => `a plugin named "${name}" is
 const GONE = 'that preview is gone (an hour old, or already used); fetch it again';
 const HOUR_MS = 3600_000;
 
-/** The last `/` or `:` part of a git URL, without a trailing `/` or `.git`. */
+/** The last `/` or `:` part of a git URL, without a trailing `/` or `.git`, as a plugin name: lowercase, any other character `-`. */
 export function urlName(url: string): string {
-  return url.replace(/\/+$/, '').split(/[/:]/).at(-1)!.replace(/\.git$/, '');
+  return url.replace(/\/+$/, '').split(/[/:]/).at(-1)!.replace(/\.git$/, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+/, '');
 }
 
 function skillView(dir: string): SkillView {
@@ -76,6 +76,12 @@ function skillView(dir: string): SkillView {
     manifest,
   };
 }
+
+/** Every name a step's `/<plugin>:<name>` may use, as config.ts checks it: a skill by its folder or its `name:`, or a command. */
+const stepNames = (dir: string) => {
+  const p = readPlugin(dir);
+  return [...p.skills, ...p.commands];
+};
 
 /** A plugin folder's skills, sorted by slug. */
 const skillsIn = (dir: string) => [...new Set(readPlugin(dir).skillDirs)].map(skillView).sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
@@ -218,6 +224,7 @@ export async function previewPlugin(dataDir: string, pasted: string): Promise<Re
 /** Installs the preview `id`, or updates the plugin it names to its commit. The preview is used up either way. */
 export function installPreview(dataDir: string, flowsDir: string, id: string): Result<PluginView> {
   if (!/^[0-9a-f-]{36}$/.test(id)) return fail(404, GONE);
+  sweep(dataDir); // an hour-old preview is gone here too, not only when the next one is fetched
   const at = join(stagingDir(dataDir), id);
   try {
     let p: { url: string; name: string; commit: string };
@@ -233,8 +240,8 @@ export function installPreview(dataDir: string, flowsDir: string, id: string): R
     if (row && row.url !== p.url) return fail(409, otherRepo(p.name, row));
     if (row) {
       const old = commitDir(dataDir, row);
-      const now = new Set(skillsIn(checkout).map((s) => s.slug));
-      const dropped = isDir(old) ? skillsIn(old).map((s) => s.slug).filter((s) => !now.has(s)) : [];
+      const now = new Set(stepNames(checkout));
+      const dropped = isDir(old) ? stepNames(old).filter((s) => !now.has(s)) : [];
       const uses = usedBy(flowsDir, p.name).filter((u) => dropped.includes(u.skill));
       if (uses.length) {
         const skills = [...new Set(uses.map((u) => u.skill))].join(', ');
@@ -273,8 +280,20 @@ export function removePlugin(dataDir: string, flowsDir: string, runsDir: string,
   const folder = join(storeDir(dataDir), name);
   const mounted = JSON.stringify((existsSync(folder) ? realpathSync(folder) : folder) + sep).slice(1, -1);
   // ponytail: this sees only the app's runs folder; runs `lr-run-flow` started elsewhere aren't checked
-  const run = listRuns(runsDir).find((r) => r.status !== 'done' && r.status !== 'failed' && readFileSync(join(runsDir, r.name, 'flow.json'), 'utf8').includes(mounted));
-  if (run) return fail(409, `run ${run.name} is not finished and mounts ${name}; let it end, or stop it, first`);
+  const pin = (run: string) => {
+    try {
+      return readFileSync(join(runsDir, run, 'flow.json'), 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return ''; // deleted since it was listed: it mounts nothing
+      throw e;
+    }
+  };
+  const run = listRuns(runsDir).find((r) => r.status !== 'done' && r.status !== 'failed' && pin(r.name).includes(mounted));
+  if (run) {
+    // A stopped or crashed run is paused, and a resume mounts these files again: stopping it frees nothing, ending it does.
+    const free = run.status === 'paused' ? `resume it to the end, or delete ${join(runsDir, run.name)} if you won't` : 'let it end first';
+    return fail(409, `run ${run.name} is ${run.status} and mounts ${name}; ${free}`);
+  }
   // Files first, so a failed delete leaves the plugin listed and Remove can be tried again.
   rmSync(join(storeDir(dataDir), name), { recursive: true, force: true });
   db(dataDir).delete(P).where(eq(P.name, name)).run();
