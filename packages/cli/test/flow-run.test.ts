@@ -1285,6 +1285,20 @@ test('--resume opens a fresh proxy with the pinned egress', { timeout: 10_000 },
   assert.ok(s.out.includes('-- sandbox: proxy lr-proxy-test; egress registry.npmjs.org'), s.out.join('\n'));
 });
 
+test('--resume of a docker run pinned before docker took an egress list gets the model APIs only', { timeout: 10_000 }, async (t) => {
+  const s = normalSetup(t, GATE.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`), { review: ['none'] });
+  const projects = join(s.base, 'data', 'projects.json');
+  writeFileSync(projects, JSON.stringify(JSON.parse(readFileSync(projects, 'utf8')).map((p: object) => ({ ...p, networkHosts: ['registry.npmjs.org'] }))));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  editPin(s, (c) => {
+    delete (c.sandbox as { egress?: string[] }).egress;
+    delete (c.isolation.flowSandbox as { egress?: string[] }).egress;
+  });
+  s.deps.answer = deciding('approve').answer;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(s.proxy.opened.map((o) => o.egress), [['registry.npmjs.org'], []]);
+});
+
 test('a proxy that stops on its own says so with what it said; a run whose proxy only closes at the end says nothing', async (t) => {
   const s = normalSetup(t, ONE_BUILD, {}, fakeProxy({ exit: 'egress proxy: port 3128: accept EMFILE\nmore' }));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));

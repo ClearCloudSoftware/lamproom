@@ -744,7 +744,10 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   if (state.status !== 'running') return refuse(`the flow already ended (${state.status})`);
   // A run folder inside --folder is the agents' to write: the isolation pinned is read as untrusted input.
   const EDITED = "its project's isolation changed since it started, or its flow.json was edited; start the flow again";
-  if (!PinSchema.safeParse(pinned.config).success) return refuse(EDITED);
+  const pin = PinSchema.safeParse(pinned.config);
+  if (!pin.success) return refuse(EDITED);
+  // As parsed, with its defaults: a docker box pinned before docker took an egress list gets none, the model APIs only.
+  Object.assign(pinned.config, pin.data);
   // A folder moved or deleted since is not made again: the flow would carry on in an empty one.
   if (!isDir(pinned.config.folder)) return refuse(`folder not found: ${pinned.config.folder}`);
   // The pin is checked against its project as it is now: a run folder inside --folder is the agents' to write, and a
