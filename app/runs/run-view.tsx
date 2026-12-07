@@ -15,7 +15,7 @@ import { gateAnswers } from '../inbox/model.ts';
 import { usePush } from './push.ts';
 
 const usd = (n: number | null | undefined) => (typeof n === 'number' ? dollars(n) : '—');
-export const span = (from?: string, to?: string) => {
+const span = (from?: string, to?: string) => {
   if (!from) return '—';
   const s = Math.max(0, Math.round(((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000));
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
@@ -170,7 +170,9 @@ function Gate({ run, ask, logs, keys, onCompare }: { run: RunDetail; ask: PageAs
   const noteQ = ask.questions.find((q) => q.id === 'note');
   const hostQ = ask.questions.find((q) => q.id === 'allow_host');
   const step = askStep(ask);
-  const [host, setHost] = useState(() => (hostQ ? (refusedHosts(run, step, logs)[0] ?? '') : ''));
+  const [host, setHost] = useState('');
+  // Offered, never filled in: the agent wrote the output that names it, and allowing it opens the box's egress.
+  const suggested = hostQ ? refusedHosts(run, step, logs)[0] : undefined;
   const instance = run.steps.find((s) => s.name === step);
   const kind = instance?.gate?.kind;
   const evidence = instance?.gate?.evidence ?? [];
@@ -199,6 +201,11 @@ function Gate({ run, ask, logs, keys, onCompare }: { run: RunDetail; ask: PageAs
       <span className="sp" />
       {hostQ && (
         <input className="rv-note" value={host} onChange={(e) => setHost(e.target.value)} placeholder="host to allow, like registry.npmjs.org" aria-label={hostQ.prompt} spellCheck={false} />
+      )}
+      {suggested && !host.trim() && (
+        <button type="button" className="act" title="The step's output says it couldn't reach this host. The agent wrote that output: allow it only if you expect the step to need it." onClick={() => setHost(suggested)}>
+          Use {suggested}
+        </button>
       )}
       {noteQ && <input className="rv-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'verdict' ? 'reason, for the next run' : 'note for the next run'} aria-label={noteQ.prompt} />}
       {decision.options?.map((o) => (

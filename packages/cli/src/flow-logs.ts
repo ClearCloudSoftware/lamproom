@@ -53,12 +53,23 @@ export function listRuns(runsDir: string): RunSummary[] {
       const status = statusOf(join(runsDir, name));
       const inbox =
         status === 'waiting'
-          ? asksOf(join(runsDir, name)).length
-          : status === 'paused'
+          ? asksOf(join(runsDir, name)).filter((a) => a.questions.length).length // an ask with nothing to answer has no card
+          : status === 'paused' && !isDismissed(join(runsDir, name))
             ? Object.values(state?.steps ?? {}).filter((s) => s?.state === 'awaiting_approval' && s.gate).length
             : 0;
       return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, inbox };
     });
+}
+
+const mtime = (path: string) => (isFile(path) ? statSync(path).mtimeMs : NaN);
+/** The paused run in `dir` was dismissed from the inbox since its state last changed: resuming it writes state.json, so a gate it stops at again comes back. */
+export const isDismissed = (dir: string): boolean => mtime(join(dir, 'dismissed')) >= mtime(join(dir, 'state.json'));
+/** Takes the paused run `name` out of the inbox (its run page still has it); false when there is no such run or it isn't paused. */
+export function dismissRun(runsDir: string, name: string): boolean {
+  const dir = join(runsDir, name);
+  if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json')) || statusOf(dir) !== 'paused') return false;
+  writeFileSync(join(dir, 'dismissed'), '');
+  return true;
 }
 
 /** Every step log of the run `name`, in run order; undefined when there is no such run. */

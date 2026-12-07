@@ -370,10 +370,14 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 9. **An *escalated* chip, but no countdown.** A card shows *escalated* once Slack has it.
 10. **No number default, unit or placeholder** (OQ #12). `Question` has no such fields.
 11. **Runs started without `--page`** write no asks, so they don't reach the inbox, just as they don't escalate.
+12. **A paused card has *Dismiss*** (second review). It writes an empty `dismissed` file in the run folder (`POST /api/runs/[run]/dismiss`, paused runs only), and the run's paused cards stay out of the inbox and the rail count while that file is newer than `state.json`. A resume rewrites `state.json`, so a gate the run stops at again comes back. The run page still shows the run.
+13. **The host to allow is offered, never filled in** (second review), on the inbox and the run page alike. The step's output names it, and an agent writes that output; allowing it opens the box's egress. *Use <host>* fills it in with one click.
+14. **Keys on a button or link outside the open card are the browser's**, except `esc` (second review). Tabbing to another card's header or the rail and pressing `a`, `r` or a digit no longer decides the open card. When a card opens because the queue changed, focus moves to it only from the queue or from nowhere.
 
 Known limits, and the final review's minor findings, not fixed:
 
 - The rail's Inbox count and the page are read a few seconds apart, since the rail polls every 5 s and the page follows the push. The rail also counts asks of a run whose host doesn't take page answers, and runs the page skips as unreadable.
+- A dismissed paused run comes back if anything rewrites its `state.json` without resuming it.
 - `answerAsk` and `stopRun` still read the whole run with `readRun`, logs included (`packages/cli/src/flow-logs.ts`). A run with an unreadable log shows a card that answers with a 500. `readBrief` has all `answerAsk` needs.
 - The server's `answerAsk` accepts `[]` for a required pick-many and blank text for required text. The inbox never sends those; the run page and a direct POST could.
 - A number is read with `Number()`, so `0x10` counts as 16.

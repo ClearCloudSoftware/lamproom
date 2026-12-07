@@ -57,6 +57,11 @@ test('on the page the keys work the open card', () => {
   assert.equal(keyAction({ key: 'j', on: 'control' }), 'next');
 });
 
+test("on a button or link outside the open card, only esc is the inbox's: a, r or a digit never decide a card you aren't on", () => {
+  for (const key of ['a', 'r', '3', 'j', 'k', 'Enter', 'ArrowRight']) assert.equal(keyAction({ key, on: 'away' }), undefined, key);
+  assert.equal(keyAction({ key: 'Escape', on: 'away' }), 'leave');
+});
+
 test('the card that opens when the queue changes', () => {
   assert.equal(nextOpen(['a', 'b', 'c'], ['a', 'b', 'c', 'd'], 'b'), 'b'); // a new card never moves you
   assert.equal(nextOpen(['a', 'b', 'c'], ['a', 'c'], 'b'), 'c'); // yours closed: the next one takes its place

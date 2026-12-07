@@ -2,11 +2,12 @@
  * The inbox: every question and gate waiting on a person, across runs. Nothing is stored here: it reads the asks
  * `lr-run-flow --page` writes in each run folder, and the page answers them through the run's answer route.
  */
+import { join } from 'node:path';
 import type { Gate } from '../../core/src/flow/engine.ts';
 import { askStep, isGateAsk } from '../../core/src/hitl/question.ts';
 import type { PageAsk } from './ask/page.ts';
 import { readEscalations } from './escalation.ts';
-import { listRuns, readBrief } from './flow-logs.ts';
+import { isDismissed, listRuns, readBrief } from './flow-logs.ts';
 import { findProject } from './isolation.ts';
 
 export type CardKind = 'question' | 'batch' | 'gate' | 'failure' | 'paused';
@@ -65,7 +66,7 @@ export function readInbox(runsDir: string, dataDir: string): Inbox {
     const live: RunningStep[] = [];
     if (LIVE.has(run.status))
       for (const s of run.steps) if (s.state === 'running') live.push({ ...base, step: s.name, model: s.kind === 'ai' ? text(s.model) : 'shell' });
-    if (run.status === 'paused') {
+    if (run.status === 'paused' && !isDismissed(join(runsDir, name))) {
       for (const s of run.steps) {
         const gate = s.state === 'awaiting_approval' ? clean(s.gate) : undefined;
         if (gate) found.push({ ...base, key: `${run.name}/${s.name}`, kind: 'paused', step: s.name, since: '', summary: gate.reason, gate, escalated: false });
@@ -99,5 +100,5 @@ export function readInbox(runsDir: string, dataDir: string): Inbox {
 export function touchesInbox(file: string | null): boolean {
   if (file === null) return true;
   const parts = file.split(/[\\/]/);
-  return parts.includes('asks') || parts.includes('answers') || parts.at(-1) === 'state.json' || parts.at(-1) === 'host.json';
+  return parts.includes('asks') || parts.includes('answers') || ['state.json', 'host.json', 'dismissed'].includes(parts.at(-1)!);
 }

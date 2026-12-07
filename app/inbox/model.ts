@@ -62,8 +62,8 @@ export function gateAnswers(ask: PageAsk, decision: string, note: string, host: 
   };
 }
 
-/** `on`: where focus is. A field is an input, textarea, select or contenteditable; a control is a button or a link; anything else is the page. */
-export interface Key { key: string; meta?: boolean; ctrl?: boolean; alt?: boolean; prevented?: boolean; on: 'field' | 'control' | 'page' }
+/** `on`: where focus is. A field is an input, textarea, select or contenteditable; a control is a button or a link in the open card; away is a button or link anywhere else; anything else is the page. */
+export interface Key { key: string; meta?: boolean; ctrl?: boolean; alt?: boolean; prevented?: boolean; on: 'field' | 'control' | 'away' | 'page' }
 export type Action = 'next' | 'prev' | 'right' | 'left' | 'submit' | 'approve' | 'sendBack' | 'leave' | { pick: number };
 
 const MOVES: Record<string, Action> = { j: 'next', ArrowDown: 'next', k: 'prev', ArrowUp: 'prev', ArrowRight: 'right', ArrowLeft: 'left', a: 'approve', r: 'sendBack' };
@@ -72,6 +72,7 @@ const MOVES: Record<string, Action> = { j: 'next', ArrowDown: 'next', k: 'prev',
 export function keyAction(k: Key): Action | undefined {
   if (k.prevented) return undefined;
   if (k.key === 'Escape') return 'leave';
+  if (k.on === 'away') return undefined; // a key on another card's header or the rail must not decide the open card
   if (k.on === 'field') return k.key === 'Enter' && (k.meta || k.ctrl) ? 'submit' : undefined;
   if (k.meta || k.ctrl || k.alt) return undefined;
   if (k.key === 'Enter') return k.on === 'page' ? 'submit' : undefined; // on a control, the browser clicks it

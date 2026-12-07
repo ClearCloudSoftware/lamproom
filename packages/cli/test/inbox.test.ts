@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Question } from '../../core/src/hitl/question.ts';
@@ -87,7 +87,7 @@ test('a broken run folder, an ask that fails its schema, or a projects.json that
 });
 
 test('touchesInbox: asks, answers, state and host files only', () => {
-  for (const f of ['A/asks/1-0.json', 'A\\answers\\1-0.json', 'A/state.json', 'A/host.json', 'A/asks', null]) assert.equal(touchesInbox(f), true, String(f));
+  for (const f of ['A/asks/1-0.json', 'A\\answers\\1-0.json', 'A/state.json', 'A/host.json', 'A/dismissed', 'A/asks', null]) assert.equal(touchesInbox(f), true, String(f));
   for (const f of ['A/001-plan.jsonl', 'A/flow.jsonl', 'A/state.json.123.tmp', '.started/1.log', 'A']) assert.equal(touchesInbox(f), false, String(f));
 });
 
@@ -104,4 +104,16 @@ test('a run folder of an odd shape hides no other card, and odd fields render as
   assert.deepEqual(cards.filter((c) => c.run !== 'K').map((c) => c.key), ['B/1-0', 'A/1-0', 'A/2-0', 'C/1-0', 'D/plan']);
   const k = cards.find((c) => c.run === 'K')!;
   assert.deepEqual([k.summary, k.gate?.evidence], ['', []]);
+});
+
+test("a paused run dismissed from the inbox has no card; a live run's asks can't be dismissed", () => {
+  make('L', { pid: 999999, steps: { plan: gate('verdict', 'stale', ['approve', 'reject']) }, asks: [] });
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(join(runs, 'L', 'state.json'), old, old);
+  assert.ok(readInbox(runs, data).cards.some((c) => c.key === 'L/plan'));
+  writeFileSync(join(runs, 'L', 'dismissed'), '');
+  writeFileSync(join(runs, 'A', 'dismissed'), '');
+  const keys = readInbox(runs, data).cards.map((c) => c.key);
+  assert.ok(!keys.includes('L/plan'));
+  assert.ok(keys.includes('A/1-0'));
 });

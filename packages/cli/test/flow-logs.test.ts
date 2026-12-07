@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { answerAsk, builtOf, readArtifact, listRuns, planOf, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { answerAsk, builtOf, dismissRun, isDismissed, readArtifact, listRuns, planOf, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -221,7 +221,27 @@ test('a run counts its inbox cards: open asks while waiting, open gates while pa
   make('a-waiting', process.pid, { status: 'running', steps: {}, runs: [] }, 2);
   make('b-paused', 999999, { status: 'running', steps: { plan: { state: 'awaiting_approval', attempts: 1, inputs: [], gate }, tests: { state: 'running', attempts: 1, inputs: [] } }, runs: [] }, 1);
   make('c-done', 999999, { status: 'done', steps: {}, runs: [] }, 1);
+  writeFileSync(join(runs, 'a-waiting', 'asks', '9-0.json'), JSON.stringify({ id: '9-0', heading: '-- plan asks:', at: '', questions: [] })); // nothing to answer: no card
   assert.deepEqual(Object.fromEntries(listRuns(runs).map((r) => [r.name, [r.status, r.inbox]])), { 'a-waiting': ['waiting', 2], 'b-paused': ['paused', 1], 'c-done': ['done', 0] });
+});
+
+test('a paused run dismissed from the inbox counts no cards, until its state changes again', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r1');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/repo' } }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: { plan: { state: 'awaiting_approval', attempts: 1, inputs: [], gate: { kind: 'verdict', reason: 'r', evidence: [], decisions: ['approve'] } } }, runs: [] }));
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(join(dir, 'state.json'), old, old);
+  assert.equal(isDismissed(dir), false);
+  assert.equal(dismissRun(runs, 'r1'), true);
+  assert.deepEqual([isDismissed(dir), listRuns(runs)[0].inbox], [true, 0]);
+  const later = new Date(Date.now() + 60_000); // resumed and paused again
+  utimesSync(join(dir, 'state.json'), later, later);
+  assert.deepEqual([isDismissed(dir), listRuns(runs)[0].inbox], [false, 1]);
+  assert.equal(dismissRun(runs, '../x'), false);
+  assert.equal(dismissRun(runs, 'nope'), false);
 });
 
 test('readBrief reads a run without opening its logs', () => {

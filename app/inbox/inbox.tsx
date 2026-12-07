@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Loader } from '@/components/loader';
 import { cn } from '@/lib/utils';
 import { Topbar } from '../projects/topbar.tsx';
-import { answerRun, logsQuery, runQuery } from '../runs/api.ts';
+import { answerRun, dismissRun, logsQuery, runQuery } from '../runs/api.ts';
 import { usePush } from '../runs/push.ts';
 import { DECISION, refusedHosts } from '../runs/run-view.tsx';
 import { inboxQuery } from './api.ts';
@@ -32,6 +32,8 @@ function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="border border-current/40 px-1 text-[10px] leading-4 opacity-70">{children}</kbd>;
 }
 const Sep = () => <span className="px-[0.45em] text-input">·</span>;
+/** On a button's mousedown: keeps focus where it was, so ↵ still sends after a click. */
+const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault();
 
 export function Inbox() {
   const queryClient = useQueryClient();
@@ -85,7 +87,8 @@ export function Inbox() {
   const detail = useQuery({ ...runQuery(card?.run ?? '', false), enabled: asksHost });
   const logs = useQuery({ ...logsQuery(card?.run ?? '', false), enabled: asksHost });
   const suggested = asksHost && detail.data && logs.data ? refusedHosts(detail.data, card.step, logs.data)[0] : undefined;
-  const hostOf = (c: InboxCard) => hosts[c.key] ?? (c.key === card?.key ? suggested : undefined) ?? '';
+  // Never filled in for you: the agent's own output names the host, and allowing it opens the box's egress.
+  const hostOf = (c: InboxCard) => hosts[c.key] ?? '';
 
   const answer = useMutation({
     mutationFn: ({ card, answers }: { card: InboxCard; answers: Record<string, unknown> }) => answerRun(card.run, card.ask!.id, answers),
@@ -97,8 +100,18 @@ export function Inbox() {
     },
     onError: (e, { card }) => setErrors((m) => ({ ...m, [card.key]: e.message })),
   });
+  const dismiss = useMutation({
+    mutationFn: (card: InboxCard) => dismissRun(card.run),
+    onMutate: (card) => setErrors((m) => ({ ...m, [card.key]: '' })),
+    onSuccess: (_, card) => {
+      setSent((s) => new Set([...s, ...cards.filter((c) => c.run === card.run && c.kind === 'paused').map((c) => c.key)]));
+      void queryClient.invalidateQueries({ queryKey: ['inbox'] });
+      void queryClient.invalidateQueries({ queryKey: ['rail', 'runs'] });
+    },
+    onError: (e, card) => setErrors((m) => ({ ...m, [card.key]: e.message })),
+  });
   const lost = feed.isError && !!feed.data;
-  const busy = answer.isPending || lost;
+  const busy = answer.isPending || dismiss.isPending || lost;
   const send = (c: InboxCard, answers: Record<string, unknown>) => {
     if (!busy && c.ask) answer.mutate({ card: c, answers });
   };
@@ -119,14 +132,17 @@ export function Inbox() {
   useEffect(() => {
     const el = open ? sections.current.get(open) : undefined;
     if (!el) return;
-    if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
+    // Focus follows the open card only from the queue or from nowhere: your place in the rail, top bar or side panel stays.
+    const a = document.activeElement;
+    if (!el.contains(a) && (!a || a === document.body || a.closest('main'))) el.focus({ preventScroll: true });
     el.scrollIntoView({ block: 'nearest' });
   }, [open]);
 
   const press = useEffectEvent((e: KeyboardEvent) => {
     const t = e.target instanceof HTMLElement ? e.target : null;
     if (t?.closest('[role=menu], [role=dialog]')) return; // a menu or dialog keeps its own keys
-    const on = t && (t.isContentEditable || t.matches('input, textarea, select')) ? 'field' : t?.closest('button, a') ? 'control' : 'page';
+    const inOpen = !!t && !!open && !!sections.current.get(open)?.contains(t);
+    const on = t && (t.isContentEditable || t.matches('input, textarea, select')) ? 'field' : t?.closest('button, a') ? (inOpen ? 'control' : 'away') : 'page';
     const action = keyAction({ key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, prevented: e.defaultPrevented, on });
     if (!action) return;
     if (action === 'leave') {
@@ -281,6 +297,7 @@ export function Inbox() {
                         card={c}
                         note={notes[c.key] ?? ''}
                         host={hostOf(c)}
+                        suggested={c.key === card?.key ? suggested : undefined}
                         noteRef={noteRef}
                         busy={busy}
                         armed={armed === c.key}
@@ -296,11 +313,18 @@ export function Inbox() {
                         <p className="mt-[10px] max-w-[64ch] font-sans text-[14px]">
                           This run stopped while <span className="font-mono">{c.step}</span> waited for a decision. Resume it from its run page to decide.
                         </p>
-                        <Button size="sm" className="mt-[11px]" asChild>
-                          <Link href={runHref(c.run)}>
-                            <Kbd>↵</Kbd> Open the run
-                          </Link>
-                        </Button>
+                        <div className="mt-[11px] flex flex-wrap items-center gap-[7px]">
+                          <Button size="sm" asChild>
+                            <Link href={runHref(c.run)}>
+                              <Kbd>↵</Kbd> Open the run
+                            </Link>
+                          </Button>
+                          <Button variant="outline" size="sm" disabled={busy} onClick={() => dismiss.mutate(c)}>
+                            Dismiss
+                          </Button>
+                        </div>
+                        <p className={cn(prose, 'mt-[9px]')}>Dismissing takes the run out of the inbox; its run page keeps it, and a gate it stops at after a resume comes back.</p>
+                        {err}
                       </>
                     )}
                   </div>
@@ -380,7 +404,7 @@ function Body({ q, value, onChange }: { q: Question; value: unknown; onChange: (
               key={o.value}
               type="button"
               aria-pressed={on(i)}
-              onMouseDown={(e) => e.preventDefault()} // keeps focus where it was, so ↵ still sends after a click
+              onMouseDown={keepFocus}
               onClick={() => onChange(pick(q, value, i + 1))}
               className={cn(
                 'inline-flex items-center gap-2 border px-3 py-1.5 text-[13px]',
@@ -418,6 +442,7 @@ function Batch(p: { questions: Question[]; values: Values; at: number; busy: boo
                 type="button"
                 aria-label={`Question ${i + 1}, ${done ? 'answered' : 'not answered'}`}
                 aria-current={i === p.at ? 'step' : undefined}
+                onMouseDown={keepFocus}
                 onClick={() => p.onAt(i)}
                 className={cn('size-[9px] border border-wait p-0', done && 'bg-wait', i === p.at && 'shadow-[0_0_0_2px_var(--wait-wash),0_0_0_3px_var(--wait)]')}
               />
@@ -430,10 +455,10 @@ function Batch(p: { questions: Question[]; values: Values; at: number; busy: boo
       </div>
       <Body q={q} value={p.values[q.id]} onChange={(v) => p.onChange(q.id, v)} />
       <div className="mt-[13px] flex flex-wrap items-center gap-[7px] border-t border-[var(--wait-edge)] pt-[11px]">
-        <Button variant="outline" size="sm" disabled={p.at === 0} onClick={() => p.onAt(p.at - 1)}>
+        <Button variant="outline" size="sm" disabled={p.at === 0} onMouseDown={keepFocus} onClick={() => p.onAt(p.at - 1)}>
           ← Prev
         </Button>
-        <Button variant="outline" size="sm" disabled={p.at === n - 1} onClick={() => p.onAt(p.at + 1)}>
+        <Button variant="outline" size="sm" disabled={p.at === n - 1} onMouseDown={keepFocus} onClick={() => p.onAt(p.at + 1)}>
           Next →
         </Button>
         <Button size="sm" disabled={p.busy || !all} onClick={p.onSubmit}>
@@ -454,6 +479,8 @@ function GateBody({ noteRef, ...p }: {
   card: InboxCard;
   note: string;
   host: string;
+  /** The host the step's output says it was refused: offered, never filled in, since the agent wrote that output. */
+  suggested?: string;
   noteRef: RefObject<HTMLInputElement | null>;
   busy: boolean;
   /** `r` opened the note: ↵ in it sends back. */
@@ -478,6 +505,16 @@ function GateBody({ noteRef, ...p }: {
       {!failure && evidence.length > 0 && <p className="mt-1 text-[11.5px] text-muted-foreground">reads {evidence.join(', ')}</p>}
       {hostQ && (
         <Input value={p.host} onChange={(e) => p.onHost(e.target.value)} placeholder="Host to allow, like registry.npmjs.org" aria-label={hostQ.prompt} spellCheck={false} className="mt-[9px] max-w-[40ch] bg-card" />
+      )}
+      {hostQ && p.suggested && !p.host.trim() && (
+        <p className={cn(prose, 'mt-1.5 flex flex-wrap items-center gap-x-1.5')}>
+          <span>
+            The step&apos;s output says it couldn&apos;t reach <span className="font-mono text-foreground">{p.suggested}</span>. The agent wrote that output: allow it only if you expect the step to need it.
+          </span>
+          <Button variant="link" size="sm" className="h-auto p-0" onClick={() => p.onHost(p.suggested!)}>
+            Use {p.suggested}
+          </Button>
+        </p>
       )}
       {noteQ && (
         <form
