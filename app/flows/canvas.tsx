@@ -35,6 +35,7 @@ const cls = (...names: (string | false | undefined)[]) => names.filter(Boolean).
 
 /** What a step does, in a few words: its command, its skill, its prompt file. */
 function what(s: Step, l: Launch): string {
+  if (s.manual !== undefined) return s.manual || 'nothing for the person to do yet';
   if (s.shell !== undefined) return `$ ${s.shell}`;
   return l.skill ?? l.prompt ?? (l.system_prompt !== undefined ? 'system prompt only' : 'nothing to do yet');
 }
@@ -130,7 +131,8 @@ export function Canvas({ draft, errors }: { draft: Draft; errors: string[] }) {
       const measured = new Map(was.map((n) => [n.id, n.measured]));
       return Object.entries(stepsOf(draft)).map(([id, s]) => {
         const l = effective(draft, s);
-        const shell = s.shell !== undefined;
+        const manual = s.manual !== undefined;
+        const shell = s.shell !== undefined || manual;
         return {
           id,
           type: 'step' as const,
@@ -141,7 +143,7 @@ export function Canvas({ draft, errors }: { draft: Draft; errors: string[] }) {
           data: {
             what: what(s, l),
             // An OpenCode id is provider/model: the model's own name is the part that tells steps apart.
-            chips: shell ? ['shell'] : [modelText(draft, s).split('/').at(-1)!, ...(effortText(draft, s) ? [effortText(draft, s)!] : [])],
+            chips: manual ? ['manual'] : shell ? ['shell'] : [modelText(draft, s).split('/').at(-1)!, ...(effortText(draft, s) ? [effortText(draft, s)!] : [])],
             budget: !shell && l.limits?.budget_usd !== undefined ? `$${Number(l.limits.budget_usd).toFixed(2)}` : undefined,
             gate: s.gate === 'approval',
             bad: bad.has(id),

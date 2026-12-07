@@ -1,8 +1,11 @@
 /** The flows API, as TanStack Query options and calls. Types are the server's own (`packages/cli/src/flow-files.ts`). */
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 import type { FlowCheck, FlowFile, FlowSummary, PromptFile } from '../../packages/cli/src/flow-files.ts';
+import type { FlowVersion } from '../../packages/cli/src/flow-versions.ts';
 
-export type { FlowCheck, FlowFile, FlowSummary, PromptFile };
+export type { FlowCheck, FlowFile, FlowSummary, FlowVersion, PromptFile };
+/** A saved text of a recipe, with the runs that started on it and what they spent. */
+export type VersionRow = FlowVersion & { runs: number; spentUsd: number };
 /** `dir`: where the recipes are, as `pnpm lr-run-flow` in the app's folder would name it: relative when inside it. */
 export interface Library { dir: string; flows: FlowSummary[] }
 export interface Draft { text: string; check: FlowCheck }
@@ -53,3 +56,10 @@ export const promptQuery = (path: string) =>
 
 export const savePrompt = (path: string, text: string, version: string | null) =>
   call<PromptFile>('/api/prompts', { method: 'PUT', body: JSON.stringify({ path, text, version }) });
+
+/** A recipe's saved versions, newest first; refetched when its History opens, as a save or a run changes them. */
+export const versionsQuery = (name: string) =>
+  queryOptions({ queryKey: ['versions', name], queryFn: () => call<{ versions: VersionRow[] }>(`/api/flows/${name}/versions`) });
+
+export const versionQuery = (name: string, version: number) =>
+  queryOptions({ queryKey: ['version', name, version], queryFn: () => call<FlowVersion & { text: string }>(`/api/flows/${name}/versions/${version}`) });

@@ -105,7 +105,7 @@ function Rail({ path }: { path: string }) {
 
   const scoped = p ? all.filter((r) => inProject(p.repoPath, r.folder)) : all;
   const waiting = scoped.filter((r) => r.status === 'waiting' || r.status === 'paused').length;
-  const running = scoped.filter((r) => r.status === 'starting' || r.status === 'running').length;
+  const running = scoped.filter((r) => r.status === 'starting' || r.status === 'running' || r.status === 'queued').length;
 
   return (
     <Sidebar collapsible="icon" className="font-mono text-[13px]">

@@ -28,6 +28,8 @@ export const OUTCOME_CLOSING =
 export interface AiStep { kind: 'ai'; run: RunConfig; timeoutMinutes?: number; verdict: boolean; resolved?: { class: ModelClass; profile: Profile }; draft?: true }
 /** `fromProject`: the step's `shell:` is empty, so it runs the project's `check_command` (`.lamproom.yaml`). */
 export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: number; fromProject?: true }
+/** A person does it: asked Done or Not done, their note is the step's one output. No cost, no timeout. */
+export interface ManualStep { kind: 'manual'; instructions: string }
 /**
  * Where steps run. `docker`: a throwaway, non-root container from `image` per step; `env` names this machine's
  * variables it gets, such as the agents' auth. `opensandbox`: one OpenSandbox box per run holding the folder;
@@ -42,7 +44,7 @@ export type Sandbox =
  * `folder`: the run's; `budgetUsd`: the most the whole flow may spend, 0 for no ceiling; `isolation`: where the run
  * works, decided by its project as it starts and pinned with it.
  */
-export interface FlowConfig { yamlPath: string; name: string; folder: string; budgetUsd: number; flow: FlowDef; steps: Record<string, AiStep | ShellStep>; warnings: string[]; sandbox?: Sandbox; isolation?: Isolation }
+export interface FlowConfig { yamlPath: string; name: string; folder: string; budgetUsd: number; flow: FlowDef; steps: Record<string, AiStep | ShellStep | ManualStep>; warnings: string[]; sandbox?: Sandbox; isolation?: Isolation }
 export type FlowLoadResult = { ok: true; config: FlowConfig } | { ok: false; errors: string[] };
 /**
  * What one run of a recipe adds, as typed: relative paths resolve against the folder lr-run-flow starts in.
@@ -69,6 +71,7 @@ const StepSchema = Launch.extend({
   gate: z.literal('approval').optional(),
   max_attempts: z.number().int().min(1).optional(),
   shell: z.string().min(1).nullable().optional(), // null: the project's check_command
+  manual: z.string().trim().min(1, { error: 'say what the person does' }).optional(),
   write_roots: z.array(z.string().min(1)).optional(),
   timeout_minutes: z.number().positive().optional(),
 });
@@ -165,7 +168,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
   if (bad.length) return fail(bad);
 
   // Every other problem is collected, then printed in row order: 0 flow files, 1 graph, 2 step prompt,
-  // 3 nothing to do, 4 launch key on a shell step, 5 shell outputs, 6 write_roots, 7 run checks.
+  // 3 nothing to do, 4 launch key on a shell or manual step, 5 shell or manual outputs, 6 write_roots, 7 run checks.
   const found: [number, string][] = [];
   const err = (row: number, line: string) => found.push([row, line]);
   // ponytail: lr-run-agent's checks need a folder and a task file; a recipe checked alone gets its own folder and file.
@@ -202,11 +205,25 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
   const PLACEHOLDER = /\{\{[^}]*\}\}/;
   if (run && filesOk && PLACEHOLDER.test(readFileSync(taskAbs, 'utf8'))) warnings.push('--task: {{…}} is not filled in; the agent reads it as written');
 
-  const steps: Record<string, AiStep | ShellStep> = {};
+  const steps: Record<string, AiStep | ShellStep | ManualStep> = {};
   if (both(y.defaults)) err(7, `defaults: ${BOTH}`);
   for (const [name, st] of Object.entries(y.steps)) {
     const at = `steps.${name}`;
     const launch = Object.fromEntries(Object.entries(st).filter(([k]) => LAUNCH_KEYS.has(k)));
+    if (st.manual !== undefined) {
+      if (st.shell !== undefined) err(4, `${at}: set shell or manual, not both`);
+      for (const key of Object.keys(launch)) err(4, `${at}.${key}: not used by a manual step`);
+      if (st.write_roots) err(4, `${at}.write_roots: not used by a manual step`);
+      if (st.timeout_minutes !== undefined) err(4, `${at}.timeout_minutes: not used by a manual step`);
+      if (st.gate) err(4, `${at}.gate: a manual step already waits for a person`);
+      if ((st.produces ?? []).length > 1) err(5, `${at}.produces: a manual step writes one artifact, the person's note`);
+      const out = y.edges.filter((e) => e.from === name);
+      if (out.length && out.every((e) => e.condition === 'always')) {
+        warnings.push(`${at}: "Not done" still goes on to ${out.map((e) => e.to).join(', ')}; give the route condition: on_pass to stop on it`);
+      }
+      steps[name] = { kind: 'manual', instructions: st.manual };
+      continue;
+    }
     if (st.shell !== undefined) {
       for (const key of Object.keys(launch)) err(4, `${at}.${key}: not used by a shell step`);
       // write_roots guard an agent's file tools; on a check it would only look like a sandbox.
@@ -364,12 +381,12 @@ export const agentNeeds = (steps: FlowConfig['steps']) => [
 ];
 
 /** Rework routes are dotted and marked ↺. */
-export function toMermaid(flow: FlowDef): string {
+export function toMermaid(flow: FlowDef, steps?: FlowConfig['steps']): string {
   const node = (id: string) => `n${flow.steps.findIndex((s) => s.id === id)}`;
   const label = { always: '', on_pass: '|pass|', on_fail: '|fail|' };
   return [
     'flowchart LR',
-    ...flow.steps.map((s, i) => `  n${i}["${s.id}${s.approval ? ' (approval)' : ''}"]`),
+    ...flow.steps.map((s, i) => `  n${i}["${s.id}${s.approval ? ' (approval)' : ''}${steps?.[s.id]?.kind === 'manual' ? ' (manual)' : ''}"]`),
     ...flow.edges.map((e) =>
       isRework(flow, e) ? `  ${node(e.from)} -.->|fail ↺| ${node(e.to)}` : `  ${node(e.from)} -->${label[e.condition]} ${node(e.to)}`,
     ),

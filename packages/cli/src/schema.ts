@@ -1,9 +1,9 @@
 /**
  * Lamproom's SQLite schema.
  *
- * Four tables: `tasks` (imported tickets), `imports` (history of import
- * runs, counters, state), `memories` (project memory, memory.ts) and `plugins`
- * (the skills library, library.ts). Everything else in Lamproom still lives in
+ * Six tables: `tasks` (imported tickets), `imports` (history of import
+ * runs, counters, state), `memories` (project memory, memory.ts), `run_queue` (run-queue.ts), `flow_versions` (flow-versions.ts)
+ * and `plugins` (the skills library, library.ts). Everything else in Lamproom still lives in
  * JSON (projects.json, settings.json, flow YAMLs, runs/ folders).
  *
  * Primary key on tasks is `(project_id, source_id, import_key)` — matches
@@ -82,6 +82,33 @@ export const memoriesTable = sqliteTable(
     at: text('at').notNull(),
   },
   (t) => [index('memories_by_project').on(t.projectId)],
+);
+
+/** The runs on this machine, in line for a slot or holding one (run-queue.ts). */
+export const runQueueTable = sqliteTable(
+  'run_queue',
+  {
+    id: text('id').primaryKey(), // `${runDir}#${run}`
+    host: text('host').notNull(), // one lr-run-flow host: a random id per openRunQueue
+    pid: integer('pid').notNull(), // that host's process, so its rows go once it has gone
+    state: text('state', { enum: ['queued', 'running'] }).notNull(),
+    queuedAt: integer('queued_at').notNull(), // ms; the line's order, then id
+  },
+  (t) => [index('run_queue_by_state').on(t.state, t.queuedAt)],
+);
+
+/** Every saved text of a recipe, numbered per file (flow-versions.ts). */
+export const flowVersionsTable = sqliteTable(
+  'flow_versions',
+  {
+    path: text('path').notNull(), // the recipe's absolute path
+    version: integer('version').notNull(), // 1, 2, 3… per path
+    hash: text('hash').notNull(), // versionOf(text)
+    text: text('text').notNull(),
+    savedAt: text('saved_at').notNull(), // ISO
+    by: text('by', { enum: ['designer', 'disk'] }).notNull(), // saved in the designer, or found changed on disk
+  },
+  (t) => [primaryKey({ columns: [t.path, t.version] })],
 );
 
 /** The skills library's installed plugins (library.ts): one row per plugin, its files in <data>/skills/<name>/<commit>/. */

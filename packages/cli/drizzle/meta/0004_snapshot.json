@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e1d844ed-7a42-4556-b4d3-f4861ed949bc",
+  "id": "4e9b8160-5e04-4f4a-bbdd-c6825d8aed2c",
   "prevId": "c37cfeb1-f812-4286-9d76-1f8b6c0b7f9e",
   "tables": {
     "imports": {
@@ -164,53 +164,55 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "plugins": {
-      "name": "plugins",
+    "run_queue": {
+      "name": "run_queue",
       "columns": {
-        "name": {
-          "name": "name",
+        "id": {
+          "name": "id",
           "type": "text",
           "primaryKey": true,
           "notNull": true,
           "autoincrement": false
         },
-        "url": {
-          "name": "url",
+        "host": {
+          "name": "host",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "commit": {
-          "name": "commit",
+        "pid": {
+          "name": "pid",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "installed_at": {
-          "name": "installed_at",
-          "type": "text",
+        "queued_at": {
+          "name": "queued_at",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "latest": {
-          "name": "latest",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "checked_at": {
-          "name": "checked_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "run_queue_by_state": {
+          "name": "run_queue_by_state",
+          "columns": [
+            "state",
+            "queued_at"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

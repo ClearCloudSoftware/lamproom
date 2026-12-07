@@ -74,6 +74,8 @@ RETURNING *;
 
 As built in lr-run-flow (2026-10-23), there is no `jobs` table. The host keeps the engine's run commands in memory and launches them in order, at most `--max-runs` at once, shell runs included; there is no cap by default. `flow.json` pins the cap as `maxRuns` (`null` for none), and `--resume` keeps it unless `--max-runs` is given again. A run waiting for a slot is `queued: true` in `state.json`; one cut off before it launched is recorded `error: 'not launched'`, not wasted, and `--resume` starts it (Claude's call, 2026-10-23, open to Alex's review; see [[Run Flow Reference#Rules this command settles]]).
 
+As built (2026-12-06), the machine has one queue and one cap across every `lr-run-flow`, still with no `jobs` table and no worker. Each host joins a line in a `run_queue` table (`<data folder>/lamproom.db`) before it launches a run, and claims a slot in one immediate SQLite transaction. The app setting **Runs at once** (`maxRuns`, default 4, `0` for no limit; Settings → General) caps the agent and shell runs going at once on this machine; the runs past it wait their turn, first come, first served. `--max-runs` stays as one flow's own cap. A manual step and a parked run take no slot, and an automatic retry's backoff does not either: the retry joins the line once it is due. The cap is a setting, `maxRuns`, not an environment variable named `VIBE_MAX_RUNS`. A host that was killed leaves its rows until the next claim finds its pid gone, and a reused pid keeps them (a `ponytail:` note in `cli/src/run-queue.ts`). It is Claude's call (D1), open to Alex's review; the rules are in [[Run Flow Reference#The run queue]].
+
 ## Known bug
 
 Backlog 3.1 (**BUG**): *"`start_run` must not be completed before the child is spawned; a crash mid‑spawn currently loses the run."* `03` §7 repeats it.
@@ -96,3 +98,4 @@ As built in lr-run-flow (2026-10-23), a crash loses no run that way: the engine 
 - [[Execution Data Model]]
 - [[Escalation Timer]]
 - [[Import Job Lifecycle]]
+- [[Run Engine Gaps Handoff]]

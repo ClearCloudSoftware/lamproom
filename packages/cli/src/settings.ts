@@ -41,10 +41,12 @@ export interface ModelClasses { inUse: Profile; profiles: Record<Profile, Record
  * `projectsFolder`: where new projects are cloned; null for Lamproom's own, `DEFAULT_PROJECTS_FOLDER`.
  * `agents`: how each harness is run; app-wide, as it is about this machine, so no project overrides it.
  * `opencodeModels`: the only models an OpenCode step may run on; app-wide, as it is about money and privacy.
+ * `maxRuns`: the most agent and shell runs going at once on this machine across every flow (run-queue.ts); 0 for no limit.
  * `address`: where Lamproom's pages are reached, for the links Slack messages carry.
  */
 export interface AppSettings extends Settings {
   projectsFolder: string | null;
+  maxRuns: number;
   address: string;
   agents: Record<Harness, HarnessConfig>;
   modelClasses: ModelClasses;
@@ -194,6 +196,7 @@ const claudeCell = (model: string, effort: Effort): Record<Harness, ClassCell | 
 
 export const APP_DEFAULTS: AppSettings = {
   projectsFolder: null,
+  maxRuns: 4,
   address: 'http://localhost:3000',
   trust: 'normal',
   budget: { capUsd: null, alertAt: 80, onLimit: 'pause' },
@@ -226,6 +229,7 @@ const CHANNEL = 'a Slack channel, like #billing-alerts';
 const NUDGE = '1 to 120 minutes';
 export const ADDRESS = 'a web address, like http://localhost:3000';
 export const ADDRESS_RE = /^https?:\/\/[^\s/]+(\/\S*)?$/;
+export const MAX_RUNS = 'a whole number from 0 to 64; 0 for no limit';
 export const FOLDER = 'a folder path: absolute, or starting with ~/';
 /** An absolute path, or one from the home folder. */
 export const FOLDER_RE = /^(~\/|\/)\S/;
@@ -315,6 +319,7 @@ export const AppSettingsSchema = z.strictObject({
   ...shape,
   budget: budget(cap.nullable()),
   projectsFolder: z.string().trim().regex(FOLDER_RE, { error: FOLDER }).nullable(),
+  maxRuns: z.number({ error: MAX_RUNS }).int({ error: MAX_RUNS }).min(0, { error: MAX_RUNS }).max(64, { error: MAX_RUNS }),
   address: z.string().trim().regex(ADDRESS_RE, { error: ADDRESS }).transform((a) => a.replace(/\/+$/, '')),
   agents: z.strictObject(HARNESS_SCHEMAS),
   modelClasses: MODEL_CLASSES_SCHEMA,

@@ -20,7 +20,7 @@ export function analysisView(runsDir: string, run: string): AnalysisView {
   const r = readRun(runsDir, run);
   if (!r) return { run, status: 'failed', spentUsd: 0, error: 'the run is gone' };
   const base = { run, spentUsd: r.spentUsd };
-  if (r.status === 'starting' || r.status === 'running' || r.status === 'waiting') return { ...base, status: 'running' };
+  if (r.status === 'starting' || r.status === 'running' || r.status === 'queued' || r.status === 'waiting') return { ...base, status: 'running' };
   if (r.status === 'paused') return { ...base, status: 'paused', error: 'the run paused; see its page' };
   if (r.status === 'failed') return { ...base, status: 'failed', error: 'the run failed' };
   const file = r.artifacts.find((a) => a.type === 'proposal');

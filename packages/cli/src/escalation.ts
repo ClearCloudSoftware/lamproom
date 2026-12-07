@@ -193,7 +193,7 @@ export async function escalationTick(dataDir: string, runsDir: string, o: TickOp
     if (!e.closed) {
       if (open.has(key)) return;
       const st = status.get(key.slice(0, key.indexOf('/')));
-      const by: Where | null = st === 'running' || st === 'waiting' || st === 'starting' ? 'the terminal' : null;
+      const by: Where | null = st === 'running' || st === 'queued' || st === 'waiting' || st === 'starting' ? 'the terminal' : null;
       let closed: Escalated | undefined;
       update(dataDir, (s) => {
         const x = s.asks[key];

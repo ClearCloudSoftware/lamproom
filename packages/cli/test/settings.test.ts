@@ -220,3 +220,15 @@ test("settings resolve on the app's values with no type, or one PROJECT_TYPES do
   assert.ok(Object.values(resolveSettings(APP_DEFAULTS, 'bogus' as ProjectTypeId, {})).every((s) => s.from === 'app'));
   assert.ok(Object.values(resolveSettings(APP_DEFAULTS, 'toString' as ProjectTypeId, {})).every((s) => s.from === 'app')); // an inherited key is not a type
 });
+
+test('maxRuns defaults to 4 and takes 0 to 64', () => {
+  const data = temp();
+  assert.equal(readAppSettings(data).maxRuns, 4);
+  value(updateAppSettings(data, { maxRuns: 0 }));
+  assert.equal(readAppSettings(data).maxRuns, 0);
+  value(updateAppSettings(data, { maxRuns: 64 }));
+  for (const bad of [65, -1, 1.5, '2']) {
+    assert.deepEqual(updateAppSettings(data, { maxRuns: bad as number }), { ok: false, status: 400, error: 'a whole number from 0 to 64; 0 for no limit' });
+  }
+  assert.equal(readAppSettings(data).maxRuns, 64);
+});
