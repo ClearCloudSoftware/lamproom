@@ -237,6 +237,16 @@ test('the summary falls back to the last thinking and skips a zero failure count
   assert.ok(!out.some((l) => l.includes('tool calls failed')));
 });
 
+test('the last message reaches the terminal without control characters', async () => {
+  const events: NormalizedEvent[] = [
+    { type: 'assistant_text', text: 'done\x1b[2J\x07' },
+    { type: 'result', usage: ZERO_USAGE },
+  ];
+  const { out, deps } = setup(() => new ReplayProvider({ events }));
+  await runAgent(['task.yaml'], deps);
+  assert.equal(out.at(-2), '-- last message: done?[2J?');
+});
+
 // --- asking ------------------------------------------------------------------
 
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };

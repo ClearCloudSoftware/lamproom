@@ -12,6 +12,12 @@ export interface Prompts {
   input: typeof input;
 }
 
+/**
+ * `text` as a terminal may show it. Agents, checks and boxes choose some of what Lamproom prints, so their control
+ * characters (escapes, a carriage return) would drive the terminal: each becomes `?`. Tabs and newlines stay.
+ */
+export const printable = (text: string): string => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '?');
+
 /** For a run with no terminal: the agent is told, and carries on. */
 export const noTerminal: Answerer = async () => {
   throw new Error('No one can answer questions in this run.');
@@ -27,7 +33,7 @@ export function parseTyped(q: Question, raw: string): { ok: true; value: AnswerV
 }
 
 async function askOne(p: Prompts, q: Question, signal: AbortSignal): Promise<AnswerValue> {
-  const message = q.help ? `${q.prompt}\n  ${q.help}\n` : q.prompt;
+  const message = printable(q.help ? `${q.prompt}\n  ${q.help}\n` : q.prompt);
   const required = q.required !== false;
   const skip = required ? [] : [{ name: 'Skip', value: null }];
   const ctx = { signal };
@@ -40,12 +46,12 @@ async function askOne(p: Prompts, q: Question, signal: AbortSignal): Promise<Ans
       );
     case 'single_select':
       return p.select<string | null>(
-        { message, theme, choices: [...(q.options ?? []).map((o) => ({ name: o.label, value: o.value })), ...skip] },
+        { message, theme, choices: [...(q.options ?? []).map((o) => ({ name: printable(o.label), value: o.value })), ...skip] },
         ctx,
       );
     case 'multi_select': {
       const picked = await p.checkbox<string>(
-        { message, required, choices: (q.options ?? []).map((o) => ({ name: o.label, value: o.value })) },
+        { message, required, choices: (q.options ?? []).map((o) => ({ name: printable(o.label), value: o.value })) },
         ctx,
       );
       return picked.length ? picked : null;

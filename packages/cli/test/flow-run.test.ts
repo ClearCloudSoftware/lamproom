@@ -1260,6 +1260,14 @@ test('a refused host is shown and kept in egress.jsonl', async (t) => {
   assert.deepEqual(readFileSync(join(s.runDir, 'egress.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), [denied]);
 });
 
+test('text a box chose reaches the terminal without control characters; egress.jsonl keeps it as sent', async (t) => {
+  const denied: ProxyEvent = { kind: 'denied', host: 'example.com', reason: 'the TLS name is \x1b]52;c;aGk=\x07\r' };
+  const s = normalSetup(t, ONE_BUILD, {}, fakeProxy({ events: [denied] }));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes('-- sandbox: refused example.com: the TLS name is ?]52;c;aGk=??'), s.out.join('\n'));
+  assert.deepEqual(readFileSync(join(s.runDir, 'egress.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), [denied]);
+});
+
 test('a failed docker step can be retried with a host let through first; the proxy allows it and the run pins it', async (t) => {
   const s = normalSetup(t, ONE_PLAN, { plan: ['error', 'pass'] });
   const asked: Question[][] = [];

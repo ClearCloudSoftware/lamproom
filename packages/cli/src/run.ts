@@ -13,7 +13,7 @@ import type { connectBox, openBox, openRunProxy, pruneProxyNetworks } from '@lam
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import type { Answerer } from './ask/broker.ts';
-import { noTerminal, terminalAnswerer } from './ask/terminal.ts';
+import { noTerminal, printable, terminalAnswerer } from './ask/terminal.ts';
 import { loadConfig, SKILLS_PLUGIN } from './config.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import type { Adapter, RunConfig } from './config.ts';
@@ -143,8 +143,9 @@ export function summaryLines(failedTools: number, last?: string): string[] {
 }
 
 export async function runAgent(args: string[], deps: RunDeps): Promise<number> {
-  const print = deps.print ?? console.log;
-  const printErr = deps.printErr ?? console.error;
+  // The agent chooses some of the text shown, its last message for one.
+  const print = (line: string) => (deps.print ?? console.log)(printable(line));
+  const printErr = (line: string) => (deps.printErr ?? console.error)(printable(line));
   const signals = deps.signals ?? process;
   const exit = deps.exit ?? process.exit;
   const now = deps.now ?? (() => new Date());

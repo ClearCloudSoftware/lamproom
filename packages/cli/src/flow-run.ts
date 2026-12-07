@@ -13,7 +13,7 @@ import { advance, entries, GIT, newFlowState } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
-import { noTerminal, terminalAnswerer } from './ask/terminal.ts';
+import { noTerminal, printable, terminalAnswerer } from './ask/terminal.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
@@ -73,9 +73,11 @@ const DECISION_LABELS: Record<Decision, string> = {
   fail: 'Fail the flow',
 };
 
-export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
-  const print = deps.print ?? console.log;
-  const printErr = deps.printErr ?? console.error;
+export async function runFlow(args: string[], given: RunDeps): Promise<number> {
+  // Agents, checks and the proxy choose some of the text shown: every line from here on, resume's and drive's too.
+  const print = (line: string) => (given.print ?? console.log)(printable(line));
+  const printErr = (line: string) => (given.printErr ?? console.error)(printable(line));
+  const deps: RunDeps = { ...given, print, printErr };
   const now = deps.now ?? (() => new Date());
   const usage = () => {
     USAGE.forEach((l) => printErr(l));
