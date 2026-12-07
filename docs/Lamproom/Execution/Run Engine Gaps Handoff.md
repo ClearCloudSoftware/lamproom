@@ -64,6 +64,8 @@ Taken while building, in the order they were made. Each is Claude's call, open t
 | 17 | Picking a **Class** empties **Model**, and typing a model empties **Class** | A step names one or the other | Clearing a typed model does not bring the class back |
 | 18 | A manual step shows its instructions and a `manual` chip on the canvas (3 lines beyond the plan) | The node otherwise read "nothing to do yet" with a model chip | None |
 
+Rulings 12 and 14 wait on your decision, with the alternatives: [[Deferred Work#Run engine open questions]].
+
 ## Tests and what was not checked
 
 - `pnpm test:packages` (2026-12-07, after the second review's fixes): 1143 tests, 1135 pass, 0 fail, 8 skipped. *Cleans up the config dir on failure* (`packages/adapters/test/opencode-provider.test.ts`), which failed on 2026-12-06 as it did before this branch, passed.
@@ -100,6 +102,10 @@ What this work left unfixed or open is in [[Deferred Work#Run engine gaps]], the
 ## Merging
 
 `docs/Lamproom/Deferred Work.md` in the shared `dev` checkout holds an uncommitted section for the Docker egress proxy, and this branch edits the committed copy. Keep both when merging.
+
+The migrations clash with `feature/skills-library`. This branch adds `0004_run-queue.sql` and `0005_flow-versions.sql` in `packages/cli/drizzle/`, and that branch adds `0004_plugins.sql`; both change `meta/_journal.json` and add a `meta/0004_snapshot.json`. Whichever branch merges second drops its own migrations (the SQL files, their snapshots and their journal entries), then runs `pnpm db:generate` again on the merged `schema.ts`.
+
+Until then, try either branch's app against a copy of the data folder, not the real one. Drizzle applies only the migrations newer than the last one a database has run, so a real `lamproom.db` that ran one branch's migrations could skip the other's, or fail when a regenerated migration creates a table that already exists.
 
 ## Related
 
