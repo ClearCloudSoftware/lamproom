@@ -151,7 +151,7 @@ Flow Design is where you define the *recipe* a task follows: a graph of steps, e
 |---|---|
 | Flow (recipe) | A reusable YAML file, `<name>.yaml`, named by its file name. It names no folder or task; each run gives them with `--folder` and `--task`. |
 | Step | An entry under `steps:`. Its key is its only name and must match `^[a-z0-9][a-z0-9_-]*$`. |
-| Agent step, shell step | A step with `shell:` is a shell step, or *check*: a plain command whose exit code is the verdict. Any other step is an agent step and needs a `prompt`, `skill`, or `system_prompt`. |
+| Agent step, shell step, manual step | A step with `shell:` is a shell step, or *check*: a plain command whose exit code is the verdict. A step with `manual:` is a manual step: a person does what it says and answers **Done** or **Not done**. Any other step is an agent step and needs a `prompt`, `skill`, or `system_prompt`. |
 | Route | `{ from, to, condition }` in the top-level `edges:` list. `condition` is `always` (the default), `on_pass`, or `on_fail`. At most one route goes from one step to another. |
 | Outcome | `pass` or `fail`. A shell step's exit code sets it; an agent step sets it with the `set_outcome` tool. A missing outcome is never a pass. |
 | Rework route | An `on_fail` route to its own step, or to a step that reaches it along `always` and `on_pass` routes. The only loops a flow may have. |
@@ -159,7 +159,7 @@ Flow Design is where you define the *recipe* a task follows: a graph of steps, e
 | Approval gate | `gate: approval` on a step: when its run ends, the step waits for a person. |
 | `budget_usd` | The required top-level ceiling for the whole flow, in dollars. `0` means no ceiling. |
 | `max_attempts` | How many times rework may run a step, counting the first run (default 3). Valid only on a step that a rework route leads back to. |
-| Flow version | In the design, an immutable snapshot that every save creates. As built, there are no versions: a run pins its loaded flow in `flow.json`. |
+| Flow version | In the design, an immutable snapshot that every save creates. As built (2026-12-06), every saved text of a recipe is kept as a numbered version in SQLite, and a run records the version it started on in `flow.json`. A run still pins its own loaded copy. |
 
 ### How it works
 
@@ -176,7 +176,7 @@ At run time, the engine resolves routes in this order:
 5. Gates also open on a fail that no route handles, on a missing declared output (`did not write: <types>`), and on a conditional step that reported no outcome (`no outcome reported`).
 6. The flow ends `done` when no step is pending, running, or waiting at a gate. Only **Fail the flow** ends it `failed`.
 
-The design versions every edit and pins running tasks to theirs (`tasks.flow_id`). As built, a save writes the file in place, and pinning protects running work instead: each run stores its loaded flow in `runs/<stamp>-<flow name>/flow.json`, and `--resume` never re-reads the YAML. Skills and plugins aren't pinned; every launch reads them afresh.
+The design versions every edit and pins running tasks to theirs (`tasks.flow_id`). As built, a save still writes the YAML file in place, and pinning protects running work: each run stores its loaded flow in `runs/<stamp>-<flow name>/flow.json`, and `--resume` never re-reads the YAML. Skills and plugins aren't pinned; every launch reads them afresh. As built (2026-12-06), each saved text is also kept as a version in `lamproom.db`, and `flow.json` names the version the run started on (Claude's call, open to Alex's review; see *Limits and status*).
 
 ### Configure and use
 
@@ -213,19 +213,20 @@ To edit a flow on the **Flow Design** screen, follow these steps:
 1. Run `pnpm dev`, and then open `http://localhost:3000/flows`.
 2. In the library, select a flow, or enter a name and click **New flow**. A new file holds only `budget_usd: 0`.
 3. To draw a route, drag from a step's right edge to another step. To change its condition, click its label; an `always` route shows its label only while you have it selected. To remove the selected step or route, press `Delete`.
-4. To edit a step, select it and use the inspector. To edit the flow's **Budget**, **Starts at** (`entry`), and `defaults`, click the empty canvas.
+4. To edit a step, select it and use the inspector. A step is an agent, a shell command or a person (**Runs**). An agent step has **Class**, **Permissions** and **Skills** groups beside its model and prompt. To edit the flow's **Budget**, **Starts at** (`entry`), `defaults` (with **Class**) and **Sandbox**, click the empty canvas.
 5. Read the validation strip, which runs the check a quarter of a second after your last edit. To jump to a problem, click its row.
-6. Click **Save**, or press `⌘S`. **Save** is disabled when nothing has changed, while the check runs or finds an error, and when the file changed on disk since you opened it.
+6. Click **Save**, or press `⌘S`. **Save** is disabled when nothing has changed, while the check runs or finds an error, and when the file changed on disk since you opened it. Each save is kept as a version. **History** lists them with the runs and spend of each; **View** shows one, and **Restore** loads it into the editor as an edit, which **Save** then makes the newest version.
 
 To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Work in** (the repo folder itself, or a task workspace with its own worktree and branch), **Task**, and an optional **Budget**, tick *run even with uncommitted changes in the folder* if you want a run on a folder with uncommitted changes, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
 
 ### Limits and status
 
 - **Built:** the `lr-run-flow` loader and validator (2026-10-23), the designer at `/flows` (2026-10-24), and the prompt-file editor and **Run** button (2026-11-10).
-- **No versions, adoption, or projects.** The designer hashes each file only to refuse a save over a changed file. No run records the hash, so you can't group runs or cost by version.
-- **No `manual` step kind.** For a person's sign-off, use `shell: "true"` with `gate: approval`.
+- **Versions, as built (2026-12-06).** Every saved text of a recipe is a row of `flow_versions` in `<data folder>/lamproom.db`, numbered 1, 2, 3 per file path. **Save** first records the file as it is on disk when it was edited by hand since the last version, then the new text. A run records the version it started on as `recipe` in `flow.json`, recording a hand edit as a new version first, and the runs page shows `<flow> v<n>`. The YAML file stays the copy `lr-run-flow` reads, and a version is a record, not a branch: there is no adoption and no project holds one. Restore never changes the file until you Save. Claude's call (D6), open to Alex's review.
+- **Manual steps, as built (2026-12-06).** `manual: <what the person does>` is a step that runs nothing: it asks whoever answers the run (the terminal, or the runs page under `--page`) **Done** or **Not done**, with a note. The question also reaches Slack, but only for a run started with `--page`, with Slack connected, after the project's escalation minutes, and a question that looks like it holds a secret goes as a link to Lamproom only. Claude's call (D5), open to Alex's review; the rules are in [[Run Flow Reference#Manual steps]]. A `shell: "true"` step with `gate: approval` still works as a sign-off.
+- **No adoption or projects.** No project holds a flow, so nothing points a project at a version, and no screen groups cost by version yet.
 - **No known-types list.** A typo in `requires` fails as *no step before it produces that*. Capability-contract, provider-match, and tool-intersection checks aren't built.
-- **The sandbox key is per flow, and the project's isolation is its floor** (2026-11-13): the key may keep that tier or make it stricter, never weaker ([[Repository Trust And Sandboxing#Built]]). The top-level `sandbox:` key sets `runtime` (`docker` by default, or `opensandbox`), `image`, `env`, `egress`, and `credentials`; a per-step `sandbox` is an unknown key. The designer has no field for it and keeps it as written.
+- **The sandbox key is per flow, and the project's isolation is its floor** (2026-11-13): the key may keep that tier or make it stricter, never weaker ([[Repository Trust And Sandboxing#Built]]). The top-level `sandbox:` key sets `runtime` (`docker` by default, or `opensandbox`), `image`, `env`, `egress`, and `credentials`; a per-step `sandbox` is an unknown key. The designer edits it since 2026-12-06: a **Sandbox** block on the flow's own fields holds **Runs in**, **Image**, and **Env**, or **Egress** and **Credentials** (D7, Claude's call, open to Alex's review).
 - **Placeholders aren't filled.** `{{…}}` reaches the agent as written.
 - **Designed, not built:** the designer's draft-mode switch (draft mode itself is a project setting, below), `board_order` board columns, the library's domains, authors, variants, preview, and **Use this flow**, and the *unattended and unsandboxed* flag. The built library has search and a shape glyph derived from the routes.
 - **Local only.** `pnpm dev` and `pnpm start` listen on 127.0.0.1 only. The flows API returns `403` unless the request's `Host` is `localhost`, `127.0.0.1`, or `[::1]`, and a request made by another site's page is refused, read or write.
@@ -267,7 +268,7 @@ Execution is the part of Lamproom that moves a task through its flow. It runs ea
 
 **Only a work outcome picks the next edge.** A shell step's exit code is its outcome: `0` sets `pass`, and anything else sets `fail`. An agent step's outcome is what it reported with the `set_outcome` tool, else the provider's `RunResult.outcome`, else none. A missing outcome is never a pass: if a step has an `on_pass` or `on_fail` route and reports nothing, it waits at a gate with the reason `no outcome reported`. At a verdict gate, your decision wins: **Approve (pass)** sets `pass` and **Reject (fail)** sets `fail`, whatever the agent concluded.
 
-An infra failure never reaches the engine as a `fail`, and it never uses up an attempt. In the design, the runner classifies it. A transient failure (rate limited, overloaded, network error, killed by a signal) is retried as the same attempt after 30 s, 2 min, and 8 min, and anything else blocks the task. As built in `lr-run-flow` (2026-10-23), nothing retries automatically. The run is marked wasted and its step waits at a *run failed* gate, where **Retry this step** reruns the same attempt. For a shell step, exit `126`, exit `127`, exit `137` (killed, usually out of memory, on every tier), or a death by a signal is a setup failure, not a `fail`; under a sandbox (2026-11-10), so is exit `125`.
+An infra failure never reaches the engine as a `fail`, and it never uses up an attempt. In the design, the runner classifies it. A transient failure (rate limited, overloaded, network error, killed by a signal) is retried as the same attempt after 30 s, 2 min, and 8 min, and anything else blocks the task. As built in `lr-run-flow` (2026-10-23), nothing retried automatically: the run was marked wasted and its step waited at a *run failed* gate, where **Retry this step** reruns the same attempt. As built (2026-12-06), an agent run whose error text reads as a rate limit, an overload or a network error runs again as the same attempt after 30 s, 2 min and 8 min, printing `-- <step>: retrying in 30 s (1 of 3)`. Each failed run is wasted and uses no attempt, and the fourth failure in a row opens the gate, `run failed: <error>; retried 3 times`. Shell steps, timeouts and stops never retry, and every other agent failure opens the gate at once (D2, Claude's call, open to Alex's review). For a shell step, exit `126`, exit `127`, exit `137` (killed, usually out of memory, on every tier), or a death by a signal is a setup failure, not a `fail`; under a sandbox (2026-11-10), so is exit `125`.
 
 When a run ends without an error, `lr-run-flow` checks the following, in order, and the first match wins:
 
@@ -329,7 +330,7 @@ To run a flow from the terminal, follow these steps:
 
 4. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
 
-To steer a run from the browser, start it with `--page`, or click **+ New run** on `/runs`. The page then offers **Approve**, **Send back**, **Retry**, and **Fail** at each gate; the first answer, terminal or page, wins. **Stop run** works on any run whose host is alive.
+To steer a run from the browser, start it with `--page`, or click **+ New run** on `/runs`. The page then offers **Approve**, **Send back**, **Retry**, and **Fail** at each gate; the first answer, terminal or page, wins. **Stop run** works on any run whose host is alive. Since 2026-12-06 the page also offers **Pause**, which lets the runs going finish and starts nothing new, and, on a run that is still going, **Stop this run**, which ends only that run. **Settings → General → Runs at once** sets how many runs go at once on this machine.
 
 With Slack connected (**Settings → Connections → Escalation channels**), a question that waits longer than the project's escalation minutes is also posted to its Slack channel. Slack never shows a typed (text or number) answer, and a question that looks like it holds a secret is posted as a link to Lamproom only.
 
@@ -343,8 +344,14 @@ pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--pa
 
 - **Built (2026-10-23):** the engine and the `lr-run-flow` host, with fan-out, joins, conditional routes, approval gates, rework with `max_attempts` escalation, fingerprints, shell checks, the `requires` and `produces` contract, `budget_usd`, `--max-runs`, and `--resume`.
 - **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-clean-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
-- **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, automatic infra retries with backoff, task statuses such as `blocked`, and parking and resuming an agent session.
-- **Not built:** Cancel, Pause after the current run, and a Stop for a single run. Ctrl+C and **Stop run** stop every run; each cut-off run is wasted and `--resume` reruns it at the same attempt.
+- **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, task statuses such as `blocked`, and Cancel.
+- **Built on 2026-12-06 (Claude's calls D1 to D6, open to Alex's review; the handoff is [[Run Engine Gaps Handoff]]):**
+  - **Retries:** a rate limit, an overload or a network error on an agent run reruns the same attempt after 30 s, 2 min and 8 min, up to 3 times (D2).
+  - **A queue and a cap:** one `run_queue` table in `lamproom.db` lines up the agent and shell runs of every `lr-run-flow` on this machine, and the app setting **Runs at once** (`maxRuns`, default 4, `0` for no limit) caps how many go at once. It is a table and a cap, not the `jobs` table or a worker (D1).
+  - **Stop one run and Pause:** **Stop this run** on the runs page ends one run as `stopped by you`, and its step waits at a *run failed* gate for **Retry** or **Fail**. **Pause** lets the runs going finish, starts nothing new and ends the flow `paused`, exit 3 (D3).
+  - **Park and resume:** an agent's question left unanswered for 20 minutes parks the run, which then holds no slot and bills nothing; the answer resumes the same attempt (D4).
+  - **Manual steps** (D5) and **flow versions** (D6): see *Flow Design*.
+- **Not built:** Cancel, a Pause that keeps a run's process suspended, and parking an approval question (a Trusted project's *ask before edits*). Ctrl+C and **Stop run** still stop every run, which `--resume` reruns at the same attempt without asking, unless the agent was waiting on a question: that run parks instead.
 - **Known deviation:** the design principle "routes never spawn" doesn't hold. `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`. Nothing records this as a decision; it is listed in [[Deferred Work#Run flow rough edges]].
 - **Open to review:** many `lr-run-flow` rules are Claude's calls (2026-10-23), such as the one-`on_fail`-route rule and an escalation discarding everything below its target.
 

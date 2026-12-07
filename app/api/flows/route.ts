@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   if (no) return no;
   const input = Create.safeParse(await body(request));
   if (!input.success) return Response.json({ error: input.error.issues[0].message }, { status: 400 });
-  const file = createFlow(flowsDir(), input.data.name, undefined, modelRules(dataDir()));
+  const file = createFlow(flowsDir(), input.data.name, undefined, modelRules(dataDir()), dataDir());
   if (!file) return Response.json({ error: `${input.data.name}.yaml already exists` }, { status: 409 });
   return Response.json(file, { status: 201 });
 }

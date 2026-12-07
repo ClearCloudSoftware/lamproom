@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { checkFlow, createFlow, draftFlow, listFlows, readFlow, readPrompt, saveFlow, toYaml, writePrompt } from '../src/flow-files.ts';
+import { listVersions } from '../src/flow-versions.ts';
 import { DELIVERY, flowProject } from './fixtures/flow.ts';
 
 /** A recipe written by hand: aligned comments, flow style, a comment on its own line. */
@@ -168,4 +169,52 @@ test('a prompt path under a regular file is refused, not thrown', () => {
   assert.equal(readPrompt(dir, 'p.md/x.md'), undefined);
   assert.equal(writePrompt(dir, 'p.md/x.md', 'x', null).ok, false);
   assert.equal(readFileSync(join(dir, 'p.md'), 'utf8'), 'text');
+});
+
+test('a save keeps the hand-edited file as a version first, then the saved text', () => {
+  const dir = flowProject(DELIVERY);
+  const data = mkdtempSync(join(tmpdir(), 'lr-data-'));
+  const path = join(dir, 'a.yaml');
+  const made = createFlow(dir, 'a', DELIVERY, undefined, data)!;
+  assert.deepEqual(made.saved && [made.saved.version, made.saved.by], [1, 'designer']);
+  writeFileSync(path, readFileSync(path, 'utf8') + '# by hand\n');
+  const file = readFlow(dir, 'a', undefined, data)!;
+  assert.equal(file.saved, null);
+  const d = parse(file.text) as Draft;
+  d.budget_usd = 3;
+  const saved = saveFlow(dir, 'a', d, file.version, undefined, data);
+  assert.ok(saved.ok, JSON.stringify(saved));
+  assert.equal(saved.file.saved?.version, 3);
+  assert.deepEqual(listVersions(data, path).map((v) => [v.version, v.by]), [[3, 'designer'], [2, 'disk'], [1, 'designer']]);
+  assert.equal(readFlow(dir, 'a', undefined, data)!.saved?.version, 3);
+});
+
+test('a new recipe whose version cannot be recorded is not created: nothing is left behind, and the name stays free', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-flows-'));
+  const notAFolder = join(dir, 'data');
+  writeFileSync(notAFolder, ''); // a data "folder" that is a file: the database cannot open
+  assert.throws(() => createFlow(dir, 'a', DELIVERY, undefined, notAFolder));
+  assert.equal(existsSync(join(dir, 'a.yaml')), false);
+  assert.ok(createFlow(dir, 'a', DELIVERY, undefined, mkdtempSync(join(tmpdir(), 'lr-data-')))?.saved);
+});
+
+test('without a data folder nothing is recorded, and saved is null', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-flows-'));
+  assert.equal(createFlow(dir, 'a')!.saved, null);
+});
+
+test('a recipe with no version reads as not versioned yet, one edited by hand as versioned but not current, and a broken database is not fatal', () => {
+  const dir = flowProject(DELIVERY);
+  const data = mkdtempSync(join(tmpdir(), 'lr-data-'));
+  const path = join(dir, 'a.yaml');
+  writeFileSync(path, DELIVERY);
+  const fresh = readFlow(dir, 'a', undefined, data)!;
+  assert.deepEqual([fresh.saved, fresh.versioned], [null, false]);
+  assert.deepEqual(listVersions(data, path), [], 'a read writes nothing');
+  createFlow(dir, 'b', DELIVERY, undefined, data);
+  const b = join(dir, 'b.yaml');
+  writeFileSync(b, readFileSync(b, 'utf8') + '# by hand\n');
+  const edited = readFlow(dir, 'b', undefined, data)!;
+  assert.deepEqual([edited.saved, edited.versioned], [null, true]);
+  assert.deepEqual(readFlow(dir, 'b', undefined, join(data, 'lamproom.db'))!.saved, null); // a data "folder" that is a file: the database cannot open
 });

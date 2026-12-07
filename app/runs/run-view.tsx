@@ -2,9 +2,11 @@
 /** One run (docs/mockups/run-viewer.html): its summary, flow bar, what waits on you, its log, and the side panel. */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Pause, Square } from 'lucide-react';
+import { INFRA_RETRIES } from '../../packages/core/src/flow/engine.ts';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
-import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, resumeRun, runQuery, stopRun } from './api.ts';
+import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, pauseRun, resumeRun, runQuery, stopRun } from './api.ts';
 import type { RunDetail, StepLog } from './api.ts';
 import type { ApiError } from '../flows/api.ts';
 import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
@@ -18,6 +20,8 @@ const span = (from?: string, to?: string) => {
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 };
 const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
+/** A step whose agent parked on a question: nothing runs until a person answers it. */
+const PARKED = 'waits for your answer';
 /** A step's cell, from its engine state. */
 const CELL: Record<string, string> = { pending: 'pending', running: 'running', awaiting_approval: 'gate', done: 'done', failed: 'fail', skipped: 'pending' };
 const stepOfAsk = (a: PageAsk) => /^-- (\S+) asks:/.exec(a.heading)?.[1] ?? /^(\S+):/.exec(a.questions[0]?.prompt ?? '')?.[1];
@@ -61,6 +65,7 @@ export function RunView({ name }: { name: string }) {
   const questions = asks.filter((a) => !isGate(a));
   const lost = runs.isError || logs.isError || (pushLost && live);
   const waitingOnYou = run.steps.filter((s) => s.state === 'awaiting_approval');
+  const parked = run.steps.filter((s) => s.parked);
 
   return (
     <div className="rv">
@@ -69,17 +74,19 @@ export function RunView({ name }: { name: string }) {
         {run.steps.map((s) => {
           const runsOf = run.runs.filter((r) => r.step === s.name);
           const last = runsOf.at(-1);
-          const tip = [s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
+          const tip = [s.parked ? PARKED : s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
           return (
-            <button key={s.name} type="button" className={`rv-cell ${CELL[s.state] ?? 'pending'}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
+            <button key={s.name} type="button" className={`rv-cell ${s.parked ? 'gate' : (CELL[s.state] ?? 'pending')}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
               {s.name}
               {s.attempts > 1 && <span className="n">×{s.attempts}</span>}
-              <small>{s.kind === 'shell' ? 'shell' : s.model}{last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}</small>
+              <small>{s.kind === 'ai' ? s.model : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of ${INFRA_RETRIES}` : ''}</small>
             </button>
           );
         })}
       </nav>
       {lost && <div className="rv-banner lost">⋯ lost the connection to the run; retrying, and the log catches up when it is back</div>}
+      {run.status === 'queued' && <div className="rv-banner">Waiting for a free run slot on this machine. Settings → General → Runs at once sets how many run together.</div>}
+      {run.pausing && <div className="rv-banner">Pausing: the runs going now finish, and nothing new starts.</div>}
       {gates.map((a, i) => (
         <Gate key={a.id} run={run} ask={a} logs={logs.data} keys={i === 0} onCompare={() => setComparing(true)} />
       ))}
@@ -91,6 +98,11 @@ export function RunView({ name }: { name: string }) {
       {run.status === 'paused' && waitingOnYou.length > 0 && (
         <div className="rv-banner">
           <b>{waitingOnYou.map((s) => s.name).join(', ')}</b> waits for a decision; resume the run to take it.
+        </div>
+      )}
+      {run.status === 'paused' && parked.length > 0 && (
+        <div className="rv-banner">
+          <b>{parked.map((s) => s.name).join(', ')}</b> waits for your answer; resume the run to give it.
         </div>
       )}
       <div className="rv-body">
@@ -242,6 +254,8 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
   const totals = totalsOf(lines);
   const estimate = step?.kind === 'ai' ? estimateUsd(step.model, totals) : undefined;
   const mine = questions.filter((q) => stepOfAsk(q) === shown?.step);
+  const queryClient = useQueryClient();
+  const stopOne = useMutation({ mutationFn: (id: number) => stopRun(run.name, id), onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['run', run.name] }) });
   const toggle = (k: string) => setOn((s) => (s.has(k) ? new Set([...s].filter((x) => x !== k)) : new Set([...s, k])));
   const visible = (e: Entry) => (e.kind === 'line' ? on.has(e.filter) || (e.filter === 'other' && !on.has('raw')) : on.has('tools') || (e.kind === 'tool' && e.ok === false && on.has('errors')));
 
@@ -261,6 +275,17 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
             </button>
           ))}
         </span>
+        {record?.live && (
+          <button
+            type="button"
+            className="act danger"
+            disabled={stopOne.isPending}
+            onClick={() => window.confirm(`Stop ${record.step} #${record.attempt}? It waits for you to Retry or Fail.`) && stopOne.mutate(record.id)}
+          >
+            <Square size={14} /> Stop this run
+          </button>
+        )}
+        {stopOne.error && <em className="in-err">{stopOne.error.message}</em>}
         <span className="sp" />
         <span className="rv-filters">
           {FILTERS.map((f) => (
@@ -275,7 +300,7 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
       </div>
       {step && (
         <div className="rv-chips">
-          <span className="chip">{step.kind === 'shell' ? `shell · ${step.command}` : [step.adapter, step.model, step.effort].filter(Boolean).join(' · ')}</span>
+          <span className="chip">{step.kind === 'shell' ? `shell · ${step.command}` : step.kind === 'manual' ? `manual · ${step.instructions}` : [step.adapter, step.model, step.effort].filter(Boolean).join(' · ')}</span>
           {step.class && <span className="chip">{step.class} in {step.profile}</span>}
           {record && <span className="chip">attempt {record.attempt} of {step.maxAttempts}</span>}
           {record?.outcome && <span className={`chip ${record.outcome === 'fail' ? 'bad' : 'out'}`}>{record.outcome}</span>}
@@ -528,7 +553,10 @@ function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
           <span>folder</span>
           <span title={run.folder}>{run.folder.replace(/^\/Users\/[^/]+/, '~')}</span>
           <span>flow</span>
-          <span>{run.flow} · pinned copy</span>
+          <span>
+            {run.flow}
+            {run.recipe && ` v${run.recipe.version}`} · pinned copy
+          </span>
           <span>decisions</span>
           <span>{run.page ? 'here and in its terminal' : 'its terminal only'}</span>
         </div>
@@ -574,9 +602,10 @@ export function RunActions({ run }: { run: RunDetail }) {
   const queryClient = useQueryClient();
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['run', run.name] });
   const stop = useMutation({ mutationFn: () => stopRun(run.name), onSuccess: refresh });
+  const pause = useMutation({ mutationFn: () => pauseRun(run.name), onSuccess: refresh });
   // `over`: Resume anyway, past an ask-me-first project's monthly cap.
   const resume = useMutation({ mutationFn: ({ budget, over }: { budget?: number; over?: boolean }) => resumeRun(run.name, budget, over), onSuccess: refresh });
-  const error = stop.error?.message ?? resume.error?.message;
+  const error = stop.error?.message ?? pause.error?.message ?? resume.error?.message;
   const askOver = (resume.error as ApiError | null)?.askOver;
   return (
     <>
@@ -603,6 +632,11 @@ export function RunActions({ run }: { run: RunDetail }) {
             Resume with more budget…
           </button>
         </>
+      )}
+      {LIVE.has(run.status) && !run.pausing && (
+        <button type="button" className="act" disabled={pause.isPending} onClick={() => pause.mutate()}>
+          <Pause size={14} /> Pause
+        </button>
       )}
       {LIVE.has(run.status) && (
         <button type="button" className="act danger" disabled={stop.isPending} onClick={() => window.confirm('Stop this run? --resume or Resume continues it.') && stop.mutate()}>

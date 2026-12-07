@@ -2,7 +2,7 @@
  * The flow designer's view of lr-run-flow's run folders: `runs/<stamp>-<flow>/`, each with its pinned `flow.json`,
  * its `state.json`, and one `<NNN>-<step>.jsonl` log per step run, a line per event as the adapter emitted it.
  */
-import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
 import { hostGit } from '@lamproom/adapters';
@@ -13,12 +13,22 @@ import type { FlowConfig } from './flow-config.ts';
 import { findProject } from './isolation.ts';
 
 /**
- * `running`: its host is alive. `waiting`: alive, and asking the page. `paused`: no host, not ended, so
+ * `running`: its host is alive. `queued`: alive, with every run waiting for a free slot on this machine (Runs at once).
+ * `waiting`: alive, and asking the page. `paused`: no host, not ended, so
  * `--resume` continues it (stopped, paused at a gate, over budget, or crashed). `starting`: no state yet.
  */
-export type RunStatus = 'starting' | 'running' | 'waiting' | 'paused' | 'done' | 'failed';
+export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** `folder`: where the run works; `spentUsd`: what its step runs cost so far. */
-export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number }
+/** The recipe version a run started on: its file's path and the version number (flow-versions.ts); absent when none was recorded. */
+export interface RunRecipe { path: string; version: number }
+export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; recipe?: RunRecipe }
+
+/** `recipe` of a run's pin, read for the pages; undefined for a run from before versions, or one whose database failed. */
+function recipeOf(pin: { config?: { yamlPath?: string }; recipe?: { version?: unknown } } | undefined): RunRecipe | undefined {
+  const version = pin?.recipe?.version;
+  const path = pin?.config?.yamlPath;
+  return typeof path === 'string' && typeof version === 'number' && Number.isInteger(version) && version > 0 ? { path, version } : undefined;
+}
 /** One step run's log: `lines` are its JSONL lines parsed, the unreadable ones left out. */
 export interface StepLog { run: number; step: string; lines: Record<string, unknown>[] }
 
@@ -44,10 +54,10 @@ export function listRuns(runsDir: string): RunSummary[] {
     .sort()
     .reverse()
     .map((name) => {
-      const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string } } | undefined;
+      const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string; yamlPath?: string }; recipe?: { version?: unknown } } | undefined;
       const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
       const spentUsd = (state?.runs ?? []).reduce((n, r) => n + countedCost(r.costUsd), 0);
-      return { name, flow: pin?.config?.name ?? '', status: statusOf(join(runsDir, name)), folder: pin?.config?.folder ?? '', spentUsd };
+      return { name, flow: pin?.config?.name ?? '', status: statusOf(join(runsDir, name)), folder: pin?.config?.folder ?? '', spentUsd, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
     });
 }
 
@@ -104,19 +114,20 @@ const asksOf = (dir: string): PageAsk[] =>
           return a.success ? [a.data] : [];
         })
     : [];
-const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean } | undefined;
+const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean; pausing?: boolean; queued?: boolean } | undefined;
 
 function statusOf(dir: string): RunStatus {
   const state = json(join(dir, 'state.json')) as { status?: string } | undefined;
   if (!state) return alive(hostOf(dir)?.pid) ? 'starting' : 'paused';
   if (state.status === 'done' || state.status === 'failed') return state.status;
   if (!alive(hostOf(dir)?.pid)) return 'paused';
-  return asksOf(dir).length ? 'waiting' : 'running';
+  if (asksOf(dir).length) return 'waiting';
+  return hostOf(dir)?.queued ? 'queued' : 'running';
 }
 
 export interface StepView {
   name: string;
-  kind: 'ai' | 'shell';
+  kind: 'ai' | 'shell' | 'manual';
   adapter?: string;
   model?: string;
   effort?: string;
@@ -124,11 +135,15 @@ export interface StepView {
   class?: string;
   profile?: string;
   command?: string;
+  /** A manual step: what the person does. */
+  instructions?: string;
   state: string;
   attempts: number;
   maxAttempts: number;
   outcome?: string;
   gate?: Gate;
+  /** Its agent's question waits for a person: its run parked, unanswered, and nothing runs meanwhile. */
+  parked?: true;
 }
 export interface RunView extends RunRecord { startedAt?: string; endedAt?: string }
 export interface ArtifactView { type: string; file: string; bytes: number; by?: string }
@@ -138,7 +153,11 @@ export interface RunDetail {
   status: RunStatus;
   /** The host takes decisions from the page (`--page`). */
   page: boolean;
+  /** The host was asked to pause: the runs going finish and nothing new starts. */
+  pausing: boolean;
   folder: string;
+  /** The recipe version the run started on. */
+  recipe?: RunRecipe;
   budgetUsd: number;
   sandbox: string;
   steps: StepView[];
@@ -189,7 +208,7 @@ const PATCH_MAX = 300_000;
 export function readRun(runsDir: string, name: string): RunDetail | undefined {
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
-  const pin = json(join(dir, 'flow.json')) as { config: FlowConfig; artifactsDir: string } | undefined;
+  const pin = json(join(dir, 'flow.json')) as { config: FlowConfig; artifactsDir: string; recipe?: { version?: unknown } } | undefined;
   if (!pin?.config) return undefined;
   const { config } = pin;
   const state = json(join(dir, 'state.json')) as FlowState | undefined;
@@ -200,15 +219,17 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
   const steps = config.flow.steps.map((def): StepView => {
     const step = config.steps[def.id];
     const at = state?.steps[def.id];
+    const last = state?.runs.findLast((r) => r.step === def.id);
     return {
       name: def.id,
       kind: step.kind,
-      ...(step.kind === 'ai' ? { adapter: step.run.adapter, model: step.run.spec.model, ...(step.run.spec.effort && { effort: step.run.spec.effort }), ...step.resolved } : { command: step.command }),
+      ...(step.kind === 'ai' ? { adapter: step.run.adapter, model: step.run.spec.model, ...(step.run.spec.effort && { effort: step.run.spec.effort }), ...step.resolved } : step.kind === 'manual' ? { instructions: step.instructions } : { command: step.command }),
       state: at?.state ?? 'pending',
       attempts: at?.attempts ?? 0,
       maxAttempts: def.maxAttempts,
       ...(at?.outcome && { outcome: at.outcome }),
       ...(at?.gate && { gate: at.gate }),
+      ...(at?.state === 'running' && last?.parked && !last.answers && { parked: true as const }),
     };
   });
   const by = (type: string) => config.flow.steps.find((s) => s.produces.includes(type))?.id;
@@ -233,7 +254,9 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     flow: config.name,
     status: statusOf(dir),
     page: !!hostOf(dir)?.page && alive(hostOf(dir)?.pid),
+    pausing: !!hostOf(dir)?.pausing && alive(hostOf(dir)?.pid),
     folder: config.folder,
+    ...(recipeOf(pin) && { recipe: recipeOf(pin) }),
     budgetUsd: config.budgetUsd,
     sandbox,
     steps,
@@ -289,12 +312,27 @@ export function answerAsk(runsDir: string, name: string, id: string, answers: Re
   return undefined;
 }
 
-/** Asks the host of run `name` to stop, as one Ctrl+C would; why not, or undefined when asked. */
-export function stopRun(runsDir: string, name: string): string | undefined {
+/** Asks the host of run `name` to stop, as one Ctrl+C would, or just its run number `stepRun`; why not, or undefined when asked. */
+export function stopRun(runsDir: string, name: string, stepRun?: number): string | undefined {
   const run = readRun(runsDir, name);
   if (!run) return `no run ${name}`;
-  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting') return `the run is ${run.status}; nothing to stop`;
+  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting' && run.status !== 'queued') return `the run is ${run.status}; nothing to stop`;
+  if (stepRun !== undefined) {
+    if (!run.runs.some((r) => r.id === stepRun && r.live)) return `run ${stepRun} is not going; nothing to stop`;
+    mkdirSync(join(runsDir, name, 'stops'), { recursive: true });
+    writeFileSync(join(runsDir, name, 'stops', String(stepRun)), '');
+    return undefined;
+  }
   writeFileSync(join(runsDir, name, 'stop'), '');
+  return undefined;
+}
+
+/** Asks the host of run `name` to pause: the runs going finish, nothing new starts, and `--resume` continues it. Why not, or undefined when asked. */
+export function pauseRun(runsDir: string, name: string): string | undefined {
+  const run = readRun(runsDir, name);
+  if (!run) return `no run ${name}`;
+  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting' && run.status !== 'queued') return `the run is ${run.status}; nothing to pause`;
+  writeFileSync(join(runsDir, name, 'pause'), '');
   return undefined;
 }
 

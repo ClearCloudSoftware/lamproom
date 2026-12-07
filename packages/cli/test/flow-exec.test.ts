@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { SHIM_ENTRY } from '@lamproom/ask-user';
+import { askBroker, SHIM_ENTRY } from '@lamproom/ask-user';
 import { startBroker } from '../src/ask/broker.ts';
 import { dockerExecHost, hostExecHost } from '@lamproom/adapters';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
-import type { AgentProvider, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
+import type { AgentProvider, AskReply, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, shellEnv } from '../src/flow-exec.ts';
+import { artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
 import { sandboxFor } from '../src/flow-run.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
@@ -172,6 +172,17 @@ test('stop() ends a hanging check and the commands it started within 2 s', async
   run.stop();
   assert.deepEqual(await run.ended, { costUsd: 0, error: 'stopped' });
   assert.ok(Date.now() - at < 2000, `took ${Date.now() - at} ms`);
+});
+
+test('a manual step stopped before its answer arrives writes no note', async () => {
+  let answer!: (a: Record<string, string>) => void;
+  const { ctx, artifact } = stepSetup({ answer: () => new Promise((r) => (answer = r)) });
+  const run = execManual({ kind: 'manual', instructions: 'Sign it off' }, RUN, ['sign_off'], ctx);
+  run.stop();
+  assert.deepEqual(await run.ended, { costUsd: 0, error: 'stopped' });
+  answer({ done: 'pass', note: 'late' }); // the answer that raced the stop
+  await new Promise((r) => setTimeout(r, 20));
+  assert.throws(() => artifact('sign_off'), /ENOENT/);
 });
 
 test('a check that cannot start ends with an error, not an outcome', async () => {
@@ -485,7 +496,7 @@ test('stopping a sandboxed check ends it as stopped', { skip: noDocker }, async 
 const noImage = noDocker || (spawnSync('docker', ['image', 'inspect', 'lamproom:cli'], { stdio: 'ignore' }).status !== 0 && 'no lamproom:cli image');
 
 test('a shim in an agent box reaches the host broker over TCP, through Lamproom code mounted at its host path', { skip: noImage }, async () => {
-  const { events } = { events: { onQuestion() {}, onAnswer() {}, onWithdrawn() {}, onDone() {}, onInterrupt() {} } };
+  const { events } = { events: { onQuestion() {}, onAnswer() {}, onWithdrawn() {}, onDone() {}, onInterrupt() {}, onParked() {}, onFailed() {} } };
   const broker = await startBroker({ token: 't0k' }, async () => ({ a: 'from the host' }), events);
   try {
     const root = resolve(SHIM_ENTRY, '../../../..');
@@ -537,6 +548,34 @@ test('kill() of an agent with no host pid stops it through its provider', async 
   assert.equal(stopped, 1);
 });
 
+test('a question no one could answer leaves no park time running: a later question is not told to park', async () => {
+  const replies: AskReply[] = [];
+  const provider: AgentProvider = {
+    id: 'fake',
+    capabilities: new Set(),
+    resolveModel: (m) => m,
+    listModels: async () => [],
+    launch: (spec) => {
+      const socket = spec.tools?.find((x) => x.name === 'lamproom')?.env?.LAMPROOM_ASK_SOCKET ?? '';
+      const result = (async (): Promise<RunResult> => {
+        replies.push(await askBroker(socket, { questions: [{ id: 'a', prompt: 'A?', kind: 'text' }] }));
+        await new Promise((r) => setTimeout(r, 200)); // works on, past the park time
+        replies.push(await askBroker(socket, { questions: [{ id: 'b', prompt: 'B?', kind: 'text' }] }));
+        return { usage: { ...ZERO_USAGE, costUsd: 0.1 }, exitCode: 0 };
+      })();
+      async function* events(): AsyncGenerator<NormalizedEvent> {
+        await result;
+      }
+      return { sessionId: Promise.resolve('s'), pid: Promise.resolve(-1), events: events(), result, stop: () => {} };
+    },
+  };
+  const nobody = 'No one can answer questions in this run.';
+  const s = stepSetup({ makeProvider: () => provider, answer: async () => Promise.reject(new Error(nobody)) });
+  const end = await execAi(aiConfig(s.folder), PLAN, [], s.ctx, { parkAfterMs: 50 }).ended;
+  assert.deepEqual(replies, [{ error: nobody }, { error: nobody }]);
+  assert.equal(end.parked, undefined);
+});
+
 test('processStart reads a start time with PowerShell on Windows, and ps elsewhere', () => {
   const seen: unknown[][] = [];
   const fake = (status: number, stdout: string) => ((...call: unknown[]) => (seen.push(call), { status, stdout })) as unknown as typeof spawnSync;
@@ -555,4 +594,28 @@ test('processStart gives each probe a few seconds, and a probe that timed out re
   const stalled = ((_cmd: string, _args: string[], o: { timeout?: number }) => (seen.push(o), { status: null, signal: 'SIGTERM', stdout: '2026-12-03', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) })) as unknown as typeof spawnSync;
   for (const platform of ['win32', 'darwin'] as const) assert.equal(processStart(4242, platform, stalled), undefined);
   for (const o of seen) assert.ok(o.timeout && o.timeout >= 1000 && o.timeout <= 10_000, JSON.stringify(o));
+});
+
+test('isTransient: rate limits, overloads and network errors, nothing else', () => {
+  for (const e of ['API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}', 'API Error: 429 rate_limit_error', 'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}', 'HTTP 503 Service Unavailable', '{"name":"AI_APICallError","statusCode":502}', 'Rate limit exceeded', 'fetch failed', 'read ECONNRESET', 'getaddrinfo EAI_AGAIN api.anthropic.com', 'socket hang up'])
+    assert.equal(isTransient(e), true, e);
+  // a number is a status only where a status is said: OpenCode's step limit is not a server error
+  for (const e of ['timed out after 5 minutes', 'stopped', 'stopped by you', 'exit code 1', 'Invalid API key', 'not launched', 'cannot set up the run: EACCES', 'boom', 'max_turns: reached the limit of 500 steps', 'max_turns: reached the limit of 429 steps'])
+    assert.equal(isTransient(e), false, e);
+});
+
+test('resumePrompt: a forked session gets the answers and the outputs; a replay keeps the task and adds the notes', () => {
+  const prompt = { preamble: 'TASK', inputs: [], outputs: [{ type: 'notes', path: '/a/notes.md' }], invocation: '/p:s', template: 'TEMPLATE', closing: 'CLOSE' };
+  const p = { questions: [{ id: 'c', prompt: 'Colour?', kind: 'text' as const }], notes: '/a/.parked/001-a.md' };
+  const s = resumePrompt(prompt, p, { c: 'red' }, true);
+  assert.equal(s.preamble, 'Your questions have been answered:\n- Colour?: red\nCarry on where you left off.');
+  assert.deepEqual([s.template, s.invocation, s.outputs, s.closing], [undefined, undefined, prompt.outputs, 'CLOSE']);
+  const r = resumePrompt(prompt, p, { c: 'red' }, false);
+  assert.ok(r.preamble.startsWith('TASK\n\nYou started this step before and stopped to wait for answers. Read your notes in /a/.parked/001-a.md first.'));
+  assert.equal(r.template, 'TEMPLATE');
+});
+
+test('answersText reads lists, yes and no, and an unanswered question', () => {
+  const qs = [{ id: 'a', prompt: 'A?', kind: 'multi_select' as const }, { id: 'b', prompt: 'B?', kind: 'yes_no' as const }, { id: 'c', prompt: 'C?', kind: 'text' as const }];
+  assert.equal(answersText(qs, { a: ['x', 'y'], b: false, c: null }), 'Your questions have been answered:\n- A?: x, y\n- B?: no\n- C?: (no answer)\nCarry on where you left off.');
 });

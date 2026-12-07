@@ -51,7 +51,7 @@ The flow-designer guide: *"Position is for your reading comfort, and it's saved 
 
 ### 6. Does a layout-only change make a new version?
 
-> [!check] **Answered by the flow designer, 2026-10-24.** No: positions are not saved (#5), so a drag is not an edit and never marks the recipe unsaved. There are no versions either: Save writes the file in place, and a run pins its own copy (Claude's call, 2026-10-24, open to Alex's review; see [[Editing And Saving A Flow]]).
+> [!check] **Answered by the flow designer, 2026-10-24.** No: positions are not saved (#5), so a drag is not an edit and never marks the recipe unsaved. There were no versions either then: Save wrote the file in place, and a run pinned its own copy (Claude's call, 2026-10-24, open to Alex's review; see [[Editing And Saving A Flow]]). Since 2026-12-06 each save is a numbered version ([[Flows And Flow Versions]]).
 
 In the mockup, dragging a step marks the recipe unsaved (*"any change — even dragging a step — marks the recipe unsaved"*). Saving after a drag creates a version that runs exactly like the last. Follows from #5.
 
@@ -296,7 +296,7 @@ As built (2026-11-10), neither rule exists. The tier is the flow's `sandbox:`, p
 
 ### 39. What does a manual step do?
 
-> [!check] **Answered by lr-run-flow, 2026-10-23.** Left out until this question is answered: lr-run-flow has no manual step. The stand-in is a step that does nothing and waits for a person, `shell: "true"` with `gate: approval` (Claude's call, 2026-10-23, open to Alex's review; see [[Run Flow Reference#Rules this command settles]]).
+> [!check] **Answered by lr-run-flow, 2026-10-23.** Left out then: lr-run-flow had no manual step, and the stand-in was a step that did nothing and waited for a person, `shell: "true"` with `gate: approval` (Claude's call, 2026-10-23, open to Alex's review; see [[Run Flow Reference#Rules this command settles]]). Since 2026-12-06 a step with `manual:` is that task ([[Run Flow Reference#Manual steps]]).
 
 `kind='manual'` is in the schema and the step form (PRD §5, §13; backlog Story 8.2), but no source says how a manual step starts, who completes it, how it finishes, or which outcome it sets for conditional edges. The feature map's ideas (*"a manual or approval step can name who does it"*) and the StepExecutor's *"human task"* (#21) point at it without defining it. See [[Step Kinds]].
 
