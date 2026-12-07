@@ -7,7 +7,7 @@ module: Sandboxing
 
 A docker run now has its own egress proxy. Before this branch, agent steps in a docker box (Normal's default box, and Untrusted under gVisor) ran on Docker's default network. They reached any host and held the real `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY`, so a prompt-injected agent could read the keys and send them anywhere. Now a box holds fakes, and only the hosts the run allows are reachable.
 
-This note is the state of branch `feature/docker-egress-proxy` on 2026-12-06: cut from `dev` at `6cfb5de`, commits `67224f5..83bcd0f` plus the docs commit that holds this note and the final review's fixes, not merged or pushed. It records:
+This note is the state of branch `feature/docker-egress-proxy` on 2026-12-06: cut from `dev` at `6cfb5de`, commits `67224f5..83bcd0f`, the docs commit that holds this note and the final review's fixes, and the fixes from a second review on 2026-12-07. Not merged or pushed. It records:
 
 - [[#What was built]].
 - [[#Not checked against the real APIs]]: what has not run yet.
@@ -33,17 +33,11 @@ The plan is `docs/superpowers/plans/2026-12-06-docker-egress-proxy.md`. The desi
 
 ## Not checked against the real APIs
 
-Neither the spike (plan Task 1) nor the live run (plan Task 8 step 2) has happened. No real Claude token or OpenRouter key was on this machine. So:
-
-- Nobody has checked that the Claude and OpenCode CLIs accept the fake keys and the base URLs, or recorded the routes they call.
-- The route lists in `ROUTES` (`packages/adapters/src/exec/run-proxy.ts`) are the plan's defaults, pending the spike. If a CLI calls a route not on a list, the proxy refuses it and the step fails.
-- The tests use a stand-in upstream. The Docker tests run only where `lamproom:cli` exists.
-
-The live run is one flow in a Normal project: a Claude step, an OpenCode step on `openrouter/deepseek/deepseek-v4.1-flash`, and a check. It should print the `-- sandbox: proxy` line; both agents should finish; `egress.jsonl` should hold `call` lines for both routes; an agent asked to print `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` should show only the fakes; `curl https://example.com` should be refused with `-- sandbox: refused example.com: not on the egress list`; and allowing `example.com` at the gate should let a retry through. It costs money and uses the subscription login's token, so it waits for you.
+Neither the spike (plan Task 1) nor the live run (plan Task 8 step 2) has happened: no real Claude token or OpenRouter key was on this machine. Nobody has checked that the Claude and OpenCode CLIs accept the fake keys and the base URLs. The tests use a stand-in upstream, and the Docker tests run only where `lamproom:cli` exists. What to run, and what it should show, is in [[Deferred Work#Docker egress proxy leftovers]].
 
 ## Decisions open to your review
 
-Each was taken to keep the first version small. The first eight are the plan's; the rest came up while building.
+Each was taken to keep the first version small. The first eight are the plan's; the rest came up while building it and reviewing it.
 
 | # | Decision | Why | What changing it takes |
 |---|---|---|---|
@@ -63,7 +57,8 @@ Each was taken to keep the first version small. The first eight are the plan's; 
 | 14 | A resumed run checks models against today's approved list, not the list it started with | The proxy is new for each resume and reads the saved list. The pin keeps `egress`, not the models | Pinning the list with the run |
 | 15 | Classic domain fronting can't be stopped | The SNI matches the CONNECT host, but the HTTP Host inside TLS names another site on the same CDN. Only a proxy that terminates TLS can see it | Terminating TLS for tunnels |
 | 16 | The Anthropic route refuses `mcp_servers` and `web_fetch` tools; `web_search` stays allowed | With either, Anthropic's servers fetch a URL the box chose, which goes around the egress list. A search is Anthropic's own, so it stays. A body that doesn't parse is refused | Another entry in the route's `forbid` (`ROUTES` in `run-proxy.ts`) |
-| 17 | Known gap: the Ollama forward is raw TCP | A box in a run with a local-model step reaches the host's whole Ollama API. It can ask Ollama to `pull`, `push` or `create` against any registry, which goes around `egress: []` | An HTTP route with no credential that allows only the Ollama calls OpenCode makes, once the spike records them |
+| 17 | A docker run pinned before this branch resumes with egress `[]`, the model APIs only | Its pin holds no list: it ran open. A project's accepted hosts join a run only at its start | Adding the project's hosts on such a resume |
+| 18 | A docker flow in its own image, with an agent step, needs `lamproom:cli` too; the start says so | The proxy runs from Lamproom's `packages` folder, on a Node that runs `.ts` | A small image of the proxy's own |
 
 ## Left for later
 
