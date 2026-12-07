@@ -40,8 +40,8 @@ async function waitFor<T>(find: () => T | undefined, ms = 5000): Promise<T> {
 type Line = { kind?: string; id?: number; ok?: boolean; error?: string };
 
 /** `node egress-proxy-main.ts` on this machine, with free ports and no routes. */
-async function mainProcess(extra: { idleMs?: number } = {}) {
-  const config = { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-test-', egress: [], routes: [], forwardHost: '127.0.0.1', listenHost: '127.0.0.1', forwards: [], ...extra };
+async function mainProcess() {
+  const config = { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-test-', egress: [], routes: [], forwardHost: '127.0.0.1', listenHost: '127.0.0.1', forwards: [] };
   const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [MAIN], {
     env: { ...process.env, LAMPROOM_PROXY_CONFIG: JSON.stringify(config), LAMPROOM_PROXY_TOKEN: 'test-token' },
   });
@@ -66,21 +66,11 @@ test('the main process says ready, answers each op with its id, and exits 0 when
   const port = await freePort();
   p.send({ id: 1, op: 'allow', hosts: ['x.test'] });
   p.send({ id: 2, op: 'forward', port });
-  p.send({ op: 'ping' });
   p.send({ id: 3, op: 'unforward', port });
   for (const id of [1, 2, 3]) assert.deepEqual(await p.reply(id), { id, ok: true });
-  assert.equal(p.lines.length, 4, 'ready and three replies; a ping gets none');
+  assert.equal(p.lines.length, 4, 'ready and three replies');
   p.child.stdin.end();
   assert.equal(await p.exited, 0);
-});
-
-test('the main process exits when no line arrives for idleMs', async () => {
-  const p = await mainProcess({ idleMs: 300 });
-  const start = Date.now();
-  const code = await Promise.race([p.exited, sleep(2000).then(() => 'still running')]);
-  if (code === 'still running') p.child.kill();
-  assert.equal(code, 0);
-  assert.ok(Date.now() - start < 2000);
 });
 
 test('a bad control line gets ok:false and the proxy keeps running', async () => {

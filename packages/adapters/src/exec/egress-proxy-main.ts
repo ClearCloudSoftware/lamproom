@@ -1,17 +1,18 @@
 /**
  * The egress proxy container's entry process. It runs from the read-only `packages` folder, so it imports
- * only files beside it. Env: LAMPROOM_PROXY_CONFIG (a ProxyConfig plus idleMs, default 15000),
+ * only files beside it. Env: LAMPROOM_PROXY_CONFIG (a ProxyConfig),
  * LAMPROOM_PROXY_TOKEN, and the credentials by name.
- * stdin lines: {"id":1,"op":"allow","hosts":["x"]} | {"id":2,"op":"forward","port":51234} | {"id":3,"op":"unforward","port":51234} | {"op":"ping"}
+ * stdin lines: {"id":1,"op":"allow","hosts":["x"]} | {"id":2,"op":"forward","port":51234} | {"id":3,"op":"unforward","port":51234}
  * stdout lines: each ProxyEvent, and the replies {"id":1,"ok":true} or {"id":1,"ok":false,"error":"…"}.
- * It exits 0 when stdin ends, or when no line arrives for idleMs: a run that died takes its proxy with it.
+ * It exits 0 when stdin ends, which Docker passes on when the run or its docker client dies: the proxy goes with it.
+ * Silence is no sign of death: a run paused with Ctrl+Z, or busy, sends nothing, and its proxy must still be there.
  */
 import { networkInterfaces } from 'node:os';
 import { createInterface } from 'node:readline';
 import { startProxy } from './egress-proxy.ts';
 import type { Proxy, ProxyConfig } from './egress-proxy.ts';
 
-const config = JSON.parse(process.env.LAMPROOM_PROXY_CONFIG ?? '') as ProxyConfig & { idleMs?: number };
+const config = JSON.parse(process.env.LAMPROOM_PROXY_CONFIG ?? '') as ProxyConfig;
 const out = (line: object) => process.stdout.write(`${JSON.stringify(line)}\n`);
 // stdout to a pipe is asynchronous on macOS: let the last replies out first.
 const exit = () => process.stdout.write('', () => process.exit(0));
@@ -43,7 +44,6 @@ async function handle(line: string) {
     return out({ ok: false, error: 'not a JSON line' });
   }
   const { id, op, hosts, port } = msg;
-  if (op === 'ping') return;
   try {
     if (op === 'allow' && Array.isArray(hosts) && hosts.every((h) => typeof h === 'string')) proxy.allow(hosts);
     else if ((op === 'forward' || op === 'unforward') && isPort(port)) await proxy[op](port as number);
@@ -54,12 +54,6 @@ async function handle(line: string) {
   }
 }
 
-let idle: NodeJS.Timeout | undefined;
-const wake = () => {
-  clearTimeout(idle);
-  idle = setTimeout(exit, config.idleMs ?? 15_000);
-};
-wake();
 createInterface({ input: process.stdin })
-  .on('line', (line) => (wake(), void handle(line)))
+  .on('line', (line) => void handle(line))
   .on('close', exit);

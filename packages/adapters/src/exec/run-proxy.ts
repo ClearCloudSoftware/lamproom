@@ -156,11 +156,8 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
       write({ id: n, ...op });
     });
 
-  const ping = setInterval(() => write({ op: 'ping' }), 5000);
-  ping.unref();
   const close = () =>
     (closing ??= (async () => {
-      clearInterval(ping);
       child.stdin.end();
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([exit, new Promise((r) => (timer = setTimeout(r, 5000)))]);
