@@ -37,7 +37,7 @@ Neither the spike (plan Task 1) nor the live run (plan Task 8 step 2) has happen
 
 ## Decisions open to your review
 
-Each was taken to keep the first version small. The first eight are the plan's; the rest came up while building it and reviewing it.
+Most were taken to keep the first version small. The first eight are the plan's, 9 to 16 came up while building it and reviewing it, and 17 to 21 while fixing the second review's findings on 2026-12-07. That review also questioned 5, which was kept.
 
 | # | Decision | Why | What changing it takes |
 |---|---|---|---|
@@ -45,7 +45,7 @@ Each was taken to keep the first version small. The first eight are the plan's; 
 | 2 | Docker egress defaults to `[]` | Agents need only their model APIs, which have routes of their own. The old default, open, was the hole | A default list, such as the registries |
 | 3 | The OpenRouter route checks the app-wide approved list | The list is the same one OpenCode steps are already checked against ([[OpenCode Models]]) | A per-flow list |
 | 4 | The Anthropic route checks no model | Claude's models are chosen by class and profile, and the subscription decides what a token may call | A list on that route, as the OpenRouter route has |
-| 5 | `small_model` is the step's model | OpenCode uses a second model for titles. Left alone, it would call a model the route refuses | A second approved model |
+| 5 | `small_model` is the step's model, on every tier | OpenCode uses a second model for titles. Left alone, it would call a model the route refuses, or on Trusted, where no route checks, one off the approved list. Title calls cost what the step's model costs. The second review questioned it on Trusted; it was kept for that reason | A second approved model, or leaving Trusted steps to OpenCode's own choice |
 | 6 | Accepted hosts apply to Untrusted too | They are the project's own, set by you after the repo analyst's proposal | Dropping them for Untrusted in `isolationFor` |
 | 7 | `['*']` is gone | Nothing needs it: an open box was the hole | None; it was an internal value |
 | 8 | Inbound requests are routed by a header | A box on an internal network can't publish a port, so the host reaches OpenCode's server through the proxy, and a header names the box | One inbound port per box |
@@ -57,8 +57,11 @@ Each was taken to keep the first version small. The first eight are the plan's; 
 | 14 | A resumed run checks models against today's approved list, not the list it started with | The proxy is new for each resume and reads the saved list. The pin keeps `egress`, not the models | Pinning the list with the run |
 | 15 | Classic domain fronting can't be stopped | The SNI matches the CONNECT host, but the HTTP Host inside TLS names another site on the same CDN. Only a proxy that terminates TLS can see it | Terminating TLS for tunnels |
 | 16 | The Anthropic route refuses `mcp_servers` and `web_fetch` tools; `web_search` stays allowed | With either, Anthropic's servers fetch a URL the box chose, which goes around the egress list. A search is Anthropic's own, so it stays. A body that doesn't parse is refused | Another entry in the route's `forbid` (`ROUTES` in `run-proxy.ts`) |
-| 17 | A docker run pinned before this branch resumes with egress `[]`, the model APIs only | Its pin holds no list: it ran open. A project's accepted hosts join a run only at its start | Adding the project's hosts on such a resume |
-| 18 | A docker flow in its own image, with an agent step, needs `lamproom:cli` too; the start says so | The proxy runs from Lamproom's `packages` folder, on a Node that runs `.ts` | A small image of the proxy's own |
+| 17 | A docker run pinned before this branch resumes with egress `[]`, the model APIs only | Its pin holds no list: it ran open. A project's accepted hosts join a run only at its start. It fails closed: a step refused a host can have it allowed at the gate before its retry | Adding the project's hosts on such a resume |
+| 18 | A docker flow in its own image, with an agent step, needs `lamproom:cli` too; the start says so. `--check` doesn't look, as it doesn't for the boxes' image | The proxy runs from Lamproom's `packages` folder, on a Node that runs `.ts`. A flow of checks only starts no proxy, so it doesn't need the image | A small image of the proxy's own |
+| 19 | The proxy container stops only when its stdin ends: no idle timer, no lifetime cap | Docker closes the container's stdin within a second when the run or its `docker run` client dies, killed with `SIGKILL` too (checked on Docker Desktop for macOS on 2026-12-07). A timer can't tell a paused run from a dead one: the 15-second timer this replaced stopped the proxy under a run paused with Ctrl+Z. A run that hangs keeps its proxy for as long as it hangs | A lifetime cap. A silence timer would need the run to warn the proxy before it pauses, and a debugger's pause gives no warning |
+| 20 | Control characters in what `lr-run-flow` and `lr-run-agent` print become `?`: all of C0 but tab and newline, DEL, and C1. So do those in `ask_user` questions and their choices. `egress.jsonl` and the run's files keep the text as sent | Agents, checks and boxes choose some of that text, and an escape sequence could rewrite earlier lines, retitle the terminal or, in some terminals, write the clipboard. The cleaning is in the CLIs' two printers, so every line gets it, Lamproom's own too: a check's colours show as `?[31m`, and a carriage return as `?`. Unicode bidi and zero-width characters go through: they can reorder a line, not drive the terminal | Another stand-in, such as `\x1b`, or letting colour codes through |
+| 21 | The proxy reads a ClientHello's first TLS record only, up to 5 + 16 KiB. A hello split across records is refused as naming no host | A record holds up to 16 KiB, and clients send their hello in one: with post-quantum key shares it is still a few KiB. Refusing a split hello fails closed | Reading on into the following records |
 
 ## Left for later
 
