@@ -1491,6 +1491,16 @@ test('a docker flow with checks only opens no proxy', async (t) => {
   assert.deepEqual(s.proxy.calls, []);
 });
 
+test("a docker flow in its own image with checks only needs no lamproom:cli", async (t) => {
+  const s = normalSetup(t, SHELL_ONLY.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`));
+  const asked: string[] = [];
+  s.deps.docker = { gvisor: () => false, notReady: (image) => (asked.push(image), image === 'lamproom:cli' ? 'no image lamproom:cli' : undefined) };
+  s.deps.dockerExecHost = () => ({ ...hostExecHost, id: 'container' }); // the check runs on this machine, not in a container
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.deepEqual(s.proxy.calls, []);
+  assert.deepEqual(asked, ['other:1']);
+});
+
 test('a refused host is shown and kept in egress.jsonl', async (t) => {
   const denied: ProxyEvent = { kind: 'denied', host: 'example.com', reason: 'not on the egress list' };
   const s = normalSetup(t, ONE_BUILD, {}, fakeProxy({ events: [denied], missing: ['CLAUDE_CODE_OAUTH_TOKEN'] }));

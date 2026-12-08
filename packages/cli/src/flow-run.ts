@@ -923,11 +923,11 @@ const BOX_SECONDS = 86_400;
  * With the run's `proxy`, an agent box joins its network, reaches only `sb.egress` and the model APIs through it, and
  * gets the credentials' fakes in place of their names; a check box stays offline either way.
  */
-export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy): NonNullable<ExecContext['sandbox']> => {
+export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy, makeHost = dockerExecHost): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
   const hide = [...new Set([dataDir, runsDir].flatMap((p) => [p, existsSync(p) ? realpathSync.native(p) : p]))]; // native: on-disk case, as mounts are
-  return ({ online, tmpDir, mounts = [] }) => dockerExecHost(
+  return ({ online, tmpDir, mounts = [] }) => makeHost(
     {
       tier: sb.gvisor ? 'gvisor' : 'container',
       image: sb.image,
@@ -1085,7 +1085,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     onInterrupt: () => interrupt(), // Ctrl+C at an agent's question
     temps,
     opencodeConfig: opencodeConfigFor(d.dataDir),
-    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy) }),
+    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy, deps.dockerExecHost) }),
     ...(d.box && {
       sandbox: ({ tmpDir, mounts }) => d.box!.exec({ ...(tmpDir && { tmpDir }), ...(mounts && { mounts }), push: () => pushable(d.artifactsDir, producing) }),
       pull: (files) => d.box!.pullFiles(files),
