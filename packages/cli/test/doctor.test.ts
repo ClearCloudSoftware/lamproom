@@ -133,6 +133,23 @@ test('an internal step on OpenCode counts as what its class resolves to', () => 
   assert.deepEqual(s.flows.map((f) => [f.name, f.needs]), [['repo-analyst', ['openrouter']], ['backlog-importer', ['claude']]]);
 });
 
+test('the internal steps run in draft too: a draft project needs OpenRouter for them, one not in draft still needs claude', () => {
+  const flows = mkdtempSync(join(tmpdir(), 'lr-doctor-flows-'));
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
+  writeProjects(dir, { draft: true }, { draft: true });
+  const s = readSetup(dir, flows);
+  assert.deepEqual(s.flows.map((f) => [f.name, f.needs, f.hasAi]), [['repo-analyst', ['claude'], true], ['backlog-importer', ['claude'], true]]);
+  const n = doctorNeeds(s, 'lamproom:cli');
+  assert.equal(n.claude, 'no');
+  assert.equal(n.tokenClaude, 'no');
+  assert.equal(n.openrouter, 'yes');
+  const dir2 = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
+  writeProjects(dir2, { draft: true }, {});
+  const m = doctorNeeds(readSetup(dir2, flows), 'lamproom:cli');
+  assert.equal(m.tokenClaude, 'yes'); // the project not in draft is Normal, boxed
+  assert.equal(m.openrouterInBox, true); // the draft project is Normal too: its steps run in a box with the key
+});
+
 test('a class flow with an empty or stale cell is counted', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
   mkdirSync(join(dir, 'agent-models'));

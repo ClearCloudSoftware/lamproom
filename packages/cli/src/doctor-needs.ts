@@ -91,7 +91,7 @@ export function readSetup(dataDir: string, flowsDir: string): Setup {
   for (const [id, cfg] of Object.entries(app.internal)) {
     const cell = cfg.adapter === 'opencode' ? rules.resolveClass!(cfg.class, 'opencode') : undefined;
     const need = cfg.adapter === 'claude-code' ? 'claude' : cell && 'model' in cell ? (cell.model.startsWith('openrouter/') ? 'openrouter' : isLocal(cell.model) ? 'ollama' : undefined) : undefined;
-    flows.push({ name: id, needs: need ? [need] : [], hasAi: false }); // false: draft mode doesn't reach these steps
+    flows.push({ name: id, needs: need ? [need] : [], hasAi: true }); // an AI step whatever its cell resolves to: draft mode moves it to the free router like any flow's
   }
   return {
     projects,
