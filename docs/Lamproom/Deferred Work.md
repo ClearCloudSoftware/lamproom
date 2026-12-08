@@ -35,6 +35,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Inbox]]
 - [[#Docker egress proxy leftovers]]
 - [[#Cost page]]
+- [[#SDLC flow]]
 
 ## Run flow engine
 
@@ -228,6 +229,7 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | Issue | Effect | Where |
 |---|---|---|
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
+| The importer's run is read as paused before it starts | `startRun` returns once `lr-run-flow` prints its run folder, but `host.json` is written only after the sandbox is set up, and `statusOf` calls a run with neither `state.json` nor a live host `paused`. The import looks at once, so every markdown import is read by the parser (seen 2026-12-08: the import ended 0.4 s before the importer's run started, which then finished fine). Writing `host.json` when the folder is made would fix it for every caller, the inbox and the runs list included | `flow-run.ts` (`writeHost`), `flow-logs.ts` (`statusOf`) |
 | The parser drops `###` sections under a `##` | A file with no `##` reads its `###` headings as tasks (their sections are then `####`). A file with a `##` still reads only `##` as tasks, so a `###` in it is a section or dropped, and a file that mixes the two loses its `###` tasks to the agent, or entirely when the agent fails. [[Backlog File Shapes]] says the reference took `###` as tasks | `packages/adapters/src/ticket/markdown/normalize.ts` |
 
 ## Desktop app on Windows
@@ -531,4 +533,15 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
    - recharts resolved `react-is` 16 under React 19. The chart works, but a `Bar` wrapped in a fragment would vanish silently. Pin `react-is` to the React version.
    - shadcn's chart legend and tooltip swatches keep `rounded-[2px]` (`components/ui/chart.tsx`).
    - `/api/costs` sends every wasted step run while the page shows 50. Slice on the server once lists grow.
+
+## SDLC flow
+
+What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [[SDLC Flow]].
+
+1. **A finished task ends at a branch, not a pull request.** Lamproom doesn't push or open PRs, and nothing writes back to the backlog or the issue, so `BACKLOG.md` keeps its boxes unticked. Alex chose landing for the demo (2026-12-08).
+2. **Every task is started by hand.** **New run** takes the task's text, not the task, and the board can't start runs yet, so the task's status doesn't follow its run.
+3. **Tasks must run one at a time.** A task workspace branches from the base when it is made, so a second task started before the first lands doesn't see the first one's code.
+4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow.
+5. **The review is read-only.** It reads the diff and the check's output; nothing runs the app or its UI. On a repo without tests, such as the demo app, the check is only lint and a typecheck.
+6. **The review's base branch is `main` unless the agent works out another.** The flow doesn't know the project's base branch, so the prompt names `main` and asks for the branch the task's branch started from otherwise.
 
