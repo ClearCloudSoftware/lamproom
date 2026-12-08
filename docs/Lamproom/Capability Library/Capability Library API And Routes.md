@@ -5,6 +5,10 @@ module: Capability Library
 
 # Capability Library API And Routes
 
+> [!check] Built as `/api/library`, 2026-12-06
+> `GET /api/library`, `POST /api/library/preview`, `POST /api/library`, `POST /api/library/check` and `DELETE /api/library/plugins/:name`, with the page at `/library`. There are no agent routes and no project routes. See [[Capability Library Decisions|As built, 2026-12-06]].
+
+
 ## Web routes
 
 | Source | Route(s) | Content |

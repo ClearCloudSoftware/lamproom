@@ -8,13 +8,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDebouncedValue } from '@tanstack/react-pacer';
 import { useSelector } from '@tanstack/react-store';
 import { ReactFlowProvider } from '@xyflow/react';
-import { Play } from 'lucide-react';
+import { History as HistoryIcon, Play } from 'lucide-react';
+import { parse } from 'yaml';
 import { useRouter } from 'next/navigation';
 import { ApiError, checkQuery, createFlow, flowQuery, libraryQuery, saveFlow } from './api.ts';
 import type { FlowFile } from './api.ts';
 import { Canvas } from './canvas.tsx';
 import { addStep, conditionOf, edgesOf, stepsOf, toDraft } from './draft.ts';
 import { editor, selectedStep } from './editor.ts';
+import { History } from './history.tsx';
 import { Inspector } from './inspector.tsx';
 import { Library } from './library.tsx';
 import { Strip } from './strip.tsx';
@@ -35,6 +37,7 @@ export function Designer() {
   const dirty = draft !== null && json !== base;
   const [view, setView] = useState<'canvas' | 'yaml'>('canvas');
   const [notice, setNotice] = useState<string>();
+  const [history, setHistory] = useState(false);
 
   // The live check: the draft, debounced, through the same loader as `lr-run-flow --check`. Name and draft are debounced
   // together, so a flow just opened is never checked with the last one's draft.
@@ -74,6 +77,22 @@ export function Designer() {
     window.history.replaceState(null, '', `?flow=${f.name}`);
   };
   const leave = () => !dirty || window.confirm(`Discard your changes to ${file?.name}.yaml?`);
+
+  /** An old version's text as an edit: the chip then reads `edited — not saved`, and Save writes it as the newest version. */
+  const restore = (_version: number, text: string) => {
+    if (!leave()) return 'Restore cancelled: your edit is still open.';
+    let raw: unknown;
+    try {
+      raw = parse(text);
+    } catch (e) {
+      return `This version cannot be drawn: ${(e as Error).message.split('\n')[0]}`;
+    }
+    const old = toDraft(raw);
+    if (typeof old === 'string') return `This version cannot be drawn: ${old}`;
+    editor.actions.edit(() => old);
+    save.reset();
+    return undefined;
+  };
 
   const open = async (name: string) => {
     if (name === file?.name || !leave()) return;
@@ -165,10 +184,15 @@ export function Designer() {
               <span className="lbl ident">
                 {dir}/{file.name}.yaml
               </span>
+              <span className="lbl">{file.saved ? `v${file.saved.version}` : file.versioned ? 'edited on disk' : 'not versioned yet'}</span>
               <span className="lbl">{dirty ? 'edited — not saved' : 'saved'}</span>
             </span>
           )}
           <span className="sp" />
+          <button type="button" className="act" onClick={() => setHistory(true)} disabled={!file} title="Every saved version of this flow">
+            <HistoryIcon size={12} strokeWidth={1.75} aria-hidden />
+            History
+          </button>
           <button type="button" className="act" onClick={plusStep} disabled={!draft}>
             + Step
           </button>
@@ -187,6 +211,8 @@ export function Designer() {
             Run
           </button>
         </header>
+
+        {file && <History name={file.name} own={file.saved?.version} open={history} onClose={() => setHistory(false)} onRestore={restore} />}
 
         {(notice || (changed && dirty)) && (
           <div className="notice" role="status">

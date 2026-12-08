@@ -47,3 +47,9 @@ export function checkQuestions(questions: Question[]): string | undefined {
   }
   return undefined;
 }
+
+/** The step an ask in a run folder came from: an agent's ask is headed `-- <step> asks:`; a gate's first prompt starts `<step>: `. */
+export const askStep = (ask: { heading: string; questions: Question[] }): string | undefined =>
+  /^-- (\S+) asks:/.exec(ask.heading)?.[1] ?? /^(\S+):/.exec(ask.questions[0]?.prompt ?? '')?.[1];
+/** A gate's ask (flow-run.ts `askGate`): its first question's id is `decision`. */
+export const isGateAsk = (ask: { questions: Question[] }): boolean => ask.questions[0]?.id === 'decision';

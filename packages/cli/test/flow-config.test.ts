@@ -90,6 +90,32 @@ test('each problem in a flow file gives its own error line', () => {
   }
 });
 
+const load = (yaml: string) => loadFlow('flow.yaml', flowProject(yaml));
+
+test('a manual step loads with its instructions and needs no prompt', () => {
+  const r = load('budget_usd: 0\nsteps:\n  sign-off: { manual: Read the notes and sign them off, produces: [sign_off] }\n');
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(r.config.steps['sign-off'], { kind: 'manual', instructions: 'Read the notes and sign them off' });
+  assert.ok(toMermaid(r.config.flow, r.config.steps).includes('"sign-off (manual)"'));
+});
+
+test('a manual step refuses launch keys, gate, timeout_minutes, write_roots, a second output and shell', () => {
+  const one = (step: string, edges = '') => {
+    const r = load(`budget_usd: 0\nsteps:\n  sign-off: { ${step} }\n  next: { shell: "true" }\nedges:\n  - { from: sign-off, to: next${edges} }\n`);
+    return r.ok ? r.config.warnings : r.errors;
+  };
+  const at = (rest: string) => `flow.yaml: steps.sign-off${rest}`;
+  assert.deepEqual(one('manual: Sign off, model: sonnet'), [at('.model: not used by a manual step')]);
+  assert.deepEqual(one('manual: Sign off, write_roots: [src]'), [at('.write_roots: not used by a manual step')]);
+  assert.deepEqual(one('manual: Sign off, timeout_minutes: 5'), [at('.timeout_minutes: not used by a manual step')]);
+  assert.deepEqual(one('manual: Sign off, gate: approval'), [at('.gate: a manual step already waits for a person')]);
+  assert.deepEqual(one('manual: Sign off, produces: [a, b]'), [at(".produces: a manual step writes one artifact, the person's note")]);
+  assert.deepEqual(one('manual: Sign off, shell: "true"'), [at(': set shell or manual, not both')]);
+  assert.deepEqual(one('manual: ""'), [at('.manual: say what the person does')]);
+  assert.deepEqual(one('manual: Sign off'), ['steps.sign-off: "Not done" still goes on to next; give the route condition: on_pass to stop on it']);
+  assert.deepEqual(one('manual: Sign off', ', condition: on_pass'), []);
+});
+
 test('warnings: a failed check that goes on ungated; no shipped flow gets it', () => {
   const check = (edges: string) => loadFlow('flow.yaml', flowProject(`
 budget_usd: 0
@@ -421,4 +447,38 @@ test("a plugin command, which only Claude Code runs, refuses a draft run instead
   const base = flowProject(yaml, { 'tools/.keep': '', 'tools/commands/plan.md': 'x' });
   assert.ok(loadFlow('flow.yaml', base, RUN_IN).ok);
   assert.deepEqual(loadFlow('flow.yaml', base, DRAFT_IN), { ok: false, errors: ['flow.yaml: steps.plan.skill: "plan" is a command of plugin "tools", and OpenCode loads only skills (SKILL.md)'] });
+});
+
+test('a skill the library holds mounts its installed commit; a plugin nowhere is refused when the library is asked', () => {
+  const lib = (dirs: Record<string, string>): ModelRules => ({ problem: () => undefined, warning: () => undefined, libraryPlugin: (n) => dirs[n] });
+  const audit = { 'store/audit/abc123/.claude-plugin/plugin.json': '{"name":"audit"}', 'store/audit/abc123/skills/deps/SKILL.md': '---\nname: deps\n---\nAudit.\n' };
+  const load = (keys: string, extra: Record<string, string> = audit) => {
+    const base = flowProject(change('{ prompt: prompts/plan.md,', `{ prompt: prompts/plan.md, ${keys},`), extra);
+    return { base, r: loadFlow('flow.yaml', base, undefined, undefined, lib({ audit: join(base, 'store/audit/abc123') })) };
+  };
+  const { base, r } = load('skill: /audit:deps');
+  assert.ok(r.ok, JSON.stringify(r));
+  const plan = r.config.steps.plan;
+  assert.ok(plan.kind === 'ai');
+  assert.deepEqual(plan.run.spec.capabilities, [{ id: 'audit', provider: 'claude-code', mount: { kind: 'plugin_dir', path: join(base, 'store/audit/abc123'), skills: ['skills'] } }]);
+  assert.equal(plan.run.spec.prompt.invocation, '/audit:deps');
+  assert.ok(!r.config.warnings.some((w) => w.includes('.skill')), r.config.warnings.join('\n'));
+
+  const nope = load('skill: /audit:nope').r;
+  assert.deepEqual(nope.ok ? [] : nope.errors, ['flow.yaml: steps.plan.skill: plugin "audit" has no skill or command "nope"']);
+  const ghost = load('skill: /ghost:x').r;
+  assert.deepEqual(ghost.ok ? [] : ghost.errors, ['flow.yaml: steps.plan.skill: no plugin "ghost" in plugins: or in the library; install it on the Library page']);
+
+  // A plugins: folder of that name wins over the library.
+  const listed = load('plugins: [tools], skill: /audit:deps', { ...audit, 'tools/.claude-plugin/plugin.json': '{"name":"audit"}', 'tools/skills/deps/SKILL.md': 'x' });
+  assert.ok(listed.r.ok, JSON.stringify(listed.r));
+  const step = listed.r.config.steps.plan;
+  assert.ok(step.kind === 'ai');
+  assert.deepEqual(step.run.spec.capabilities?.map((c) => c.mount.kind === 'plugin_dir' && c.mount.path), [join(listed.base, 'tools')]);
+
+  // /local:<name> is still a skills: folder: the library is never asked for local.
+  const local = load('skills: [mine/echo], skill: /local:echo', { 'mine/echo/SKILL.md': '---\nname: echo\n---\nEcho.\n' }).r;
+  assert.ok(local.ok, JSON.stringify(local));
+  const typo = load('skills: [mine/echo], skill: /local:typo', { 'mine/echo/SKILL.md': '---\nname: echo\n---\nEcho.\n' }).r;
+  assert.deepEqual(typo.ok ? [] : typo.errors, ['flow.yaml: steps.plan.skill: no skill "typo" in skills']);
 });

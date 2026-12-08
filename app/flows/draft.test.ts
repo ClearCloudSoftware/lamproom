@@ -173,6 +173,12 @@ test('class: what picks the model is shown, a model typed in removes the class o
   assert.deepEqual(fromValues({ ...toValues('b', b), kind: 'shell', shell: 'true' }, b), { shell: 'true' });
 });
 
+test('a manual step keeps manual: and drops agent and shell keys', () => {
+  const s = { prompt: 'p.md', model: 'opus', gate: 'approval' as const, timeout_minutes: 5, produces: ['x'] };
+  assert.deepEqual(fromValues({ ...toValues('a', s), kind: 'manual', manual: 'Sign it off' }, s), { manual: 'Sign it off', produces: ['x'] });
+  assert.equal(toValues('a', { manual: 'Sign it off' }).kind, 'manual');
+});
+
 test("the defaults form keeps the flow's class when a model is typed and cleared; a step's class drops the defaults' effort", () => {
   const d: Draft = { defaults: { adapter: 'claude-code', class: 'deep', effort: 'high' }, steps: { a: { prompt: 'a.md' } } };
   const v = toFlowValues(d);
@@ -181,4 +187,39 @@ test("the defaults form keeps the flow's class when a model is typed and cleared
   assert.equal(effortText(d, { class: 'fast' }), undefined);
   assert.equal(effortText(d, {}), 'high');
   assert.equal(effortText(d, { class: 'fast', effort: 'low' }), 'low');
+});
+
+test('on a step, a class picked drops its model, and a model typed drops its class', () => {
+  const m = { prompt: 'p.md', model: 'opus' };
+  assert.deepEqual(fromValues({ ...toValues('a', m), class: 'deep', model: '' }, m), { prompt: 'p.md', class: 'deep' });
+  const c = { prompt: 'p.md', class: 'fast' };
+  assert.deepEqual(fromValues({ ...toValues('a', c), class: '', model: 'sonnet' }, c), { prompt: 'p.md', model: 'sonnet' });
+});
+
+test('the permissions fields write permissions:, and emptying them removes it', () => {
+  const s = { prompt: 'p.md' };
+  const v = { ...toValues('a', s), mode: 'plan', allow: ['Read', 'Bash(pnpm *)'], deny: ['WebFetch'] };
+  assert.deepEqual(fromValues(v, s).permissions, { mode: 'plan', allow: ['Read', 'Bash(pnpm *)'], deny: ['WebFetch'] });
+  const p = { prompt: 'p.md', permissions: { mode: 'plan', allow_unrestricted_shell: true } };
+  assert.equal(fromValues({ ...toValues('a', p), mode: '', unrestricted: false }, p).permissions, undefined);
+});
+
+test('skill folders and plugin folders write skills: and plugins:', () => {
+  const s = { prompt: 'p.md', skill: '/grill' };
+  assert.deepEqual(fromValues({ ...toValues('a', s), skills: ['skills/grill'], plugins: ['plugins/review'] }, s), { prompt: 'p.md', skill: '/grill', skills: ['skills/grill'], plugins: ['plugins/review'] });
+});
+
+test("the sandbox fields write sandbox: with only its runtime's keys, and the project's isolation removes it", () => {
+  const d = { budget_usd: 1, steps: {} };
+  const docker = fromFlowValues({ ...toFlowValues(d), sandbox: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: ['x.dev'] }, d);
+  assert.deepEqual(docker.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'] });
+  assert.deepEqual(Object.keys(docker), ['budget_usd', 'sandbox', 'steps']);
+  const box = fromFlowValues({ ...toFlowValues(d), sandbox: 'opensandbox', image: 'lamproom:cli', egress: ['registry.npmjs.org'], credentials: ['OPENROUTER_API_KEY'] }, d);
+  assert.deepEqual(box.sandbox, { runtime: 'opensandbox', image: 'lamproom:cli', egress: ['registry.npmjs.org'], credentials: ['OPENROUTER_API_KEY'] });
+  assert.equal(fromFlowValues({ ...toFlowValues(docker), sandbox: '' }, docker).sandbox, undefined);
+});
+
+test('a class picked in the defaults drops the defaults model', () => {
+  const d = { budget_usd: 1, defaults: { adapter: 'claude-code', model: 'opus' }, steps: {} };
+  assert.deepEqual(fromFlowValues({ ...toFlowValues(d), class: 'deep', model: '' }, d).defaults, { adapter: 'claude-code', class: 'deep' });
 });

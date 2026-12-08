@@ -4,7 +4,7 @@ import type { RunArtifact, RunDetail, RunStatus, RunSummary, StepLog } from '../
 import { call } from '../flows/api.ts';
 
 export type { RunArtifact, RunDetail, RunStatus, RunSummary, StepLog };
-export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'waiting']);
+export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
 
 const at = (run: string) => `/api/runs/${encodeURIComponent(run)}`;
 
@@ -28,7 +28,7 @@ export const projectArtifactsQuery = (projectId: string) =>
     queryKey: ['artifacts', projectId],
     queryFn: () => call<{ artifacts: RunArtifact[]; gone: number }>(`/api/projects/${encodeURIComponent(projectId)}/artifacts`),
     // ponytail: each poll reads every run's pin; poll fast only while one of the project's runs is live, a new run shows on the next slow poll or on focus. Index runs by project if run folders reach the thousands.
-    refetchInterval: (q) => (q.state.data?.artifacts.some((a) => a.status === 'starting' || a.status === 'running' || a.status === 'waiting') ? 10_000 : 60_000),
+    refetchInterval: (q) => (q.state.data?.artifacts.some((a) => LIVE.has(a.status)) ? 10_000 : 60_000),
   });
 
 /** `version`: the artifact's `modifiedAt`, so a rewritten file is read again instead of served from the cache. */
@@ -37,7 +37,11 @@ export const artifactQuery = (run: string, type: string, version = 0) =>
 
 const post = (url: string, body: unknown = {}) => call<{ ok: true }>(url, { method: 'POST', body: JSON.stringify(body) });
 export const answerRun = (run: string, id: string, answers: Record<string, unknown>) => post(`${at(run)}/answer`, { id, answers });
-export const stopRun = (run: string) => post(`${at(run)}/stop`);
+/** Stops the whole flow, or only step run `stepRun`, whose step then waits for Retry or Fail. */
+export const stopRun = (run: string, stepRun?: number) => post(`${at(run)}/stop`, stepRun === undefined ? {} : { run: stepRun });
+/** Lets the runs going finish and starts nothing new; the flow then waits paused for Resume. */
+export const pauseRun = (run: string) => post(`${at(run)}/pause`);
+export const dismissRun = (run: string) => post(`${at(run)}/dismiss`);
 /** `overProjectBudget`: past an *ask me first* project's monthly cap, after the page asked. */
 export const resumeRun = (run: string, budgetUsd?: number, overProjectBudget?: boolean) =>
   post(`${at(run)}/resume`, { ...(budgetUsd !== undefined && { budgetUsd }), ...(overProjectBudget && { overProjectBudget }) });

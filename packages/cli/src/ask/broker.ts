@@ -36,15 +36,23 @@ export interface BrokerEvents {
   onWithdrawn(batch: number, shown: boolean): void;
   /** No batch on screen or queued any more. */
   onDone(): void;
-  /** The answerer reported Ctrl+C. */
+  /** The answerer reported Ctrl+C. A listener may park the batch there and then: it then gets the park reply. */
   onInterrupt(): void;
+  /** The batch was parked, on screen or queued: its question taken down, its agent told to save its place. */
+  onParked(batch: number): void;
+  /** The batch got an error in place of an answer: the answerer failed, or Ctrl+C stopped it. */
+  onFailed(batch: number): void;
 }
+
+/** Tells an agent no one has answered yet: it saves its place and ends its turn. */
+export type ParkReply = Extract<AskReply, { status: 'no_answer_yet' }>;
 
 interface Job {
   id: number;
   questions: Question[];
   conn: Socket;
   abort: AbortController;
+  parked?: true;
 }
 
 /**
@@ -56,13 +64,15 @@ export async function startBroker(
   listen: string | { token: string },
   answer: Answerer,
   events: BrokerEvents,
-): Promise<{ close(): Promise<void>; port?: number }> {
+): Promise<{ close(): Promise<void>; park(reply: ParkReply): Question[] | undefined; port?: number }> {
   const token = typeof listen === 'string' ? undefined : listen.token;
   const queue: Job[] = [];
   const conns = new Set<Socket>();
   let current: Job | undefined;
   let current$: Promise<void> | undefined;
   let batches = 0;
+  /** Once parked, every batch gets this reply: no one is there to answer it. */
+  let parked: ParkReply | undefined;
 
   const reply = (conn: Socket, r: AskReply) => {
     if (!conn.destroyed) conn.end(JSON.stringify(r) + '\n');
@@ -87,17 +97,25 @@ export async function startBroker(
     current$ = (async () => {
       try {
         const answers = await answer(job.questions, job.abort.signal);
-        if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
+        if (job.parked) {
+          events.onParked(job.id);
+          reply(job.conn, parked!);
+        } else if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
         else {
           events.onAnswer(answers, job.id);
           reply(job.conn, { answers });
         }
       } catch (e) {
-        if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
-        else if ((e as Error).name === 'ExitPromptError') {
-          events.onInterrupt();
-          reply(job.conn, { error: 'stopped' });
-        } else reply(job.conn, { error: e instanceof Error ? e.message : String(e) });
+        const ctrlC = (e as Error).name === 'ExitPromptError';
+        if (ctrlC && !job.parked && !job.abort.signal.aborted) events.onInterrupt(); // which may park this batch, as a Stop would
+        if (job.parked) {
+          events.onParked(job.id);
+          reply(job.conn, parked!);
+        } else if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
+        else {
+          events.onFailed(job.id);
+          reply(job.conn, { error: ctrlC ? 'stopped' : e instanceof Error ? e.message : String(e) });
+        }
       } finally {
         current = undefined;
         if (!queue.length) events.onDone();
@@ -123,6 +141,7 @@ export async function startBroker(
       } catch (e) {
         return reply(conn, { error: `bad request: ${(e as Error).message}` });
       }
+      if (parked) return reply(conn, parked);
       job = { id: ++batches, questions: request.questions, conn, abort: new AbortController() };
       // Logged on arrival, so a batch withdrawn while it waits in the queue is still on record.
       events.onQuestion(job.questions, job.id);
@@ -143,6 +162,29 @@ export async function startBroker(
 
   return {
     ...(token !== undefined && { port: (server.address() as AddressInfo).port }),
+    /**
+     * Replies `reply` to every batch, now and later, in place of an answer; returns the questions of the batch on screen
+     * and those queued behind it, as one batch for the resume to ask.
+     */
+    park(reply$: ParkReply) {
+      parked = reply$;
+      const waiting = queue.splice(0);
+      for (const job of waiting) {
+        reply(job.conn, reply$);
+        events.onParked(job.id);
+      }
+      if (!current) return undefined;
+      current.parked = true;
+      current.abort.abort();
+      // An id is unique within its batch only: one that repeats an earlier one is numbered.
+      const ids = new Set<string>();
+      return [current, ...waiting].flatMap((job) => job.questions).map((q) => {
+        let id = q.id;
+        for (let n = 2; ids.has(id); n++) id = `${q.id}-${n}`;
+        ids.add(id);
+        return id === q.id ? q : { ...q, id };
+      });
+    },
     async close() {
       for (const job of [...queue]) withdraw(job);
       if (current) withdraw(current);

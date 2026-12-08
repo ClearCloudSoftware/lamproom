@@ -2,9 +2,12 @@
 /** One run (docs/mockups/run-viewer.html): its summary, flow bar, what waits on you, its log, and the side panel. */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { askStep, isGateAsk } from '../../packages/core/src/hitl/question.ts';
+import { Pause, Square } from 'lucide-react';
+import { INFRA_RETRIES } from '../../packages/core/src/flow/engine.ts';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
-import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, resumeRun, runQuery, stopRun } from './api.ts';
+import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, pauseRun, resumeRun, runQuery, stopRun } from './api.ts';
 import type { RunDetail, StepLog } from './api.ts';
 import type { ApiError } from '../flows/api.ts';
 import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
@@ -12,6 +15,8 @@ import type { Entry, Filter, ToolEntry } from './log-lines.ts';
 import { Loader } from '@/components/loader';
 import { startsRaw } from './artifact-render.ts';
 import { ArtifactText } from './artifact-text.tsx';
+import { gateAnswers } from '../inbox/model.ts';
+import { usePush } from './push.ts';
 
 const usd = (n: number | null | undefined) => (typeof n === 'number' ? dollars(n) : '—');
 const span = (from?: string, to?: string) => {
@@ -20,30 +25,18 @@ const span = (from?: string, to?: string) => {
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 };
 const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
+/** A step whose agent parked on a question: nothing runs until a person answers it. */
+const PARKED = 'waits for your answer';
 /** A step's cell, from its engine state. */
 const CELL: Record<string, string> = { pending: 'pending', running: 'running', awaiting_approval: 'gate', done: 'done', failed: 'fail', skipped: 'pending' };
-const stepOfAsk = (a: PageAsk) => /^-- (\S+) asks:/.exec(a.heading)?.[1] ?? /^(\S+):/.exec(a.questions[0]?.prompt ?? '')?.[1];
-const isGate = (a: PageAsk) => a.questions[0]?.id === 'decision';
-
-/** Refetches the run whenever its folder changes (server-sent events); `lost` while the stream is down. */
-function usePush(name: string) {
-  const queryClient = useQueryClient();
-  const [lost, setLost] = useState(false);
-  useEffect(() => {
-    const es = new EventSource(`/api/runs/${encodeURIComponent(name)}/events`);
-    es.onopen = () => setLost(false);
-    es.onerror = () => setLost(true); // EventSource reconnects by itself; the first change it sends catches up
-    es.onmessage = () => {
-      void queryClient.invalidateQueries({ queryKey: ['run', name] });
-      void queryClient.invalidateQueries({ queryKey: ['logs', name] });
-    };
-    return () => es.close();
-  }, [name, queryClient]);
-  return lost;
-}
 
 export function RunView({ name }: { name: string }) {
-  const pushLost = usePush(name);
+  const queryClient = useQueryClient();
+  // Refetches the run whenever its folder changes (server-sent events).
+  const pushLost = usePush(`/api/runs/${encodeURIComponent(name)}/events`, () => {
+    void queryClient.invalidateQueries({ queryKey: ['run', name] });
+    void queryClient.invalidateQueries({ queryKey: ['logs', name] });
+  });
   const runs = useQuery(runQuery(name, false));
   const run = runs.data;
   const live = !!run && LIVE.has(run.status);
@@ -59,10 +52,11 @@ export function RunView({ name }: { name: string }) {
   if (runs.isPending) return <div className="in-empty"><Loader /></div>;
   if (!run) return <div className="in-empty">{runs.error?.message ?? 'No such run.'}</div>;
   const asks = run.asks;
-  const gates = asks.filter(isGate);
-  const questions = asks.filter((a) => !isGate(a));
+  const gates = asks.filter(isGateAsk);
+  const questions = asks.filter((a) => !isGateAsk(a));
   const lost = runs.isError || logs.isError || (pushLost && live);
   const waitingOnYou = run.steps.filter((s) => s.state === 'awaiting_approval');
+  const parked = run.steps.filter((s) => s.parked);
 
   return (
     <div className="rv">
@@ -71,17 +65,19 @@ export function RunView({ name }: { name: string }) {
         {run.steps.map((s) => {
           const runsOf = run.runs.filter((r) => r.step === s.name);
           const last = runsOf.at(-1);
-          const tip = [s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
+          const tip = [s.parked ? PARKED : s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
           return (
-            <button key={s.name} type="button" className={`rv-cell ${CELL[s.state] ?? 'pending'}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
+            <button key={s.name} type="button" className={`rv-cell ${s.parked ? 'gate' : (CELL[s.state] ?? 'pending')}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
               {s.name}
               {s.attempts > 1 && <span className="n">×{s.attempts}</span>}
-              <small>{s.kind === 'shell' ? 'shell' : s.model}{last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}</small>
+              <small>{s.kind === 'ai' ? s.model : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of ${INFRA_RETRIES}` : ''}</small>
             </button>
           );
         })}
       </nav>
       {lost && <div className="rv-banner lost">⋯ lost the connection to the run; retrying, and the log catches up when it is back</div>}
+      {run.status === 'queued' && <div className="rv-banner">Waiting for a free run slot on this machine. Settings → General → Runs at once sets how many run together.</div>}
+      {run.pausing && <div className="rv-banner">Pausing: the runs going now finish, and nothing new starts.</div>}
       {gates.map((a, i) => (
         <Gate key={a.id} run={run} ask={a} logs={logs.data} keys={i === 0} onCompare={() => setComparing(true)} />
       ))}
@@ -93,6 +89,11 @@ export function RunView({ name }: { name: string }) {
       {run.status === 'paused' && waitingOnYou.length > 0 && (
         <div className="rv-banner">
           <b>{waitingOnYou.map((s) => s.name).join(', ')}</b> waits for a decision; resume the run to take it.
+        </div>
+      )}
+      {run.status === 'paused' && parked.length > 0 && (
+        <div className="rv-banner">
+          <b>{parked.map((s) => s.name).join(', ')}</b> waits for your answer; resume the run to give it.
         </div>
       )}
       <div className="rv-body">
@@ -156,7 +157,7 @@ function useAnswer(run: string) {
   });
 }
 
-const DECISION: Record<string, { label: string; tone: string; key?: string }> = {
+export const DECISION: Record<string, { label: string; tone: string; key?: string }> = {
   approve: { label: 'Approve', tone: 'pri', key: 'a' },
   reject: { label: 'Send back', tone: 'wait', key: 'r' },
   retry: { label: 'Retry', tone: '' },
@@ -164,7 +165,7 @@ const DECISION: Record<string, { label: string; tone: string; key?: string }> = 
 };
 
 /** Host names in a failed run's error and failed tool output that its sandbox does not allow yet: the likely refusal. */
-function refusedHosts(run: RunDetail, step: string | undefined, logs: StepLog[] | undefined): string[] {
+export function refusedHosts(run: RunDetail, step: string | undefined, logs: StepLog[] | undefined): string[] {
   const r = run.runs.findLast((x) => x.step === step);
   const log = logs?.find((l) => l.run === r?.id);
   const failedOutput = (log?.lines ?? []).flatMap((l) => {
@@ -182,13 +183,15 @@ function Gate({ run, ask, logs, keys, onCompare }: { run: RunDetail; ask: PageAs
   const decision = ask.questions[0];
   const noteQ = ask.questions.find((q) => q.id === 'note');
   const hostQ = ask.questions.find((q) => q.id === 'allow_host');
-  const step = stepOfAsk(ask);
-  const [host, setHost] = useState(() => (hostQ ? (refusedHosts(run, step, logs)[0] ?? '') : ''));
+  const step = askStep(ask);
+  const [host, setHost] = useState('');
+  // Offered, never filled in: the agent wrote the output that names it, and allowing it opens the box's egress.
+  const suggested = hostQ ? refusedHosts(run, step, logs)[0] : undefined;
   const instance = run.steps.find((s) => s.name === step);
   const kind = instance?.gate?.kind;
   const evidence = instance?.gate?.evidence ?? [];
   const decide = (value: string) =>
-    answer.mutate({ id: ask.id, answers: { decision: value, ...(noteQ && { note: note || null }), ...(hostQ && { allow_host: value === 'retry' && host.trim() ? host.trim() : null }) } });
+    answer.mutate({ id: ask.id, answers: gateAnswers(ask, value, note, host) });
   // An effect event reads the latest note and host, so the listener is added once rather than on every render.
   const press = useEffectEvent((e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey) return;
@@ -212,6 +215,11 @@ function Gate({ run, ask, logs, keys, onCompare }: { run: RunDetail; ask: PageAs
       <span className="sp" />
       {hostQ && (
         <input className="rv-note" value={host} onChange={(e) => setHost(e.target.value)} placeholder="host to allow, like registry.npmjs.org" aria-label={hostQ.prompt} spellCheck={false} />
+      )}
+      {suggested && !host.trim() && (
+        <button type="button" className="act" title="The step's output says it couldn't reach this host. The agent wrote that output: allow it only if you expect the step to need it." onClick={() => setHost(suggested)}>
+          Use {suggested}
+        </button>
       )}
       {noteQ && <input className="rv-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'verdict' ? 'reason, for the next run' : 'note for the next run'} aria-label={noteQ.prompt} />}
       {decision.options?.map((o) => (
@@ -243,7 +251,9 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
   const record = run.runs.find((r) => r.id === shown?.run);
   const totals = totalsOf(lines);
   const estimate = step?.kind === 'ai' ? estimateUsd(step.model, totals) : undefined;
-  const mine = questions.filter((q) => stepOfAsk(q) === shown?.step);
+  const mine = questions.filter((q) => askStep(q) === shown?.step);
+  const queryClient = useQueryClient();
+  const stopOne = useMutation({ mutationFn: (id: number) => stopRun(run.name, id), onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['run', run.name] }) });
   const toggle = (k: string) => setOn((s) => (s.has(k) ? new Set([...s].filter((x) => x !== k)) : new Set([...s, k])));
   const visible = (e: Entry) => (e.kind === 'line' ? on.has(e.filter) || (e.filter === 'other' && !on.has('raw')) : on.has('tools') || (e.kind === 'tool' && e.ok === false && on.has('errors')));
 
@@ -263,6 +273,17 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
             </button>
           ))}
         </span>
+        {record?.live && (
+          <button
+            type="button"
+            className="act danger"
+            disabled={stopOne.isPending}
+            onClick={() => window.confirm(`Stop ${record.step} #${record.attempt}? It waits for you to Retry or Fail.`) && stopOne.mutate(record.id)}
+          >
+            <Square size={14} /> Stop this run
+          </button>
+        )}
+        {stopOne.error && <em className="in-err">{stopOne.error.message}</em>}
         <span className="sp" />
         <span className="rv-filters">
           {FILTERS.map((f) => (
@@ -277,7 +298,7 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
       </div>
       {step && (
         <div className="rv-chips">
-          <span className="chip">{step.kind === 'shell' ? `shell · ${step.command}` : [step.adapter, step.model, step.effort].filter(Boolean).join(' · ')}</span>
+          <span className="chip">{step.kind === 'shell' ? `shell · ${step.command}` : step.kind === 'manual' ? `manual · ${step.instructions}` : [step.adapter, step.model, step.effort].filter(Boolean).join(' · ')}</span>
           {step.class && <span className="chip">{step.class} in {step.profile}</span>}
           {record && <span className="chip">attempt {record.attempt} of {step.maxAttempts}</span>}
           {record?.outcome && <span className={`chip ${record.outcome === 'fail' ? 'bad' : 'out'}`}>{record.outcome}</span>}
@@ -538,7 +559,10 @@ function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
           <span>folder</span>
           <span title={run.folder}>{run.folder.replace(/^\/Users\/[^/]+/, '~')}</span>
           <span>flow</span>
-          <span>{run.flow} · pinned copy</span>
+          <span>
+            {run.flow}
+            {run.recipe && ` v${run.recipe.version}`} · pinned copy
+          </span>
           <span>decisions</span>
           <span>{run.page ? 'here and in its terminal' : 'its terminal only'}</span>
         </div>
@@ -584,9 +608,10 @@ export function RunActions({ run }: { run: RunDetail }) {
   const queryClient = useQueryClient();
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['run', run.name] });
   const stop = useMutation({ mutationFn: () => stopRun(run.name), onSuccess: refresh });
+  const pause = useMutation({ mutationFn: () => pauseRun(run.name), onSuccess: refresh });
   // `over`: Resume anyway, past an ask-me-first project's monthly cap.
   const resume = useMutation({ mutationFn: ({ budget, over }: { budget?: number; over?: boolean }) => resumeRun(run.name, budget, over), onSuccess: refresh });
-  const error = stop.error?.message ?? resume.error?.message;
+  const error = stop.error?.message ?? pause.error?.message ?? resume.error?.message;
   const askOver = (resume.error as ApiError | null)?.askOver;
   return (
     <>
@@ -613,6 +638,11 @@ export function RunActions({ run }: { run: RunDetail }) {
             Resume with more budget…
           </button>
         </>
+      )}
+      {LIVE.has(run.status) && !run.pausing && (
+        <button type="button" className="act" disabled={pause.isPending} onClick={() => pause.mutate()}>
+          <Pause size={14} /> Pause
+        </button>
       )}
       {LIVE.has(run.status) && (
         <button type="button" className="act danger" disabled={stop.isPending} onClick={() => window.confirm('Stop this run? --resume or Resume continues it.') && stop.mutate()}>

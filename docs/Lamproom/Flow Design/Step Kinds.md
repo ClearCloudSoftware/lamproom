@@ -24,13 +24,15 @@ When adding a step: *"choose an AI, shell or manual step; for an AI step pick an
 > [!check] One step, agent and skill (D27)
 > The capability-library mockup already had steps that use a skill **and** an agent at once (`plan`: `architect` + `/plan-implementation`; `review`: `reviewer` + `/code-review`), and the schema already had both columns, so the `kind` exclusivity was dropped. With both, the step's tools are the agent's ∩ the skill's, narrowed by the step's own `allowed_tools`; the editor warns when that drops a tool the skill declares (D28). The flow-designer mockup's inspector shows only a free-text **Agent** field and needs agent and skill pickers — [[Flow Design Open Questions]] #10.
 
-As built in the flow designer (2026-11-10), the step panel's **Runs** select chooses *an agent* or *a shell command*. An agent step's skill is free text and its agent is the inline `system_prompt`; there is no picker and no manual kind ([[Flow Design Controls]]).
+As built in the flow designer (2026-11-10), the step panel's **Runs** select chooses *an agent* or *a shell command*. An agent step's skill is free text and its agent is the inline `system_prompt`; there is no picker and no manual kind ([[Flow Design Controls]]). As built (2026-12-06), **Runs** also offers *a person*, which writes `manual:` (below).
 
 ## `manual`
 
 Listed in the schema, and offered when adding a step (*"choose an AI, shell or manual step"*, PRD §13; backlog Story 8.2 inspector *"kind (`ai`/`shell`/`manual`)"*). No source says what a manual step does when it runs, how it finishes or what outcome it sets. The feature map idea *"Assign a step to a person or role — a manual or approval step can name who does it"* (§2 ideas) and the parking-lot item *"A step could also … be a simple human checklist"* point at it.
 
-As built in lr-run-flow (2026-10-23), there are no manual steps (`steps.a.kind: unknown key`): they wait on [[Flow Design Open Questions]] #39 (Claude's call, 2026-10-23, open to Alex's review; see [[Run Flow Reference#Rules this command settles]]). The stand-in for a person's sign-off is a no-op shell step with a gate, `shell: "true"` and `gate: approval`. The gate reads `approval needed; it reported pass`, and the person's Approve or Reject is the step's outcome. See [[Role Starter Flows]].
+As built in lr-run-flow (2026-10-23), there were no manual steps (`steps.a.kind: unknown key`): they waited on [[Flow Design Open Questions]] #39 (Claude's call, 2026-10-23, open to Alex's review; see [[Run Flow Reference#Rules this command settles]]). The stand-in for a person's sign-off was a no-op shell step with a gate, `shell: "true"` and `gate: approval`. The gate reads `approval needed; it reported pass`, and the person's Approve or Reject is the step's outcome. That still works. See [[Role Starter Flows]].
+
+As built (2026-12-06), there is no `kind` key still, and a step with `manual: <what the person does>` is a manual step. It runs nothing: it asks whoever answers the run (the terminal, or the runs page under `--page`) **Done** or **Not done**, and for a note. Done is a pass and Not done a fail, so the verdict comes from the person, and the note is the step's one output (its `produces` type) and its reason. It costs $0, has no timeout, takes no turn in the run queue, and needs a terminal or the page: a run without either is refused. A manual step may not have any of an agent's keys (`model`, `permissions` and so on), `write_roots`, `timeout_minutes`, `gate` or a `shell`, and writes at most one artifact. This answers #39 for what is built. Claude's call (D5), open to Alex's review; the messages are in [[Run Flow Reference#Manual steps]].
 
 ## The StepExecutor idea
 
@@ -48,7 +50,7 @@ interface StepExecutor {
 
 Status: *"Decided for `shell`, open for the rest"*. The drawio card *StepExecutor generalization — A step could be shell, HTTP, pure transform or a human task, not only an agent* is amber (page *Lamproom ideation*), with an association line to the editor card *Vertical step list + connections panel*. The parking lot: *"More steps that aren't AI — plain commands are now in scope … A step could also call a service or be a simple human checklist."* See [[Flow Design Open Questions]] #21.
 
-As built in lr-run-flow (2026-10-23), the host has the two kinds, `AiStep` and `ShellStep` (`cli/src/flow-config.ts`), and core's `StepDef` has none: the step rules stay in the CLI loader. The flow designer, the second reader, calls the same loader rather than moving them (2026-11-10; [[Flow Definition Internals]]).
+As built in lr-run-flow (2026-10-23), the host has the two kinds, `AiStep` and `ShellStep` (`cli/src/flow-config.ts`; `ManualStep` joined them on 2026-12-06), and core's `StepDef` has none: the step rules stay in the CLI loader. The flow designer, the second reader, calls the same loader rather than moving them (2026-11-10; [[Flow Definition Internals]]).
 
 ## Related
 
@@ -56,3 +58,4 @@ As built in lr-run-flow (2026-10-23), the host has the two kinds, `AiStep` and `
 - [[Check Steps]]
 - [[Capabilities In Flows]]
 - [[Capability Kinds]]
+- [[Run Engine Gaps Handoff]]

@@ -30,7 +30,7 @@ const marked = new Marked({
 export const renderArtifact = (md: string): string => marked.parse(md, { async: false });
 
 /** Whether an artifact opens as raw text: a shell step's output, or JSON that is an object or array. */
-export function startsRaw(kind: 'ai' | 'shell' | undefined, text: string): boolean {
+export function startsRaw(kind: 'ai' | 'shell' | 'manual' | undefined, text: string): boolean {
   if (kind === 'shell') return true;
   const t = text.trim();
   if (!t.startsWith('{') && !t.startsWith('[')) return false;

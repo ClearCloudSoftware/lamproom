@@ -70,7 +70,7 @@ export function knowledgeView(runsDir: string, project: Project, kn: Knowledge):
   const base = { run: b.run, commit: b.commit };
   const r = readRun(runsDir, b.run);
   if (!r) return { ...base, status: 'failed', error: 'the run is gone' };
-  if (r.status === 'starting' || r.status === 'running') return { ...base, status: 'building' };
+  if (r.status === 'starting' || r.status === 'running' || r.status === 'queued') return { ...base, status: 'building' };
   // A build has no person to ask: a step that timed out or whose box would not start opens a gate (`run_failed`) that
   // would hold the folder for good. Whoever reads it next stops it (`stopStuck`).
   if (r.status === 'waiting') return { ...base, status: 'failed', error: GATED };
@@ -118,8 +118,8 @@ export async function buildThenAnalyse(
       say(`-- knowledge build started: run ${b.run}`);
       // ponytail: polls the run folder. A gate ends the wait, and so does the deadline; either way the run is stopped.
       const end = Date.now() + deadlineMs;
-      while (['starting', 'running'].includes(readRun(runsDir, b.run)?.status ?? '') && Date.now() < end) await sleep(pollMs);
-      if (['starting', 'running', 'waiting'].includes(readRun(runsDir, b.run)?.status ?? '')) stopRun(runsDir, b.run);
+      while (['starting', 'running', 'queued'].includes(readRun(runsDir, b.run)?.status ?? '') && Date.now() < end) await sleep(pollMs);
+      if (['starting', 'running', 'queued', 'waiting'].includes(readRun(runsDir, b.run)?.status ?? '')) stopRun(runsDir, b.run);
       const lock = join(project.repoPath, '.lamproom', 'lock');
       for (const until = Date.now() + LOCK_MS; existsSync(lock) && Date.now() < until; ) await sleep(pollMs);
       const v = knowledgeView(runsDir, readProjects(dataDir).find((p) => p.id === project.id) ?? project, kn);

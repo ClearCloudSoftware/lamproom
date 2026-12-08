@@ -5,6 +5,10 @@ module: Capability Library
 
 # Capability Storage On Disk
 
+> [!check] Built app-wide, 2026-12-06
+> The store is `<data>/skills/<plugin>/<commit>/`, one for the whole app, with a `plugins` table in `lamproom.db`. The per-project layout below is the superseded design (S2). As built, closing the install dialog deletes nothing: a preview's folder in `_staging` goes on confirm, or when the next preview or confirm finds it an hour old. See [[Capability Library Decisions|As built, 2026-12-06]].
+
+
 Installed plugins are files on the host. The DB records metadata; the plugin directories are the source of truth for what gets mounted and for what `SKILL.md` says.
 
 ## v1 layout (decided)

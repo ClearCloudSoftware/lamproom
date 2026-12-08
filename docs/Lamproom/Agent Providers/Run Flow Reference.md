@@ -58,7 +58,7 @@ Any other mix of options prints these three lines, the first headed `usage:`, an
 | `--over-project-budget` | Starts or resumes a run although its project's monthly cap is spent, when the project's budget says *ask me first*; a *pause new runs* project is refused anyway. Not pinned: every start and resume asks again (see *Stopping and resuming*) |
 | `--check` | Checks only: prints each warning as `-- warning: …`, then `-- flow ok: <n> steps, starting at <entry>`. With `--folder` and `--task` it checks them too, as a run would. Without them it checks the recipe on its own: `lr-run-agent`'s checks get the flow file's folder as a stand-in folder and the flow file itself as a stand-in task |
 | `--mermaid` | Prints the graph as a Mermaid `flowchart LR`. Approval steps read `<step> (approval)`; routes draw as `-->`, `-->\|pass\|` and `-->\|fail\|`; rework routes as dotted `-.->\|fail ↺\|` |
-| `--max-runs <n>` | At most `n` runs at once; with `1`, parallel branches take turns. No limit by default. Anything but a whole number above 0 is `--max-runs: must be a whole number above 0`. It is pinned in `flow.json`, so `--resume` keeps it unless `--max-runs` is given again |
+| `--max-runs <n>` | At most `n` runs of this flow at once; with `1`, parallel branches take turns. No limit by default. It counts agent and shell runs, not manual steps. It is this flow's own cap: the machine-wide **Runs at once** setting (see *The run queue*) applies on top of it. Anything but a whole number above 0 is `--max-runs: must be a whole number above 0`. It is pinned in `flow.json`, so `--resume` keeps it unless `--max-runs` is given again |
 | `--workspace <task id>` | Works in that task's own worktree and branch (`lr/task-<id>`) under the project's repo, made or picked up again, in place of `--folder` itself (the folder's place in the repo carries over); prints `-- workspace <path> on branch <branch>, new` or `, picked up again`. The flow is loaded again to work there, so its checks cover the worktree. Not allowed with `--check`, `--mermaid` or `--resume`; a failure is `<flow.yaml>: --workspace: <why>`, exit 2 (see [[Creating A Workspace]]) |
 | `--allow-dirty` | Runs even with uncommitted changes in the folder (see *Safety*). Not allowed with `--check`, `--mermaid` or `--resume` |
 | `--resume <run folder>` | Continues a stopped, paused or crashed flow (see *Stopping and resuming*) |
@@ -73,7 +73,7 @@ Any other mix of options prints these three lines, the first headed `usage:`, an
 | 0 | The flow is done |
 | 1 | The flow failed: a person chose *Fail the flow*. An error in `lr-run-flow` itself also ends with 1, after it stops every run and saves the state, so `--resume` can continue |
 | 2 | Bad usage, config or flow, no project, or a tier this machine cannot give (see *Projects and isolation*), uncommitted changes, another `lr-run-flow` in the folder, a run folder it cannot use, or a refused `--resume`, a spent budget or a *pause new runs* cap included; nothing launched |
-| 3 | Paused: at a gate, with no terminal to answer it, or because the flow has spent its budget |
+| 3 | Paused: at a gate, with no terminal to answer it, because the flow has spent its budget, because a person clicked **Pause** on the runs page, or while a parked agent waits for its answer (2026-12-06) |
 | 4 | Refused, nothing launched: the project's monthly cap is spent and its budget says *ask me first*, so `--over-project-budget` would lift it. A start or a `--resume`. The runs page offers **Start anyway** or **Resume anyway** on this code alone |
 | 130 | Stopped with Ctrl+C |
 
@@ -138,7 +138,7 @@ Any other key, or a wrong value, stops the run before it starts, with exit code 
 
 ## Step fields
 
-A step is an **agent step** unless it has `shell`.
+A step is an **agent step** unless it has `shell` or `manual`.
 
 | Field | Default | Checked | Meaning |
 |---|---|---|---|
@@ -150,9 +150,10 @@ A step is an **agent step** unless it has `shell`.
 | `produces` | `[]` | no two steps produce one type | Artifact types this step must write. They are listed under *Write your output to:*, each at `<folder>/.lamproom/<run folder name>/<type>.md` |
 | `gate: approval` | none | | A person approves this step's work before the flow moves on, even when the agent reports an outcome. A shell step may have one too |
 | `max_attempts` | `3` | a whole number, 1 or more, on a step a rework edge leads back to | The most attempts rework may give this step (see *Loops*). Every attempt counts: the first run, each rework, and each Retry at a gate other than *run failed*. Only rework is checked against it, so Retries at a verdict gate can make the next rework escalate at once. On any other step it is an error: `steps.review.max_attempts: no rework route leads back to review, so nothing reads it` |
+| `manual` | none | not empty; not together with `shell` | What a person does, which makes this a manual step (see *Manual steps*) |
 | `shell` | none | | A command, which makes this a shell step. Empty (`shell:`), it runs the project's `check_command` (see *Project file*) |
 | `write_roots` | the folder | each a path inside the folder, relative to it; agent steps only | The only folders this agent step may edit files in, under `--folder`. An absolute path, `~` or `..` is `steps.tests.write_roots.0: must be a path inside the folder, relative to it`. Its artifacts folder is always allowed, so `write_roots: []` leaves it only that |
-| `timeout_minutes` | shell: `30`; agent: none | above 0 | A run that lasts longer is stopped, and waits at a *run failed* gate: `run failed: timed out after <n> minutes`. The clock stops while one of the run's questions waits for a person. Agent steps have no default, since their `limits` bound them |
+| `timeout_minutes` | shell: `30`; agent: none | above 0 | A run that lasts longer is stopped, and waits at a *run failed* gate: `run failed: timed out after <n> minutes`. The clock stops while one of the run's questions waits for a person, and for good once the run parks. Agent steps have no default, since their `limits` bound them |
 
 The closing line of an agent step's prompt is `lr-run-agent`'s. When the step's verdict is read, because an `on_pass` or `on_fail` edge leaves it or it has `gate: approval`, the step is offered the `set_outcome` tool, and its closing gains: *"Before you stop, report your verdict with the set_outcome tool: "pass" if the work meets the task, "fail" if it does not, with a one-line reason."* Any other agent step has no such tool, and an outcome its provider reports is ignored, so a last step that sums up the work can never hold a finished flow at a gate.
 
@@ -167,6 +168,26 @@ When the run has no ceiling (`--budget-usd 0`, or `budget_usd: 0` without `--bud
 - Its environment has no variable whose name ends in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`, in any case. The removed names are printed at start: `-- shell steps run without: …`.
 - Its input is empty, so a command that waits for input sees end-of-file.
 - It runs in its own process group, so stopping it also stops the commands it started. It ends when its shell exits, and whatever it left running in the background is stopped then (SIGTERM, then SIGKILL 2 s later), so `pnpm start > server.log 2>&1 & pnpm e2e` ends with the tests. The run log's `pid` line names the group and when it started, so the next `lr-run-flow` can stop it should this one be killed with `kill -9` (see *Safety*).
+
+### Manual steps
+
+As built (2026-12-06), a step with `manual: <what the person does>` runs nothing. It asks whoever answers the run, the terminal or the runs page under `--page`, and the step waits for the answer. A **Pause** ends a manual step that is waiting as interrupted, not failed, so no *run failed* gate opens, and `--resume` asks it again. Claude's call (D5), open to Alex's review.
+
+- **The question.** `<step>: <what the person does>`, with a choice of **Done** or **Not done**, then a note. When the step lists an artifact it `produces`, the note is required and is asked as `What you did, saved as <path>`; otherwise it is `Note for the next step (optional)`. The question's help line names the step's input files that exist (`See: …`) and any note a gate decision gave.
+- **The result.** **Done** is a `pass` and **Not done** a `fail`. The note, when there is one, is the run's reason, and with a `produces` type its text is written as that artifact. The run costs $0 and has no timeout. It takes no turn in the run queue and does not count toward `--max-runs`. The terminal prints `-- <step> attempt <n> (manual)`, and `--mermaid` labels the node `<step> (manual)`.
+- **Not done is a fail.** It follows an `on_fail` route, and with no route for a fail the step waits at the usual gate (`failed, and no edge handles a failure`). A manual step whose only routes are `always` carries on after **Not done**, so `--check` warns: `steps.sign-off: "Not done" still goes on to <steps>; give the route condition: on_pass to stop on it`.
+- **What a manual step may not have.** `--check` refuses each of these:
+
+| Message | Cause |
+|---|---|
+| `steps.<name>.manual: say what the person does` | an empty `manual:` |
+| `steps.<name>: set shell or manual, not both` | both keys |
+| `steps.<name>.<key>: not used by a manual step` | an `lr-run-agent` key (`adapter`, `class`, `model`, `effort`, `permissions`, `limits` and so on), `write_roots` or `timeout_minutes` |
+| `steps.<name>.gate: a manual step already waits for a person` | `gate: approval` |
+| `steps.<name>.produces: a manual step writes one artifact, the person's note` | more than one `produces` type |
+
+- **Without anyone to answer.** A run with a manual step and no terminal and no `--page` is refused, with exit 2, at the start and at `--resume`. The start says `<flow.yaml>: this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page`; `--resume` says `<run folder>: cannot resume: this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page`.
+- **Slack.** A manual step's question is posted to Slack only for a run started with `--page` (the runs page), with Slack connected (a bot token set), once it has waited the project's escalation minutes, and a question that looks like it holds a secret is posted as a link to Lamproom only. A run in a terminal without `--page` never reaches Slack.
 
 ## Edges, loops and joins
 
@@ -200,7 +221,7 @@ A worked example, a reviewer agent that sends the work back to its implementer, 
 
 - **Agent steps.** The verdict the agent reported with `set_outcome`; else the provider's own result; else none. A missing outcome is never a pass. A step whose edges and gate don't read the verdict keeps none (see *Step fields*).
 - **Did the agent write its outputs?** An output counts as written only if this run wrote it: a copy left by an earlier attempt doesn't count. A missing one sends the step to a gate (`did not write: plan`).
-- **A failed run** (a provider error, a limit hit, a crash, an agent CLI's nonzero exit, a timeout, or a shell step that could not run its command or died by a signal) sends the step to a *run failed* gate. It is never retried by itself, and it never uses up an attempt.
+- **A failed run** (a provider error, a limit hit, a crash, an agent CLI's nonzero exit, a timeout, or a shell step that could not run its command or died by a signal) sends the step to a *run failed* gate. It never uses up an attempt. Until 2026-12-06 nothing retried it by itself. Now an agent run whose error text reads as a rate limit, an overload (`overloaded`, or a status 429, 500, 502, 503, 504 or 529 after `API Error`, `HTTP` or `status`) or a network error (`ECONNRESET`, `ETIMEDOUT`, `socket hang up`, `fetch failed` and the like) runs again as the same attempt first, after 30 s, 2 min and 8 min (see *Automatic retries*).
 - **No outcome.** A step with `on_pass` or `on_fail` edges and no outcome waits at a gate (`no outcome reported`). A step with only `always` edges needs none.
 - **A missing input** doesn't stop a step: it runs, and `-- plan: missing input notes; it runs without it` is printed, for agent and shell steps alike. An agent step's preamble, the task text, ends with *"Missing inputs (an earlier step did not write them): notes"*, after any note and before the files to read, the outputs and the step's own prompt.
 
@@ -220,6 +241,8 @@ A gate stops one step until a person decides; other branches keep running. In a 
 | `<target> has used <n> of <max> attempts`, or `<target> has used <n> attempts, past its max_attempts of <max>` when Retries already took it past | a loop's budget is spent | Retry, Fail |
 | `<step> failed the same way twice` | a stuck check | Retry, Fail |
 | `run failed: <error>` | the run itself failed or timed out | Retry, Fail |
+| `run failed: <error>; retried 3 times` | an agent run failed with a transient error a fourth time, after three automatic retries | Retry, Fail |
+| `stopped by you` | a person clicked **Stop this run** on the runs page | Retry, Fail |
 
 Reject is offered only when the step has an `on_fail` edge.
 
@@ -265,13 +288,45 @@ Reject is offered only when the step has an `on_fail` edge.
   - the project's cap line above, while the project's runs that month, this one included, have spent its cap (exit 4 for *ask me first*);
   - the lock line, when another `lr-run-flow` holds the folder.
 
+## Automatic retries
+
+As built (2026-12-06), `lr-run-flow` retries an agent run that failed for a reason waiting may cure. Claude's call (D2), open to Alex's review.
+
+- **Which failures.** Only an agent run's own error, and only when its text matches a rate limit, `too many requests`, an overload (`overloaded`), a status `429`, `500`, `502`, `503`, `504` or `529` said as one (after `API Error`, `HTTP` or `status`, so OpenCode's `reached the limit of 500 steps` is not one) or a network error (`ECONNRESET`, `ECONNREFUSED`, `ETIMEDOUT`, `ENOTFOUND`, `EAI_AGAIN`, `socket hang up`, `fetch failed`, `network error`). The match reads the error text (`isTransient` in `cli/src/flow-exec.ts`), since no adapter classifies its failures. Shell steps, timeouts, a stop (**Stop this run**, Ctrl+C), a run that could not be set up, and every other failure are not retried: they open the *run failed* gate at once.
+- **What happens.** The failed run is wasted and uses no attempt. The host waits 30 s, then 2 min, then 8 min, and the step runs again as the same attempt, printing `-- <step>: retrying in 30 s (1 of 3)`, `retrying in 2 min (2 of 3)` and `retrying in 8 min (3 of 3)`. The run's record in `state.json` carries `retry`, and the runs page adds `· retry <n> of 3` to the step's cell.
+- **The fourth failure** opens the gate: `run failed: <error>; retried 3 times`. A person's **Retry** there starts the attempt again with its retry count at zero.
+- **While one waits.** A retry waiting out its backoff is a queued run. **Stop this run** removes it (`stopped by you`), and Ctrl+C or **Pause** records it as a run that never launched, for `--resume` to start.
+
+## The run queue
+
+As built (2026-12-06), one line holds the runs of every `lr-run-flow` on this machine, so a cap holds across flows. Claude's call (D1), open to Alex's review.
+
+- **The setting.** **Settings → General → Runs at once** is the app setting `maxRuns`: a whole number from 0 to 64, default 4, and `0` for no limit (`a whole number from 0 to 64; 0 for no limit`). It caps the agent and shell runs going at once on this machine. `--max-runs` is separate, and caps one flow.
+- **The line.** The table is `run_queue` in `<data folder>/lamproom.db` (migration `0004_run-queue.sql`): a row per run, with its host, its host's pid, `queued` or `running`, and when it joined. Before it launches a run, a host joins the line and then claims a slot. A claim counts the running rows, checks that the run is first in line (by when it joined) and takes the slot, all in one immediate SQLite transaction, so two hosts cannot both take the last slot. A run is launched only when its claim succeeds. A run whose claim fails waits, and the host looks again at once when one of its own runs ends and every second otherwise (a slot another host frees can sit idle up to a second).
+- **What it prints.** `-- <step> waits its turn: this machine runs <n> at once (Settings → General → Runs at once)`, once for each run. While a run of this flow waits for a slot and none of its runs is going, `host.json` says `queued` and the runs page shows the run as `queued`, with a banner.
+- **What gives a slot back.** A run's end, **Stop this run**, **Pause** (the runs waiting give up their places at once), a stop, and the host's own end. A host killed outright cannot: the next claim, from any host, removes the rows of a pid that no longer exists (`process.kill(pid, 0)`; `EPERM` counts as alive). A pid reused by another process keeps a dead host's rows until that process ends (a `ponytail:` note in `cli/src/run-queue.ts`).
+- **Lowering the setting** stops nothing. No new run starts until fewer runs than the cap are going. The setting is read afresh at each look.
+- **Manual steps and parked runs take no turn.** A manual step never joins the line, and a parked run has ended, so it holds no slot.
+- **A broken database.** When `lamproom.db` cannot be opened, the run goes on without the cap: `-- run queue: not opened: <why>; this run starts without waiting its turn`.
+
+## Stop one run, pause and park
+
+As built (2026-12-06), the runs page can end one run, hold a flow back, and park an agent that waits. Claude's calls (D3 and D4), open to Alex's review.
+
+- **Stop this run.** `POST /api/runs/<run>/stop` with the body `{ "run": <run id> }` writes `<run folder>/stops/<run id>`; with no body it still stops the whole flow, as before. The host checks every 400 ms, removes the file and stops that run, which ends with the error `stopped by you`, wasted. Its step waits at a *run failed* gate with that reason, offering **Retry** (the same attempt) and **Fail**; the gate is that run's pause, and the other branches go on. The route refuses with `run <n> is not going; nothing to stop`, or `the run is <status>; nothing to stop`. A run that is still queued, or waiting out a retry, is never started and ends the same way at cost $0.
+- **Pause.** `POST /api/runs/<run>/pause` writes `<run folder>/pause`; the host removes it, prints `-- pausing: the runs going now finish, and nothing new starts`, and writes `"pausing": true` to `host.json`. The runs going finish and nothing new starts: queued runs give up their places, and each is recorded as never launched once nothing is going. Open gate prompts are taken down and asked again at `--resume`. When nothing is going, the flow exits as paused, with **exit 3**, printing the usual `-- continue with: pnpm lr-run-flow --resume <run folder>`. A run waiting on an agent's question does not hold the pause: it parks (below). The route refuses with `the run is <status>; nothing to pause`. A Pause that arrives while the flow is already stopping is ignored. A `pause` file or `stops/` folder a crashed host left behind is removed when the next host starts, so it cannot hit the run that resumes.
+- **Park.** An agent's question left unanswered for 20 minutes parks its run. The broker answers `no_answer_yet`, the agent writes what it has done and what is left to `<folder>/.lamproom/<run folder name>/.parked/<NNN>-<step>.md` and ends its turn, and the run ends. It has 2 minutes to do that before it is stopped. Questions the agent asked meanwhile, queued behind the one on screen, park with it and are asked again together. The host prints `-- <step> parked: its question waits for you; nothing runs or bills meanwhile`, and the step stays `running`. The parked run holds no slot and bills nothing, and its cost counts as spent, not wasted. The question is still asked, in the terminal and on the page, under `-- <step> asks:`. **Stop**, **Pause**, Ctrl+C and the desktop app quitting park an agent that is waiting in the same way, instead of cutting it off: the host prints `-- stopping: <n> agent(s) waiting on a question save their place first`, and a flow that ends paused prints `-- waiting for an answer: <steps>`. On Windows, quitting the app still ends the process tree, so the agent is cut off (see [[Deferred Work#Run engine gaps]]).
+- **The answer.** It starts a new run of the same attempt, which resumes the parked one: a fork of its session where the provider can fork (`resume_fork`) and the session survives, which is on this machine and, while the box lasts, in an OpenSandbox box; in a Docker container, or when the session id is unknown, a fresh run whose prompt carries the task, a pointer to the notes file and the answers. Either way the prompt says `Your questions have been answered:`, one line a question, then `Carry on where you left off.`. The resumed run takes a turn in the run queue like any other. A transient failure of a resumed run retries as a resume of the same parked run, so the answers are not lost. An approval question (a Trusted project's *ask before edits*) is not parked.
+- **`--resume`** asks a parked run's questions again. The run viewer reads such a step as `waits for your answer`, and a banner on a paused run names it.
+
 ## The runs page
 
 `/runs` in the app lists the run folders in `runs/` beside it (or `LAMPROOM_RUNS_DIR`) and shows one run: a summary, a cell per step, each run's log, artifacts, `changes.patch`, spend and the sandbox. It reads the run folder only, so any run shows, with or without `--page`. With `--page` the page can also act:
 
 - **Questions.** Every batch the terminal would ask, a gate's decision or an agent's question, is also written to `<run folder>/asks/<id>.json` as `{ id, heading, questions, at }`. The page answers by writing `<run folder>/answers/<id>.json`; the first answer, terminal or page, wins and the other is withdrawn. Both files go once it is settled.
 - **Stop.** A `<run folder>/stop` file stops the flow as one Ctrl+C does; `--resume` continues it. This works with or without `--page`: every host watches for the file. Another stop file while it stops is a repeat, never the quit-at-once second Ctrl+C.
-- **Host.** `<run folder>/host.json`, `{ pid, page }`, is there while a `lr-run-flow` drives the run; the page reads a run with no live host as paused.
+- **Stop one run and Pause.** `<run folder>/stops/<run id>` stops one run, and `<run folder>/pause` pauses the flow (see *Stop one run, pause and park*). Both work with or without `--page`.
+- **Host.** `<run folder>/host.json`, `{ pid, page }`, is there while a `lr-run-flow` drives the run; the page reads a run with no live host as paused. It also says `"pausing": true` after a Pause and `"queued": true` while every run this flow has waits for a slot (see *The run queue*).
 - **Resume.** The page's *Resume* runs `lr-run-flow --resume <run folder> --page` in the background, with `--budget-usd` when a new budget is given; its output goes to `<run folder>/resume.log`. A refusal comes back to the page with lr-run-flow's words, as for a new run. A refusal for an *ask me first* project's cap (exit 4) also offers **Resume anyway**, which adds `--over-project-budget`; New run offers **Start anyway** the same way.
 - **Allow host & retry.** At a *run failed* or escalation gate of an OpenSandbox run, a third question, *Host to allow before the retry*, takes a host name. With Retry, the box is let reach it at once and the host is added to `sandbox.egress` in `flow.json`, so a resumed run's box allows it too.
 
@@ -294,18 +349,21 @@ Reject is offered only when the step has an `on_fail` edge.
 | Path | What |
 |---|---|
 | `runs/<YYYY-MM-DDTHH-MM-SS>-<flow name>/` | The run folder, in `runs/` in the folder you ran the command from, or in `LAMPROOM_RUNS_DIR` when it is set (as the runs page reads it, so a run + New run starts lands where the page lists runs). It is claimed by making it, so a name taken, even this second by another host, gets `-2`, `-3`, … In the flow name, any character but letters, digits, `_`, `.` and `-` becomes `_`: `a[1].yaml` runs in `<stamp>-a_1_` |
-| `…/flow.json` | `{ version: 1, config, artifactsDir, maxRuns }`: the loaded flow, pinned for `--resume`. `config` holds the run's folder and ceiling too (`config.folder`, `config.budgetUsd`), and `maxRuns` is `null` for no `--max-runs` |
+| `…/flow.json` | `{ version: 1, config, artifactsDir, maxRuns, recipe }`: the loaded flow, pinned for `--resume`. `config` holds the run's folder and ceiling too (`config.folder`, `config.budgetUsd`), and `maxRuns` is `null` for no `--max-runs`. Since 2026-12-06, `recipe` is `{ version, hash }`: the recipe's version number in `flow_versions` (a hand edit recorded as a new version first) and its 12-character sha1. It is left out when the database could not record the version (`-- warning: the recipe's version was not recorded: <why>`), and `--resume` keeps it |
 | `…/flow.json.sig` | The hex HMAC-SHA256 of `flow.json`'s text, keyed by `<data folder>/run-key`. `--resume` refuses a `flow.json` it does not match. Written with `flow.json` each time it is written: at start, a new `--budget-usd` on resume, an allowed host, and when a check deleted it |
-| `…/state.json` | The engine's state after the last transition. Written whole or not at all, through `state.json.<pid>.tmp`. A run is `queued: true` until the host launches it; `costUsd` is `null` when the provider reported no price |
+| `…/state.json` | The engine's state after the last transition. Written whole or not at all, through `state.json.<pid>.tmp`. A run is `queued: true` until the host launches it; `costUsd` is `null` when the provider reported no price. Since 2026-12-06 a run may also carry `retry` (which automatic retry it is, 1 to 3), `parked` (its questions, notes file and session id), `answers` and `resumes` (the parked run it picks up) |
 | `…/flow.jsonl` | One line per transition: `{ at, event, commands }`, which says why the engine did what it did. Each launch is a `launched` event |
 | `…/<NNN>-<step>.jsonl` | One log per launched run, `NNN` being the run id: `start`, `pid` (an agent CLI's process id, or a check's process group with `"group":true`, and `started`, when that process started, as `ps -o lstart=` prints it), each event, questions and answers (with a `batch` number), and the `result`. A shell run's `result` holds `exitCode`, `outcome` or `error`, `fingerprint` and `output`, its last 20,000 characters. An agent run's holds the provider's `result`, plus `error` when the host stopped the run: `stopped`, or `timed out after <n> minutes` |
 | `…/<NNN>-<step>.outcome.json` | The verdict the agent reported with `set_outcome`. A step in a Docker box writes it in its own temp folder (`LAMPROOM_OUTCOME_FILE`), and the host keeps it here afterwards; the run folder is never mounted |
 | `…/sandbox.json` | `{ id, token }` of an OpenSandbox run's box and its relay token, readable only by you. `--resume` reconnects to that box; without it, such a run cannot resume |
 | `…/changes.patch` | An OpenSandbox run's edits, a git patch, written when the flow ends done or failed; the box is removed after. The terminal prints how to apply it |
-| `…/host.json` | `{ pid, page }`, there while a `lr-run-flow` drives the run (see *The runs page*) |
+| `…/host.json` | `{ pid, page }`, and `pausing` or `queued` when true, there while a `lr-run-flow` drives the run (see *The runs page*) |
 | `…/asks/`, `…/answers/` | The questions open now, and the answers to them (see *The runs page*). Both are cleared at `--resume` |
 | `…/stop` | An empty file the runs page writes to stop the flow |
+| `…/stops/<run id>` | An empty file the runs page writes to stop one run; the host removes it (see *Stop one run, pause and park*) |
+| `…/pause` | An empty file the runs page writes to pause the flow; the host removes it |
 | `…/resume.log` | The output of a `--resume` the runs page started |
+| `<folder>/.lamproom/<run folder name>/.parked/<NNN>-<step>.md` | What a parked agent wrote before it ended its turn, for the run that resumes it to read |
 | `<folder>/.lamproom/<run folder name>/<type>.md` | The artifacts. In an OpenSandbox run its `.outcomes/` holds the verdicts that came back from the box, which are never sent in again |
 | `<data folder>/run-key` | 32 random bytes, hex, readable only by you (mode 0600; Windows ignores the mode). Made by the first run that needs it and never changed; it signs every run's `flow.json`. Boxes never see the data folder |
 | `<folder>/.lamproom/lock` | Present while a `lr-run-flow` works in the folder: `{ pid, runDir }`, the run folder's absolute path |
@@ -348,7 +406,7 @@ The open questions in the Execution and Flow Design notes that `lr-run-flow` ans
 | Execution #58, #67: stuck detection | A failing shell run whose output matches that step's previous failure escalates, across rework rounds |
 | Execution #19: stripping digits | The PRD's rule, except an absolute path shrinks to its file name. UUIDs, hex ids, durations with their unit, and day and month names are removed too, before digits *(Claude's call, 2026-10-23, open to Alex's review)* |
 | Execution #21: where a note goes | Into the next run's preamble |
-| Execution #49, #50: a blocked branch; cancel | A gate on one branch doesn't stop the others. There is no cancel: Ctrl+C stops the flow and `--resume` continues it, and *Fail the flow* stops every run. A flow is *paused* only when it waits at a gate nobody can answer, or has spent its budget (exit 3) |
+| Execution #49, #50: a blocked branch; cancel | A gate on one branch doesn't stop the others. There is no cancel: Ctrl+C stops the flow and `--resume` continues it, and *Fail the flow* stops every run. A flow is *paused* when it waits at a gate nobody can answer, has spent its budget, was paused from the runs page, or waits for a parked agent's answer (exit 3). **Stop this run** (2026-12-06) ends one run, and its step waits at a gate |
 | Flow Design #19: a join behind a conditional route | It runs once nothing can still feed it; `--check` warns, also when the conditional route is further up |
 | Flow Design #22: back-edges as ancestry | No; rework inputs are added by the engine |
 | Flow Design #37: budget and turn caps | Optional on a step; in a flow with no ceiling, `--check` warns about an agent step with neither |
@@ -358,7 +416,7 @@ The open questions in the Execution and Flow Design notes that `lr-run-flow` ans
 | Flow Design #12: a budget for the whole flow | A ceiling for the whole flow, `0` for none (Alex, 2026-10-23). It is the required key `budget_usd`, which `--budget-usd` replaces for a run or a resume; each agent run may spend only what is left; and once the ceiling is spent, the flow stops its runs and pauses until `--resume --budget-usd` gives it room *(Claude's call, 2026-10-23, open to Alex's review)* |
 | What a host killed with `kill -9` left running | Stopped (Alex, 2026-10-23): by the next `lr-run-flow` in the folder, which finds the dead host's lock, and by `--resume` in its own run folder. Each run log's `pid` line keeps the process's start time, and a process is signalled only while it still matches, since its pid may have been reused *(Claude's call, 2026-10-23, open to Alex's review)* |
 | Exit 0 without a declared output | A gate, never a silent pass |
-| Infra failures | Never retried by themselves; a gate where Retry keeps the attempt |
+| Infra failures | A rate limit, an overload or a network error on an agent run is retried by itself, up to 3 times (2026-12-06, see *Automatic retries*); every other failure is a gate where Retry keeps the attempt |
 | Several `on_fail` routes from one step | A rework route must be its step's only `on_fail` route; `--check` refuses the rest. A rework fires after the `always` routes fired with it *(Claude's call, 2026-10-23, open to Alex's review)* |
 | Notes typed at a gate | Every gate asks for one, and it goes to the runs the decision starts (see *Gates and their choices*); a shell run gets it as `LAMPROOM_NOTE` *(Claude's call, 2026-10-23, open to Alex's review)* |
 | An escalation at a fork, and a second failure into a target already at an escalation gate | The escalation stops and discards the work after its target, so nothing there can fail into the gate afterwards *(Claude's call, 2026-10-23, open to Alex's review)* |
@@ -368,9 +426,9 @@ The open questions in the Execution and Flow Design notes that `lr-run-flow` ans
 | Git commands that discard work | Denied to agent steps (`DISCARD_COMMANDS`). The base-branch `git checkout` rule waits for the worker, which has a base branch *(Claude's call, 2026-10-23, open to Alex's review)* |
 | Flow Design #25: which artifact types | An open set: any lowercase name, with no known-types check. A typo in `requires` already fails as *no step before it produces that* *(Claude's call, 2026-10-23, open to Alex's review)* |
 | Where the step rules live | In the CLI loader, `flow-config.ts`. The flow designer's API calls the same loader (2026-10-24), so one set of rules judges a flow file at `--check`, at a run and in the designer. Moving them into core waits for the worker, and means adding a `kind` to `StepDef` *(Claude's call, 2026-10-23, open to Alex's review)* |
-| Execution #6, Flow Design #39: manual steps | Left out, blocked on Flow Design #39. The stand-in is a shell step running `true` with `gate: approval` *(Claude's call, 2026-10-23, open to Alex's review)* |
+| Execution #6, Flow Design #39: manual steps | Built on 2026-12-06 (see *Manual steps*): a person answers Done or Not done with a note *(Claude's call, open to Alex's review)*. Until then the stand-in was a shell step running `true` with `gate: approval`, which still works |
 | Canvas fields: positions, display names, an agent reference, sandbox fields | Not in the flow file: the schema stays strict, and a step's key is its name. The flow designer keeps no positions: it lays a flow out from its routes, the same way on every open (backlog D4), and a dragged step stays put only until a flow is opened again. An `agent:` key stays left out, and so does a per-step sandbox: the sandbox is the flow-level `sandbox:` key (2026-11-10) *(Claude's calls, 2026-10-23 and 2026-10-24, open to Alex's review)* |
-| A version identity for what a run ran | `flow.json` is the record. Now that a flow file is a recipe, a hash of it would identify a flow version; none is made yet, because nothing reads one (the flow library or the Monitor) *(Claude's call, 2026-10-23, open to Alex's review)* |
+| A version identity for what a run ran | `flow.json` is the record. Since 2026-12-06 it holds `recipe`, the version number the recipe had in `flow_versions` when the run started, with its hash, and the designer's **History** and the runs page read it *(Claude's call, open to Alex's review)* |
 | Pinning skills and plugins | Not pinned: they are read at every launch, `--resume` included. Pinning comes with the capability library's pins *(Claude's call, 2026-10-23, open to Alex's review)* |
 | Execution #13: queued versus running | A run is `queued: true` in `state.json` until the host reports its launch. One cut off before that is `not launched`, not wasted, and the summary does not count it *(Claude's call, 2026-10-23, open to Alex's review)* |
 | A flow-level status | None stored. Paused (a step at a gate, nothing live) and stopped (a step running with no live run) can be read from `state.json`; a flow its budget paused is told apart by its runs' costs, which have reached `flow.json`'s `config.budgetUsd` *(Claude's call, 2026-10-23, open to Alex's review)* |
@@ -383,13 +441,15 @@ The open questions in the Execution and Flow Design notes that `lr-run-flow` ans
 
 Execution #5, approval and questions on one step, cannot arise in `lr-run-flow`: questions are answered live, and one still open when a run ends is withdrawn before the step's approval gate opens. It stays open for the worker, which parks questions.
 
-Left for later, as the lr-run-flow plan's *Left out* list has it: the worker and queue; parking and the 20-minute hold (the terminal answers live); automatic infra retry backoff; dynamic fan-out; routing on labels; `declare_artifact`; a JSON outcome fallback; prompt `{{placeholders}}` (a placeholder left in the task or a prompt gets a warning); capability-gap warnings; a Mermaid overlay of a run's route; cancel; an `agent:` file key (use `system_prompt`); scanning hand-offs between steps for prompt injection; and counting untracked files as uncommitted changes. Manual steps are left out too, blocked on Flow Design #39.
+Left for later, as the lr-run-flow plan's *Left out* list has it: the worker (a machine-wide queue and cap came on 2026-12-06); dynamic fan-out; routing on labels; `declare_artifact`; a JSON outcome fallback; prompt `{{placeholders}}` (a placeholder left in the task or a prompt gets a warning); capability-gap warnings; a Mermaid overlay of a run's route; cancel; an `agent:` file key (use `system_prompt`); scanning hand-offs between steps for prompt injection; and counting untracked files as uncommitted changes. Parking, automatic infra retries and manual steps were built on 2026-12-06 (see [[Run Engine Gaps Handoff]]).
 
 ## Related
 
 - [[Testing The Run Flow CLI]]
 - [[Run Flow Review Loop]]
 - [[Deferred Work#Run flow engine]]
+- [[Deferred Work#Run engine gaps]]
+- [[Run Engine Gaps Handoff]]
 - [[Run Flow Monitor Readiness]]
 - [[Run Config Reference]]
 - [[Multi-Agent Orchestration Analysis]]
