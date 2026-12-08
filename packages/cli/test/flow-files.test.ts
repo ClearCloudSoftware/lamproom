@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -161,6 +161,40 @@ test('a prompt saved through a dangling link is refused, and nothing is written 
   assert.equal(writePrompt(flows, 'sub/p.md', 'x', null).ok, false);
   assert.ok(!existsSync(join(outside, 'planted.md')));
   assert.ok(!existsSync(join(outside, 'sub')));
+});
+
+test('a prompt reached through a link to a link outside the flows folder is refused', (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-chain-')));
+  const flows = join(base, 'flows');
+  const outside = join(base, 'outside');
+  mkdirSync(flows);
+  mkdirSync(outside);
+  try {
+    symlinkSync('../outside', join(flows, 'a'));
+    symlinkSync('a', join(flows, 'b'));
+  } catch (e) {
+    return t.skip(`no symlinks here: ${(e as Error).message}`);
+  }
+  writeFileSync(join(outside, 'x.md'), 'secret');
+  assert.equal(readPrompt(flows, 'b/x.md'), undefined);
+  assert.equal(writePrompt(flows, 'b/x.md', 'x', null).ok, false);
+  assert.equal(readFileSync(join(outside, 'x.md'), 'utf8'), 'secret');
+  assert.deepEqual(readdirSync(outside), ['x.md']);
+});
+
+test('a link to a link that ends inside the flows folder is allowed', (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-chain-')));
+  const flows = join(base, 'flows');
+  mkdirSync(join(flows, 'real'), { recursive: true });
+  try {
+    symlinkSync('real', join(flows, 'a'));
+    symlinkSync('a', join(flows, 'b'));
+  } catch (e) {
+    return t.skip(`no symlinks here: ${(e as Error).message}`);
+  }
+  assert.ok(writePrompt(flows, 'b/x.md', 'inside', null).ok);
+  assert.equal(readFileSync(join(flows, 'real', 'x.md'), 'utf8'), 'inside');
+  assert.equal(readPrompt(flows, 'b/x.md')?.text, 'inside');
 });
 
 test('a prompt path under a regular file is refused, not thrown', () => {

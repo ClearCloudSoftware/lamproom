@@ -115,7 +115,6 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 
 - **A saved shell rule is only as safe as the files its command reads.** Git hooks, aliases, `core.fsmonitor` in `.git/config`, `package.json` scripts and a Makefile all run when the command does, and an allowed edit can change them. Nothing denies edits under `.git/` in Trusted runs. `GIT_RUNNERS` is a deny-list and does not cover `instaweb`, `daemon` or `hook`. Deny edits under `.git/` and turn the list into an allow-list.
 - **`guard.ts` looks up `WRITE_TOOLS[tool]` with a model-supplied name on a plain object.** Use `Object.hasOwn`.
-- **`promptPath` has no link-chain test** (a link to a link to a folder outside the flows folder). Add one beside the dangling-link test in `packages/cli/test/flow-files.test.ts`.
 
 ### Settings file
 
@@ -426,7 +425,7 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 11. **The page cannot discard one parked run by its id.**
 12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
 13. **A resumed run that then fails for another reason goes to the *run failed* gate**, and a person's Retry starts fresh without the answers, so they answer again.
-14. **Untested:** a grace-stopped agent that ends parked; the Docker replay branch; a Pause while a retry waits out its backoff; `--max-runs` not counting a manual step; the `run` command's `retry` field and the retry 2 / 3 numbering (the engine tests do not assert them); the version routes and the DB-error warning in `recordRecipe`; `guards` surviving a designer round trip; the designer's `egressError` and a run with no runtime.
+14. **Untested:** a grace-stopped agent that ends parked; the Docker replay branch; a Pause while a retry waits out its backoff; `--max-runs` not counting a manual step; the `run` command's `retry` field and the retry 2 / 3 numbering (the engine tests do not assert them).
 15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
 16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
@@ -579,7 +578,6 @@ Minor findings from the branch's final review (2026-12-08), left for later:
   - The live-status set is in `projects.ts`, `flow-logs.ts` and `inbox.ts`.
   - `openAsks` sorts an ask without a time as `NaN`, where the inbox ranks it.
   - `--budget-usd 0x10` is accepted as $16.
-- **No test covers the DELETE route's mapping** of `removeProject`'s result (`app/api/projects/[id]/route.ts`).
 
 ### Commands to add when needed
 

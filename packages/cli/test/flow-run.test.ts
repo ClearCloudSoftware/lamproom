@@ -19,6 +19,7 @@ import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { versionOf } from '../src/flow-files.ts';
 import { listVersions, recordVersion } from '../src/flow-versions.ts';
+import { openDb } from '../src/db.ts';
 import { writePin } from '../src/pin.ts';
 import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
@@ -2659,4 +2660,18 @@ test('a run pins the recipe version it started on, recording a hand-edited file 
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
   const pin = JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8'));
   assert.deepEqual(pin.recipe, { version: 2, hash: versionOf(readFileSync(join(base, 'flow.yaml'), 'utf8')) });
+});
+
+test("a recipe whose version can't be recorded still runs, and says so", async () => {
+  const { base, out, deps, runDir } = setup(ONE_BUILD);
+  const db = openDb(join(deps.dataDir!, 'lamproom.db')) as unknown as { $client: { exec(sql: string): void } };
+  db.$client.exec("CREATE TRIGGER refuse BEFORE INSERT ON flow_versions BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  try {
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  } finally {
+    db.$client.exec('DROP TRIGGER refuse');
+  }
+  assert.ok(out.some((l) => l.startsWith("-- warning: the recipe's version was not recorded: ") && l.includes('disk full')), out.join('\n'));
+  assert.equal('recipe' in JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8')), false);
+  assert.deepEqual(listVersions(deps.dataDir!, join(base, 'flow.yaml')), []);
 });

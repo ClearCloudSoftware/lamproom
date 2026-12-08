@@ -6,6 +6,7 @@ import {
   addStep,
   connect,
   edgesOf,
+  egressError,
   effortText,
   fromFlowValues,
   fromValues,
@@ -222,4 +223,20 @@ test("the sandbox fields write sandbox: with only its runtime's keys, and the pr
 test('a class picked in the defaults drops the defaults model', () => {
   const d = { budget_usd: 1, defaults: { adapter: 'claude-code', model: 'opus' }, steps: {} };
   assert.deepEqual(fromFlowValues({ ...toFlowValues(d), class: 'deep', model: '' }, d).defaults, { adapter: 'claude-code', class: 'deep' });
+});
+
+test('guards survive a designer round trip, also after another field is edited', () => {
+  const s = { prompt: 'p.md', guards: { deny_paths: ['secrets/'] } };
+  assert.deepEqual(fromValues(toValues('a', s), s), s);
+  assert.deepEqual(fromValues({ ...toValues('a', s), model: 'opus' }, s), { ...s, model: 'opus' });
+});
+
+test('a sandbox host is a name or *.domain, never an address or a URL', () => {
+  const bad = 'a host name or *.domain; IP addresses are not supported';
+  assert.deepEqual(['registry.npmjs.org', '*.github.com'].map(egressError), [undefined, undefined]);
+  assert.deepEqual(['1.2.3.4', '', 'a b', 'http://x'].map(egressError), [bad, bad, bad, bad]);
+});
+
+test('a sandbox with no runtime loads as docker', () => {
+  assert.equal(toFlowValues({ budget_usd: 1, steps: {}, sandbox: { image: 'x' } }).sandbox, 'docker');
 });
