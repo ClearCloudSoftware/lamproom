@@ -1,11 +1,14 @@
 /**
- * `lr-runs`: lists, shows, stops and pauses runs another process hosts (the app's, or a terminal's), through the
- * run-folder files the runs page writes (flow-logs.ts). Exit 0 done, 1 refused (with why), 2 a bad argument.
+ * `lr-runs`: lists, shows, stops, pauses and answers runs another process hosts (the app's, or a terminal's), through
+ * the run-folder files the runs page writes (flow-logs.ts). Exit 0 done, 1 refused (with why), 2 a bad argument,
+ * 130 Ctrl+C at a question.
  */
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { printable, type Prompts } from './ask/terminal.ts';
-import { listRuns, pauseRun, readBrief, readRun, stopRun } from './flow-logs.ts';
+import { askStep } from '../../core/src/hitl/question.ts';
+import { printable, type Prompts, terminalAnswerer } from './ask/terminal.ts';
+import { answerInLamproom } from './escalation.ts';
+import { listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
 import { q } from './knowledge.ts';
 
 /** `tty`: stdin and stdout are both a terminal; `prompts`: stand-ins for @inquirer/prompts (tests). */
@@ -16,12 +19,14 @@ const USAGE = `usage: pnpm lr-runs list [--json]
        pnpm lr-runs show <run> [--json]
        pnpm lr-runs stop <run> [--step <run number>]
        pnpm lr-runs pause <run>
+       pnpm lr-runs answer <run> [<ask id>] [--answers <json>]
 <run>: a run folder's name in the runs folder, or its path.`;
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   list: { json: { type: 'boolean' } },
   show: { json: { type: 'boolean' } },
   stop: { step: { type: 'string' } },
   pause: {},
+  answer: { answers: { type: 'string' } },
 };
 
 /** Where run argument `arg` is: a run folder's path when it holds a `/` or the platform's separator (resolved from `cwd`), else the run named `arg` in `runsDir`. */
@@ -34,6 +39,8 @@ export function runAt(arg: string, cwd: string, runsDir: string): { runsDir: str
 const usd = (n: number) => `$${n.toFixed(2)}`;
 /** A path as lr-run-flow's hints show it: quoted when the shell would split it. */
 const shown = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
+/** The asks a person can answer now, oldest first: as the inbox counts them, only while the run waits on the page. */
+const openAsks = (r: RunBrief) => (r.status === 'waiting' && r.page ? r.asks.filter((a) => a.questions.length).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) : []);
 
 export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<number> {
   // Flow names, steps, questions and folders come from the run folder, which the run's agents can write.
@@ -56,7 +63,8 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
   } catch (e) {
     return usage((e as Error).message);
   }
-  if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
+  const [least, most] = cmd === 'list' ? [0, 0] : cmd === 'answer' ? [1, 2] : [1, 1];
+  if (pos.length < least || pos.length > most) return usage();
   const step = v.step as string | undefined;
   if (step !== undefined && !/^[1-9]\d*$/.test(step)) return usage('--step: a run number, like 2');
 
@@ -69,8 +77,52 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
     }
     const arg = pos[0];
     const { runsDir, name } = runAt(arg, deps.cwd, deps.runsDir);
-    if (!readBrief(runsDir, name)) return refused(`no run ${name} in ${runsDir}`);
+    const brief = readBrief(runsDir, name);
+    if (!brief) return refused(`no run ${name} in ${runsDir}`);
     const resume = `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
+    if (cmd === 'answer') {
+      const open = openAsks(brief);
+      const stuck = brief.status === 'paused' ? `; continue it with: ${resume}, which asks its gates again` : !brief.page && brief.status !== 'done' && brief.status !== 'failed' ? '; it takes answers only in the terminal it runs in' : '';
+      if (!open.length) return refused(`nothing to answer in ${name}: it is ${brief.status}${stuck}`);
+      const id = pos[1];
+      const ask = id === undefined ? open[0] : open.find((a) => a.id === id);
+      if (!ask) return refused(`no open question ${id} in ${name}; pnpm lr-runs show ${shown(arg)} lists them`);
+      let answers: Record<string, unknown>;
+      if (v.answers !== undefined) {
+        if (id === undefined) return usage('--answers needs the ask id');
+        let given: unknown;
+        try {
+          given = JSON.parse(v.answers as string);
+        } catch {
+          // not JSON: refused below
+        }
+        if (!given || typeof given !== 'object' || Array.isArray(given)) {
+          err('lr-runs: --answers: a JSON object, like {"decision":"approve"}');
+          return 2;
+        }
+        answers = given as Record<string, unknown>;
+      } else {
+        if (!deps.tty) {
+          err("lr-runs: no terminal to ask in; give the ask id and --answers '<json>'"); // a script or an agent: never wait on stdin
+          return 2;
+        }
+        out(`-- ${name} · ${askStep(ask) ?? 'question'} (${ask.id})`);
+        try {
+          answers = await terminalAnswerer(deps.prompts, out)(ask.questions, new AbortController().signal);
+        } catch (e) {
+          if ((e as Error).name !== 'ExitPromptError') throw e;
+          out('-- not answered'); // Ctrl+C
+          return 130;
+        }
+      }
+      // Answered on the page or in Slack while this one was asked: answerAsk's exclusive write keeps the first answer.
+      const r = answerInLamproom(deps.dataDir, runsDir, name, ask.id, answers);
+      if ('error' in r) return refused(r.error);
+      await r.noted;
+      out(`-- answered ${ask.id}; the run takes it within a second`);
+      if (open.length > 1) out(`-- ${open.length - 1} more open: pnpm lr-runs answer ${shown(arg)}`);
+      return 0;
+    }
     if (cmd === 'show') {
       const r = readRun(runsDir, name);
       if (!r) return refused(`no run ${name} in ${runsDir}`); // gone since
@@ -78,7 +130,7 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
         out(JSON.stringify(r, null, 2));
         return 0;
       }
-      const asks = r.status === 'waiting' && r.page ? r.asks.filter((a) => a.questions.length) : []; // as the inbox counts them
+      const asks = openAsks(r);
       [
         `${r.name} · ${r.flow} · ${r.status}${r.pausing ? ' (pausing)' : ''}`,
         `folder   ${r.folder}`,

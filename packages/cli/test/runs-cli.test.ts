@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PageAsk } from '../src/ask/page.ts';
+import type { Prompts } from '../src/ask/terminal.ts';
 import { runAt, runsCli, type RunsDeps } from '../src/runs-cli.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-runs-cli-')));
@@ -86,4 +87,68 @@ test('text a run folder holds never drives the terminal', async () => {
   const out = (await cli(['list'], d)).out + (await cli(['show', 'r1'], d)).out;
   assert.doesNotMatch(out, /\x1b/);
   assert.match(out, /evil\?\[2J/);
+});
+
+type Call = { kind: 'select' | 'checkbox' | 'input'; config: unknown };
+/** Fake prompts, as terminal.test.ts has them: each call is recorded and answered by `reply`. */
+function fakePrompts(reply: (call: Call) => unknown) {
+  const calls: Call[] = [];
+  const make = (kind: Call['kind']) => async (config: unknown) => {
+    calls.push({ kind, config });
+    return reply({ kind, config });
+  };
+  return { calls, prompts: { select: make('select'), checkbox: make('checkbox'), input: make('input') } as unknown as Prompts };
+}
+
+test('answer asks the oldest open question in the terminal and writes what you picked', async () => {
+  const runs = temp();
+  const dir = makeRun(runs, 'r1', { asks: [GATE, { ...GATE, id: '1800-0', at: new Date(AT + 60_000).toISOString() }] });
+  const { calls, prompts } = fakePrompts((c) => (c.kind === 'select' ? 'approve' : 'ship it'));
+  const r = await cli(['answer', 'r1'], deps(runs, { tty: true, prompts }));
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'answers', '1700-0.json'), 'utf8')), { decision: 'approve', note: 'ship it' });
+  assert.deepEqual(calls.map((c) => c.kind), ['select', 'input']);
+  assert.match(r.out, /^-- r1 · review \(1700-0\)$/m);
+  assert.match(r.out, /^-- 1 more open: pnpm lr-runs answer r1$/m);
+});
+
+test('without a terminal, answer needs the ask id and --answers, and never waits on stdin', async () => {
+  const runs = temp();
+  const dir = makeRun(runs, 'r1', { asks: [GATE] });
+  const d = deps(runs);
+  const asked = await cli(['answer', 'r1'], d);
+  assert.deepEqual([asked.code, asked.err.trim()], [2, "lr-runs: no terminal to ask in; give the ask id and --answers '<json>'"]);
+  assert.equal((await cli(['answer', 'r1', '--answers', '{"decision":"approve"}'], d)).code, 2); // no ask id
+  assert.equal((await cli(['answer', 'r1', '1700-0', '--answers', '[1]'], d)).code, 2);
+  const bad = await cli(['answer', 'r1', '1700-0', '--answers', '{"decision":"merge"}'], d);
+  assert.deepEqual([bad.code, bad.err.trim()], [1, 'lr-runs: review: approval needed: not one of its options']);
+  assert.equal((await cli(['answer', 'r1', '1700-0', '--answers', '{"decision":"approve"}'], d)).code, 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'answers', '1700-0.json'), 'utf8')), { decision: 'approve', note: null });
+});
+
+test('a question answered elsewhere while you choose: you are told, and the first answer stands', async () => {
+  const runs = temp();
+  const dir = makeRun(runs, 'r1', { asks: [GATE] });
+  const { prompts } = fakePrompts((c) => {
+    writeFileSync(join(dir, 'answers', '1700-0.json'), JSON.stringify({ decision: 'retry', note: null })); // the page answers first
+    return c.kind === 'select' ? 'approve' : '';
+  });
+  const r = await cli(['answer', 'r1', '1700-0'], deps(runs, { tty: true, prompts }));
+  assert.deepEqual([r.code, r.err.trim()], [1, 'lr-runs: Already answered in Lamproom.']);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'answers', '1700-0.json'), 'utf8')), { decision: 'retry', note: null });
+});
+
+test('Ctrl+C answers nothing; a run with nothing open says why', async () => {
+  const runs = temp();
+  const dir = makeRun(runs, 'r1', { asks: [GATE] });
+  const { prompts } = fakePrompts(() => {
+    throw Object.assign(new Error('User force closed the prompt with SIGINT'), { name: 'ExitPromptError' });
+  });
+  const quit = await cli(['answer', 'r1'], deps(runs, { tty: true, prompts }));
+  assert.deepEqual([quit.code, existsSync(join(dir, 'answers', '1700-0.json'))], [130, false]);
+  makeRun(runs, 'r2', { pid: 999999 }); // its host is gone: paused, nothing open
+  const paused = await cli(['answer', 'r2'], deps(runs));
+  assert.match(paused.err, new RegExp(`^lr-runs: nothing to answer in r2: it is paused; continue it with: pnpm lr-run-flow --resume ${join(runs, 'r2')}, which asks its gates again$`, 'm'));
+  makeRun(runs, 'r3', { page: false }); // a terminal's own run: alive, without --page
+  assert.match((await cli(['answer', 'r3'], deps(runs))).err, /^lr-runs: nothing to answer in r3: it is running; it takes answers only in the terminal it runs in$/m);
 });
