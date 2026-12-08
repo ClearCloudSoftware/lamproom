@@ -41,7 +41,7 @@ Three rules hold across every component:
 
 Gate decisions carry different labels in the terminal and in the app. The terminal shows `Approve (pass)`, `Reject (fail)`, `Retry this step`, and `Fail the flow`; the runs page and the inbox show **Approve**, **Send back**, **Retry**, and **Fail**. This page uses the terminal labels.
 
-The inbox (`/inbox`, first in the rail) gathers every question and gate waiting on you across runs, oldest first, with one card open at a time. Number keys pick, `↵` sends, `a` approves, `r` sends back with a reason, and `j`/`k` move. A run stopped at a gate shows there too; open it to resume.
+The inbox (`/inbox`, first in the rail) gathers every question and gate waiting on you across runs, oldest first, with one card open at a time. Number keys pick, `↵` sends, `a` approves, `r` sends back with a reason, and `j`/`k` move. A run stopped at a gate, or while a step waited for your answer, shows there too; open it to resume.
 
 Start by checking your machine, then follow one step from recipe to process:
 

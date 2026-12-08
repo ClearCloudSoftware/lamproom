@@ -5,6 +5,7 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
+import type { Question } from '../../core/src/hitl/question.ts';
 import { hostGit } from '@lamproom/adapters';
 import { z } from 'zod';
 import { type PageAsk, QuestionsSchema } from './ask/page.ts';
@@ -20,10 +21,7 @@ import { findProject } from './isolation.ts';
 export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** The recipe version a run started on: its file's path and the version number (flow-versions.ts); absent when none was recorded. */
 export interface RunRecipe { path: string; version: number }
-/**
- * `folder`: where the run works; `spentUsd`: what its step runs cost so far; `inbox`: the cards the run puts in the
- * inbox. Its open asks while `waiting`; its steps `awaiting_approval` with a gate while `paused`; else 0.
- */
+/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `inbox`: the cards the run puts in the inbox (`inboxOf`). */
 export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; inbox: number; recipe?: RunRecipe }
 
 /** `recipe` of a run's pin, read for the pages; undefined for a run from before versions, or one whose database failed. */
@@ -58,15 +56,11 @@ export function listRuns(runsDir: string): RunSummary[] {
     .reverse()
     .map((name) => {
       const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string; yamlPath?: string }; recipe?: { version?: unknown } } | undefined;
-      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[]; steps?: Record<string, { state?: string; gate?: unknown }> } | undefined;
+      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
       const spentUsd = (Array.isArray(state?.runs) ? state.runs : []).reduce((n, r) => n + countedCost(r?.costUsd), 0); // a box can write state.json: any shape
       const status = statusOf(join(runsDir, name));
-      const inbox =
-        status === 'waiting'
-          ? asksOf(join(runsDir, name)).filter((a) => a.questions.length).length // an ask with nothing to answer has no card
-          : status === 'paused' && !isDismissed(join(runsDir, name))
-            ? Object.values(state?.steps ?? {}).filter((s) => s?.state === 'awaiting_approval' && s.gate).length
-            : 0;
+      const waiting = status === 'waiting' || status === 'paused' ? inboxOf(runsDir, name) : undefined;
+      const inbox = waiting ? waiting.asks.length + waiting.steps.length : 0;
       return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, inbox, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
     });
 }
@@ -165,6 +159,8 @@ export interface StepView {
   gate?: Gate;
   /** Its agent's question waits for a person: its run parked, unanswered, and nothing runs meanwhile. */
   parked?: true;
+  /** The parked run's questions, when they pass the checks an ask's do (a box can write state.json). */
+  parkedAsks?: Question[];
 }
 export interface RunView extends RunRecord { startedAt?: string; endedAt?: string }
 /** `by`: the step that makes it, `kind` that step's kind; `modifiedAt`: the file's mtime in ms, its version. */
@@ -286,6 +282,7 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
     const step = config.steps[def.id];
     const at = state?.steps[def.id];
     const last = state?.runs.findLast((r) => r.step === def.id);
+    const asked = at?.state === 'running' && last?.parked && !last.answers ? QuestionsSchema.safeParse(last.parked.questions) : undefined;
     return {
       name: def.id,
       kind: step.kind,
@@ -295,7 +292,8 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
       maxAttempts: def.maxAttempts,
       ...(at?.outcome && { outcome: at.outcome }),
       ...(at?.gate && { gate: at.gate }),
-      ...(at?.state === 'running' && last?.parked && !last.answers && { parked: true as const }),
+      ...(asked && { parked: true as const }),
+      ...(asked?.success && asked.data.length > 0 && { parkedAsks: asked.data }),
     };
   });
   const host = hostOf(dir);
@@ -315,6 +313,25 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
 
 /** What the inbox reads of one run (see RunBrief); undefined when there is no such run. */
 export const readBrief = (runsDir: string, name: string): RunBrief | undefined => headOf(runsDir, name)?.brief;
+
+/**
+ * What in run `name` waits on you: the one rule behind both the rail's Inbox count and the inbox's cards. While the run
+ * waits: its asks that have questions, if its host takes the page's answers. While it is paused and not dismissed: its
+ * steps awaiting approval with a gate, and its parked steps with questions. Undefined, so nothing shows or counts, when
+ * its flow.json isn't a pin the inbox can read.
+ */
+export function inboxOf(runsDir: string, name: string): { run: RunBrief; asks: PageAsk[]; steps: StepView[] } | undefined {
+  try {
+    const run = readBrief(runsDir, name);
+    if (!run) return undefined;
+    const asks = run.status === 'waiting' && run.page ? run.asks.filter((a) => a.questions.length) : []; // an ask with nothing to answer has no card
+    const paused = run.status === 'paused' && !isDismissed(join(runsDir, name));
+    const steps = paused ? run.steps.filter((s) => (s.state === 'awaiting_approval' && s.gate) || s.parkedAsks?.length) : [];
+    return { run, asks, steps };
+  } catch {
+    return undefined; // a pin from an older Lamproom, or one an agent wrote, that reading trips on
+  }
+}
 
 /** What the run page shows of one run; undefined when there is no such run. */
 export function readRun(runsDir: string, name: string): RunDetail | undefined {

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Question } from '../../core/src/hitl/question.ts';
+import { listRuns } from '../src/flow-logs.ts';
 import { readInbox, touchesInbox } from '../src/inbox.ts';
 
 const base = mkdtempSync(join(tmpdir(), 'lr-inbox-'));
@@ -17,7 +18,7 @@ writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'p1', name: 'sh
 
 const at = (min: number) => new Date(Date.parse('2026-12-06T10:00:00Z') + min * 60_000).toISOString();
 type Ask = { id: string; heading: string; at: string; questions: Question[] };
-const make = (name: string, o: { pid: number; folder?: string; steps: Record<string, object>; asks: Ask[]; kinds?: Record<string, 'ai' | 'shell'>; state?: string }) => {
+const make = (name: string, o: { pid: number; folder?: string; steps: Record<string, object>; asks: Ask[]; kinds?: Record<string, 'ai' | 'shell'>; state?: string; page?: boolean; runs?: object[] }) => {
   const dir = join(runs, name);
   mkdirSync(join(dir, 'asks'), { recursive: true });
   const ids = Object.keys(o.steps);
@@ -27,8 +28,8 @@ const make = (name: string, o: { pid: number; folder?: string; steps: Record<str
     steps: Object.fromEntries(ids.map((id) => [id, o.kinds?.[id] === 'shell' ? { kind: 'shell', command: 'true', timeoutMinutes: 30 } : { kind: 'ai', verdict: false, run: { adapter: 'claude-code', spec: { model: 'opus' } } }])),
   };
   writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(dir, 'none') }));
-  writeFileSync(join(dir, 'state.json'), o.state ?? JSON.stringify({ status: 'running', steps: o.steps, runs: [] }));
-  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: o.pid, page: true }));
+  writeFileSync(join(dir, 'state.json'), o.state ?? JSON.stringify({ status: 'running', steps: o.steps, runs: o.runs ?? [] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: o.pid, page: o.page ?? true }));
   for (const a of o.asks) writeFileSync(join(dir, 'asks', `${a.id}.json`), JSON.stringify(a));
 };
 const gate = (kind: string, reason: string, decisions: string[]) => ({ state: 'awaiting_approval', attempts: 1, inputs: [], gate: { kind, reason, evidence: [], decisions } });
@@ -41,6 +42,8 @@ const gateAsk = (id: string, when: string, step: string, reason: string, decisio
   ],
 });
 const running = { state: 'running', attempts: 1, inputs: [] };
+/** A step's run that parked on `questions`, unanswered (flow-exec.ts `execAi`). */
+const parkedRun = (step: string, questions: unknown) => ({ id: 1, step, attempt: 1, live: false, costUsd: 0.1, wasted: false, parked: { questions, notes: '/n.md' } });
 
 make('A', {
   pid: process.pid, folder: repo, steps: { plan: running, research: running },
@@ -116,4 +119,35 @@ test("a paused run dismissed from the inbox has no card; a live run's asks can't
   const keys = readInbox(runs, data).cards.map((c) => c.key);
   assert.ok(!keys.includes('L/plan'));
   assert.ok(keys.includes('A/1-0'));
+});
+
+test('the rail counts what the inbox shows', () => {
+  const ask: Ask = { id: '1-0', heading: '-- plan asks:', at: at(0), questions: [{ id: 'q', kind: 'text', prompt: 'Why?' }] };
+  const approval = gate('verdict', 'approval needed', ['approve', 'reject']);
+  make('M', { pid: process.pid, steps: { plan: running }, asks: [ask] }); // waiting; its host takes the page's answers
+  make('N', { pid: process.pid, steps: { plan: running }, asks: [ask], page: false }); // waiting; its host doesn't
+  make('O', { pid: process.pid, steps: { plan: running }, asks: [ask] });
+  writeFileSync(join(runs, 'O', 'flow.json'), JSON.stringify({ version: 1, config: { name: 'o', folder: '/w' } })); // not a pin the inbox can read
+  make('P', { pid: 999999, steps: { review: approval }, asks: [] }); // paused at a gate
+  make('Q', { pid: 999999, steps: { plan: running }, asks: [], runs: [parkedRun('plan', ask.questions)] }); // paused while its question waited
+  make('R', { pid: 999999, steps: { review: approval }, asks: [] }); // paused at a gate, then dismissed
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(join(runs, 'R', 'state.json'), old, old);
+  writeFileSync(join(runs, 'R', 'dismissed'), '');
+  make('S', { pid: process.pid, steps: { plan: running }, asks: [ask] });
+  writeFileSync(join(runs, 'S', 'flow.json'), JSON.stringify({ version: 1, config: { name: 's', folder: '/w', flow: { steps: [{ id: 'plan' }] }, steps: {} }, artifactsDir: '/x' })); // a step with no settings: reading it throws
+  const { cards } = readInbox(runs, data);
+  const shown = (run: string) => cards.filter((c) => c.run === run).length;
+  const counted = Object.fromEntries(listRuns(runs).map((r) => [r.name, r.inbox]));
+  assert.deepEqual([...'MNOPQRS'].map((r) => [r, counted[r], shown(r)]), [['M', 1, 1], ['N', 0, 0], ['O', 0, 0], ['P', 1, 1], ['Q', 1, 1], ['R', 0, 0], ['S', 0, 0]]);
+  for (const r of listRuns(runs)) assert.equal(r.inbox, shown(r.name), r.name); // and every run the tests before made
+});
+
+test("a paused run's parked question is a paused card", () => {
+  const q: Question = { id: 'db', kind: 'single_select', prompt: 'Which database?', options: [{ value: 'pg', label: 'Postgres' }] };
+  const mangled = { ...parkedRun('build', [{ id: 'x', kind: 'text', prompt: { not: 'text' } }]), id: 2 }; // a box can write state.json: no card
+  make('T', { pid: 999999, steps: { plan: running, build: running }, asks: [], runs: [parkedRun('plan', [q, { ...q, id: 'db2', prompt: 'And the cache?' }]), mangled] });
+  const t = readInbox(runs, data).cards.filter((c) => c.run === 'T');
+  assert.deepEqual(t.map((c) => [c.key, c.kind, c.parked, c.summary, c.since, c.ask, c.gate]), [['T/plan', 'paused', true, 'Which database?', '', undefined, undefined]]);
+  assert.equal(listRuns(runs).find((r) => r.name === 'T')?.inbox, 1);
 });

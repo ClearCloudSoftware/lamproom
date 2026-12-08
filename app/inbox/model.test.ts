@@ -69,7 +69,17 @@ test('the card that opens when the queue changes', () => {
   assert.equal(nextOpen(['a', 'b'], ['a'], 'b'), 'a'); // the last one closed: the one before it
   assert.equal(nextOpen([], ['x', 'y'], undefined), 'x');
   assert.equal(nextOpen(['a'], [], 'a'), undefined);
-  assert.deepEqual(vanished(['a', 'b', 'c'], ['c'], new Set(['a'])), ['b']); // a was sent here; b closed elsewhere
+  const card = (key: string) => ({ key, run: key, step: 'plan' });
+  assert.deepEqual(vanished([card('a'), card('b'), card('c')], [card('c')], new Set(['a'])), ['b']); // a was sent here; b closed elsewhere
+});
+
+test("vanished doesn't name a card whose run and step came back as a paused card", () => {
+  const onGate = { key: 'r1/1-0', run: 'r1', step: 'review' };
+  const paused = { key: 'r1/review', run: 'r1', step: 'review' }; // its host died: the same gate, now waiting for a resume
+  assert.deepEqual(vanished([onGate], [paused], new Set()), []);
+  assert.deepEqual(vanished([onGate], [{ ...paused, run: 'r2', key: 'r2/review' }], new Set()), ['r1/1-0']); // another run's step
+  assert.deepEqual(vanished([onGate], [{ ...paused, step: 'plan', key: 'r1/plan' }], new Set()), ['r1/1-0']); // another step
+  assert.deepEqual(vanished([onGate], [{ key: 'r1/2-0', run: 'r1', step: 'review' }], new Set()), []); // asked again under a new id when its run parked
 });
 
 test('how long a card has waited', () => {

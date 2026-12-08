@@ -46,7 +46,8 @@ export function Inbox() {
     return () => clearInterval(t);
   }, []);
 
-  // Cards this page answered: hidden at once, and forgotten once the feed no longer has them (a resumed run may reuse an id).
+  // Cards this page answered or dismissed: hidden from the moment the request starts, so their leaving is never
+  // announced; back if it fails; forgotten once the feed no longer has them (a resumed run may reuse an id).
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   const cards = (feed.data?.cards ?? []).filter((c) => !sent.has(c.key));
   const running = feed.data?.running ?? [];
@@ -60,7 +61,7 @@ export function Inbox() {
   if (keys.join('\n') !== before.join('\n')) {
     setShown(cards);
     setOpen(nextOpen(before, keys, open));
-    const gone = vanished(before, keys, sent);
+    const gone = vanished(shown, cards, sent);
     const first = shown.find((c) => c.key === gone[0]);
     if (first) setNotice({ text: gone.length === 1 ? `${first.flow} · ${first.step} is no longer waiting on you` : `${gone.length} cards are no longer waiting on you` });
   }
@@ -90,25 +91,36 @@ export function Inbox() {
   // Never filled in for you: the agent's own output names the host, and allowing it opens the box's egress.
   const hostOf = (c: InboxCard) => hosts[c.key] ?? '';
 
+  /** A request about `card` starts: `keys` leave the queue as sent, and the card's last error clears. */
+  const sending = (card: InboxCard, keys: string[]) => {
+    setErrors((m) => ({ ...m, [card.key]: '' }));
+    setSent((s) => new Set([...s, ...keys]));
+    return keys;
+  };
+  /** It failed: `keys` come back, and the card opens again with why, if the feed still has it. */
+  const failed = (e: Error, card: InboxCard, keys: string[]) => {
+    setSent((s) => new Set([...s].filter((k) => !keys.includes(k))));
+    setErrors((m) => ({ ...m, [card.key]: e.message }));
+    if (queryClient.getQueryData(inboxQuery.queryKey)?.cards.some((c) => c.key === card.key)) setOpen(card.key);
+  };
   const answer = useMutation({
     mutationFn: ({ card, answers }: { card: InboxCard; answers: Record<string, unknown> }) => answerRun(card.run, card.ask!.id, answers),
-    onMutate: ({ card }) => setErrors((m) => ({ ...m, [card.key]: '' })),
-    onSuccess: (_, { card }) => {
-      setSent((s) => new Set(s).add(card.key));
+    onMutate: ({ card }) => sending(card, [card.key]),
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['inbox'] });
       void queryClient.invalidateQueries({ queryKey: ['rail', 'runs'] });
     },
-    onError: (e, { card }) => setErrors((m) => ({ ...m, [card.key]: e.message })),
+    onError: (e, { card }) => failed(e, card, [card.key]),
   });
   const dismiss = useMutation({
     mutationFn: (card: InboxCard) => dismissRun(card.run),
-    onMutate: (card) => setErrors((m) => ({ ...m, [card.key]: '' })),
-    onSuccess: (_, card) => {
-      setSent((s) => new Set([...s, ...cards.filter((c) => c.run === card.run && c.kind === 'paused').map((c) => c.key)]));
+    // Dismissing takes the whole run out of the inbox: every paused card of it.
+    onMutate: (card) => sending(card, cards.filter((c) => c.run === card.run && c.kind === 'paused').map((c) => c.key)),
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['inbox'] });
       void queryClient.invalidateQueries({ queryKey: ['rail', 'runs'] });
     },
-    onError: (e, card) => setErrors((m) => ({ ...m, [card.key]: e.message })),
+    onError: (e, card, keys) => failed(e, card, keys ?? [card.key]),
   });
   const lost = feed.isError && !!feed.data;
   const busy = answer.isPending || dismiss.isPending || lost;
@@ -311,7 +323,7 @@ export function Inbox() {
                     {c.kind === 'paused' && (
                       <>
                         <p className="mt-[10px] max-w-[64ch] font-sans text-[14px]">
-                          This run stopped while <span className="font-mono">{c.step}</span> waited for a decision. Resume it from its run page to decide.
+                          This run stopped while <span className="font-mono">{c.step}</span> waited for {c.parked ? 'an answer' : 'a decision'}. Resume it from its run page to {c.parked ? 'answer' : 'decide'}.
                         </p>
                         <div className="mt-[11px] flex flex-wrap items-center gap-[7px]">
                           <Button size="sm" asChild>
@@ -323,7 +335,7 @@ export function Inbox() {
                             Dismiss
                           </Button>
                         </div>
-                        <p className={cn(prose, 'mt-[9px]')}>Dismissing takes the run out of the inbox; its run page keeps it, and a gate it stops at after a resume comes back.</p>
+                        <p className={cn(prose, 'mt-[9px]')}>Dismissing takes the run out of the inbox; its run page keeps it, and a gate or question it stops at after a resume comes back.</p>
                         {err}
                       </>
                     )}

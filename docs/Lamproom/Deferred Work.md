@@ -482,11 +482,8 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 
 Known limits, and the final review's minor findings, not fixed:
 
-- The rail's Inbox count and the page are read a few seconds apart, since the rail polls every 5 s and the page follows the push. The rail also counts asks of a run whose host doesn't take page answers, and runs the page skips as unreadable.
 - A dismissed paused run comes back if anything rewrites its `state.json` without resuming it.
-- A step that parked on a question (run engine gaps) shows in the inbox while its run is live. Once the run is paused, only its gates get paused cards: the parked question waits for a resume with no card.
-- When a host dies while you're on its gate, the status bar says the card closed, though the same gate comes back at the bottom as a paused card.
-- The *no longer waiting on you* line can show for your own answer, if the host takes it and the pushed refetch lands before the POST returns.
+- An agent's question left unanswered for 20 minutes parks, and its run asks it again under a new ask id: its card moves down the queue as if newly asked, and an answer typed into it but not sent is lost (the page keeps what you type by card key).
 
 ## Docker egress proxy leftovers
 

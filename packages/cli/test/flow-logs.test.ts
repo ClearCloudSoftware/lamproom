@@ -295,10 +295,15 @@ test("a run whose flow.json is a bare pin is skipped, not counted as gone, and d
 test('a run counts its inbox cards: open asks while waiting, open gates while paused, else none', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const gate = { kind: 'verdict', reason: 'approval needed', evidence: [], decisions: ['approve'] };
+  const config = {
+    name: 'delivery', folder: '/repo', budgetUsd: 0, warnings: [],
+    flow: { steps: ['plan', 'tests'].map((id) => ({ id, requires: [], produces: [], approval: true, maxAttempts: 3 })), edges: [] },
+    steps: { plan: { kind: 'shell', command: 'x' }, tests: { kind: 'shell', command: 'x' } },
+  };
   const make = (name: string, pid: number, state: object, asks: number) => {
     const dir = join(runs, name);
     mkdirSync(join(dir, 'asks'), { recursive: true });
-    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/repo' } }));
+    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
     writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid, page: true }));
     writeFileSync(join(dir, 'state.json'), JSON.stringify(state));
     for (let i = 0; i < asks; i++) writeFileSync(join(dir, 'asks', `${i}-0.json`), JSON.stringify({ id: `${i}-0`, heading: '-- plan asks:', at: '', questions: [{ id: 'q', kind: 'text', prompt: 'Why?' }] }));
@@ -314,7 +319,8 @@ test('a paused run dismissed from the inbox counts no cards, until its state cha
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const dir = join(runs, 'r1');
   mkdirSync(dir);
-  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/repo' } }));
+  const config = { name: 'delivery', folder: '/repo', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'plan', requires: [], produces: [], approval: true, maxAttempts: 3 }], edges: [] }, steps: { plan: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true }));
   writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: { plan: { state: 'awaiting_approval', attempts: 1, inputs: [], gate: { kind: 'verdict', reason: 'r', evidence: [], decisions: ['approve'] } } }, runs: [] }));
   const old = new Date(Date.now() - 60_000);
