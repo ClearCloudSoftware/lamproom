@@ -35,6 +35,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Inbox]]
 - [[#Docker egress proxy leftovers]]
 - [[#Command line]]
+- [[#Checks]]
 
 ## Run flow engine
 
@@ -529,17 +530,20 @@ These are Claude's calls while building, open to Alex's review.
 5. **A project is named by its slug or its id.**
 6. **`add` registers software projects only**, the one type offered. A project is named after its repo folder unless `--name` gives a name.
 7. **`set` covers trust, the monthly budget and the check command.** It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A new budget keeps the alert and on-limit values it resolves to now.
-8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going; that check moved from the route into `removeProject`.
+8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going in the runs folder it reads; that check moved from the route into `removeProject`.
 9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
-10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. An ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers.
+10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. In `show` and `answer`, an ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers. A paused run's leftover ask files get no answer hint, because `answerAsk` would refuse an answer to them.
 11. **Answers go through the answer files**, through `answerInLamproom`, which the page's route also calls, so Slack's message says *Answered in Lamproom*. Gap 19 of the software-factory note (answers only through the host's broker) would change this.
 12. **No `start` or `resume` in `lr-runs`.** `show`, `stop`, `pause`, `answer` and `lr-inbox` print `pnpm lr-run-flow --resume <run folder>`, quoted the way `lr-run-flow` quotes it.
+13. **A Trusted run's agent can answer its own gate.** `lr-runs answer --answers` is made for scripts and agents, and nothing tells an agent from a person. Such an agent could already write the answer file itself, so the command opens no new way in. A gate holds against a Trusted agent only once answers go through the host's broker (gap 19).
 
 Known limits:
 
 - **Two processes write `escalations.json`.** `lr-runs answer` closes the ask's Slack record from its own process, while the app's escalation tick writes the same file. Each write reads the file, changes it and renames a new copy into place, with no lock. The file is never torn, but in the instant both write, one update can be lost. At worst, Slack says *No longer waiting* instead of *Answered in Lamproom*, or posts another waiting question twice.
 - **`LAMPROOM_DATA_DIR` and `LAMPROOM_FLOWS_DIR` resolve from the repo root**, as in `lr-doctor` and `lr-run-flow`, while `LAMPROOM_RUNS_DIR` resolves from where pnpm ran. A relative data folder given in a subfolder points into the repo root.
 - **`projects.json` has another writer.** `lr-project add`, `set` and `remove` read, change and rewrite it, with no lock, while the app's scheduler may do the same. The list of writers at `projects.ts:71` doesn't name them. A `set` that races a knowledge build can be lost after it printed success.
+- **`remove` sees only the runs in the folder it reads**, as the app's **Remove** does. A run that `lr-run-flow` keeps in another runs folder doesn't stop the removal.
+- **Suggested commands quote paths for POSIX shells.** A path with a space prints in single quotes, as in `lr-run-flow`'s own hint. cmd.exe doesn't understand single quotes, so on Windows you quote such a path yourself.
 
 Minor findings from the branch's final review (2026-12-08), left for later:
 
@@ -578,3 +582,7 @@ These are Claude's calls from the same review, open to Alex's review. None of th
 - **The Claude token and the OpenRouter key** (`/api/claude/token`, `/api/openrouter/key`). Export `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` where Lamproom runs; `lr-doctor` says when one is missing.
 - **What needs the running server.** This covers the Slack tokens and the Slack connection (`/api/slack`), Jira's OAuth sign-in and its callback, and starting a repo analysis or a knowledge build (`/api/projects/[id]/analysis`, `knowledge`), which the server's scheduler also starts.
 - **Agent and model lists** (`/api/agents`, `/api/agents/models`, `/api/models`). `lr-doctor` checks the agent CLIs, and the lists serve the settings forms.
+
+## Checks
+
+- **`pnpm lint` fails on dev:** 58 errors and 19 warnings in 28 files, seen on 2026-12-08 while building `feature/cli-projects-and-runs`. None of them are in that branch's files. Most are `no-explicit-any` (48) and `no-require-imports` (7). Three are React hook rules in app pages, and these can be real bugs, not only style: `set-state-in-effect` in `app/flows/prompt-editor.tsx:18` and `app/settings/connections/tasks/jira/JiraPage.tsx:121`, and `purity` in `app/runs/run-view.tsx:109`. Until they are fixed, check a change by linting the files it touches (`pnpm exec eslint <files>`).
