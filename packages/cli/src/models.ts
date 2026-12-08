@@ -47,6 +47,13 @@ export async function prepareRun(dataDir: string, warn: (line: string) => void):
 
 /**
  * The OpenCode config a step on `model` needs on top of its own, for a native capability pack: the `ollama` provider
- * for a local model, nothing for OpenRouter's (OpenCode knows it). Read from the saved list, so a resumed run has it.
+ * for a local model; for OpenRouter's, its route through the egress proxy (`routes`, by API host) where the step has
+ * one, else nothing (OpenCode knows OpenRouter). Read from the saved list, so a resumed run has it.
  */
-export const opencodeConfigFor = (dataDir: string) => (model: string, hostName?: string) => (isLocal(model) ? ollamaConfig(model, readOllamaList(dataDir), process.env, hostName) : undefined);
+export const opencodeConfigFor =
+  (dataDir: string) =>
+  (model: string, hostName?: string, routes?: Readonly<Record<string, string>>): Record<string, unknown> | undefined => {
+    if (isLocal(model)) return ollamaConfig(model, readOllamaList(dataDir), process.env, hostName);
+    const route = model.startsWith('openrouter/') ? routes?.['openrouter.ai'] : undefined;
+    return route ? { provider: { openrouter: { options: { baseURL: `${route}/api/v1` } } } } : undefined;
+  };

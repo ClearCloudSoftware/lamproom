@@ -111,12 +111,12 @@ Backlog D5 versus PRD §7. → [[In-Agent Hooks]]; [[Execution Open Questions]] 
 `01-ports.md`: *"never a real credential"*. `exec-host.ts`: *"Run-scoped env (model/CLI auth)"*. → [[Credential Injecting Proxy]]
 
 > [!check] Built differently
-> `SandboxProfile.env` is now a list of names, not values (now names, not values, since 2026-12-06): a Docker box passes each variable by name from this machine's environment, and the real credentials it names are held in the box until the egress proxy exists. The comment above is a design record.
+> `SandboxProfile.env` is now a list of names, not values (now names, not values, since 2026-12-06): a Docker box passes each variable by name from this machine's environment, and the two agent credentials are fakes in the box and the run's egress proxy adds the real values; any other name is held in the box as it is ([[Docker Egress Proxy Handoff]]). The comment above is a design record.
 
 ### 27. Does a host-tier run use the proxy?
 `03` §6 says no real credential is passed, without naming a tier. On the host, the CLI could reach anything directly. → [[Credential Injecting Proxy]]
 
-As built (2026-10-18), no: no proxy exists, and a host run holds the owner's real credentials ([[Providers And Sandboxing]], *As built*). What a host run should do once a proxy exists is still open.
+As built, no: a host run holds the owner's real credentials ([[Providers And Sandboxing]], *As built*). Since 2026-12-06 a docker run has a proxy of its own ([[Docker Egress Proxy Handoff]]). Whether a host run should use one is still open.
 
 ### 28. Key injection for Codex
 `ANTHROPIC_BASE_URL` is Claude-only; the drawio lists `api.openai.com (later)`. → [[Credential Injecting Proxy]]; [[Agent Providers Open Questions]] #23.

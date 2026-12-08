@@ -52,6 +52,14 @@ test('a batch shows "question i of n" and the help text', async () => {
   assert.match(calls[0].config.message, /A\?[\s\S]*Some context\./);
 });
 
+test("a question's text reaches the prompt without control characters", async () => {
+  const { calls, prompts } = fakePrompts(() => 'a');
+  const q: Question = { id: 'p', prompt: 'Pick\x1b[2J', help: 'ctx\x07', kind: 'single_select', options: [{ value: 'a', label: 'Al\x1b]0;x\x07pha' }] };
+  await terminalAnswerer(prompts, () => {})([q], signal);
+  assert.equal(calls[0].config.message, 'Pick?[2J\n  ctx?\n');
+  assert.equal(calls[0].config.choices[0].name, 'Al?]0;x?pha');
+});
+
 test('a single question has no "question i of n" line', async () => {
   const printed: string[] = [];
   await terminalAnswerer(fakePrompts(() => 'x').prompts, (l) => printed.push(l))([{ id: 'a', prompt: 'A?', kind: 'text' }], signal);

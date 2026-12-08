@@ -90,6 +90,8 @@ export function buildLaunch(
     // A rejected permission ends the turn by default; keep the agent going so it can take another route.
     // A tool call may wait on a human (ask_user) for as long as they take.
     experimental: { continue_loop_on_deny: true, mcp_timeout: NO_TIME_LIMIT_MS },
+    // Titles and summaries too: every call a step makes is on its own approved model, which the egress proxy allows.
+    small_model: spec.model,
   });
   if (tools.length) {
     config.mcp = Object.fromEntries(

@@ -251,11 +251,10 @@ test('toMermaid draws steps, routes and rework loops', () => {
   assert.equal(toMermaid(forward).split('\n').at(-1), '  n0 -->|fail| n1');
 });
 
-test('sandbox: every step goes in the image; a flow with ai steps is warned they are online and hold sandbox.env', () => {
+test('sandbox: every step goes in the image', () => {
   const r = loadFlow('flow.yaml', flowProject(`sandbox: { image: alpine:latest, env: [CLAUDE_CODE_OAUTH_TOKEN] }\n${DELIVERY}`));
   assert.ok(r.ok, JSON.stringify(r));
-  assert.deepEqual(r.config.sandbox, { runtime: 'docker', image: 'alpine:latest', env: ['CLAUDE_CODE_OAUTH_TOKEN'] });
-  assert.ok(r.config.warnings.includes('sandbox: ai steps have open network access and the variables in sandbox.env'));
+  assert.deepEqual(r.config.sandbox, { runtime: 'docker', image: 'alpine:latest', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: [] });
   const bad = loadFlow('flow.yaml', flowProject(`sandbox: { image: alpine, network: host }\n${DELIVERY}`));
   assert.ok(!bad.ok && bad.errors.some((e) => e.endsWith('sandbox.network: unknown key')), JSON.stringify(bad));
 });
@@ -284,8 +283,26 @@ test('an explicit egress list replaces the defaults', () => {
 test('keys of the other runtime are errors', () => {
   const a = loadFlow('flow.yaml', osb(', env: [X]'));
   assert.ok(!a.ok && a.errors.some((e) => e.endsWith('sandbox.env: only for runtime docker')), JSON.stringify(a));
-  const b = loadFlow('flow.yaml', flowProject(`sandbox: { image: alpine, egress: [openrouter.ai] }\n${DELIVERY}`));
-  assert.ok(!b.ok && b.errors.some((e) => e.endsWith('sandbox.egress: only for runtime opensandbox')), JSON.stringify(b));
+});
+
+test('a docker sandbox takes egress hosts', () => {
+  const r = loadFlow('flow.yaml', flowProject(`sandbox: { image: x, egress: [registry.npmjs.org] }\n${DELIVERY}`));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(r.config.sandbox, { runtime: 'docker', image: 'x', env: [], egress: ['registry.npmjs.org'] });
+  const ip = loadFlow('flow.yaml', flowProject(`sandbox: { image: x, egress: ["10.0.0.1"] }\n${DELIVERY}`));
+  assert.ok(!ip.ok && ip.errors.some((e) => e.endsWith('sandbox.egress.0: a host name or *.domain; IP addresses are not supported')), JSON.stringify(ip));
+});
+
+test('a docker sandbox still refuses credentials', () => {
+  const r = loadFlow('flow.yaml', flowProject(`sandbox: { image: x, credentials: [OPENROUTER_API_KEY] }\n${DELIVERY}`));
+  assert.ok(!r.ok && r.errors.some((e) => e.endsWith('sandbox.credentials: only for runtime opensandbox')), JSON.stringify(r));
+});
+
+test("sandbox.env names other than the agents' keys get a warning, and no step is called online", () => {
+  const r = loadFlow('flow.yaml', flowProject(`sandbox: { image: x, env: [GITHUB_TOKEN, CLAUDE_CODE_OAUTH_TOKEN] }\n${DELIVERY}`));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.ok(r.config.warnings.includes("sandbox: GITHUB_TOKEN goes into agents' boxes as it is; the proxy keeps out only CLAUDE_CODE_OAUTH_TOKEN and OPENROUTER_API_KEY"));
+  assert.ok(!r.config.warnings.some((w) => w.includes('CLAUDE_CODE_OAUTH_TOKEN goes') || w.includes('open network access')));
 });
 
 test('an IP in egress is an error', () => {

@@ -8,7 +8,10 @@ module: Sandboxing
 > *"**No real credential enters the container.** The CLI gets `ANTHROPIC_BASE_URL` pointing at the egress proxy and a dummy key. The proxy swaps in the real credential, and only on requests to the model endpoint. A prompt-injected agent can read its own environment, so the environment holds nothing worth stealing."* — PRD §11.1
 
 > [!warning] The shipped code differs
-> No proxy is built. As of 2026-10-18 every run is a host child process holding the owner's real credentials: Claude runs on the owner's subscription login, with `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` stripped from its environment, and OpenCode on its own `auth.json`, `OPENCODE_API_KEY` or `OPENCODE_AUTH_CONTENT`. A dummy key fits an API key, not a subscription login: a container tier would need a `claude setup-token` token inside the box, which breaks the rule above. That is an open design question ([[Providers And Sandboxing]], *Credentials*; [[Claude Code Adapter]]).
+> No proxy is built for the host tier. As of 2026-10-18 every run is a host child process holding the owner's real credentials: Claude runs on the owner's subscription login, with `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` stripped from its environment, and OpenCode on its own `auth.json`, `OPENCODE_API_KEY` or `OPENCODE_AUTH_CONTENT`. A dummy key fits an API key, not a subscription login: a container tier would need a `claude setup-token` token inside the box, which breaks the rule above. That is an open design question ([[Providers And Sandboxing]], *Credentials*; [[Claude Code Adapter]]).
+
+> [!check] As built (2026-12-06), docker runtime
+> A docker run's boxes hold fakes of `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` (`sk-ant-oat01-` and `sk-or-v1-` followed by zeros), and `ANTHROPIC_BASE_URL` and OpenCode's OpenRouter `baseURL` point at the run's proxy. The proxy container holds the real values, passed to it by name, and sends only `Authorization: Bearer <real>` upstream, whatever the box put on the request. A box's own `Authorization`, `x-api-key` and cookie are dropped. The Claude token is the `claude setup-token` one, as the *shipped code differs* note says a container needs; the fallback above is the design. See [[Docker Egress Proxy Handoff]]. OpenSandbox's vault does the same job in its runtime.
 
 ## How it works
 
@@ -33,7 +36,7 @@ sequenceDiagram
 
 *"Fallback if a CLI refuses: a short-lived, run-scoped token, never baked into the image."* (`08-sandboxing.md`)
 
-The `SandboxProfile.env` comment in `01-ports.md`: *"run-scoped; never a real credential (the proxy injects it), never baked into the image"*. The reference file `exec-host.ts` is weaker: *"Run-scoped env (model/CLI auth). Never bake secrets into the image."* See [[Sandboxing Open Questions]]. As built, `env` is a list of names (since 2026-12-06): a Docker box gets the real value of each variable it names, passed by name (`-e NAME`), because there is no proxy.
+The `SandboxProfile.env` comment in `01-ports.md`: *"run-scoped; never a real credential (the proxy injects it), never baked into the image"*. The reference file `exec-host.ts` is weaker: *"Run-scoped env (model/CLI auth). Never bake secrets into the image."* See [[Sandboxing Open Questions]]. As built, `env` is a list of names (since 2026-12-06): a Docker box gets each variable it names by name (`-e NAME`), and for the two agent credentials the value is a fake, because the run's proxy holds the real one ([[Docker Egress Proxy Handoff]]).
 
 ## Verify before building
 

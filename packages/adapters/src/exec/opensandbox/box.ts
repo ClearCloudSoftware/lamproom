@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_RESOURCE_LIMITS, Sandbox } from '@alibaba-group/opensandbox';
 import type { ExecHost } from '@lamproom/core';
 import { hostGit } from '../../workspace/host-git.ts';
+import { CREDENTIALS } from '../credentials.ts';
 import { COMPOSE_PROJECT_LABEL, DOCKER_HOST_NAME } from '../docker.ts';
 import { relayExecHost } from './relay-host.ts';
 
@@ -60,12 +61,6 @@ const RELAY_IN_BOX = '/tmp/lamproom-relay.cjs';
 const BASE_TAG = 'lamproom-base';
 /** The uid the image's user has; the box's files must be theirs. */
 const USER = '1000:1000';
-
-/** Credentials the box knows by name: the host that gets the real value, and a fake of the right shape. */
-const KNOWN: Record<string, { host: string; fake: string }> = {
-  CLAUDE_CODE_OAUTH_TOKEN: { host: 'api.anthropic.com', fake: `sk-ant-oat01-${'0'.repeat(86)}` },
-  OPENROUTER_API_KEY: { host: 'openrouter.ai', fake: `sk-or-v1-${'0'.repeat(64)}` },
-};
 
 /** Where the box looks for the OpenSandbox server when OPENSANDBOX_DOMAIN is not set; the doctor probes the same address. */
 export const OPENSANDBOX_DEFAULT_DOMAIN = '127.0.0.1:8080';
@@ -234,7 +229,7 @@ export async function openBox(o: BoxOptions): Promise<Box> {
   // Before the box: git archive runs config commands (tar.<format>.command), so only the repo's own git dir is used.
   const archive = hostGit(o.repo, o.folder, ['archive', '--format=tar.gz', 'HEAD'], { maxBuffer: 1 << 30, buffer: true });
   if ('refused' in archive || archive.status !== 0) throw new Error(`git archive: ${'refused' in archive ? archive.refused : archive.error?.message || archive.stderr.toString().trim()}`);
-  const known = o.credentials.filter((c) => KNOWN[c]);
+  const known = o.credentials.filter((c) => CREDENTIALS[c]);
   const missing = known.filter((c) => !process.env[c]);
   const present = known.filter((c) => process.env[c]);
   const sb = await Sandbox.create({
@@ -246,7 +241,7 @@ export async function openBox(o: BoxOptions): Promise<Box> {
       ...(o.limits?.memoryMb !== undefined && { memory: `${o.limits.memoryMb}Mi` }),
       ...(o.limits?.cpus !== undefined && { cpu: String(o.limits.cpus) }),
     },
-    env: { HOME: '/tmp', ...Object.fromEntries(known.map((c) => [c, KNOWN[c]!.fake])) },
+    env: { HOME: '/tmp', ...Object.fromEntries(known.map((c) => [c, CREDENTIALS[c]!.fake])) },
     networkPolicy: { defaultAction: 'deny', egress: o.egress.map((target) => ({ action: 'allow' as const, target })) },
     credentialProxy: { enabled: true },
     metadata: { lamproom: 'run', [COMPOSE_PROJECT_LABEL]: 'lamproom' }, // one "lamproom" entry in Docker Desktop
@@ -255,7 +250,7 @@ export async function openBox(o: BoxOptions): Promise<Box> {
     if (present.length) {
       await sb.credentialVault.create({
         credentials: present.map((c) => ({ name: c.toLowerCase(), source: { value: process.env[c]! } })),
-        bindings: present.map((c) => ({ name: c.toLowerCase(), match: { schemes: ['https' as const], hosts: [KNOWN[c]!.host] }, auth: { type: 'bearer' as const, credential: c.toLowerCase() } })),
+        bindings: present.map((c) => ({ name: c.toLowerCase(), match: { schemes: ['https' as const], hosts: [CREDENTIALS[c]!.host] }, auth: { type: 'bearer' as const, credential: c.toLowerCase() } })),
       });
     }
     const tgz = await upload(sb, archive.stdout);

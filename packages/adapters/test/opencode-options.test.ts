@@ -101,7 +101,7 @@ test('joins system prompts and omits guards when unset', () => {
 test('omits the system prompt and empty config sections when unset', () => {
   const out = buildLaunch({ ...spec, systemPrompt: undefined, capabilities: [], tools: [], limits: undefined }, base);
   assert.equal(out.prompt.system, undefined);
-  assert.deepEqual(Object.keys(out.config).sort(), ['experimental', 'permission', 'plugin']);
+  assert.deepEqual(Object.keys(out.config).sort(), ['experimental', 'permission', 'plugin', 'small_model']);
 });
 
 test('applies the run policy to every agent, subagents included', () => {
@@ -166,4 +166,8 @@ test('the server env drops the owner config and Anthropic keys, and keeps OpenCo
   );
   assert.deepEqual(Object.keys(env).sort(), ['OPENCODE_API_KEY', 'OPENCODE_DISABLE_AUTOUPDATE', 'OPENCODE_DISABLE_CLAUDE_CODE', 'OPENCODE_DISABLE_EXTERNAL_SKILLS', 'OPENCODE_DISABLE_PROJECT_CONFIG', 'OPENROUTER_API_KEY', 'PATH', 'XDG_CONFIG_HOME']);
   assert.equal(env.XDG_CONFIG_HOME, '/tmp/cfg');
+});
+
+test("buildLaunch sets small_model to the step's model", () => {
+  assert.equal(buildLaunch(spec, base).config.small_model, spec.model);
 });

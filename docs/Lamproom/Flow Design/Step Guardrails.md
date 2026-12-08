@@ -52,7 +52,7 @@ Egress is default-deny with an allowlist (PRD §11.1). The capability library, i
 
 As built in lr-run-flow (2026-11-10), there is no per-step allowlist; egress is set once for the flow, in its `sandbox:` key:
 
-- **`runtime: docker`** is all or nothing. Agent containers have open network access and the variables `sandbox.env` names; check containers run with `--network none` and none of them. An allowlist is refused, because no egress proxy exists yet.
+- **`runtime: docker`** gets one egress proxy per run. Agent containers sit on the run's internal network, hold fakes of the two credentials and reach only their model APIs plus `sandbox.egress` (default `[]`); check containers run with `--network none` and none of them. **Allow host & retry** adds to the run's proxy list live ([[Docker Egress Proxy Handoff]]).
 - **`runtime: opensandbox`** denies egress by default and allows only `sandbox.egress`, which defaults to the API hosts of the steps' adapters. **Allow host & retry** at a *run failed* or escalation gate adds a host to the live box and to the run's pinned `flow.json`, never to the recipe ([[Flow Design Open Questions]] #14).
 
 See [[OpenSandbox Runtime]].
@@ -67,7 +67,7 @@ As built in lr-run-flow (2026-10-23), `bypassPermissions`, `auto` or an allow en
 
 As built in lr-run-flow (2026-11-10), a flow picks its tier with the top-level `sandbox:` key, not per step (`steps.a.sandbox: unknown key`). Without the key the project's trust decides: a Trusted project's steps run on the host, a Normal project's in Docker, an Untrusted project's in Docker under gVisor ([[Repository Trust And Sandboxing#Built]]); the key can only make that stricter. `runtime: docker` runs each step run in its own throwaway container, and `runtime: opensandbox` runs the whole flow in one box. The rule above does not depend on the tier: `bypassPermissions` and `auto` need `permissions.allow_unrestricted_shell: true` with or without a sandbox, so no tier relaxes the refusal ([[Flow Design Open Questions]] #13). `--check` and every start print one warning per tier:
 
-- Docker, when the flow has an agent step: `-- warning: sandbox: ai steps have open network access and the variables in sandbox.env`.
+- Docker, for each `sandbox.env` name other than the two credentials: `-- warning: sandbox: <NAME> goes into agents' boxes as it is; the proxy keeps out only CLAUDE_CODE_OAUTH_TOKEN and OPENROUTER_API_KEY`.
 - OpenSandbox: `-- warning: sandbox: agents' edits stay in the sandbox; the run ends with changes.patch to review`.
 
 The keys and their rules are in [[Flow Validation]] and [[OpenSandbox Runtime]].

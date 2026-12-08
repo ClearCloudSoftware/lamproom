@@ -7,17 +7,17 @@ import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileS
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
-import { connectBox, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, repoGitDirs } from '@lamproom/adapters';
-import type { Box } from '@lamproom/adapters';
+import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
+import type { Box, BoxProxy, ProxyEvent, RunProxy } from '@lamproom/adapters';
 import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
-import { noTerminal, terminalAnswerer } from './ask/terminal.ts';
+import { noTerminal, printable, terminalAnswerer } from './ask/terminal.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
-import { artifactPath, execAi, execManual, execShell, processStart, shellEnv } from './flow-exec.ts';
+import { artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
@@ -32,7 +32,8 @@ import type { FlowVersion } from './flow-versions.ts';
 import { openRunQueue, type RunQueue } from './run-queue.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
-import { resolveSettings, TRUST } from './settings.ts';
+import { DRAFT_MODEL, isLocal, resolveSettings, TRUST } from './settings.ts';
+import { ollamaAddress } from './ollama.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
 import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
@@ -79,9 +80,11 @@ const DECISION_LABELS: Record<Decision, string> = {
   fail: 'Fail the flow',
 };
 
-export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
-  const print = deps.print ?? console.log;
-  const printErr = deps.printErr ?? console.error;
+export async function runFlow(args: string[], given: RunDeps): Promise<number> {
+  // Agents, checks and the proxy choose some of the text shown: every line from here on, resume's and drive's too.
+  const print = (line: string) => (given.print ?? console.log)(printable(line));
+  const printErr = (line: string) => (given.printErr ?? console.error)(printable(line));
+  const deps: RunDeps = { ...given, print, printErr };
   const now = deps.now ?? (() => new Date());
   const usage = () => {
     USAGE.forEach((l) => printErr(l));
@@ -134,7 +137,8 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
     budget = Number(v['budget-usd']);
   }
 
-  // A resumed run keeps the models it was checked with when it started; it still needs the key.
+  // A resumed run's steps keep the models they were checked with at the start, though a docker run's proxy lets
+  // through only today's approved ones; it still needs the key.
   if (v.resume !== undefined) {
     if (deps.dataDir !== undefined) applySavedKey(deps.dataDir);
     return resume(v.resume, { maxRuns, budget, page: v.page, over: !!v['over-project-budget'] }, deps);
@@ -237,6 +241,7 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
     printErr(`${yaml}: --folder: ${taken.refused}`);
     return 2;
   }
+  let proxy: RunProxy | undefined;
   try {
     await cleanUpAfter(taken.stale, deps.cwd, print);
     // A .git a box could have written, --allow-dirty or not: Lamproom's own git calls in the folder would run its config.
@@ -341,10 +346,70 @@ export async function runFlow(args: string[], deps: RunDeps): Promise<number> {
       print(`-- sandbox ${box.id}: ${config.folder} at its last commit; egress ${sb.egress.join(', ') || 'none'}`);
       for (const name of box.missing) print(`-- warning: sandbox: ${name} is not set; steps that need it will fail`);
     }
-    return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(capped!.cap && { project: capped!.cap }), ...(box && { box }) }, deps);
+    try {
+      const opened = await proxyFor(config, runDir, dataDir, print, deps);
+      proxy = opened?.proxy;
+      opened?.lines.forEach((l) => print(l));
+    } catch (e) {
+      printErr(`${yaml}: sandbox: cannot start the egress proxy: ${(e as Error).message}`);
+      return 2;
+    }
+    return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(capped!.cap && { project: capped!.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
   } finally {
     releaseLock(lockPath);
+    await proxy?.close();
   }
+}
+
+/**
+ * runtime: docker with an agent step: the run's egress proxy (run-proxy.ts), opened once the networks dead runs left
+ * are pruned, and the lines that say so; none for another sandbox or a flow of checks only, whose boxes stay offline.
+ * Its events go to the run's `egress.jsonl`; a refusal is also shown.
+ */
+async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, print: (line: string) => void, deps: RunDeps): Promise<{ proxy: RunProxy; lines: string[] } | undefined> {
+  const sb = config.sandbox;
+  const agents = Object.values(config.steps).flatMap((s) => (s.kind === 'ai' ? [s] : []));
+  if (sb?.runtime !== 'docker' || !agents.length) return undefined;
+  const onEvent = (e: ProxyEvent) => {
+    // Called from the proxy's line handler, where a throw would end lr-run-flow: a full disk or a closed terminal must not.
+    // ponytail: printed, not shown, so a refusal can land inside an open prompt; route it through drive's show if that bites
+    try {
+      appendFileSync(join(runDir, 'egress.jsonl'), JSON.stringify(e) + '\n');
+      if (e.kind === 'denied') print(`-- sandbox: refused ${e.host}${e.method ? ` ${e.method} ${e.path}` : ''}: ${e.reason}`);
+    } catch {
+      // nothing to do: the run goes on without this line
+    }
+  };
+  const openrouter = 'openrouter/';
+  const approved = readAppSettings(dataDir).opencodeModels.map((m) => m.id);
+  const models = [...approved, ...(agents.some((s) => s.draft) ? [DRAFT_MODEL] : [])].filter((id) => id.startsWith(openrouter)).map((id) => id.slice(openrouter.length));
+  const ollama = ollamaAddress(process.env);
+  await (deps.pruneProxyNetworks ?? pruneProxyNetworks)();
+  const proxy = await (deps.openRunProxy ?? openRunProxy)({
+    image: boxImage(),
+    packagesDir: LAMPROOM_CODE[0],
+    egress: sb.egress,
+    credentials: sb.env.filter((k) => Object.hasOwn(CREDENTIALS, k)),
+    models: [...new Set(models)],
+    // An Ollama elsewhere is refused when the step sets up; nothing to forward to then.
+    forwards: agents.some((s) => isLocal(s.run.spec.model)) && !('error' in ollama) ? [ollama.port] : [],
+    onEvent,
+    // A proxy that dies mid-run fails the steps after it; this says why.
+    onExit: (stderr) => {
+      try {
+        print(`-- sandbox: the egress proxy stopped: ${stderr.replace(/\s+/g, ' ') || 'no message'}; resume the run to start a new one`);
+      } catch {
+        // as onEvent: a closed terminal must not end lr-run-flow
+      }
+    },
+  });
+  return {
+    proxy,
+    lines: [
+      `-- sandbox: proxy ${proxy.hostName}; egress ${sb.egress.join(', ') || 'model APIs only'}`,
+      ...proxy.missing.map((name) => `-- warning: sandbox: ${name} is not set; steps that need it will fail`),
+    ],
+  };
 }
 
 /**
@@ -481,6 +546,9 @@ function isolate(project: Project, flowSandbox: Sandbox | undefined, steps: Flow
   if (r.sandbox?.runtime === 'docker') {
     const why = docker.notReady(r.sandbox.image);
     if (why) return { refused: [why] };
+    // The egress proxy an agent's box goes through runs in Lamproom's own image, whichever image the boxes use.
+    const proxy = r.sandbox.image !== boxImage() && Object.values(steps).some((s) => s.kind === 'ai') && docker.notReady(boxImage());
+    if (proxy) return { refused: [`the egress proxy: ${proxy}`] };
     // A container cannot read the claude login (the macOS keychain, or %USERPROFILE%\.claude\.credentials.json on Windows): it needs a token.
     const how = (k: string) => (k === NEEDS.claude.credential ? `Run \`claude setup-token\` and set ${k}` : k === NEEDS.openrouter.credential ? `Save the key in Settings → LLM Provider → OpenRouter, or set ${k}` : `Set ${k}`);
     const unset = needs.filter((k) => !process.env[k]).map((k) => `${k} is not set: a container cannot use this machine's login. ${how(k)} where Lamproom runs`);
@@ -716,7 +784,10 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   if (state.status !== 'running') return refuse(`the flow already ended (${state.status})`);
   // A run folder inside --folder is the agents' to write: the isolation pinned is read as untrusted input.
   const EDITED = "its project's isolation changed since it started, or its flow.json was edited; start the flow again";
-  if (!PinSchema.safeParse(pinned.config).success) return refuse(EDITED);
+  const pin = PinSchema.safeParse(pinned.config);
+  if (!pin.success) return refuse(EDITED);
+  // As parsed, with its defaults: a docker box pinned before docker took an egress list gets none, the model APIs only.
+  Object.assign(pinned.config, pin.data);
   // A folder moved or deleted since is not made again: the flow would carry on in an empty one.
   if (!isDir(pinned.config.folder)) return refuse(`folder not found: ${pinned.config.folder}`);
   // The pin is checked against its project as it is now: a run folder inside --folder is the agents' to write, and a
@@ -765,6 +836,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const lockPath = join(config.folder, '.lamproom', 'lock');
   const taken = takeLock(lockPath);
   if ('refused' in taken) return refuse(taken.refused);
+  let proxy: RunProxy | undefined;
   try {
     publish(lockPath, JSON.stringify({ pid: process.pid, runDir }), true);
     await cleanUpAfter(taken.stale, deps.cwd, print);
@@ -782,17 +854,28 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
         return refuse(`${(e as Error).message}: its edits cannot be resumed; start the flow again`);
       }
     }
+    // A fresh proxy, on the pinned egress: with the hosts a person let through since.
+    let proxyLines: string[] = [];
+    try {
+      const opened = await proxyFor(config, runDir, dataDir, print, deps);
+      proxy = opened?.proxy;
+      proxyLines = opened?.lines ?? [];
+    } catch (e) {
+      return refuse(`sandbox: cannot start the egress proxy: ${(e as Error).message}`);
+    }
     // A dead host's questions have no one waiting; the steps they came from run again and ask afresh.
     for (const d of ['asks', 'answers']) rmSync(join(runDir, d), { recursive: true, force: true });
     print(`-- resuming ${typed}`);
     capped.lines.forEach((l) => print(l));
+    proxyLines.forEach((l) => print(l));
     const runs = given.maxRuns ?? pinned.maxRuns ?? Infinity;
     // A new budget goes into the pin, for the next resume.
     const pin = given.budget === undefined ? text! : JSON.stringify({ ...pinned, config }, null, 2) + '\n';
     if (pin !== text) writePin(dataDir, runDir, pin);
-    return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(capped.cap && { project: capped.cap }), ...(box && { box }) }, deps);
+    return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
   } finally {
     releaseLock(lockPath);
+    await proxy?.close();
   }
 }
 
@@ -837,8 +920,10 @@ const BOX_SECONDS = 86_400;
  * Lamproom's data folder (`dataDir`) and the runs folder (`runsDir`) are hidden from every box, wherever the cwd or a mount
  * brings them in (a project on Lamproom's own repo holds both): the data folder holds the API key and `secrets.json`, the
  * runs folder every run's logs, questions and answers, and a paused run's `flow.json`. A box needs nothing from either.
+ * With the run's `proxy`, an agent box joins its network, reaches only `sb.egress` and the model APIs through it, and
+ * gets the credentials' fakes in place of their names; a check box stays offline either way.
  */
-export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string): NonNullable<ExecContext['sandbox']> => {
+export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
   const hide = [...new Set([dataDir, runsDir].flatMap((p) => [p, existsSync(p) ? realpathSync.native(p) : p]))]; // native: on-disk case, as mounts are
@@ -846,14 +931,14 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
     {
       tier: sb.gvisor ? 'gvisor' : 'container',
       image: sb.image,
-      egressAllow: online ? ['*'] : [],
+      egressAllow: online && proxy ? sb.egress : [],
       ...(sb.limits && { limits: sb.limits }),
       mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
-      env: online ? sb.env : [], // names: the exec host reads the values, so the step log holds none
+      env: online ? sb.env.filter((k) => !proxy || !Object.hasOwn(CREDENTIALS, k)) : [], // names: the exec host reads the values, so the step log holds none
     },
-    { ...(tmpDir && { tmpDir }) },
+    { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy }) },
   );
 };
 
@@ -874,6 +959,8 @@ interface Drive {
   maxRuns: number;
   /** runtime: opensandbox: the box the whole run works in. */
   box?: Box;
+  /** runtime: docker with an agent step: the run's egress proxy, its agent boxes' only way out. */
+  proxy?: RunProxy;
   /** `--page`: the runs page may also answer and decide (ask/page.ts); its Stop works on any run. */
   page: boolean;
   /** Lamproom's data folder, where the run's project and its saved approvals are. */
@@ -998,20 +1085,21 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     onInterrupt: () => interrupt(), // Ctrl+C at an agent's question
     temps,
     opencodeConfig: opencodeConfigFor(d.dataDir),
-    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir)) }),
+    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy) }),
     ...(d.box && {
       sandbox: ({ tmpDir, mounts }) => d.box!.exec({ ...(tmpDir && { tmpDir }), ...(mounts && { mounts }), push: () => pushable(d.artifactsDir, producing) }),
       pull: (files) => d.box!.pullFiles(files),
     }),
   };
 
-  /** Lets the box reach `host` and pins it to the run's egress, so a resumed run's box allows it too. */
+  /** Lets the box (or the docker run's proxy) reach `host` and pins it to the run's egress, so a resumed run allows it too. */
   const allowHost = async (host: string) => {
     if (!HOST.test(host) || /^[\d.]+$/.test(host)) return show(`-- ${host}: not a host name or *.domain; nothing allowed`);
     const sb = d.config.sandbox;
-    if (!d.box || sb?.runtime !== 'opensandbox' || sb.egress.includes(host)) return;
+    const target = sb?.runtime === 'opensandbox' ? d.box : sb?.runtime === 'docker' ? d.proxy : undefined;
+    if (!sb || !target || sb.egress.includes(host)) return;
     try {
-      await d.box.allow([host]);
+      await target.allow([host]);
     } catch (e) {
       return show(`-- sandbox: could not allow ${host}: ${(e as Error).message}`);
     }
@@ -1071,8 +1159,9 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         options: gate.decisions.map((value) => ({ value, label: DECISION_LABELS[value] })),
       },
       { id: 'note', kind: 'text', prompt: 'Note for the next run (optional)', required: false },
-      // A sandboxed step that failed may have been refused a host: a retry can let the box reach it first.
-      ...(d.box && gate.decisions.includes('retry') && gate.kind !== 'verdict'
+      // A sandboxed step that failed may have been refused a host: a retry can let the box reach it first. An agent
+      // refused a host often ends without its output, a verdict gate, so those ask too. A docker check runs offline.
+      ...((d.box || (d.proxy && d.config.steps[step]?.kind === 'ai')) && gate.decisions.includes('retry')
         ? [{ id: 'allow_host', kind: 'text' as const, prompt: 'Host to allow before the retry, like registry.npmjs.org (optional)', required: false }]
         : []),
     ];

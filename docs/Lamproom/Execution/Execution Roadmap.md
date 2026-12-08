@@ -25,7 +25,7 @@ Draft mode (PRD §13) is assigned to no milestone. PRD §13 describes the toggle
 
 The pitch counts *"eight build milestones"*, ending with *"the cost/sandbox views"*. It leaves out M9 memory, and names the sandbox views where PRD §14's M8 has the flow editor UI.
 
-Sandboxed execution (PRD §11.1) is *"in scope but optional"* (PRD §17). As built in lr-run-flow (2026-11-10), it is a flow-level `sandbox:` key, still optional: `runtime: docker` runs each step run in its own container, and `runtime: opensandbox` runs the whole flow in one box with an egress allowlist and injected credentials ([[OpenSandbox Runtime]]). Docker's egress proxy is not built.
+Sandboxed execution (PRD §11.1) is *"in scope but optional"* (PRD §17). As built in lr-run-flow (2026-11-10), it is a flow-level `sandbox:` key, still optional: `runtime: docker` runs each step run in its own container, and `runtime: opensandbox` runs the whole flow in one box with an egress allowlist and injected credentials ([[OpenSandbox Runtime]]). Docker's egress proxy was built 2026-12-06 ([[Docker Egress Proxy Handoff]]).
 
 ## Designed beyond the PRD
 

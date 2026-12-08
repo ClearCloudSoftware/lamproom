@@ -33,6 +33,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Run engine gaps]]
 - [[#Real runs]]
 - [[#Inbox]]
+- [[#Docker egress proxy leftovers]]
 
 ## Run flow engine
 
@@ -85,7 +86,6 @@ Minor problems the final review of the new project wizard found (branch `feature
 From [[Isolation Enforcement Handoff]] (merged into dev 6b3d3a6).
 
 - **No scan for a planted `.git` after a run.** A `.git` a box planted or rewrote stays on disk, and git you run in that folder uses it and runs its config (a shell prompt that runs `git status`, an IDE's git extension, a `git commit` you type). Lamproom refuses such a folder, but it does not remove the `.git` or warn after a run. Build a scan after each run that warns about such entries.
-- **Docker boxes are online and hold real credentials.** Agent steps in a docker box run on Docker's default network: Normal's default box, and Untrusted under gVisor. So they reach any host. A project's accepted network hosts apply only on OpenSandbox (`isolationFor` in `packages/cli/src/isolation.ts`). The agents' credentials (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`) go into the box as environment variables, so a prompt-injected agent can read them and send them anywhere. The fix is Lamproom's own egress and credential-injecting proxy for the docker runtime, as designed in *Sandboxing → Egress Allowlist* and *Credential Injecting Proxy*. Boxes sit on an internal Docker network with a relay as their only way out, only allowed hosts get through, the box holds fake tokens, and the proxy adds the real ones on the way out. It needs a spike first: do the Claude and OpenCode CLIs work through it? Alex decided 2026-12-06 it gets its own plan and branch after the security fixes. Code: `dockerArgs` in `packages/adapters/src/exec/docker.ts` ("no egress proxy yet") and `sandboxFor` in `packages/cli/src/flow-run.ts`.
 - **Untrusted projects can't run on macOS.** They need Docker with gVisor's `runsc` runtime, which Docker Desktop doesn't offer. So `isolationFor` refuses them, and the doctor says "not available on macOS". This fails closed. Ways forward: a Docker that has `runsc`, such as a Colima VM with gVisor installed (Lamproom finds `runsc` in any Docker through `docker info`); a Linux host; or a VM-per-container runtime as a new ExecHost. Alex decided 2026-12-06 to keep refusing for now.
 
 The review's deferred findings, lower priority. Its full list is in the ledger.
@@ -498,3 +498,16 @@ Known limits, and the final review's minor findings, not fixed:
 - A number is read with `Number()`, so `0x10` counts as 16.
 - When a host dies while you're on its gate, the status bar says the card closed, though the same gate comes back at the bottom as a paused card.
 - The *no longer waiting on you* line can show for your own answer, if the host takes it and the pushed refetch lands before the POST returns.
+
+## Docker egress proxy leftovers
+
+From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
+
+- **OpenCode's cold start is refused every step.** A box starts with an empty cache, so each OpenCode step asks `models.opencode.ai` for its model list and `registry.npmjs.org` for a package, and each run prints three `-- sandbox: refused` lines for them. OpenCode works without both (live run, 2026-12-08), but the lines hide the refusals that matter. Try `OPENCODE_DISABLE_MODELS_FETCH=1` in the box env (`run-proxy.ts`), and find what it fetches from npm ([[Docker Egress Proxy Spike]]).
+- **An allowed tunnel leaves no line in `egress.jsonl`.** Route calls and refusals are logged; a CONNECT the list allows is not, so the log can't show that a box reached `example.com`. Log the host and the bytes each way when a tunnel closes.
+- **Metering at the proxy.** Only the proxy sees model calls an agent makes outside its CLI. Count spend there: price calls from the approved models' price snapshot, refuse a model with no price, and stop a spent run with a status the CLIs don't retry (they retry a 429).
+- **The proxy has no timeouts.** No idle or connect timeout on a tunnel or a route call. And `run-proxy.ts` doesn't guard the caller's `onEvent`: a throw there ends `lr-run-flow` (`flow-run.ts` guards its own).
+- **Duplicate JSON keys.** The body checks use `JSON.parse`, which keeps the last copy of a repeated key. An upstream that keeps the first copy could act on a `model`, `tools` or `mcp_servers` the proxy never checked. Refuse a body with a repeated key if an upstream is found to keep the first.
+- **The real keys show in `docker inspect`.** The proxy container gets them by name (`-e NAME`), so its `Config.Env` holds the values. A box can't run `docker inspect`, but anyone with Docker access on this machine can.
+- **The Ollama forward goes around `egress: []`.** It is raw TCP to this machine's Ollama, so a box in a run with a local-model step can make Ollama `pull`, `push` or `create` against any registry. Fix: an HTTP route with no credential and an allow-list of the Ollama calls OpenCode makes, once they are recorded (the spike covered OpenRouter only) (`run-proxy.ts`, `flow-run.ts` `proxyFor`).
+- **Two of the second review's fixes have no lasting test.** That a silent proxy lives on was checked once with a script on 2026-12-07, on Docker Desktop for macOS only: a run paused 17 seconds kept its proxy, and a `docker run` client killed with `SIGKILL` took it down within a second. Nothing catches a silence timer added back. And no test runs a docker flow in its own image with checks only, which shouldn't need `lamproom:cli`: `RunDeps` has no stand-in for running a step, so the test would start a real container and Docker would try to pull the image (`packages/cli/test/flow-run.test.ts`).

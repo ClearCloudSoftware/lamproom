@@ -9,11 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, RunResult, RunSpec } from '@lamproom/core';
 import { ClaudeCodeProvider, OpencodeProvider } from '@lamproom/adapters';
-import type { connectBox, openBox } from '@lamproom/adapters';
+import type { connectBox, openBox, openRunProxy, pruneProxyNetworks } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import type { Answerer } from './ask/broker.ts';
-import { noTerminal, terminalAnswerer } from './ask/terminal.ts';
+import { noTerminal, printable, terminalAnswerer } from './ask/terminal.ts';
 import { loadConfig, SKILLS_PLUGIN } from './config.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import type { Adapter, RunConfig } from './config.ts';
@@ -36,6 +36,9 @@ export interface RunDeps {
   /** runtime: opensandbox; default: the adapters' own. */
   openBox?: typeof openBox;
   connectBox?: typeof connectBox;
+  /** runtime: docker with an agent step: the run's egress proxy; default: the adapters' own. */
+  openRunProxy?: typeof openRunProxy;
+  pruneProxyNetworks?: typeof pruneProxyNetworks;
   /** runtime: docker without a project memory limit; default: a quarter of what `docker info` reports. */
   dockerMemoryMb?: () => number | undefined;
   /**
@@ -148,8 +151,9 @@ export function summaryLines(failedTools: number, last?: string): string[] {
 }
 
 export async function runAgent(args: string[], deps: RunDeps): Promise<number> {
-  const print = deps.print ?? console.log;
-  const printErr = deps.printErr ?? console.error;
+  // The agent chooses some of the text shown, its last message for one.
+  const print = (line: string) => (deps.print ?? console.log)(printable(line));
+  const printErr = (line: string) => (deps.printErr ?? console.error)(printable(line));
   const signals = deps.signals ?? process;
   const exit = deps.exit ?? process.exit;
   const now = deps.now ?? (() => new Date());
