@@ -16,8 +16,8 @@ export type CostProject = Pick<Project, 'id' | 'slug' | 'repoPath'>;
 export interface CostDay { day: string; keptUsd: number; wastedUsd: number }
 /** `failed`: an infra or setup failure; `interrupted`: stopped or cut off; `redone`: a rework, escalation or Retry discarded it. */
 export type WasteKind = 'failed' | 'interrupted' | 'redone';
-/** `project`: its owner's slug, null when no project holds its folder; `error` only when `failed`. */
-export interface WastedRun { run: string; flow: string; startedAt: number; project: string | null; step: string; attempt: number; costUsd: number; kind: WasteKind; error?: string }
+/** `id`: its step run's number in the run; `project`: its owner's slug, null when no project holds its folder; `error` only when `failed`. */
+export interface WastedRun { run: string; id: number; flow: string; startedAt: number; project: string | null; step: string; attempt: number; costUsd: number; kind: WasteKind; error?: string }
 /** `unpriced`: step runs whose `costUsd` is null (stopped before their result), counted as $0. */
 export interface Spend { days: CostDay[]; unpriced: number; wasted: WastedRun[] }
 
@@ -27,7 +27,7 @@ export function windowDays(days: number, now: number): string[] {
   return Array.from({ length: days }, (_, i) => dayOf(new Date(t.getFullYear(), t.getMonth(), t.getDate() - (days - 1 - i)).getTime()));
 }
 
-const Entry = z.object({ step: z.string(), attempt: z.number(), wasted: z.boolean().default(false), error: z.string().optional(), costUsd: z.unknown() });
+const Entry = z.object({ id: z.number(), step: z.string(), attempt: z.number(), wasted: z.boolean().default(false), error: z.string().optional(), costUsd: z.unknown() });
 /** A run's step-run records from its `state.json`; a malformed one is skipped, a `runs` that isn't a list is empty. */
 const entriesOf = (dir: string) => {
   const runs = (json(join(dir, 'state.json')) as { runs?: unknown } | undefined)?.runs;
@@ -58,7 +58,7 @@ export function spendOf(runsDir: string, runs: RunSummary[], projects: CostProje
       day.wastedUsd += cost;
       if (cost <= 0) continue;
       const kind = kindOf(e.error);
-      wasted.push({ run: run.name, flow: run.flow, startedAt, project: runOwner(projects, run.folder)?.slug ?? null, step: e.step, attempt: e.attempt, costUsd: cost, kind, ...(kind === 'failed' && { error: e.error }) });
+      wasted.push({ run: run.name, id: e.id, flow: run.flow, startedAt, project: runOwner(projects, run.folder)?.slug ?? null, step: e.step, attempt: e.attempt, costUsd: cost, kind, ...(kind === 'failed' && { error: e.error }) });
     }
   }
   return { days: [...byDay.values()], unpriced, wasted: wasted.sort((a, b) => b.costUsd - a.costUsd) };

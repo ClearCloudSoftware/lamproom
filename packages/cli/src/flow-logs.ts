@@ -221,7 +221,8 @@ export const jsonl = (path: string): Record<string, any>[] =>
         .split('\n')
         .flatMap((l) => {
           try {
-            return l ? [JSON.parse(l)] : [];
+            const v = l ? JSON.parse(l) : undefined;
+            return v && typeof v === 'object' ? [v] : []; // an agent can write the run folder: a line that isn't an object is skipped
           } catch {
             return [];
           }

@@ -127,3 +127,17 @@ test("costView: one project's view holds only the runs its innermost project own
   assert.equal(dec5(costView(runs, [outer, inner], { days: 7, project: 'inner' }, now)), 4);
   assert.deepEqual(costView(runs, [outer, inner], { days: 7 }, now).projects, ['outer', 'inner']);
 });
+
+test('burnOf: a log line that is valid JSON but not an object is skipped, not thrown on', () => {
+  const runs = tmp();
+  const ai = { plan: { kind: 'ai', run: { adapter: 'claude-code', spec: { model: 'sonnet' } } } };
+  mkRun(runs, '2026-12-06T11-50-00-a', { status: 'running', host: process.pid, steps: ai, runs: [{ id: 1, step: 'plan', attempt: 1, live: true, costUsd: 0, wasted: false }], logs: { '001-plan.jsonl': [null as unknown as object, 3 as unknown as object, { kind: 'start', at: new Date(now - 60_000).toISOString() }] } });
+  assert.deepEqual(burnOf(runs, listRuns(runs), now), { usdPerHour: 0, running: 1, unpriced: 0 });
+});
+
+test('spendOf: two infra retries of one attempt stay two rows, told apart by their run id', () => {
+  const runs = tmp();
+  const fail = (id: number) => ({ id, step: 'implement', attempt: 1, costUsd: 0.25, wasted: true, error: 'rate limited' });
+  mkRun(runs, '2026-12-06T09-00-00-delivery', { runs: [fail(1), fail(2)] });
+  assert.deepEqual(spendOf(runs, listRuns(runs), [], 7, now).wasted.map((w) => w.id), [1, 2]);
+});

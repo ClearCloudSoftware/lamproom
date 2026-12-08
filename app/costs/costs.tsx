@@ -175,7 +175,7 @@ function Wasted({ rows }: { rows: WastedRun[] }) {
           </TableHeader>
           <TableBody>
             {rows.slice(0, ROWS).map((w) => (
-              <TableRow key={`${w.run}/${w.step}/${w.attempt}/${w.costUsd}/${w.kind}`}>
+              <TableRow key={`${w.run}/${w.id}`}>
                 <TableCell className={money}>{new Date(w.startedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</TableCell>
                 <TableCell className="font-mono">{w.project ? <Link href={`/p/${encodeURIComponent(w.project)}`}>{w.project}</Link> : '—'}</TableCell>
                 <TableCell className="font-mono">
