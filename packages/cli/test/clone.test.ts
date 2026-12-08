@@ -4,10 +4,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cloneJob, cloneTarget, recentParents, startClone, stopClones, type CloneJob, type CloneInput } from '../src/clone.ts';
+import { cloneJob, cloneTarget, recentParents, startClone, type CloneJob, type CloneInput } from '../src/clone.ts';
 import type { Project } from '../src/projects.ts';
 import { createProject, readProjects } from '../src/projects.ts';
 import { readAppSettings } from '../src/app-settings.ts';
+import { endChildren } from '@lamproom/adapters';
 import { fakeGh } from './fake-gh.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-clone-')));
@@ -157,7 +158,7 @@ test('a clone that goes quiet is stopped and fails, so the repo can be tried aga
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-test('stopClones ends a running clone and what it started', { skip: process.platform === 'win32' && 'needs sleep and kill -0' }, async () => {
+test('endChildren ends a running clone and what it started', { skip: process.platform === 'win32' && 'needs sleep and kill -0' }, async () => {
   const dir = temp();
   const pids = (name: string) => readFileSync(join(dir, name), 'utf8').trim();
   const gh = fakeGh({ 'repo clone lamproom/slow *': `sleep 30 & echo $! > '${dir}/child'; echo $$ > '${dir}/gh'; sleep 30` });
@@ -167,14 +168,14 @@ test('stopClones ends a running clone and what it started', { skip: process.plat
     await until(() => existsSync(join(dir, 'gh')) && pids('gh') !== '');
     ids = [Number(pids('child')), Number(pids('gh'))];
     assert.ok(ids.every(alive));
-    stopClones();
+    endChildren();
     await until(() => ids.every((p) => !alive(p)), 2000);
   } finally {
     for (const p of ids) if (alive(p)) process.kill(p, 'SIGKILL');
     await finished(job);
   }
   assert.equal(cloneJob(job.id)!.phase, 'failed');
-  stopClones(); // nothing left to stop
+  endChildren(); // nothing left to end
 });
 
 test('a clone job that finished over an hour ago is dropped when another starts', async () => {

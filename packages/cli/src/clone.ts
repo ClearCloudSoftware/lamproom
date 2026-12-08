@@ -2,11 +2,11 @@
  * Cloning a GitHub repo into a project: where it goes, then a job that runs `gh repo clone`, keeps git's output for
  * the wizard to show, and registers the project once git is done. Nothing is registered for a clone that fails.
  */
-import { type ChildProcess, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { killTree } from '@lamproom/adapters';
+import { endWithProcess, killTree } from '@lamproom/adapters';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { type Limits, limitsError, PROJECT_FILE, projectLimits } from './project.ts';
@@ -50,12 +50,6 @@ export interface CloneJob { id: string; repo: string; folder: string; phase: 'cl
 // ponytail: jobs live in this process; a restart mid-clone loses the job (the wizard says so) and may leave a partial folder
 const jobs: Map<string, CloneJob> = ((globalThis as { __lrClones?: Map<string, CloneJob> }).__lrClones ??= new Map());
 
-/** The `gh` children still running, kept on `globalThis` like the jobs so a dev-server reload still stops them. */
-const kids: Set<ChildProcess> = ((globalThis as { __lrCloneKids?: Set<ChildProcess> }).__lrCloneKids ??= new Set());
-/** Stops every running clone, `git` and all: they are in a process group of their own, so the server's end doesn't reach them. */
-export function stopClones(): void {
-  for (const kid of kids) if (kid.pid) killTree(kid.pid, 'SIGKILL', true);
-}
 /** How long a finished job stays for a wizard tab in the background to find it when it polls again. */
 const KEEP_MS = 60 * 60_000;
 
@@ -98,12 +92,13 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
 
   // Its own process group, so stopping it stops the git that gh runs too; on Windows the tree kill reaches git, and gh
   // left attached dies with the server. No prompts: ssh asks on the terminal otherwise.
+  const detached = process.platform !== 'win32';
   const child = spawn(gh, ['repo', 'clone', input.repo, folder, '--', '--progress'], {
-    detached: process.platform !== 'win32',
+    detached,
     windowsHide: true,
     env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' },
   });
-  kids.add(child);
+  if (detached) endWithProcess(child); // the server's end ends the clone's group too
   const end = (patch: Partial<CloneJob>) => Object.assign(job, patch, { finishedAt: Date.now() });
   let quiet: NodeJS.Timeout | undefined;
   const hush = () => {
@@ -134,13 +129,11 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
   child.stderr.on('data', take);
   child.on('error', (e) => {
     clearTimeout(quiet);
-    kids.delete(child);
     end({ phase: 'failed', error: e.message });
   });
   child.on('close', (code) => {
     if (rest.trim()) take(Buffer.from('\n'));
     clearTimeout(quiet); // after the last output, which starts the clock again
-    kids.delete(child);
     if (job.phase === 'failed') return;
     if (code !== 0) return end({ phase: 'failed', error: job.lines.at(-1) ?? `gh exited ${code}` });
     job.phase = 'setting up';

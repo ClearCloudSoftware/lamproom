@@ -72,3 +72,24 @@ export function endChildren(): void {
     killTree(pid, 'SIGKILL', true);
   }
 }
+
+/**
+ * Ends the tracked groups when this process gets SIGINT or SIGTERM, before whatever handler Next installs later; a
+ * server killed after a short grace never reaches its `exit` hook. Once per process. A hook that is the only listener
+ * would stop Node's default action, so it removes itself and sends the signal again: the process then ends as it would
+ * have, by the signal.
+ */
+export function endChildrenOnSignals(): void {
+  const g = globalThis as { __lrEndOnSignals?: boolean };
+  if (g.__lrEndOnSignals) return;
+  g.__lrEndOnSignals = true;
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+    const hook = () => {
+      endChildren();
+      if (process.listenerCount(sig) > 1) return;
+      process.removeListener(sig, hook);
+      process.kill(process.pid, sig);
+    };
+    process.on(sig, hook);
+  }
+}
