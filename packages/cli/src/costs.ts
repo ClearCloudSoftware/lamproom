@@ -6,7 +6,7 @@
 import { join } from 'node:path';
 import { z } from 'zod';
 import { dayOf } from './budget.ts';
-import { countedCost, json, jsonl, type RunSummary } from './flow-logs.ts';
+import { countedCost, json, jsonl, listRuns, type RunSummary } from './flow-logs.ts';
 import { liveCostUsd } from './live-cost.ts';
 import { type Project, runOwner, startOf } from './projects.ts';
 
@@ -94,4 +94,14 @@ export function burnOf(runsDir: string, runs: RunSummary[], now: number): Burn {
     }
   }
   return burn;
+}
+
+/** What `/api/costs` serves. `projects`: every project's slug, for the page's select. */
+export type CostView = Spend & { burn: Burn; projects: string[] };
+
+/** The Cost page's view over `days`, of every run or only those `project` (a slug) owns. */
+export function costView(runsDir: string, projects: CostProject[], opts: { days: CostWindow; project?: string }, now = Date.now()): CostView {
+  const all = listRuns(runsDir);
+  const runs = opts.project === undefined ? all : all.filter((r) => runOwner(projects, r.folder)?.slug === opts.project);
+  return { ...spendOf(runsDir, runs, projects, opts.days, now), burn: burnOf(runsDir, runs, now), projects: projects.map((p) => p.slug) };
 }

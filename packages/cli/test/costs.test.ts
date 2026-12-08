@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { burnOf, spendOf, windowDays } from '../src/costs.ts';
+import { burnOf, type CostView, costView, spendOf, windowDays } from '../src/costs.ts';
 import { listRuns } from '../src/flow-logs.ts';
 
 process.env.TZ = 'Europe/Berlin'; // the DST dates below are the same on every machine
@@ -112,4 +112,18 @@ test('burnOf: what the running agents spent in the last 10 minutes, per hour', (
   const b = burnOf(runs, listRuns(runs), now);
   assert.equal(b.usdPerHour.toFixed(2), '3.90'); // (0.90 - 0.30) x 6 + 0.05 x 6
   assert.deepEqual([b.running, b.unpriced], [3, 1]); // A's plan, B and C; not the shell step, D, E or F
+});
+
+test("costView: one project's view holds only the runs its innermost project owns; All runs holds every run", () => {
+  const runs = tmp();
+  const outer = { id: 'o', slug: 'outer', repoPath: join(tmpdir(), 'lr-no-such', 'outer') };
+  const inner = { id: 'i', slug: 'inner', repoPath: join(outer.repoPath, 'vendor', 'lib') }; // neither folder exists
+  mkRun(runs, '2026-12-05T09-00-00-a', { folder: inner.repoPath, runs: [kept(1, 'plan', 4)] });
+  mkRun(runs, '2026-12-05T10-00-00-b', { folder: outer.repoPath, runs: [kept(1, 'plan', 1)] });
+  mkRun(runs, '2026-12-05T11-00-00-c', { folder: join(tmpdir(), 'lr-no-such', 'elsewhere'), runs: [kept(1, 'plan', 2)] });
+  const dec5 = (v: CostView) => v.days.at(-2)!.keptUsd;
+  assert.equal(dec5(costView(runs, [outer, inner], { days: 7 }, now)), 7);
+  assert.equal(dec5(costView(runs, [outer, inner], { days: 7, project: 'outer' }, now)), 1);
+  assert.equal(dec5(costView(runs, [outer, inner], { days: 7, project: 'inner' }, now)), 4);
+  assert.deepEqual(costView(runs, [outer, inner], { days: 7 }, now).projects, ['outer', 'inner']);
 });
