@@ -6,7 +6,7 @@
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { askStep } from '../../core/src/hitl/question.ts';
-import { printable, type Prompts, terminalAnswerer } from './ask/terminal.ts';
+import { printable, printableLine, type Prompts, terminalAnswerer } from './ask/terminal.ts';
 import { answerInLamproom } from './escalation.ts';
 import { listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
 import { readInbox } from './inbox.ts';
@@ -44,11 +44,12 @@ const shown = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
 const openAsks = (r: RunBrief) => (r.status === 'waiting' && r.page ? r.asks.filter((a) => a.questions.length).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) : []);
 
 export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<number> {
-  // Flow names, steps, questions and folders come from the run folder, which the run's agents can write.
-  const out = (s: string) => io.out(printable(s));
-  const err = (s: string) => io.err(printable(s));
+  // One line per call: flow names, steps, questions and folders come from the run folder, which its agents can write.
+  const out = (s: string) => io.out(printableLine(s));
+  const err = (s: string) => io.err(printableLine(s));
   const usage = (why?: string) => {
-    err(why ? `lr-runs: ${why}\n${USAGE}` : USAGE);
+    if (why) err(`lr-runs: ${why}`);
+    io.err(USAGE);
     return 2;
   };
   const refused = (why: string) => {
@@ -72,7 +73,7 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
   try {
     if (cmd === 'list') {
       const runs = listRuns(deps.runsDir);
-      if (v.json) out(JSON.stringify(runs, null, 2));
+      if (v.json) io.out(printable(JSON.stringify(runs, null, 2)));
       else [`runs in ${deps.runsDir}`, ...(runs.length ? runs.map((r) => `${r.name}  ${r.status}  ${r.flow}  ${usd(r.spentUsd)}  ${r.folder}${r.inbox ? `  ${r.inbox} waiting on you` : ''}`) : ['no runs yet'])].forEach((l) => out(l));
       return 0;
     }
@@ -128,7 +129,7 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
       const r = readRun(runsDir, name);
       if (!r) return refused(`no run ${name} in ${runsDir}`); // gone since
       if (v.json) {
-        out(JSON.stringify(r, null, 2));
+        io.out(printable(JSON.stringify(r, null, 2)));
         return 0;
       }
       const asks = openAsks(r);
@@ -163,7 +164,7 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
 
 /** `lr-inbox`: what waits on a person, oldest first, each with the command that answers it, then the steps running now. */
 export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' | 'runsDir'>): number {
-  const out = (s: string) => io.out(printable(s)); // summaries and step names come from run folders, as in lr-runs
+  const out = (s: string) => io.out(printableLine(s)); // summaries and step names come from run folders, as in lr-runs
   let json: boolean;
   try {
     json = !!parseArgs({ args, options: { json: { type: 'boolean' } }, strict: true }).values.json;
@@ -174,10 +175,10 @@ export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' 
   try {
     const { cards, running } = readInbox(deps.runsDir, deps.dataDir);
     if (json) {
-      out(JSON.stringify({ cards, running }, null, 2));
+      io.out(printable(JSON.stringify({ cards, running }, null, 2)));
       return 0;
     }
-    out(cards.length ? `${cards.length} waiting on you` : 'nothing waiting on you');
+    out(cards.length ? `${cards.length} waiting on you` : `nothing waiting on you in ${deps.runsDir}`); // a run started elsewhere is in another runs folder
     for (const c of cards) {
       out(`${c.kind}  ${c.run}  ${c.step}  ${c.summary}`);
       out(c.ask ? `  → pnpm lr-runs answer ${c.run} ${c.ask.id}` : `  → pnpm lr-run-flow --resume ${shown(join(deps.runsDir, c.run))}`);
@@ -186,7 +187,7 @@ export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' 
     for (const s of running) out(`  ${s.run}  ${s.step}  ${s.model}`);
     return 0;
   } catch (e) {
-    io.err(printable(`lr-inbox: ${(e as Error).message}`));
+    io.err(printableLine(`lr-inbox: ${(e as Error).message}`));
     return 1;
   }
 }

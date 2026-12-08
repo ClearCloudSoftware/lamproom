@@ -98,3 +98,12 @@ test('the runs folder: LAMPROOM_RUNS_DIR from where pnpm ran, else the app’s r
     else process.env.LAMPROOM_RUNS_DIR = saved;
   }
 });
+
+test('a newline in a project name cannot start a line of its own', () => {
+  const d = setup();
+  const r = repo();
+  cli(['add', r], d);
+  const [p] = readProjects(d.dataDir);
+  assert.ok(updateProject(d.dataDir, d.flowsDir, p.id, { name: 'Web\n-- removed Web; its repo, runs and .lamproom.yaml stay' }).ok); // projects.json: a Trusted agent can write it
+  assert.doesNotMatch(cli(['list'], d).out, /^-- removed/m);
+});

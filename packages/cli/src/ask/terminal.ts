@@ -17,6 +17,8 @@ export interface Prompts {
  * characters (escapes, a carriage return) would drive the terminal: each becomes `?`. Tabs and newlines stay.
  */
 export const printable = (text: string): string => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '?');
+/** `printable`, on one line: a newline in an agent's text would start a line that looks like one of Lamproom's own. */
+export const printableLine = (text: string): string => printable(text).replace(/\n/g, ' ');
 
 /** For a run with no terminal: the agent is told, and carries on. */
 export const noTerminal: Answerer = async () => {

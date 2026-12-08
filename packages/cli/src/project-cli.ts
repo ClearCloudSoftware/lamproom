@@ -5,7 +5,7 @@
 import { basename, resolve } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { readAppSettings } from './app-settings.ts';
-import { printable } from './ask/terminal.ts';
+import { printable, printableLine } from './ask/terminal.ts';
 import { listRuns } from './flow-logs.ts';
 import { projectSettings } from './project.ts';
 import { createProject, readProjects, removeProject, repoRoot, updateProject } from './projects.ts';
@@ -28,11 +28,12 @@ const FROM: Record<From, string> = { project: 'this project', type: 'its type', 
 const trustLine = ({ value, from }: Resolved['trust']) => `-- trust: ${TRUST[value].label}, ${TRUST[value].tier} (${FROM[from]})`;
 
 export function projectCli(args: string[], io: { out: (line: string) => void; err: (line: string) => void }, deps: ProjectDeps): number {
-  // Names, folders and settings come from projects.json, which a Trusted run's agent can write.
-  const out = (s: string) => io.out(printable(s));
-  const err = (s: string) => io.err(printable(s));
+  // One line per call: names, folders and settings come from projects.json, which a Trusted run's agent can write.
+  const out = (s: string) => io.out(printableLine(s));
+  const err = (s: string) => io.err(printableLine(s));
   const usage = (why?: string) => {
-    err(why ? `lr-project: ${why}\n${USAGE}` : USAGE);
+    if (why) err(`lr-project: ${why}`);
+    io.err(USAGE);
     return 2;
   };
   const refused = (why: string) => {
@@ -59,7 +60,7 @@ export function projectCli(args: string[], io: { out: (line: string) => void; er
     const app = readAppSettings(deps.dataDir);
     if (cmd === 'list') {
       const rows = readProjects(deps.dataDir).map((p) => ({ ...p, settings: resolveSettings(app, p.type, p.overrides) }));
-      if (v.json) out(JSON.stringify(rows, null, 2));
+      if (v.json) io.out(printable(JSON.stringify(rows, null, 2)));
       else if (!rows.length) out('no projects yet; add one with pnpm lr-project add <repo folder>');
       else rows.forEach((p) => out(`${p.slug}  ${TRUST[p.settings.trust.value].label}  ${p.repoPath}  ${p.name}`));
       return 0;
