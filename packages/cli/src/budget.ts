@@ -17,6 +17,13 @@ export const monthOf = (ms: number) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 };
 
+/** The local day of `ms`, like `'2026-12-06'`; `''` for no time. */
+export const dayOf = (ms: number) => {
+  if (Number.isNaN(ms)) return '';
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
 const NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const parts = (month: string) => month.split('-').map(Number) as [number, number];
 

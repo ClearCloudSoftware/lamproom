@@ -398,3 +398,13 @@ test('a step whose latest run parked unanswered reads as parked; once answered, 
   write([{ ...parked, answers: {} }, { id: 2, step: 'a', attempt: 1, live: true, costUsd: 0, wasted: false, resumes: 1 }]);
   assert.equal(readRun(runs, 'r')!.steps[0].parked, undefined);
 });
+
+test('listRuns: a state.json an agent mangled counts nothing and never throws', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  for (const [name, rs] of [['2026-12-06T08-00-01-b', 'x'], ['2026-12-06T08-00-02-c', [null, 3, { costUsd: 0.5 }]]] as const) {
+    mkdirSync(join(runs, name));
+    writeFileSync(join(runs, name, 'flow.json'), JSON.stringify({ version: 1, config: { name: name.slice(20), folder: '/repo' } }));
+    writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', runs: rs }));
+  }
+  assert.deepEqual(listRuns(runs).map((r) => [r.name.slice(20), r.spentUsd]), [['c', 0.5], ['b', 0]]);
+});
