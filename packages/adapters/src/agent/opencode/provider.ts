@@ -98,7 +98,7 @@ export class OpencodeProvider implements AgentProvider {
     } finally {
       if (server && server.child.exitCode === null && server.child.signalCode === null) {
         const closed = new Promise((r) => server!.child.once('close', r));
-        terminate(server.child, this.killGraceMs);
+        terminate(server.child, this.killGraceMs, true);
         await closed;
       }
       await rm(configHome, { recursive: true, force: true });
@@ -139,6 +139,7 @@ export class OpencodeProvider implements AgentProvider {
         return r.data;
       });
 
+    const exec = spec.exec ?? hostExecHost;
     const pump = async (): Promise<RunResult> => {
       let usage = ZERO_USAGE;
       let error: string | undefined;
@@ -164,7 +165,6 @@ export class OpencodeProvider implements AgentProvider {
         const run = buildLaunch({ ...spec, model }, { env: this.env, configHome, password, guardPlugin: spec.exec?.mapPath?.(GUARD_PLUGIN) ?? GUARD_PLUGIN });
 
         // Assign before checking for a stop, so cleanup can kill a server that came up after stop().
-        const exec = spec.exec ?? hostExecHost;
         const start = async () =>
           startServer(exec, {
             opencodePath: this.opencodePath,
@@ -306,7 +306,7 @@ export class OpencodeProvider implements AgentProvider {
         streamAbort.abort();
         if (server && server.child.exitCode === null && server.child.signalCode === null) {
           const closed = new Promise((r) => server!.child.once('close', r));
-          terminate(server.child, this.killGraceMs);
+          terminate(server.child, this.killGraceMs, exec.id === 'host'); // its process group too, on this machine
           await closed;
         }
         if (configHome) await rm(configHome, { recursive: true, force: true });

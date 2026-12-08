@@ -5,6 +5,8 @@
 // FAKE_HOLD_PROVIDERS: GET /config/providers never answers.
 // FAKE_OPENCODE_LOG: JSONL of the startup env and every request.
 // FAKE_START_DELAY_MS: wait this long before listening, so the ready line comes late.
+// FAKE_BACKGROUND_PID: start a `sleep 30` in the background, as an agent's shell command can, and write its pid there.
+import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 
@@ -18,6 +20,7 @@ log({
     ),
   ),
 });
+if (env.FAKE_BACKGROUND_PID) writeFileSync(env.FAKE_BACKGROUND_PID, String(spawn('sleep', ['30'], { stdio: 'ignore' }).pid));
 
 // FAKE_PORT_BUSY_ONCE: the first server finds its port taken, as a random port in a busy box can be.
 if (process.env.FAKE_PORT_BUSY_ONCE && !existsSync(process.env.FAKE_PORT_BUSY_ONCE)) {

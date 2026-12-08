@@ -317,6 +317,24 @@ test('stop() while the server is still starting ends it at once', { timeout: 10_
   assert.equal(alive(pid), false);
 });
 
+test('stopping an OpenCode run stops what its server started', { skip: process.platform === 'win32' && 'needs sleep and process groups', timeout: 10_000 }, async (t) => {
+  const file = join(tempDir(join(tmpdir(), 'lrbg-')), 'bg.pid');
+  const { spec, provider } = setup([{ hold: true }], { FAKE_BACKGROUND_PID: file });
+  const run = provider().launch(spec);
+  let bg = 0;
+  t.after(() => {
+    run.stop();
+    if (bg && alive(bg)) process.kill(bg, 'SIGKILL');
+  });
+  await run.sessionId;
+  bg = Number(readFileSync(file, 'utf8')); // written before the server listened
+  assert.ok(alive(bg));
+  run.stop();
+  assert.equal((await run.result).error, 'stopped');
+  for (let i = 0; i < 40 && alive(bg); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(alive(bg), false, 'the background sleep is still running');
+});
+
 test('a forked session does not replay its history', async () => {
   const { spec, provider } = setup([text, step(0.01), idle]);
   const run = provider().launch({ ...spec, resume: { sessionId: 'ses_old', fork: true } });
@@ -358,23 +376,21 @@ test('a server that ignores SIGTERM is killed after the grace period', { timeout
   assert.throws(() => process.kill(serverPid()!, 0), 'the server is gone');
 });
 
-test('a server that exits on SIGTERM is not sent SIGKILL', async () => {
-  const { spec, env } = setup([step(0.01), idle]);
+test('a server that exits on SIGTERM is not sent SIGKILL', async (t) => {
+  const { spec, env, serverPid } = setup([step(0.01), idle]);
   // A short grace, so a stray SIGKILL would land inside the wait below.
-  const provider = () => new OpencodeProvider({ models: { default: 'fake/m1' }, opencodePath: FAKE, env, killGraceMs: 100 });
-  const kills: (NodeJS.Signals | number | undefined)[] = [];
-  const exec = {
-    ...hostExecHost,
-    spawn: (...a: Parameters<typeof hostExecHost.spawn>) => {
-      const child = hostExecHost.spawn(...a);
-      const kill = child.kill.bind(child);
-      child.kill = (sig) => (kills.push(sig), kill(sig));
-      return child;
-    },
-  };
-  await provider().launch({ ...spec, exec }).result;
+  const provider = new OpencodeProvider({ models: { default: 'fake/m1' }, opencodePath: FAKE, env, killGraceMs: 100 });
+  // On this machine the server leads a process group of its own, and its signals go to the group.
+  const sent: (string | number | undefined)[] = [];
+  const kill = process.kill.bind(process);
+  t.mock.method(process, 'kill', (pid: number, sig?: string | number) => {
+    if (pid === -serverPid()!) sent.push(sig);
+    return kill(pid, sig);
+  });
+  await provider.launch(spec).result;
   await new Promise((r) => setTimeout(r, 300));
-  assert.deepEqual(kills, ['SIGTERM']);
+  assert.equal(sent[0], 'SIGTERM');
+  assert.ok(!sent.includes('SIGKILL'), String(sent));
 });
 
 /** The host tier dressed as a sandbox that does not share this disk: its hooks record how they were used. */

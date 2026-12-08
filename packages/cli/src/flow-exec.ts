@@ -533,10 +533,11 @@ export function execAi(
       const launch = () => {
         agent = ctx.makeProvider(config.adapter).launch(spec);
         agent.sessionId.then((id) => (sessionId = id), () => {}); // a parked run's session, for its resume to fork
-        // To stop it, should this host die first; `started` tells it from a later process given the same pid.
+        // To stop it, should this host die first; `started` tells it from a later process given the same pid. On this
+        // machine its CLI leads a process group of its own, so what it started is stopped with it.
         agent.pid.then((pid) => {
           agentPid = pid;
-          quietly('pid', { pid, started: processStart(pid) });
+          quietly('pid', { pid, ...(!ctx.sandbox && { group: true }), started: processStart(pid) });
         }, () => {});
         return agent;
       };
@@ -600,7 +601,9 @@ export function execAi(
     kill() {
       // No pid here: the agent runs in a box, which only its provider can reach.
       if (agentPid === undefined || agentPid <= 0) return agent?.stop();
-      killTree(agentPid, 'SIGKILL');
+      // On this machine its CLI's whole group, what it started too; a pid that leads no group (a provider that spawns
+      // by itself) is killed alone, as in a box.
+      if (ctx.sandbox || !killTree(agentPid, 'SIGKILL', true)) killTree(agentPid, 'SIGKILL');
     },
     park,
   };

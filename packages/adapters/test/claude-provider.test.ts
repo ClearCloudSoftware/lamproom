@@ -1,7 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ModelInfo, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { NormalizedEvent, RunSpec, Usage } from '@lamproom/core';
 import { ClaudeCodeProvider } from '../src/agent/claude/provider.ts';
@@ -135,6 +136,36 @@ test('sessionId rejects when the run dies before init', async () => {
   const run = new ClaudeCodeProvider({ query: fakeQuery([], { throwAfter: new Error('spawn failed') }) }).launch(spec);
   await assert.rejects(run.sessionId);
   assert.equal((await run.result).error, 'spawn failed');
+});
+
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+/** Resolves once `done()` holds; fails saying `what` after 2 s. */
+async function within2s(done: () => boolean, what: string) {
+  for (const until = Date.now() + 2000; !done(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > until) assert.fail(what);
+}
+
+test('stopping a Claude run stops what its CLI started', { skip: process.platform === 'win32' && 'needs sleep and process groups', timeout: 10_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-claude-'));
+  const file = join(dir, 'bg.pid');
+  // A CLI that starts a command in the background, as an agent's shell tool can, and says its pid.
+  const cli = `const bg = require('node:child_process').spawn('sleep', ['30'], { stdio: 'ignore' }); require('node:fs').writeFileSync(${JSON.stringify(file)}, String(bg.pid)); setTimeout(() => {}, 60000);`;
+  const run = new ClaudeCodeProvider({ query: fakeQuery([init], { childScript: cli, waitForAbort: true }) }).launch(spec);
+  let bg = 0;
+  t.after(() => {
+    run.stop();
+    if (bg && alive(bg)) process.kill(bg, 'SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await within2s(() => existsSync(file) && (bg = Number(readFileSync(file, 'utf8'))) > 0, 'the CLI never started its background command');
+  run.stop();
+  assert.equal((await run.result).error, 'stopped');
+  await within2s(() => !alive(bg), 'the background sleep is still running');
 });
 
 test('stop() after the result does not relabel a finished run', async () => {

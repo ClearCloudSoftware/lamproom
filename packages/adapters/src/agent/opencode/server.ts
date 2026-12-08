@@ -31,6 +31,7 @@ export function startServer(
   // A box reached through exec.endpoint publishes nothing: its gateway reaches the port.
   const publish = port && !exec.endpoint ? { ports: [port] } : {};
   const child = exec.spawn(opts.opencodePath, ['serve', '--hostname', hostname, '--port', String(port)], { cwd: opts.cwd, env: opts.env, ...publish });
+  const group = exec.id === 'host'; // on this machine it leads a process group of its own; a box's spawn makes none
   let tail = '';
   child.stderr.on('data', (d) => (tail = (tail + d).slice(-4000)));
 
@@ -68,11 +69,11 @@ export function startServer(
     // Rejects once the child has closed (onClose), so nothing of it is left running when the caller moves on.
     const onAbort = () => {
       aborted = true;
-      terminate(child, opts.killGraceMs);
+      terminate(child, opts.killGraceMs, group);
     };
     const timer = setTimeout(() => {
       done();
-      terminate(child, opts.killGraceMs);
+      terminate(child, opts.killGraceMs, group);
       reject(new ServerStartError(`opencode server did not start within ${timeoutMs} ms`, 1));
     }, timeoutMs);
     child.stdout.on('data', onData);

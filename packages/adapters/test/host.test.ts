@@ -1,6 +1,11 @@
 import { describe, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { hostCommand, posixShell } from '../src/exec/host.ts';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hostCommand, hostExecHost, posixShell } from '../src/exec/host.ts';
+import { terminate } from '../src/exec/terminate.ts';
 
 const NPM = 'C:\\Users\\a\\AppData\\Roaming\\npm';
 const OPENCODE = 'C:\\Users\\a\\.opencode\\bin';
@@ -150,5 +155,44 @@ describe('posixShell', () => {
   test('off Windows it is sh', () => {
     assert.equal(posixShell('linux', {}, () => false), 'sh');
     assert.equal(posixShell('darwin'), 'sh');
+  });
+});
+
+describe('hostExecHost', { skip: process.platform === 'win32' && 'needs sh, sleep and process groups' }, () => {
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  /** Resolves once `done()` holds; fails saying `what` after 2 s. */
+  async function within2s(done: () => boolean, what: string) {
+    for (const until = Date.now() + 2000; !done(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > until) assert.fail(what);
+  }
+  /** A CLI spawned as the providers spawn one here, which starts `sleep 30` in the background and then runs `then`; with the sleep's pid. */
+  async function cli(t: TestContext, then: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'lr-host-'));
+    const file = join(dir, 'bg.pid');
+    const child = hostExecHost.spawn('sh', ['-c', `sleep 30 & echo $! > bg.pid; ${then}`], { cwd: dir, env: process.env });
+    let bg = 0;
+    t.after(() => {
+      if (bg && alive(bg)) process.kill(bg, 'SIGKILL');
+      child.kill('SIGKILL'); // a no-op once it has exited
+      rmSync(dir, { recursive: true, force: true });
+    });
+    await within2s(() => existsSync(file) && (bg = Number(readFileSync(file, 'utf8'))) > 0, 'the CLI never started its background command');
+    return { child, bg };
+  }
+
+  test("a host CLI's background command ends when the CLI is stopped", async (t) => {
+    const { child, bg } = await cli(t, 'wait');
+    terminate(child, 200, true);
+    await within2s(() => !alive(bg), 'the background sleep is still running');
+  });
+
+  test("a host CLI's background command ends when the CLI exits by itself", async (t) => {
+    const { bg } = await cli(t, 'exit 0');
+    await within2s(() => !alive(bg), 'the background sleep is still running');
   });
 });

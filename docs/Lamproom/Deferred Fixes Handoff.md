@@ -24,6 +24,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 - A run that is still setting up shows as starting, not paused.
 - A run whose files an agent damaged still opens.
 - The tabs on a run's log now work with the arrow keys and screen readers.
+- Stopping a run on this machine now also stops the commands its agents started in the background, and when an agent step ends, anything it left running is stopped too.
 
 ### Inbox
 
@@ -69,6 +70,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 ### Terminal
 
 - `lr-project set --budget-usd` takes only a plain decimal.
+- Ctrl+C on `lr-run-flow` stops every agent and what it started.
 
 ### Behind the scenes
 
@@ -98,6 +100,8 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - **The notice for a cut file reads `Only the first 4 MB is shown; the whole file is in the run folder.`** (Task 16). The plan marked the wording a call; it mirrors the patch's notice. If wrong: only the sentence changes (one line in the artifact text component).
 - **Removing a project deletes its memory notes' old JSON files last** (Task 19). A file can't be rolled back, so they go only once the database deletes (memories, tasks, imports) have all worked. If wrong: a failed removal that used to lose the old files first now keeps them, which costs nothing.
 - **A finished clone stays visible for an hour before it is dropped, and the server's end is caught on the process's `exit`** (Task 21). An hour lets a wizard tab left in the background still find its finished job when it polls again. Next's server already handles SIGINT and SIGTERM and leaves through `process.exit`, so one `exit` handler stops the clones for Ctrl+C, quit and a plain exit, with no handlers of our own on the signals. If wrong: a server killed with SIGKILL, or the dev server's own fallback kill 100 ms after Ctrl+C, skips the handler and leaves the clone running until it finishes or goes quiet; and a wizard tab closed for over an hour then shows its clone as gone.
+- **What an agent's CLI leaves in its process group is stopped whenever the CLI exits, a stop included, not only when it exits by itself** (Task 22). A stopped CLI can exit on SIGTERM while a command it started ignores it, and the stop's own SIGKILL is dropped once the CLI has gone; the exit catches the rest, with SIGTERM and then SIGKILL 5 s later. If wrong: a command that ignores SIGTERM is killed 5 s after its CLI was stopped, where it would have been left running.
+- **The second Ctrl+C kills an agent's pid alone when it leads no process group** (Task 22). Both providers' CLIs lead one on this machine, but an agent whose provider spawns it by itself (as in the existing test of a second Ctrl+C) sits in `lr-run-flow`'s own group, and a signal to a group it doesn't lead misses it. If wrong: nothing; such an agent gets the pid-only kill it always had.
 
 ## How it was checked
 
@@ -123,6 +127,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - Task 19: new tests `a commit git refuses is answered with git's reason, and the file stays uncommitted`, `removing a project removes its imported tasks and import history, not another project's` and `a project whose tasks cannot be deleted stays, with its memories and tasks` (`packages/cli/test/projects.test.ts`); all three failed before the change and pass after. The existing memory-trigger test in `app/api/projects/[id]/route.test.ts` passes unchanged. The pages' notices are checked by reading only, not in a browser.
 - Task 20: new test `a removed or replaced key or token leaves env at once, but only the copy Lamproom made` (`packages/cli/test/openrouter.test.ts`); it failed before the change and passes after. `pnpm test:packages`, `pnpm test:app`, `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` pass.
 - Task 21: new tests `stopClones ends a running clone and what it started` and `a clone job that finished over an hour ago is dropped when another starts` (`packages/cli/test/clone.test.ts`); both failed before the change (no `stopClones`; the old job stayed) and pass after. `pnpm test:packages`, `pnpm typecheck:packages`, `pnpm typecheck:app`, `pnpm test:app` and `pnpm lint` pass. Quitting the real app and Ctrl+C on `pnpm dev` were not tried by hand; the Windows path was not run.
+- Task 22: new tests `a host CLI's background command ends when the CLI is stopped` and `a host CLI's background command ends when the CLI exits by itself` (`packages/adapters/test/host.test.ts`), `on Windows a group stop is still taskkill /T` (`packages/adapters/test/terminate.test.ts`), `stopping a Claude run stops what its CLI started` (`packages/adapters/test/claude-provider.test.ts`), `stopping an OpenCode run stops what its server started` (`packages/adapters/test/opencode-provider.test.ts`; the fake server starts a background `sleep 30` when `FAKE_BACKGROUND_PID` names a file), `a host agent's pid log line says group, and a boxed agent's doesn't` and `kill() of a host agent also kills what its CLI started` (`packages/cli/test/flow-exec.test.ts`) — all seven failed before the change and pass after. *a server that exits on SIGTERM is not sent SIGKILL* now reads the signals sent to the server's group, since a host server no longer gets `child.kill`, and the Windows `terminate` test passes `false` for the new `group`. The Ctrl+C, Stop and app-quit tests in `packages/cli/test/flow-run.test.ts` pass unchanged; *a second Ctrl+C kills a run that its stop did not end* times out without the pid-alone kill. `pnpm test:packages` 1326 tests, 1318 pass, 0 fail, 8 skipped; `pnpm test:app` 102 pass; `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` clean; after every run `ps` showed no `sleep 30`, fake CLI or fake server left. Not run: the Windows paths, a real `claude` or `opencode`, and Ctrl+C in a real terminal.
 
 ## Left for later
 
@@ -130,3 +135,4 @@ Entries of [[Deferred Work]] this branch rewrote or added:
 - [[Deferred Work#Run engine gaps]]: item 27, *Not checked on Windows* (rewritten) (Task 7).
 - [[Deferred Work#Inbox]]: *An agent's question left unanswered for 20 minutes parks…* (added) (Task 12).
 - [[Deferred Work#Artifacts page]]: item 3, *No type filter* (rewritten), and item 5, *Past 4 MB* (removed) (Task 16).
+- [[Deferred Work#Run flow safety and leftovers]]: *An agent CLI whose starter exits first keeps running* (added) (Task 22).

@@ -21,10 +21,13 @@ export function killTree(pid: number, sig: NodeJS.Signals | 0, group = false, pl
   return true;
 }
 
-/** SIGTERM now; SIGKILL after `graceMs` if the child has not exited, so a stuck CLI cannot hang a run. On Windows, its whole tree. */
-export function terminate(child: ChildProcess, graceMs = KILL_GRACE_MS, platform: NodeJS.Platform = process.platform, run = spawnSync): void {
+/**
+ * SIGTERM now; SIGKILL after `graceMs` if the child has not exited, so a stuck CLI cannot hang a run. With `group` (a
+ * host child, which leads one), both go to its process group, so what it started goes too. On Windows, its whole tree.
+ */
+export function terminate(child: ChildProcess, graceMs = KILL_GRACE_MS, group = false, platform: NodeJS.Platform = process.platform, run = spawnSync): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  const signal = (sig: NodeJS.Signals) => (platform === 'win32' && child.pid ? killTree(child.pid, sig, false, platform, run) : child.kill(sig));
+  const signal = (sig: NodeJS.Signals) => ((group || platform === 'win32') && child.pid ? killTree(child.pid, sig, group, platform, run) : child.kill(sig));
   signal('SIGTERM');
   const timer = setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) signal('SIGKILL');

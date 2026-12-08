@@ -49,7 +49,17 @@ test('on Windows terminate asks the tree to close, then force-kills it after the
   t.mock.method(process, 'kill', () => true);
   const { calls, run } = fakeRun();
   const child = Object.assign(new EventEmitter(), { pid: 42, exitCode: null, signalCode: null }) as unknown as ChildProcess;
-  terminate(child, 20, 'win32', run);
+  terminate(child, 20, false, 'win32', run);
+  assert.deepEqual(calls, ['taskkill /pid 42 /T']);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(calls, ['taskkill /pid 42 /T', 'taskkill /pid 42 /T /F']);
+});
+
+test('on Windows a group stop is still taskkill /T', async (t) => {
+  t.mock.method(process, 'kill', () => true);
+  const { calls, run } = fakeRun();
+  const child = Object.assign(new EventEmitter(), { pid: 42, exitCode: null, signalCode: null }) as unknown as ChildProcess;
+  terminate(child, 20, true, 'win32', run);
   assert.deepEqual(calls, ['taskkill /pid 42 /T']);
   await new Promise((r) => setTimeout(r, 60));
   assert.deepEqual(calls, ['taskkill /pid 42 /T', 'taskkill /pid 42 /T /F']);

@@ -633,11 +633,11 @@ function takeLock(path: string): { refused: string } | { stale?: { pid: unknown;
 /**
  * Stops what a lr-run-flow that died left running in `runDir`: the process of each run whose log has a `pid` line
  * and no `result`. A pid is signalled only while its process is the one the log recorded, by its start time:
- * the pid may be another process's by now. A check's group is signalled even when its shell has gone, but not on Windows:
- * there no start time is known, and a tree kill of a reused pid would end someone else's process.
+ * the pid may be another process's by now. A group (a check's, or an agent's on this machine) is signalled even when
+ * its shell or CLI has gone, but not on Windows: there no start time is known, and a tree kill of a reused pid would
+ * end someone else's process.
  */
-// ponytail: an agent is signalled by its CLI's pid; what that CLI started and left behind is not reached.
-/** `stopped` counts runs: a check's whole process group is one. */
+/** `stopped` counts runs: a whole process group is one. */
 export async function stopLeftovers(runDir: string, platform: NodeJS.Platform = process.platform): Promise<{ stopped: number; unsure: string[] }> {
   const targets: { pid: number; group: boolean }[] = [];
   const unsure: string[] = [];
