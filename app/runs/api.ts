@@ -31,6 +31,7 @@ export const answerRun = (run: string, id: string, answers: Record<string, unkno
 export const stopRun = (run: string, stepRun?: number) => post(`${at(run)}/stop`, stepRun === undefined ? {} : { run: stepRun });
 /** Lets the runs going finish and starts nothing new; the flow then waits paused for Resume. */
 export const pauseRun = (run: string) => post(`${at(run)}/pause`);
+export const dismissRun = (run: string) => post(`${at(run)}/dismiss`);
 /** `overProjectBudget`: past an *ask me first* project's monthly cap, after the page asked. */
 export const resumeRun = (run: string, budgetUsd?: number, overProjectBudget?: boolean) =>
   post(`${at(run)}/resume`, { ...(budgetUsd !== undefined && { budgetUsd }), ...(overProjectBudget && { overProjectBudget }) });

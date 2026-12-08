@@ -39,7 +39,9 @@ Three rules hold across every component:
 - **A missing outcome is never a pass.** A step with conditional routes that reports nothing waits at a gate.
 - **A spent or stuck rework loop escalates to you.** It never fails the task. Only a person's **Fail the flow** ends a flow as `failed`.
 
-Gate decisions carry different labels in the two places you answer them. The terminal shows `Approve (pass)`, `Reject (fail)`, `Retry this step`, and `Fail the flow`; the runs page shows **Approve**, **Send back**, **Retry**, and **Fail**. This page uses the terminal labels.
+Gate decisions carry different labels in the terminal and in the app. The terminal shows `Approve (pass)`, `Reject (fail)`, `Retry this step`, and `Fail the flow`; the runs page and the inbox show **Approve**, **Send back**, **Retry**, and **Fail**. This page uses the terminal labels.
+
+The inbox (`/inbox`, first in the rail) gathers every question and gate waiting on you across runs, oldest first, with one card open at a time. Number keys pick, `↵` sends, `a` approves, `r` sends back with a reason, and `j`/`k` move. A run stopped at a gate shows there too; open it to resume.
 
 Start by checking your machine, then follow one step from recipe to process:
 
@@ -705,7 +707,7 @@ To control what the box can reach, set `sandbox.egress`. It defaults to the API 
 
 To choose which keys are injected, set `sandbox.credentials`. Only `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` are accepted.
 
-To unblock a denied host during an OpenSandbox run, answer the **run failed** or escalation gate at the terminal prompt `Host to allow before the retry`, or on the runs page if you started the run with `--page`. On the page, enter the host in the host field, which comes pre-filled with the host the failed run most likely needed, and then click **Allow host & retry**. The live box can reach the host at once, and lr-run-flow adds it to `sandbox.egress` in the run's `flow.json`, never to the recipe.
+To unblock a denied host during an OpenSandbox run, answer the **run failed** or escalation gate at the terminal prompt `Host to allow before the retry`, or on the runs page if you started the run with `--page`. On the page, enter the host in the host field, or click **Use <host>** for the host the failed run most likely needed, and then click **Allow host & retry**. The page never fills it in for you: the agent wrote the output that names the host, so check it's a host you expect the step to need. The live box can reach the host at once, and lr-run-flow adds it to `sandbox.egress` in the run's `flow.json`, never to the recipe.
 
 A Normal project already runs each step in a local container (`lamproom:cli`) with no `sandbox:` key. To choose the image or the variables yourself, or to run a Trusted project's steps in one, set `sandbox: { runtime: docker }` with an `image`, and list in `env` the variables agent containers need. `egress` and `credentials` are errors under Docker, and `env` is an error under OpenSandbox. If the flow has an agent step, `--check` and every start print `-- warning: sandbox: ai steps have open network access and the variables in sandbox.env`. Under OpenSandbox, they print `-- warning: sandbox: agents' edits stay in the sandbox; the run ends with changes.patch to review` instead.
 

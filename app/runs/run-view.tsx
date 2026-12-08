@@ -2,6 +2,7 @@
 /** One run (docs/mockups/run-viewer.html): its summary, flow bar, what waits on you, its log, and the side panel. */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { askStep, isGateAsk } from '../../packages/core/src/hitl/question.ts';
 import { Pause, Square } from 'lucide-react';
 import { INFRA_RETRIES } from '../../packages/core/src/flow/engine.ts';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
@@ -12,6 +13,8 @@ import type { ApiError } from '../flows/api.ts';
 import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
 import type { Entry, Filter, ToolEntry } from './log-lines.ts';
 import { Loader } from '@/components/loader';
+import { gateAnswers } from '../inbox/model.ts';
+import { usePush } from './push.ts';
 
 const usd = (n: number | null | undefined) => (typeof n === 'number' ? dollars(n) : '—');
 const span = (from?: string, to?: string) => {
@@ -24,28 +27,14 @@ const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 
 const PARKED = 'waits for your answer';
 /** A step's cell, from its engine state. */
 const CELL: Record<string, string> = { pending: 'pending', running: 'running', awaiting_approval: 'gate', done: 'done', failed: 'fail', skipped: 'pending' };
-const stepOfAsk = (a: PageAsk) => /^-- (\S+) asks:/.exec(a.heading)?.[1] ?? /^(\S+):/.exec(a.questions[0]?.prompt ?? '')?.[1];
-const isGate = (a: PageAsk) => a.questions[0]?.id === 'decision';
-
-/** Refetches the run whenever its folder changes (server-sent events); `lost` while the stream is down. */
-function usePush(name: string) {
-  const queryClient = useQueryClient();
-  const [lost, setLost] = useState(false);
-  useEffect(() => {
-    const es = new EventSource(`/api/runs/${encodeURIComponent(name)}/events`);
-    es.onopen = () => setLost(false);
-    es.onerror = () => setLost(true); // EventSource reconnects by itself; the first change it sends catches up
-    es.onmessage = () => {
-      void queryClient.invalidateQueries({ queryKey: ['run', name] });
-      void queryClient.invalidateQueries({ queryKey: ['logs', name] });
-    };
-    return () => es.close();
-  }, [name, queryClient]);
-  return lost;
-}
 
 export function RunView({ name }: { name: string }) {
-  const pushLost = usePush(name);
+  const queryClient = useQueryClient();
+  // Refetches the run whenever its folder changes (server-sent events).
+  const pushLost = usePush(`/api/runs/${encodeURIComponent(name)}/events`, () => {
+    void queryClient.invalidateQueries({ queryKey: ['run', name] });
+    void queryClient.invalidateQueries({ queryKey: ['logs', name] });
+  });
   const runs = useQuery(runQuery(name, false));
   const run = runs.data;
   const live = !!run && LIVE.has(run.status);
@@ -61,8 +50,8 @@ export function RunView({ name }: { name: string }) {
   if (runs.isPending) return <div className="in-empty"><Loader /></div>;
   if (!run) return <div className="in-empty">{runs.error?.message ?? 'No such run.'}</div>;
   const asks = run.asks;
-  const gates = asks.filter(isGate);
-  const questions = asks.filter((a) => !isGate(a));
+  const gates = asks.filter(isGateAsk);
+  const questions = asks.filter((a) => !isGateAsk(a));
   const lost = runs.isError || logs.isError || (pushLost && live);
   const waitingOnYou = run.steps.filter((s) => s.state === 'awaiting_approval');
   const parked = run.steps.filter((s) => s.parked);
@@ -166,7 +155,7 @@ function useAnswer(run: string) {
   });
 }
 
-const DECISION: Record<string, { label: string; tone: string; key?: string }> = {
+export const DECISION: Record<string, { label: string; tone: string; key?: string }> = {
   approve: { label: 'Approve', tone: 'pri', key: 'a' },
   reject: { label: 'Send back', tone: 'wait', key: 'r' },
   retry: { label: 'Retry', tone: '' },
@@ -174,7 +163,7 @@ const DECISION: Record<string, { label: string; tone: string; key?: string }> = 
 };
 
 /** Host names in a failed run's error and failed tool output that its sandbox does not allow yet: the likely refusal. */
-function refusedHosts(run: RunDetail, step: string | undefined, logs: StepLog[] | undefined): string[] {
+export function refusedHosts(run: RunDetail, step: string | undefined, logs: StepLog[] | undefined): string[] {
   const r = run.runs.findLast((x) => x.step === step);
   const log = logs?.find((l) => l.run === r?.id);
   const failedOutput = (log?.lines ?? []).flatMap((l) => {
@@ -192,13 +181,15 @@ function Gate({ run, ask, logs, keys, onCompare }: { run: RunDetail; ask: PageAs
   const decision = ask.questions[0];
   const noteQ = ask.questions.find((q) => q.id === 'note');
   const hostQ = ask.questions.find((q) => q.id === 'allow_host');
-  const step = stepOfAsk(ask);
-  const [host, setHost] = useState(() => (hostQ ? (refusedHosts(run, step, logs)[0] ?? '') : ''));
+  const step = askStep(ask);
+  const [host, setHost] = useState('');
+  // Offered, never filled in: the agent wrote the output that names it, and allowing it opens the box's egress.
+  const suggested = hostQ ? refusedHosts(run, step, logs)[0] : undefined;
   const instance = run.steps.find((s) => s.name === step);
   const kind = instance?.gate?.kind;
   const evidence = instance?.gate?.evidence ?? [];
   const decide = (value: string) =>
-    answer.mutate({ id: ask.id, answers: { decision: value, ...(noteQ && { note: note || null }), ...(hostQ && { allow_host: value === 'retry' && host.trim() ? host.trim() : null }) } });
+    answer.mutate({ id: ask.id, answers: gateAnswers(ask, value, note, host) });
   // An effect event reads the latest note and host, so the listener is added once rather than on every render.
   const press = useEffectEvent((e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey) return;
@@ -222,6 +213,11 @@ function Gate({ run, ask, logs, keys, onCompare }: { run: RunDetail; ask: PageAs
       <span className="sp" />
       {hostQ && (
         <input className="rv-note" value={host} onChange={(e) => setHost(e.target.value)} placeholder="host to allow, like registry.npmjs.org" aria-label={hostQ.prompt} spellCheck={false} />
+      )}
+      {suggested && !host.trim() && (
+        <button type="button" className="act" title="The step's output says it couldn't reach this host. The agent wrote that output: allow it only if you expect the step to need it." onClick={() => setHost(suggested)}>
+          Use {suggested}
+        </button>
       )}
       {noteQ && <input className="rv-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'verdict' ? 'reason, for the next run' : 'note for the next run'} aria-label={noteQ.prompt} />}
       {decision.options?.map((o) => (
@@ -253,7 +249,7 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
   const record = run.runs.find((r) => r.id === shown?.run);
   const totals = totalsOf(lines);
   const estimate = step?.kind === 'ai' ? estimateUsd(step.model, totals) : undefined;
-  const mine = questions.filter((q) => stepOfAsk(q) === shown?.step);
+  const mine = questions.filter((q) => askStep(q) === shown?.step);
   const queryClient = useQueryClient();
   const stopOne = useMutation({ mutationFn: (id: number) => stopRun(run.name, id), onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['run', run.name] }) });
   const toggle = (k: string) => setOn((s) => (s.has(k) ? new Set([...s].filter((x) => x !== k)) : new Set([...s, k])));
