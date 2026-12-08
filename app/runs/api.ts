@@ -1,9 +1,9 @@
 /** The runs API, as TanStack Query options and calls. Types are the server's own (`packages/cli/src/flow-logs.ts`). */
 import { queryOptions } from '@tanstack/react-query';
-import type { RunDetail, RunStatus, RunSummary, StepLog } from '../../packages/cli/src/flow-logs.ts';
+import type { RunArtifact, RunDetail, RunStatus, RunSummary, StepLog } from '../../packages/cli/src/flow-logs.ts';
 import { call } from '../flows/api.ts';
 
-export type { RunDetail, RunStatus, RunSummary, StepLog };
+export type { RunArtifact, RunDetail, RunStatus, RunSummary, StepLog };
 export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
 
 const at = (run: string) => `/api/runs/${encodeURIComponent(run)}`;
@@ -22,8 +22,18 @@ export const runQuery = (run: string, poll: boolean) =>
 export const logsQuery = (run: string, poll: boolean) =>
   queryOptions({ queryKey: ['logs', run], queryFn: () => call<StepLog[]>(`${at(run)}/logs`), refetchInterval: poll ? 1500 : 10_000 });
 
-export const artifactQuery = (run: string, type: string) =>
-  queryOptions({ queryKey: ['artifact', run, type], queryFn: () => call<{ text: string }>(`${at(run)}/artifact?type=${encodeURIComponent(type)}`) });
+/** Every artifact of a project's runs, newest run first; `gone` counts the runs whose artifacts folder was cleaned up. Polled so a new one shows up. */
+export const projectArtifactsQuery = (projectId: string) =>
+  queryOptions({
+    queryKey: ['artifacts', projectId],
+    queryFn: () => call<{ artifacts: RunArtifact[]; gone: number }>(`/api/projects/${encodeURIComponent(projectId)}/artifacts`),
+    // ponytail: each poll reads every run's pin; poll fast only while one of the project's runs is live, a new run shows on the next slow poll or on focus. Index runs by project if run folders reach the thousands.
+    refetchInterval: (q) => (q.state.data?.artifacts.some((a) => LIVE.has(a.status)) ? 10_000 : 60_000),
+  });
+
+/** `version`: the artifact's `modifiedAt`, so a rewritten file is read again instead of served from the cache. */
+export const artifactQuery = (run: string, type: string, version = 0) =>
+  queryOptions({ queryKey: ['artifact', run, type, version], queryFn: () => call<{ text: string }>(`${at(run)}/artifact?type=${encodeURIComponent(type)}`) });
 
 const post = (url: string, body: unknown = {}) => call<{ ok: true }>(url, { method: 'POST', body: JSON.stringify(body) });
 export const answerRun = (run: string, id: string, answers: Record<string, unknown>) => post(`${at(run)}/answer`, { id, answers });

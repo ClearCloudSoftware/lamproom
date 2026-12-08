@@ -167,7 +167,9 @@ export interface StepView {
   parked?: true;
 }
 export interface RunView extends RunRecord { startedAt?: string; endedAt?: string }
-export interface ArtifactView { type: string; file: string; bytes: number; by?: string }
+/** `by`: the step that makes it, `kind` that step's kind; `modifiedAt`: the file's mtime in ms, its version. */
+export interface ArtifactView { type: string; file: string; bytes: number; by?: string; kind?: 'ai' | 'shell' | 'manual'; modifiedAt: number }
+export interface RunArtifact extends ArtifactView { run: string; flow: string; status: RunStatus }
 /** What the inbox reads of a run, from flow.json, state.json, host.json and asks/ only: never its logs, artifacts or patch. */
 export interface RunBrief {
   name: string;
@@ -227,14 +229,48 @@ const jsonl = (path: string): Record<string, any>[] =>
     : [];
 
 const PATCH_MAX = 300_000;
+const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
 
 type Pin = { config: FlowConfig; artifactsDir: string; recipe?: { version?: unknown } };
-/** The run's pin, state and brief, each file read once; undefined when there is no such run. */
-function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: FlowState | undefined; brief: RunBrief } | undefined {
+
+/** The pinned flow of run `name`; undefined unless it is a real run folder. The path-traversal guard for every reader of a run. */
+function pinOf(runsDir: string, name: string): Pin | undefined {
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
   const pin = json(join(dir, 'flow.json')) as Pin | undefined;
-  if (!pin?.config) return undefined;
+  // A pin without its flow, steps or artifacts folder is not one a reader can use: a 404, not a throw.
+  const ok = Array.isArray(pin?.config?.flow?.steps) && typeof pin?.config?.steps === 'object' && !!pin.config.steps && typeof pin.artifactsDir === 'string';
+  return ok ? pin : undefined;
+}
+
+/** A run's artifacts in step order (those no step makes last, then by type); undefined when its folder is gone. */
+function artifactsOf(pin: Pin): ArtifactView[] | undefined {
+  let files: string[];
+  try {
+    files = readdirSync(pin.artifactsDir);
+  } catch {
+    return undefined; // missing, or deleted while we read
+  }
+  const { flow, steps } = pin.config;
+  const order = (a: ArtifactView) => (a.by ? flow.steps.findIndex((s) => s.id === a.by) : flow.steps.length);
+  return files
+    .filter((f) => f.endsWith('.md'))
+    .flatMap((f) => {
+      const file = join(pin.artifactsDir, f);
+      const at = lstatSync(file, { throwIfNoEntry: false });
+      if (!at?.isFile()) return []; // never a link: the page would show its target
+      const type = f.slice(0, -3);
+      const by = flow.steps.find((s) => s.produces?.includes(type))?.id;
+      return [{ type, file, bytes: at.size, by, kind: by ? steps[by]?.kind : undefined, modifiedAt: at.mtimeMs }];
+    })
+    .sort((a, b) => order(a) - order(b) || a.type.localeCompare(b.type));
+}
+
+/** The run's pin, state and brief, each file read once; undefined when there is no such run. */
+function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: FlowState | undefined; brief: RunBrief } | undefined {
+  const dir = join(runsDir, name);
+  const pin = pinOf(runsDir, name);
+  if (!pin) return undefined;
   const { config } = pin;
   const state = json(join(dir, 'state.json')) as FlowState | undefined;
   const steps = config.flow.steps.map((def): StepView => {
@@ -281,12 +317,6 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
   const times = new Map(logs.map((l) => [l.run, { startedAt: l.lines[0]?.at as string | undefined, endedAt: l.lines.findLast((x) => x.kind === 'result')?.at as string | undefined }]));
   const runs = (state?.runs ?? []).map((r) => ({ ...r, ...times.get(r.id) }));
   const cost = (rs: RunRecord[]) => rs.reduce((n, r) => n + countedCost(r.costUsd), 0);
-  const by = (type: string) => config.flow.steps.find((s) => s.produces.includes(type))?.id;
-  const artifacts = isDir(pin.artifactsDir)
-    ? readdirSync(pin.artifactsDir)
-        .filter((f) => f.endsWith('.md') && lstatSync(join(pin.artifactsDir, f), { throwIfNoEntry: false })?.isFile()) // never a link: the page would show its target
-        .map((f) => ({ type: f.slice(0, -3), file: join(pin.artifactsDir, f), bytes: statSync(join(pin.artifactsDir, f)).size, by: by(f.slice(0, -3)) }))
-    : [];
   const patchFile = join(dir, 'changes.patch');
   let patch: RunDetail['patch'];
   if (isFile(patchFile)) {
@@ -305,7 +335,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     runs,
     spentUsd: cost(runs),
     wastedUsd: cost(runs.filter((r) => r.wasted)),
-    artifacts,
+    artifacts: artifactsOf(pin) ?? [],
     ...(patch && { patch }),
     waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl'))),
   };
@@ -313,9 +343,29 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
 
 /** The artifact `type` of run `name`, read for the page; undefined unless the run pinned an artifact of that type. */
 export function readArtifact(runsDir: string, name: string, type: string): string | undefined {
-  const run = readRun(runsDir, name);
-  const a = run?.artifacts.find((x) => x.type === type);
+  const pin = pinOf(runsDir, name);
+  const a = pin && artifactsOf(pin)?.find((x) => x.type === type);
   return a && readPlain(a.file, ARTIFACT_MAX_BYTES);
+}
+
+/**
+ * The artifacts of every run `owned` accepts (by the folder it worked in), newest run first. `gone` counts those
+ * runs whose artifacts folder was cleaned up.
+ */
+export function listArtifacts(runsDir: string, owned: (folder: string) => boolean): { artifacts: RunArtifact[]; gone: number } {
+  const artifacts: RunArtifact[] = [];
+  let gone = 0;
+  for (const r of listRuns(runsDir)) {
+    if (!owned(r.folder)) continue;
+    const pin = pinOf(runsDir, r.name);
+    if (!pin) continue; // not a pin the page can read: skipped, not "gone"
+    const found = artifactsOf(pin);
+    if (!found) {
+      if (!LIVE.has(r.status)) gone++; // a live run's folder can be missing for a moment (not made yet, or reset): not lost
+    }
+    else artifacts.push(...found.map((a) => ({ ...a, run: r.name, flow: r.flow, status: r.status })));
+  }
+  return { artifacts, gone };
 }
 
 /**

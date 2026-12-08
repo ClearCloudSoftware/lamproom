@@ -173,7 +173,7 @@ function Rail({ path }: { path: string }) {
                 <Counts waiting={waiting} running={running} />
               </Item>
               <Item href={`/workspaces?folder=${enc(p.repoPath)}`} icon={GitBranch} label="Workspaces" active={path.startsWith('/workspaces')} />
-              <Soon icon={FileText} label="Artifacts" />
+              <Item href={`/p/${enc(p.slug)}/artifacts`} icon={FileText} label="Artifacts" active={path === `/p/${enc(p.slug)}/artifacts`} />
               <Soon icon={Database} label="Memory" />
               <Item href={`/p/${enc(p.slug)}/settings`} icon={Settings} label="Settings" active={path.startsWith(`/p/${enc(p.slug)}/settings`)} />
             </SidebarMenu>

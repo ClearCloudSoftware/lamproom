@@ -28,6 +28,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#License]]
 - [[#Model classes]]
 - [[#Draft mode]]
+- [[#Artifacts page]]
 - [[#Skills library]]
 - [[#Run engine gaps]]
 - [[#Real runs]]
@@ -376,6 +377,18 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 6. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked is under *Real runs*.
 7. **Small gaps.**
    - **Limits left in `doctor-needs.ts`** (a `ponytail:` comment there): draft needs are not told per project (they also feed `openrouterInBox`); an OpenCode step with no resolvable cell lists no need; claude steps still count `token.claude` and `claude` under draft.
+
+## Artifacts page
+
+Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-artifacts-design.md`. Left open:
+
+1. **Artifacts go with their workspace.** Cleaning up a workspace deletes `.lamproom/<run>/` with it, and the page only counts such runs. Open question: keep a copy, read them from the branch, or leave it?
+2. **Compare has no diff.** Two runs' plans are read side by side, not diffed.
+3. **No type filter, and no link from the run page to this one.**
+4. **Mermaid blocks show as code.** The docs page draws them; artifacts don't.
+5. **Past 4 MB.** An artifact over `ARTIFACT_MAX_BYTES` shows its first 4 MB with no notice, as on the run page.
+6. **Nested projects on the project page.** Its run list and the rail's counts use `inProject`, a prefix test, so they include a nested project's runs; the Artifacts page uses `ownerOf` and doesn't.
+7. **The renderer leans on marked's internals.** `renderArtifact` resets marked 16.4.2's `escaped` flag on text tokens (`walkTokens`), because text after an inline `<pre>`, `<code>`, `<kbd>` or `<script>` comes out raw otherwise. A `marked` upgrade needs the spike again.
 
 ## Skills library
 
