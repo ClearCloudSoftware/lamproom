@@ -36,11 +36,15 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 ### Behind the scenes
 
+- The test suite no longer fails at random: the proxy's network test used to be reported as failed on some runs although every check in it passed.
+
 ## Calls made without asking
 
 Each choice made on Alex's behalf: what was decided, why, and what it costs if it is wrong.
 
 ## How it was checked
+
+- Task 1: `for i in $(seq 40); do node --test packages/adapters/test/egress-proxy.test.ts >/dev/null 2>&1 || echo "fail $i"; done` — no `fail` line in 40 runs (the same loop never failed in 20 runs before the change on this machine, so the fix rests on the missing listener, not on a reproduced failure).
 
 ## Left for later
 
