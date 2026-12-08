@@ -272,7 +272,7 @@ function Log({ run, logs, shown, setTab, questions, now }: { run: RunDetail; log
         <div className="lg-h">
           <TabsList className="lg-tabs h-auto! w-auto items-stretch justify-start gap-0 rounded-none bg-transparent p-0 text-foreground">
             {logs?.map((l) => (
-              <TabsTrigger key={l.run} value={String(l.run)} className="h-auto flex-none rounded-none shadow-none group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none">
+              <TabsTrigger key={l.run} value={String(l.run)} className="h-auto flex-none rounded-none text-xs leading-[inherit] font-normal shadow-none group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none">
                 <i className={`lg-dot ${dot(l, run)}`} />
                 {l.step}
                 {logs.filter((x) => x.step === l.step).length > 1 && <small>#{l.run}</small>}
