@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProviderModel } from '@lamproom/core';
 import { ClaudeCodeProvider, OpencodeProvider } from '@lamproom/adapters';
-import { appSettingsProblem, readAppSettings } from './app-settings.ts';
+import { appSettingsFallback, readAppSettings } from './app-settings.ts';
 import { isFile, writeJsonFile } from './config.ts';
 import { harnessStatus } from './harnesses.ts';
 import { readOllamaList, refreshOllama } from './ollama.ts';
@@ -92,7 +92,7 @@ export async function modelsView(dataDir: string, cli: Harness, refresh: boolean
  */
 export async function listAllAgentModels(dataDir: string, list?: ListFn, log: (line: string) => void = console.error, fetchFn: typeof fetch = fetch): Promise<void> {
   try {
-    const problem = appSettingsProblem(dataDir);
+    const problem = appSettingsFallback(dataDir);
     if (problem) return log(`could not list the agent CLIs' models: ${problem}`); // the defaults would list CLIs the file may have moved
     const { agents, opencodeModels } = readAppSettings(dataDir);
     // ponytail: one at a time, and harnessStatus (up to ~2 x 20 s) is outside the 60 s list timeout; it only delays the later CLIs. Run them in parallel and put harnessStatus under the timeout if that is felt.

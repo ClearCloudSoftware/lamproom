@@ -34,7 +34,7 @@ export interface InboxCard {
 export interface RunningStep { run: string; flow: string; project?: string; step: string; model: string }
 export interface Inbox { cards: InboxCard[]; running: RunningStep[] }
 
-const LIVE = new Set(['starting', 'running', 'waiting']);
+const LIVE = new Set(['starting', 'running', 'queued', 'waiting']);
 /** A run folder is writable by an agent in a Trusted run, so every field the page renders is checked to be text. */
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 const clean = (g: Gate | undefined): Gate | undefined =>

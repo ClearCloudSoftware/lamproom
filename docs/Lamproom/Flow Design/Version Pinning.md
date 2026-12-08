@@ -44,6 +44,8 @@ sequenceDiagram
 
 As built in lr-run-flow (2026-10-23), a run pins its loaded flow in `flow.json`: the graph, the run's folder and task text, the budget ceiling, each step's prompt text and inline `system_prompt`, and its launch settings, so `--resume` takes no `--folder` or `--task`. Skills and plugins are not pinned: `flow.json` keeps their folders' absolute paths, and every launch, `--resume` included, reads them afresh, so an edited `SKILL.md` or plugin reaches the next run of a flow already under way. Pinning comes with the capability library's pins (Claude's call, 2026-10-23, open to Alex's review; see [[Run Flow Reference#Rules this command settles]]).
 
+As built (2026-12-06), `flow.json` also records which version of the recipe the run started on: `recipe: { version, hash }`, from `flow_versions` ([[Flows And Flow Versions]]). It names the version and does not replace the pin: the run still runs its own pinned copy, so a later save, or a hand edit, never reaches it, and `--resume` keeps the `recipe` it has. Claude's call (D6), open to Alex's review.
+
 As built in lr-run-flow (2026-11-10), `flow.json` also pins the flow's `sandbox:` settings, the artifacts folder and `--max-runs`. The pin is not immutable: `--resume --budget-usd <n>` writes the new budget into it, and on an OpenSandbox run, **Allow host & retry** adds the host to its `sandbox.egress` while the run goes on. Neither touches the recipe file.
 
 > [!note] The mockups read capability updates differently
@@ -76,3 +78,4 @@ Backlog D1's *default recommendation* (not yet decided) is an explicit Start but
 - [[Flows And Flow Versions]]
 - [[Editing And Saving A Flow]]
 - [[Canvas Layout And Board Order]]
+- [[Run Engine Gaps Handoff]]

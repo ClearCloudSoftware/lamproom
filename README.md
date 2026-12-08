@@ -59,7 +59,7 @@ pnpm install
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). To use the desktop app instead, run `pnpm electron:dev`.
+Open [http://localhost:3000](http://localhost:3000). `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported. To use the desktop app instead, run `pnpm electron:dev`.
 
 > [!NOTE]
 > The flows API answers only on `localhost`, `127.0.0.1`, or `[::1]`. Lamproom is single-user and has no accounts.
@@ -72,6 +72,10 @@ Check a recipe, then run it on a folder with a task file:
 pnpm lr-run-flow --check flows/review-loop.yaml
 pnpm lr-run-flow --folder <repo> --task <task.md> flows/review-loop.yaml
 ```
+
+The folder must be in a Lamproom project's repo, and a run outside every project is refused. Open the app once for
+the seeded *Scratch* project (`--folder data/scratch`), or add your repo with **New project**. A project's monthly cap
+stops a run once its runs have spent it; on an *ask me first* project, add `--over-project-budget` to run anyway.
 
 A valid flow prints `-- flow ok: 2 steps, starting at implement`. Each run writes its state, logs, and a pinned copy of
 the flow to `runs/<stamp>-<name>/`, and `pnpm lr-run-flow --resume <run folder>` picks it up again. You can also start

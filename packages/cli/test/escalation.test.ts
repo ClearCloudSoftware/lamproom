@@ -168,6 +168,23 @@ const action = (run: string, id: string) => ({ type: 'block_actions', trigger_id
 const submission = (run: string, id: string, values: object) => ({ type: 'view_submission', user: { id: 'U1', username: 'alex' }, view: { callback_id: 'lr_answer', private_metadata: JSON.stringify({ run, id }), state: { values } } });
 const APPROVE = { q0: { v: { type: 'radio_buttons', selected_option: { value: '0' } } }, q1: { v: { type: 'plain_text_input', value: null } } };
 
+test('a typed answer given on the page stays out of escalations.json and the repaint; a secret-looking ask gets no modal', () =>
+  withSlack(async (slack) => {
+    const ask: PageAsk = { id: '1700-1', heading: '', at: new Date(AT).toISOString(), questions: [{ id: 'db', kind: 'text', prompt: 'Which database?' }] };
+    const secret: PageAsk = { id: '1700-2', heading: '', at: new Date(AT).toISOString(), questions: [{ id: 'k', kind: 'text', prompt: 'Is sk-or-v1-0123456789abcdefghij the key?' }] };
+    const { data, runs } = setup({ asks: [ask, secret] });
+    saveSlackTokens(data, { bot: BOT });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    assert.ok(!JSON.stringify(posts(slack).map((p) => p.body)).includes('sk-or-v1'));
+    await noteAnswered(data, runs, RUN, '1700-1', { db: 'hunter2' }, 'Lamproom', { base: slack.base });
+    assert.ok(!readFileSync(join(data, 'escalations.json'), 'utf8').includes('hunter2'));
+    assert.ok(!JSON.stringify(slack.of('chat.update').map((u) => u.body)).includes('hunter2'));
+    await onInteraction(data, runs, action(RUN, '1700-2'), slack.base);
+    const v = await until(() => slack.of('views.open')[0]);
+    assert.match(texts(v.body.view.blocks), /may hold a secret/);
+    assert.equal(v.body.view.submit, undefined);
+  }));
+
 test('Answer opens the modal; a submission writes the answer and repaints; a second is told already answered', () =>
   withSlack(async (slack) => {
     const { data, runs } = setup();
@@ -221,7 +238,8 @@ test("the page's answer repaints the message; a late Answer click says so", () =
     const upd = slack.of('chat.update')[0];
     assert.match(texts(upd.body.blocks), /Answered in Lamproom/);
     assert.match(texts(upd.body.blocks), /review: changes are needed: Retry/);
-    assert.match(texts(upd.body.blocks), /Note for the next run \(optional\): skipped/);
+    assert.match(texts(upd.body.blocks), /Note for the next run \(optional\)/);
+    assert.doesNotMatch(texts(upd.body.blocks), /Note for the next run \(optional\): /); // a typed question shows its prompt alone
     await onInteraction(data, runs, action(RUN, '1700-0'), slack.base);
     const v = await until(() => slack.of('views.open')[0]);
     assert.match(texts(v.body.view.blocks), /Already answered in Lamproom\./);

@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Answers } from '../../core/src/hitl/question.ts';
-import type { PageAsk } from './ask/page.ts';
+import { CHOICES, type PageAsk } from './ask/page.ts';
 import { readAppSettings } from './app-settings.ts';
 import { budgetState, monthName, monthOf, nextMonthName } from './budget.ts';
 import { isFile, writeJsonFile } from './config.ts';
@@ -18,7 +18,7 @@ import { answerAsk, listRuns, readRun } from './flow-logs.ts';
 import { findProject } from './isolation.ts';
 import { projectSpendUsd, readProjects } from './projects.ts';
 import { resolveSettings } from './settings.ts';
-import { answersFromView, askMessage, askModal, type Blocks, clip, closedMessage, noteMessage, noticeModal, type Where } from './slack-blocks.ts';
+import { answersFromView, askMessage, askModal, type Blocks, clip, closedMessage, noteMessage, noticeModal, secretAsk, type Where } from './slack-blocks.ts';
 import { connectSocket, REFUSED, slackCall, type SocketState, slackTokens } from './slack.ts';
 
 /** One escalated ask, keyed `<run>/<id>`: where it went (`slackChannel`, `ts` once posted) and how it ended (`closed`). */
@@ -159,7 +159,7 @@ export async function escalationTick(dataDir: string, runsDir: string, o: TickOp
     const entry = { project: ctx.project, channel: ctx.escalation.channel, ask, triedAt: iso(now) };
     if (!bot) {
       if (!seen) {
-        log(`-- escalation: ${ctx.project}: ${r.name} asks "${clip(ask.questions[0]?.prompt ?? '', 80)}"; Slack is not connected, so it waits in Lamproom`);
+        log(`-- escalation: ${ctx.project}: ${r.name} asks${secretAsk(ask) ? '' : ` "${clip(ask.questions[0]?.prompt ?? '', 80)}"`}; Slack is not connected, so it waits in Lamproom`);
         update(dataDir, (s) => void (s.asks[key] = entry));
       }
       return;
@@ -193,7 +193,7 @@ export async function escalationTick(dataDir: string, runsDir: string, o: TickOp
     if (!e.closed) {
       if (open.has(key)) return;
       const st = status.get(key.slice(0, key.indexOf('/')));
-      const by: Where | null = st === 'running' || st === 'waiting' || st === 'starting' ? 'the terminal' : null;
+      const by: Where | null = st === 'running' || st === 'queued' || st === 'waiting' || st === 'starting' ? 'the terminal' : null;
       let closed: Escalated | undefined;
       update(dataDir, (s) => {
         const x = s.asks[key];
@@ -258,7 +258,8 @@ export async function noteAnswered(dataDir: string, runsDir: string, run: string
     update(dataDir, (s) => {
       const x = s.asks[key];
       if (!x || x.closed) return;
-      const picked: Answers = Object.fromEntries(x.ask.questions.map((q) => [q.id, (answers[q.id] === '' ? null : (answers[q.id] ?? null)) as Answers[string]]));
+      // Only choices are kept: a typed answer can be a secret, and this file is read by the repaint.
+      const picked: Answers = Object.fromEntries(x.ask.questions.filter((q) => CHOICES.has(q.kind)).map((q) => [q.id, (answers[q.id] === '' ? null : (answers[q.id] ?? null)) as Answers[string]]));
       x.closed = { by, at: new Date().toISOString(), answers: picked, ...(o.slackUser && { slackUser: o.slackUser }), painted: !x.ts };
       e = x;
     });
@@ -293,7 +294,7 @@ export async function onInteraction(dataDir: string, runsDir: string, payload: a
     if (!ID.test(id)) return undefined;
     const text = closedText(dataDir, runsDir, run, id);
     const ask = text ? undefined : readRun(runsDir, run)?.asks.find((a) => a.id === id);
-    const view = ask ? askModal({ run, ask }) : noticeModal(text ?? 'No longer waiting.');
+    const view = ask && secretAsk(ask) ? noticeModal('This question may hold a secret: answer it in Lamproom.') : ask ? askModal({ run, ask }) : noticeModal(text ?? 'No longer waiting.');
     // Not awaited: the envelope is acked at once, and the trigger_id lasts 3 seconds.
     void slackCall(bot, 'views.open', { trigger_id: payload.trigger_id, view }, base).then((r) => !r.ok && console.error(`-- escalation: could not open the answer modal: ${r.error}`));
     return undefined;

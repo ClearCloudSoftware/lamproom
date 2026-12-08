@@ -7,16 +7,16 @@ tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design
 This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
 
 > [!note] Design versus build
-> Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. This page reflects the notes as of 2026-11-30. Where a note and the code disagree, the code-checked note wins.
+> Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. Where a note and the code disagree, the code-checked note wins.
 
 ## How the parts fit together
 
-A task follows a *flow*, a recipe of steps and routes. *Execution* runs one step at a time and decides what comes next. Each agent step launches through an *agent provider*, which wraps one AI coding CLI. The *capability library* supplies the skills and agent roles a step names. *Sandboxing* decides where the process runs: on your machine, in a container, or in a remote box. The project's trust sets the floor; the flow's `sandbox:` can only raise it.
+A task follows a *flow*, a recipe of steps and routes. *Execution* runs one step at a time and decides what comes next. Each agent step launches through an *agent provider*, which wraps one AI coding CLI. The *capability library* supplies the plugin skills a step names. *Sandboxing* decides where the process runs: on your machine, in a container, or in a remote box. The project's trust sets the floor; the flow's `sandbox:` can only raise it.
 
 ```mermaid
 flowchart LR
   FD["Flow Design<br/>recipe YAML"] -->|"FlowDef, StepDef, FlowEdge"| EX["Execution<br/>engine + lr-run-flow"]
-  CL["Capability Library<br/>skills, agents"] -->|"CapabilityPack"| EX
+  CL["Capability Library<br/>plugins, skills"] -->|"CapabilityPack"| EX
   EX -->|"RunSpec"| AP["Agent Providers<br/>Claude Code, OpenCode"]
   AP -->|"NormalizedEvent, RunResult"| EX
   AP -->|"spawns through RunSpec.exec"| SB["Sandboxing<br/>ExecHost: host, docker, opensandbox"]
@@ -29,7 +29,7 @@ The components hand off through a few named types and keys:
 |---|---|---|
 | Flow Design | Execution | `loadFlow` validates the recipe; the `advance` engine runs core's `FlowDef`, `StepDef`, and `FlowEdge`. Each run pins its loaded flow in `runs/<stamp>-<name>/flow.json`. |
 | Execution | Agent Providers | `lr-run-flow` builds a `RunSpec` per agent step and reads back `RunResult { usage, exitCode, outcome?, error? }` plus the `set_outcome` verdict. The engine never sees provider JSON. |
-| Capability Library | Agent Providers | `RunSpec.capabilities`, a list of `CapabilityPack` records mounted as `plugin_dir`, `system_prompt`, or `native`. As built, steps name `skills:` and `plugins:` folders directly. |
+| Capability Library | Agent Providers | `RunSpec.capabilities`, a list of `CapabilityPack` records mounted as `plugin_dir`, `system_prompt`, or `native`. As built, a step names `skills:` and `plugins:` folders directly, or a library plugin as `/<plugin>:<skill>`, which resolves by name to the installed commit's folder. |
 | Agent Providers | Sandboxing | `RunSpec.exec`, an `ExecHost`. Without it, adapters spawn on the host through `hostExecHost`. |
 | Flow Design | Sandboxing | The flow-level `sandbox:` key (`runtime`, `image`, `env`, `egress`, `credentials`), which may only keep or raise the project's tier. A per-step `sandbox` key is an error. |
 
@@ -49,7 +49,7 @@ Start by checking your machine, then follow one step from recipe to process:
 2. [Flow Design](#flow-design): the recipe.
 3. [Execution](#execution): how a task moves through it.
 4. [Agent Providers](#agent-providers): how each agent step launches.
-5. [Capability Library](#capability-library): the skills and roles a step uses.
+5. [Capability Library](#capability-library): the plugin skills a step uses.
 6. [Sandboxing](#sandboxing): where the process runs.
 
 ## Check your machine
@@ -87,7 +87,7 @@ Then it runs 16 checks, each through the function the runs or the Settings pages
 | Agents on this machine | `claude` | Installed and logged in (`claude auth status`). |
 | Agents on this machine | `opencode` | Installed. Its own login is shown but doesn't decide the status, because runs give it the OpenRouter key. |
 | Agents on this machine | `uv` | Installed. Trusted projects build their knowledge assets with `uvx`. |
-| Models | `openrouter` | The key (exported or saved in Settings) is accepted, and shows the credit left. Without a key, runs on this machine fall back to OpenCode's own login, so it only warns unless a container needs the key. |
+| Models | `openrouter` | The key (exported or saved in Settings) is accepted, and shows the credit left. With no key, it warns when OpenCode is installed and logged in, since runs on this machine then use that login; it fails when OpenCode has no login or a container needs the key. |
 | Models | `ollama` | The server answers, and shows its models. |
 | Connections | `github` | `gh` is logged in. |
 | Connections | `slack` | The saved bot token is accepted. Skipped when no tokens are saved. |
@@ -106,12 +106,17 @@ pnpm lr-doctor
 The output groups the checks and puts the fix under each problem:
 
 ```
-Containers                                  needed: api is Normal: its steps run in containers
+Lamproom doctor · macOS arm64 · data data
+Projects: api (Normal) · new projects: Normal
+
+Containers                                  needed: api is Normal or Untrusted: their steps run in containers
   ✓ Docker       29.8.0, 7.7 GB memory
   ✓ Image        lamproom:cli, built 2026-11-16, 2.11 GB
   – gVisor       not needed: no Untrusted project
   ✗ Claude token CLAUDE_CODE_OAUTH_TOKEN is not set; checked in this terminal: the app opened from Finder or Explorer may not have it
                  → claude setup-token, then save it in Settings → Agents, or export CLAUDE_CODE_OAUTH_TOKEN where Lamproom runs
+
+Not ready: 1 problem stops runs, 0 warnings.
 ```
 
 It exits `0` when the machine is ready, `1` when a needed check fails, and `2` for a bad argument or a crash, so a script can gate on it.
@@ -148,7 +153,7 @@ Flow Design is where you define the *recipe* a task follows: a graph of steps, e
 |---|---|
 | Flow (recipe) | A reusable YAML file, `<name>.yaml`, named by its file name. It names no folder or task; each run gives them with `--folder` and `--task`. |
 | Step | An entry under `steps:`. Its key is its only name and must match `^[a-z0-9][a-z0-9_-]*$`. |
-| Agent step, shell step | A step with `shell:` is a shell step, or *check*: a plain command whose exit code is the verdict. Any other step is an agent step and needs a `prompt`, `skill`, or `system_prompt`. |
+| Agent step, shell step, manual step | A step with `shell:` is a shell step, or *check*: a plain command whose exit code is the verdict. A step with `manual:` is a manual step: a person does what it says and answers **Done** or **Not done**. Any other step is an agent step and needs a `prompt`, `skill`, or `system_prompt`. |
 | Route | `{ from, to, condition }` in the top-level `edges:` list. `condition` is `always` (the default), `on_pass`, or `on_fail`. At most one route goes from one step to another. |
 | Outcome | `pass` or `fail`. A shell step's exit code sets it; an agent step sets it with the `set_outcome` tool. A missing outcome is never a pass. |
 | Rework route | An `on_fail` route to its own step, or to a step that reaches it along `always` and `on_pass` routes. The only loops a flow may have. |
@@ -156,7 +161,7 @@ Flow Design is where you define the *recipe* a task follows: a graph of steps, e
 | Approval gate | `gate: approval` on a step: when its run ends, the step waits for a person. |
 | `budget_usd` | The required top-level ceiling for the whole flow, in dollars. `0` means no ceiling. |
 | `max_attempts` | How many times rework may run a step, counting the first run (default 3). Valid only on a step that a rework route leads back to. |
-| Flow version | In the design, an immutable snapshot that every save creates. As built, there are no versions: a run pins its loaded flow in `flow.json`. |
+| Flow version | In the design, an immutable snapshot that every save creates. As built (2026-12-06), every saved text of a recipe is kept as a numbered version in SQLite, and a run records the version it started on in `flow.json`. A run still pins its own loaded copy. |
 
 ### How it works
 
@@ -166,14 +171,14 @@ Every reader loads a flow through one loader, `loadFlow` (`cli/src/flow-config.t
 
 At run time, the engine resolves routes in this order:
 
-1. When a step finishes, its `always` routes fire, and its `on_pass` or `on_fail` routes fire on its outcome. A shell step that exits 126 or 127, exits 125 in a sandbox, or dies by a signal opens a *run failed* gate instead.
+1. When a step finishes, its `always` routes fire, and its `on_pass` or `on_fail` routes fire on its outcome. A shell step that exits 126, 127 or 137 (killed, usually out of memory), exits 125 in a sandbox, or dies by a signal opens a *run failed* gate instead.
 2. If several routes fire, their targets start at the same time (a fan-out). A step with several forward routes into it is a join: it waits for each upstream step that can still run.
 3. A rework route reruns its target with the failing step's outputs added to its inputs, and resets the steps below it. The attempt counter lives on the target. When it is spent, the flow stops at a gate (`<target> has used <n> of <max> attempts`) offering **Retry this step** and **Fail the flow**. A spent loop escalates; it never fails the task by itself.
 4. A gated step opens its gate whatever outcome its run reported. **Reject (fail)** is offered only when the step has an `on_fail` route. A rejection is a fail, so it also fires `always` routes; use `on_pass` for a route a rejection must not take.
 5. Gates also open on a fail that no route handles, on a missing declared output (`did not write: <types>`), and on a conditional step that reported no outcome (`no outcome reported`).
 6. The flow ends `done` when no step is pending, running, or waiting at a gate. Only **Fail the flow** ends it `failed`.
 
-The design versions every edit and pins running tasks to theirs (`tasks.flow_id`). As built, a save writes the file in place, and pinning protects running work instead: each run stores its loaded flow in `runs/<stamp>-<flow name>/flow.json`, and `--resume` never re-reads the YAML. Skills and plugins aren't pinned; every launch reads them afresh.
+The design versions every edit and pins running tasks to theirs (`tasks.flow_id`). As built, a save still writes the YAML file in place, and pinning protects running work: each run stores its loaded flow in `runs/<stamp>-<flow name>/flow.json`, and `--resume` never re-reads the YAML. A library plugin is pinned too: `flow.json` keeps its commit folder's path, so an update never reaches a run that started. The `skills:` and `plugins:` folders aren't pinned; every launch reads them afresh. As built (2026-12-06), each saved text is also kept as a version in `lamproom.db`, and `flow.json` names the version the run started on (Claude's call, open to Alex's review; see *Limits and status*).
 
 ### Configure and use
 
@@ -197,10 +202,10 @@ edges:
 
 `prompt` paths resolve against the flow file's folder, so a recipe and its `prompts/` folder move together.
 
-To check a recipe on its own, run the following command:
+To check a recipe on its own, run the following command from the repo root:
 
 ```
-pnpm lr-run-flow --check review-loop.yaml
+pnpm lr-run-flow --check flows/review-loop.yaml
 ```
 
 A valid flow prints `-- flow ok: 2 steps, starting at implement`. Errors print as `<yaml path>: <field>: <message>` and exit with code 2; warnings print as `-- warning: <field>: <message>`. To check a run's inputs too, add `--folder <dir> --task <file>`.
@@ -210,22 +215,23 @@ To edit a flow on the **Flow Design** screen, follow these steps:
 1. Run `pnpm dev`, and then open `http://localhost:3000/flows`.
 2. In the library, select a flow, or enter a name and click **New flow**. A new file holds only `budget_usd: 0`.
 3. To draw a route, drag from a step's right edge to another step. To change its condition, click its label; an `always` route shows its label only while you have it selected. To remove the selected step or route, press `Delete`.
-4. To edit a step, select it and use the inspector. To edit the flow's **Budget**, **Starts at** (`entry`), and `defaults`, click the empty canvas.
+4. To edit a step, select it and use the inspector. A step is an agent, a shell command or a person (**Runs**). An agent step has **Class**, **Permissions** and **Skills** groups beside its model and prompt. To edit the flow's **Budget**, **Starts at** (`entry`), `defaults` (with **Class**) and **Sandbox**, click the empty canvas.
 5. Read the validation strip, which runs the check a quarter of a second after your last edit. To jump to a problem, click its row.
-6. Click **Save**, or press `⌘S`. **Save** is disabled when nothing has changed, while the check runs or finds an error, and when the file changed on disk since you opened it.
+6. Click **Save**, or press `⌘S`. **Save** is disabled when nothing has changed, while the check runs or finds an error, and when the file changed on disk since you opened it. Each save is kept as a version. **History** lists them with the runs and spend of each; **View** shows one, and **Restore** loads it into the editor as an edit, which **Save** then makes the newest version.
 
-To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Task**, and an optional **Budget**, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
+To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Work in** (the repo folder itself, or a task workspace with its own worktree and branch), **Task**, and an optional **Budget**, tick *run even with uncommitted changes in the folder* if you want a run on a folder with uncommitted changes, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
 
 ### Limits and status
 
 - **Built:** the `lr-run-flow` loader and validator (2026-10-23), the designer at `/flows` (2026-10-24), and the prompt-file editor and **Run** button (2026-11-10).
-- **No versions, adoption, or projects.** The designer hashes each file only to refuse a save over a changed file. No run records the hash, so you can't group runs or cost by version.
-- **No `manual` step kind.** For a person's sign-off, use `shell: "true"` with `gate: approval`.
+- **Versions, as built (2026-12-06).** Every saved text of a recipe is a row of `flow_versions` in `<data folder>/lamproom.db`, numbered 1, 2, 3 per file path. **Save** first records the file as it is on disk when it was edited by hand since the last version, then the new text. A run records the version it started on as `recipe` in `flow.json`, recording a hand edit as a new version first, and the runs page shows `<flow> v<n>`. The YAML file stays the copy `lr-run-flow` reads, and a version is a record, not a branch: there is no adoption and no project holds one. Restore never changes the file until you Save. Claude's call (D6), open to Alex's review.
+- **Manual steps, as built (2026-12-06).** `manual: <what the person does>` is a step that runs nothing: it asks whoever answers the run (the terminal, or the runs page under `--page`) **Done** or **Not done**, with a note. The question also reaches Slack, but only for a run started with `--page`, with Slack connected, after the project's escalation minutes, and a question that looks like it holds a secret goes as a link to Lamproom only. Claude's call (D5), open to Alex's review; the rules are in [[Run Flow Reference#Manual steps]]. A `shell: "true"` step with `gate: approval` still works as a sign-off.
+- **No adoption or projects.** No project holds a flow, so nothing points a project at a version, and no screen groups cost by version yet.
 - **No known-types list.** A typo in `requires` fails as *no step before it produces that*. Capability-contract, provider-match, and tool-intersection checks aren't built.
-- **The sandbox key is per flow, and the project's isolation is its floor** (2026-11-13): the key may keep that tier or make it stricter, never weaker ([[Repository Trust And Sandboxing#Built]]). The top-level `sandbox:` key sets `runtime` (`docker` by default, or `opensandbox`), `image`, `env`, `egress`, and `credentials`; a per-step `sandbox` is an unknown key. The designer has no field for it and keeps it as written.
+- **The sandbox key is per flow, and the project's isolation is its floor** (2026-11-13): the key may keep that tier or make it stricter, never weaker ([[Repository Trust And Sandboxing#Built]]). The top-level `sandbox:` key sets `runtime` (`docker` by default, or `opensandbox`), `image`, `env`, `egress`, and `credentials`; a per-step `sandbox` is an unknown key. The designer edits it since 2026-12-06: a **Sandbox** block on the flow's own fields holds **Runs in**, **Image**, and **Env**, or **Egress** and **Credentials** (D7, Claude's call, open to Alex's review).
 - **Placeholders aren't filled.** `{{…}}` reaches the agent as written.
 - **Designed, not built:** the designer's draft-mode switch (draft mode itself is a project setting, below), `board_order` board columns, the library's domains, authors, variants, preview, and **Use this flow**, and the *unattended and unsandboxed* flag. The built library has search and a shape glyph derived from the routes.
-- **Local only.** The flows API returns `403` unless the request's `Host` is `localhost`, `127.0.0.1`, or `[::1]`.
+- **Local only.** `pnpm dev` and `pnpm start` listen on 127.0.0.1 only. The flows API returns `403` unless the request's `Host` is `localhost`, `127.0.0.1`, or `[::1]`, and a request made by another site's page is refused, read or write.
 - Many of these rules are decisions dated 2026-10-23 and 2026-10-24 that remain open to review.
 
 ### Related notes
@@ -264,7 +270,7 @@ Execution is the part of Lamproom that moves a task through its flow. It runs ea
 
 **Only a work outcome picks the next edge.** A shell step's exit code is its outcome: `0` sets `pass`, and anything else sets `fail`. An agent step's outcome is what it reported with the `set_outcome` tool, else the provider's `RunResult.outcome`, else none. A missing outcome is never a pass: if a step has an `on_pass` or `on_fail` route and reports nothing, it waits at a gate with the reason `no outcome reported`. At a verdict gate, your decision wins: **Approve (pass)** sets `pass` and **Reject (fail)** sets `fail`, whatever the agent concluded.
 
-An infra failure never reaches the engine as a `fail`, and it never uses up an attempt. In the design, the runner classifies it. A transient failure (rate limited, overloaded, network error, killed by a signal) is retried as the same attempt after 30 s, 2 min, and 8 min, and anything else blocks the task. As built in `lr-run-flow` (2026-10-23), nothing retries automatically. The run is marked wasted and its step waits at a *run failed* gate, where **Retry this step** reruns the same attempt. For a shell step, exit `126`, exit `127`, or a death by a signal is a setup failure, not a `fail`; under a sandbox (2026-11-10), so is exit `125`.
+An infra failure never reaches the engine as a `fail`, and it never uses up an attempt. In the design, the runner classifies it. A transient failure (rate limited, overloaded, network error, killed by a signal) is retried as the same attempt after 30 s, 2 min, and 8 min, and anything else blocks the task. As built in `lr-run-flow` (2026-10-23), nothing retried automatically: the run was marked wasted and its step waited at a *run failed* gate, where **Retry this step** reruns the same attempt. As built (2026-12-06), an agent run whose error text reads as a rate limit, an overload or a network error runs again as the same attempt after 30 s, 2 min and 8 min, printing `-- <step>: retrying in 30 s (1 of 3)`. Each failed run is wasted and uses no attempt, and the fourth failure in a row opens the gate, `run failed: <error>; retried 3 times`. Shell steps, timeouts and stops never retry, and every other agent failure opens the gate at once (D2, Claude's call, open to Alex's review). For a shell step, exit `126`, exit `127`, exit `137` (killed, usually out of memory, on every tier), or a death by a signal is a setup failure, not a `fail`; under a sandbox (2026-11-10), so is exit `125`.
 
 When a run ends without an error, `lr-run-flow` checks the following, in order, and the first match wins:
 
@@ -316,29 +322,39 @@ To run a flow from the terminal, follow these steps:
    pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>
    ```
 
-2. Start the run in an existing folder, with a task file:
+2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Open the app once to seed the *Scratch* project and use `--folder data/scratch`, or add your own repo with **New project**. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
+
+3. Start the run in that folder, with a task file. `--workspace <task id>` works in that task's own worktree and branch instead of the folder itself:
 
    ```
-   pnpm lr-run-flow --folder <dir> --task <file> [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] <flow.yaml>
+   pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
    ```
 
-3. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
+4. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
 
-To steer a run from the browser, start it with `--page`, or click **+ New run** on `/runs`. The page then offers **Approve**, **Send back**, **Retry**, and **Fail** at each gate; the first answer, terminal or page, wins. **Stop run** works on any run whose host is alive.
+To steer a run from the browser, start it with `--page`, or click **+ New run** on `/runs`. The page then offers **Approve**, **Send back**, **Retry**, and **Fail** at each gate; the first answer, terminal or page, wins. **Stop run** works on any run whose host is alive. Since 2026-12-06 the page also offers **Pause**, which lets the runs going finish and starts nothing new, and, on a run that is still going, **Stop this run**, which ends only that run. **Settings → General → Runs at once** sets how many runs go at once on this machine.
+
+With Slack connected (**Settings → Connections → Escalation channels**), a question that waits longer than the project's escalation minutes is also posted to its Slack channel. Slack never shows a typed (text or number) answer, and a question that looks like it holds a secret is posted as a link to Lamproom only.
 
 To continue a run that was stopped, paused, or cut off by a crash, run the following command. After a spent budget, add `--budget-usd` with a higher ceiling, or `0` for none:
 
 ```
-pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page]
+pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]
 ```
 
 ### Limits and status
 
 - **Built (2026-10-23):** the engine and the `lr-run-flow` host, with fan-out, joins, conditional routes, approval gates, rework with `max_attempts` escalation, fingerprints, shell checks, the `requires` and `produces` contract, `budget_usd`, `--max-runs`, and `--resume`.
-- **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
-- **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, automatic infra retries with backoff, task statuses such as `blocked`, parking and resuming an agent session, worktrees per task, and memory around a run.
-- **Not built:** Cancel, Pause after the current run, and a Stop for a single run. Ctrl+C and **Stop run** stop every run; each cut-off run is wasted and `--resume` reruns it at the same attempt.
-- **Known deviation:** the design principle "routes never spawn" doesn't hold. `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`. Nothing records this as a decision; it is open to Alex's review.
+- **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-clean-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
+- **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, task statuses such as `blocked`, and Cancel.
+- **Built on 2026-12-06 (Claude's calls D1 to D6, open to Alex's review; the handoff is [[Run Engine Gaps Handoff]]):**
+  - **Retries:** a rate limit, an overload or a network error on an agent run reruns the same attempt after 30 s, 2 min and 8 min, up to 3 times (D2).
+  - **A queue and a cap:** one `run_queue` table in `lamproom.db` lines up the agent and shell runs of every `lr-run-flow` on this machine, and the app setting **Runs at once** (`maxRuns`, default 4, `0` for no limit) caps how many go at once. It is a table and a cap, not the `jobs` table or a worker (D1).
+  - **Stop one run and Pause:** **Stop this run** on the runs page ends one run as `stopped by you`, and its step waits at a *run failed* gate for **Retry** or **Fail**. **Pause** lets the runs going finish, starts nothing new and ends the flow `paused`, exit 3 (D3).
+  - **Park and resume:** an agent's question left unanswered for 20 minutes parks the run, which then holds no slot and bills nothing; the answer resumes the same attempt (D4).
+  - **Manual steps** (D5) and **flow versions** (D6): see *Flow Design*.
+- **Not built:** Cancel, a Pause that keeps a run's process suspended, and parking an approval question (a Trusted project's *ask before edits*). Ctrl+C and **Stop run** still stop every run, which `--resume` reruns at the same attempt without asking, unless the agent was waiting on a question: that run parks instead.
+- **Known deviation:** the design principle "routes never spawn" doesn't hold. `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`. Nothing records this as a decision; it is listed in [[Deferred Work#Run flow rough edges]].
 - **Open to review:** many `lr-run-flow` rules are Claude's calls (2026-10-23), such as the one-`on_fail`-route rule and an escalation discarding everything below its target.
 
 ### Related notes
@@ -364,7 +380,7 @@ Agent Providers is the layer that lets Lamproom drive different AI coding CLIs t
 |---|---|
 | `AgentProvider` | The port. It has four members: `id`, `capabilities`, `resolveModel`, and `launch`. Code outside the adapters programs against it. Only the CLI imports an adapter: `cli/src/run.ts` constructs the providers, and `cli/src/config.ts` borrows OpenCode's `allowsAnyShell` check. |
 | Adapter | An implementation of the port. An adapter does exactly two mappings: `RunSpec` to the provider's native options, and the provider's native stream to `NormalizedEvent`. |
-| `RunSpec` | Everything needed to launch one attempt of one step: `prompt` (a six-part `PromptParts`), `model`, `effort`, `toolPolicy`, `tools`, `capabilities`, `cwd`, `exec`, `resume`, `limits`, `permissionMode`, `systemPrompt`, and `guards`. |
+| `RunSpec` | Everything needed to launch one attempt of one step: `prompt` (a six-part `PromptParts`, plus an optional recalled-memory part), `model`, `effort`, `toolPolicy`, `tools`, `capabilities`, `cwd`, `exec`, `resume`, `limits`, `permissionMode`, `systemPrompt`, `guards`, and `approve`. |
 | `AgentRun` | The live handle that `launch()` returns without blocking: `sessionId` and `pid` (both promises), `events`, `result`, and `stop()`. |
 | `RunResult` | `{ usage, exitCode, outcome?, error? }`. A set `error` means the run failed, even at exit code `0`. An unset `outcome` is never a pass. |
 | `NormalizedEvent` | One of nine kinds: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `warning`, and `error`. Each event can carry the native message as `raw`. |
@@ -426,7 +442,7 @@ If you set `adapter: opencode`, write `model` as `providerID/modelID`, for examp
 
 An OpenCode step also needs an **approved** model. Its models come from OpenRouter, whose key can be saved in Lamproom, or from Ollama on this machine:
 
-1. For OpenRouter, go to **Settings → Connections → OpenRouter**, paste your key, and click **Save**. Click **Test** to see its credit limit and spend. Without a saved key, OpenCode uses its own login (`opencode auth login`); a key in `OPENROUTER_API_KEY` wins over the saved one.
+1. For OpenRouter, go to **Settings → LLM Provider → OpenRouter**, paste your key, and click **Save**. Click **Test** to see its credit limit and spend. Without a saved key, OpenCode uses its own login (`opencode auth login`); a key in `OPENROUTER_API_KEY` wins over the saved one.
 2. Go to **Settings → Agents → OpenCode models** and tick each model a step may use, on the **OpenRouter** or **Ollama** tab. Free models need ticking too. Ticking a free OpenRouter model first warns you that its provider may keep your prompts, which include the project's code.
 3. Pick the model from the dropdown in the flow designer, or name it in the YAML. The dropdown marks free models `· free` and local ones `· local`.
 
@@ -434,7 +450,7 @@ A run on a model that is not approved, no longer listed, or dearer than when you
 
 To run a step on **Ollama** (local and free):
 
-1. Start Ollama on this machine and pull a model that takes tools, such as `ollama pull qwen3-coder:30b`. **Settings → Connections → Ollama** shows whether Lamproom reaches it.
+1. Start Ollama on this machine and pull a model that takes tools, such as `ollama pull qwen3-coder:30b`. **Settings → LLM Provider → Ollama** shows whether Lamproom reaches it.
 2. On the **Ollama** tab of **Settings → Agents → OpenCode models**, tick the model. Only local models that take tools are offered: embedding models, and Ollama's cloud models (which run on ollama.com), are left out.
 3. Name it `ollama/<name:tag>`, exactly as `ollama list` shows it.
 
@@ -456,7 +472,7 @@ steps:
 
 In a flow, a step asks for a **class** (`deep`, `standard` or `fast`) rather than a model. The profile in use (`quality`, `balanced` or `budget`), set under **Settings → Agents → Model classes**, gives the class a model and an effort level for each agent CLI. A step that names neither `class:` nor `model:`, here or in `defaults`, gets `standard`. `class:` may sit in `defaults`; `effort:` on a step wins over the table's. To pin one model, write `model:` instead of `class:`; `--check` then warns that the step names a model directly. A step cannot set both. A class with no model for that CLI in the profile, or an effort the model does not take, is refused before anything launches. See [[Model Catalogue]].
 
-Run it with `pnpm lr-run-flow --folder proj --task task.md delivery.yaml`, or check it first with `pnpm lr-run-flow --check delivery.yaml`. Each agent run may spend only what is left of the flow's `budget_usd`; the provider stops the run at that cap. For routes, gates, and resuming, see [Flow Design](#flow-design) and [Execution](#execution).
+From the repo root, run it with `pnpm lr-run-flow --folder proj --task task.md flows/delivery.yaml`, or check it first with `pnpm lr-run-flow --check flows/delivery.yaml`. Each agent run may spend only what is left of the flow's `budget_usd`; the provider stops the run at that cap. For routes, gates, and resuming, see [Flow Design](#flow-design) and [Execution](#execution).
 
 To add a provider, follow the acceptance test from the design:
 
@@ -475,7 +491,7 @@ To add a provider, follow the acceptance test from the design:
 - **Built (2026-11-13):** approved OpenCode models and a saved OpenRouter key. **Built (2026-11-15):** Ollama on this machine as a second source, local models only. Only OpenRouter and Ollama models can be approved, so an OpenCode step on another provider is refused.
 - **No shared logical model vocabulary.** The Claude adapter passes aliases through as written. `lr-run-agent` builds OpenCode with an empty `models` table, so OpenCode needs `providerID/modelID`.
 - **The neutral vocabulary is Claude Code's.** `toolPolicy` entries and the six `PermissionMode` values are Claude's; OpenCode emulates them, and a pattern can match on one provider and not the other.
-- **Guards have gaps.** Only file-edit tools and recursive `rm` are checked against paths. Any other permitted shell command can write anywhere, and a script, `eval`, or `git clean` gets around the `rm` rule.
+- **Guards have gaps.** Only file-edit tools and recursive `rm` are checked against paths; Claude's `Monitor` tool is checked like `Bash`. Any other permitted shell command can write anywhere, and a script, `eval`, or `git clean` gets around the `rm` rule.
 - **Sandboxing.** The provider notes (2026-10-22) predate the sandbox runtimes and say only the host `ExecHost` tier exists. Since 2026-10-24, `lr-run-flow` sets `RunSpec.exec` from a flow-level `sandbox` key (`runtime: docker` or `opensandbox`); see [Sandboxing](#sandboxing).
 - **Codex is designed, not built.** `codex` is only a name in `ProviderId`. Whether OpenCode is in v1, and whether Codex is still next, is undecided (open question #38).
 - **Exit classification is crude.** Claude emits no rate-limit or retry records; OpenCode's retry status is surfaced as a `warning` event, but no adapter classifies the failure. A signal kill shows as exit code `1`, so a future runner has to match `error` text to classify failures.
@@ -496,107 +512,115 @@ To add a provider, follow the acceptance test from the design:
 
 ## Capability Library
 
-The Capability Library holds the reusable building blocks that flow steps draw on: *skills*, which are packaged instructions invoked like slash commands, and *agents*, which are named roles with a prompt and defaults. A step names a capability, and the library is where you install, define, inspect, update, and remove those names for one project. The library feeds flow design, not run time directly: execution mounts whatever versions a task pinned when it started. The v1 design was settled on 2026-10-15 (decisions D1–D31); the library itself is designed but not built, while the provider adapters that mount its packs are built.
+The Capability Library is one app-wide library of Claude plugins, at `/library`. You install a plugin from a git URL, and any step in any flow names its skills as `/<plugin>:<skill>`, with no path. Built on 2026-12-06 as a skills-only slice of the 2026-10-15 design ([[Capability Library Decisions]]). Agents, seeded skills, bundle packs and provider packs aren't built.
 
 ### Key concepts
 
 | Term | Meaning |
 |---|---|
-| Capability | The logical building block a step names, for example `code-review` or `architect`. Provider-independent. |
-| Provider pack | One packaging of a capability for one agent CLI: the `CapabilityPack` record. For Claude Code, a plugin directory. Not a *bundle pack*, the deferred kind that groups skills, agents, and flows. |
-| Plugin | The v1 unit of install: one git repository cloned at one commit and mounted with `--plugin-dir`. Its skills are installed, updated, and removed together. |
-| Skill | A packaged instruction described by a `SKILL.md`. It belongs to a plugin and is invoked fully qualified as `/<plugin>:<slug>`, so two plugins can both ship `code-review`. |
-| Agent | A named role (the *who*): system prompt, default model, default effort, and allowed tools. In v1, `default_model` holds a Claude alias (`opus`, `sonnet`, or `haiku`) that serves as the logical model id. |
-| Capability store | `<project>/.lamproom/skills/<plugin>/<commit>/`: per project, gitignored, one directory per commit. |
-| Capability pins | `tasks.capability_pins`: the plugin commits and agent rows a task records at start. Every step of that task runs those versions. |
-| Extra plugins | `step_defs.extra_plugin_ids`: plugins a step mounts beside its skill's plugin, so its prompt template can invoke a second `/<plugin>:<slug>`. |
-| Used by | The steps that reference a capability, counted over each flow's latest version plus any version a non-terminal task pins. A non-zero count blocks removal. |
-| Network tool (amber) | `Bash`, `WebFetch`, or `WebSearch`, or a plugin that ships `.mcp.json` or `hooks/`. Amber means the capability needs an egress allowlist change to work; it isn't a safety verdict. |
-| Seed | A plugin or agent that ships in Lamproom's repo and is copied into each project's store under Lamproom's commit. |
+| Plugin | The unit of install: one git repository at one commit. Its skills are installed, updated and removed together. |
+| Skill | A packaged instruction, described by a `SKILL.md`. A step invokes it fully qualified as `/<plugin>:<skill>`, so two plugins can both ship `code-review`. |
+| Library store | `<data>/skills/<plugin>/<commit>/`: one folder per installed commit, for the whole app. `<data>` is `LAMPROOM_DATA_DIR`, else `data/` in the app's folder. |
+| `plugins` table | One row per plugin in `lamproom.db`: its name, URL, installed commit, and the remote's HEAD at the last check. Skills are read from the plugin's files whenever they're shown, never stored. |
+| Used by | The steps of the recipes in the flows folder whose `skill:` names the plugin. A recipe's `defaults.skill` counts once, as step `defaults`. |
+| Amber | A mark on a plugin that ships `hooks/` or `.mcp.json`, and on a skill whose `allowed-tools` names `Bash`, `WebFetch` or `WebSearch`. It informs; it blocks nothing. |
 
 ### How it works
 
-A step definition of kind `ai` sets `agent_id`, `skill_id`, or both (D27). The agent supplies the system prompt; the skill, the slash invocation. The step's tools are the agent's list intersected with the skill's `allowed-tools`, narrowed further by the step's `allowed_tools` when set (D28). As designed, the flow editor warns at design time when the intersection drops a tool the skill declares. The built editor at `/flows` takes the skill as free text and has no such check.
+You install in two moves, so nothing reaches the library before you confirm.
 
-Flows reference capabilities by id, not by version. Tasks pin versions, so an update reaches every flow on its next task and never reaches a running task. The designed path from install to run is:
+1. **Preview.** The host clones the remote's default branch one commit deep into `<data>/skills/_staging/<uuid>/`, records the commit and deletes `.git`. The plugin's name is the `name` in `.claude-plugin/plugin.json`, else the URL's last part without `.git`, in lowercase, with any other character turned into `-`. The preview lists every skill with its description, its tools and its `SKILL.md`.
+2. **Confirm.** The checkout moves to `<plugin>/<commit>/` and the row is written. Close the dialog instead and nothing reaches the library. A preview lasts an hour: after that it can't be confirmed, and the next preview or confirm deletes it from `_staging`.
 
-1. **Install.** The host clones a git URL into `_staging/<uuid>/`, parses `.claude-plugin/plugin.json` and `skills/*/SKILL.md`, and checks the requested tools and any `.mcp.json` or `hooks/`. Nothing is written until you confirm; then the plugin lands in the store under its commit, and its skills become selectable in the step editor.
-2. **Task start.** The task records `capability_pins`.
-3. **Build the run.** The worker resolves the step's capability from the pinned flow version and the version from the pins. It places only the plugin of the step's skill plus the step's `extra_plugin_ids` in `RunSpec.capabilities` (D14).
-4. **Mount.** The `AgentProvider` adapter interprets each pack's `mount` union: `plugin_dir`, `system_prompt`, or `native` (D2).
-5. **Sandbox.** The step's pinned commit directories are mounted read-only into the task's container. On the host tier, without Docker, a step whose plugins came from a git URL doesn't run; seeds still run (D15).
-6. **Garbage collection.** After each update and each task that reaches a terminal state, Lamproom deletes a commit directory that is neither the installed commit nor pinned by a non-terminal task (D11).
+A preview of an installed plugin from its own URL is an *update*. It also lists the skills the new commit adds and drops. An update moves the row to the new commit and keeps the old folder, because a run that mounted it may still be going.
 
-In the prompt, part 4 is the fully qualified invocation, for example `/grill-me:grill-me`, followed by the step's `prompt_template`. As built (2026-10-18), the Claude Code adapter moves the invocation to the front of the prompt, because the CLI treats only a leading `/` as a slash command. OpenCode rewrites it as `Use the "grill-me" skill.`.
+git never waits for you. It runs with no terminal prompt, ssh in batch mode (no passphrase or host-key question, so an ssh key has to be in your agent), and a timeout on every call. A failure reports git's reason, or ssh's own when ssh failed.
+
+The preview refuses, and leaves nothing behind:
+
+- A URL that isn't `https://`, `ssh://`, `file:///`, or written `git@host:path`. Git's other transports can run commands, and plain `http` can be changed on the way.
+- A repository that holds a link leading out of it. Links inside the repository are allowed, and the check never follows them.
+- A plugin with no skill: each lives in `skills/<name>/SKILL.md`, or in a skills folder that `plugin.json` names.
+- A `plugin.json` that isn't JSON.
+- A `plugin.json` name with anything but lowercase letters, digits, `-` and `_`, and the name `local`, which a step's `skills:` folders use.
+- A name already installed from another URL (`409`).
+
+Confirm refuses an update that drops a skill or command a step uses, under any name the step's check accepts (a skill's folder or its `name:`), and a plugin whose name another URL took after your preview (`409`). After a refusal the preview is used up: fetch again.
+
+### Use in a step
+
+A step names a library skill as `skill: /<plugin>:<skill>`:
+
+```yaml
+steps:
+  review: { prompt: prompts/review.md, skill: /grill-me:grill-me }
+```
+
+When the step's `plugins:` list holds no plugin of that name, the check asks the library. If the plugin is installed, its commit folder is mounted like a `plugins:` folder and the skill must be in it. If it isn't, the check refuses the step: `no plugin "x" in plugins: or in the library; install it on the Library page`. A folder in `plugins:` wins over the library. A bare `/name` and `/local:<name>` mean a `skills:` folder, and the library is never asked for `local`. The flow designer's **Skill** field suggests every installed skill as `/<plugin>:<skill>` and links to the Library page. Every check asks the library: `lr-run-flow`, `lr-run-agent`, the flow designer and the run sheet.
+
+A run pins what it resolved. `flow.json` keeps each step's plugin folders as absolute paths, and `--resume` never reads the recipe again, so a run that started before an update keeps its commit to the end. Where the folder is mounted depends on the runtime:
+
+| Runtime | The plugin folder |
+|---|---|
+| Host | The agent reads it where it is. |
+| Docker | Mounted read-only at its own path. The data folder stays hidden behind a tmpfs, and the deeper mount shows through it. |
+| OpenSandbox | Copied into the box, like a `plugins:` folder. |
+
+Your project's trust decides where a step runs, and a plugin's hooks run as the agent does. In a Trusted project that is on this machine, so read the amber marks before you install. Plugin MCP servers don't start, whatever the plugin ships.
 
 ### Configure and use
 
-As built, no registry, library screen, or library API exists. The following tasks describe the decided v1 design for the route `/p/[slug]/library`.
+Open **Library** in the app-wide rail. The top bar counts plugins and skills and holds **Check for updates** and **+ Install from git**. The rail lists a plugin per row with a dot: amber for *update available*, solid for *in use*, hollow for *used by nothing*. The detail shows the source, the commit, each skill and *Used by*.
 
-To install a plugin from git, do the following:
+To install a plugin, do the following:
 
-1. On the library screen, click **+ Install from git** (proposed label; the mockup reads **+ Install from GitHub**).
-2. Paste any git URL, including a `file:///…` URL for a skill you're writing, and click **Fetch**. If the repository has a dirty working tree, commit first; uncommitted work doesn't install.
-3. Review what was found: name, commit, `SKILL.md`, the tools it asks for, and every skill as `/<plugin>:<slug>`.
-4. Click **Install `<id>`**. To abandon the install, click **Close** or press `esc`.
-
-The screen calls `POST /api/projects/:id/plugins/preview` with `{url}`, then `POST /api/projects/:id/plugins` with `{previewId}`. A skill's frontmatter looks like this mockup example:
-
-```yaml
-name: dependency-audit
-version: 1.0.2
-description: Audit dependencies for advisories and unpinned versions.
-invokes: set_outcome
-allowed-tools: Read, Bash, WebFetch
-```
-
-To wire a network-capable skill into a step, do the following:
-
-1. In the flow editor, pick an agent, a skill, or both for the step.
-2. Add the host that the skill needs to that step's egress allowlist. If you skip this step, the first run fails closed, because egress is default-deny at the step, not the capability.
-
-To define an agent, click **+ Define agent** and enter the name, description, prompt, default model, default effort, and allowed tools. Seeded agents are read-only; to change one, click **Duplicate to edit**.
+1. Click **+ Install from git**, paste a URL, and click **Fetch**. It takes the remote's default branch only.
+2. Read what the preview found: the name, the commit, and every skill as `/<plugin>:<skill>`, with its tools and amber marks.
+3. Click **Install `<name>`**, or close the dialog and nothing reaches the library.
 
 To update a plugin, do the following:
 
-1. Click **Check for updates**. Updates are found only this way; nothing polls.
-2. On a row with an amber dot, click **Update to n**, and then read the update note and the list of skills added and removed.
-3. Confirm the update. If the new commit drops a skill that a step uses, Lamproom refuses the update (`409`).
+1. Click **Check for updates**. It runs one `git ls-remote` per plugin. Nothing polls, and an unreachable remote's reason shows against its plugin.
+2. On a plugin with an amber dot, click **Update to `<commit>`**, and read the skills it adds and drops.
+3. Confirm. Lamproom refuses the update (`409`) when the new commit drops a skill or command that a step uses.
 
-To remove a plugin or agent, click **Remove** and confirm. The button stays disabled while any step uses it, and `DELETE /api/plugins/:id` returns `409` while it's referenced. A running task is unaffected: it runs from its own pinned commit directory, as this store layout shows:
+To remove a plugin, click **Remove** and confirm. The button stays disabled while any step uses the plugin. Lamproom also refuses (`409`) while an unfinished run in the app's runs folder has the plugin's folder mounted. A stopped or crashed run is paused, and still counts: a resume mounts the folder again. Resume it to the end, or delete its run folder if you won't. A run that has ended is never affected.
+
+The routes under `/api/library` are in [[Capability Library API And Routes]]. The store on disk:
 
 ```
-<project>/.lamproom/skills/            # gitignored, per project (D5)
-├── _staging/<uuid>/                    # install preview; deleted on confirm or close (D24)
-├── code-review/                        # a seed plugin
-│   └── <lamproom-sha>/                # seeds are filed under Lamproom's commit (D6)
-└── lr-dependency-audit/                # a git-installed plugin
-    ├── b62f10d…/                       # installed commit
-    └── 9c41e07…/                       # older commit, kept while a live task pins it (D10, D11)
+<data>/skills/
+├── _staging/<uuid>/        # one preview, deleted on confirm, or by the next preview or confirm once it is an hour old
+└── lr-dependency-audit/
+    ├── b62f10d…/           # installed commit
+    └── 9c41e07…/           # older commit, kept after an update
 ```
 
 ### Limits and status
 
-- **Designed, not built (decided 2026-10-15):** the library screen, the v1 API, the `plugins`, `skills`, and `agents` tables, `capability_pins`, garbage collection, update checks, used-by, and seed copying. Every v1 roadmap item is open.
-- **Stand-in:** `lr-run-agent`, and each agent step of `lr-run-flow`, replace the registry and worker. Their YAML `plugins:` become `plugin_dir` packs, and their `skills:` folders are copied into a temporary plugin named `local`, so `/name` becomes `/local:name`.
+- **Built (2026-12-06):** the store, the `plugins` table, install, update and remove with their refusals, update checks, used-by, the `/library` page, the `/api/library` routes, the check of `/<plugin>:<skill>` in every runner, and the designer's Skill suggestions.
+- **Skills only.** There are no agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt`, and a step mounts only the plugin its `skill:` names.
+- **Old commit folders are never deleted.** Nothing removes a folder once an update leaves it behind.
+- **Used by is partial.** It sees only the flows folder and the app's runs folder, not recipes elsewhere on disk or runs that `lr-run-flow` started in other folders.
+- **One kind of URL.** Any git URL over https, ssh or `file:///`, at the remote's default branch. There's no branch, tag or subfolder, and a repository whose only skill is a `SKILL.md` at its root doesn't install.
+- **Plugin MCP servers don't start.** The Claude Code adapter sets `strictMcpConfig: true`, and OpenCode mounts only a plugin's `skills/` folder.
+- **Stand-in kept:** `lr-run-agent` and each agent step of `lr-run-flow` build their runs from the YAML. Their `plugins:` folders become `plugin_dir` packs, and their `skills:` folders are copied into a temporary plugin named `local`, so `/name` becomes `/local:name`.
 - **Built (2026-10-18):** the Claude Code adapter passes each `plugin_dir` to the Agent SDK's `plugins` option and fails a run whose plugin doesn't load. A live test confirmed `/<plugin>:<slug>` invokes headless.
-- **As built (checked 2026-10-22), plugin MCP servers don't start.** The adapter sets `strictMcpConfig: true`, so D8's mount-as-is doesn't hold for `.mcp.json`. OpenCode mounts only a plugin's `skills/` folder.
-- **As built, the agent prompt travels as `RunSpec.systemPrompt`**, not `--append-system-prompt`. `lr-run-agent` injects the ask-user server as `lamproom`, and the adapter pre-approves each injected server, so the tools are allowed as `mcp__lamproom__*`, not the designed `mcp__vibe__*`.
-- **As built, `lr-run-flow` mounts a step's plugin folders into its sandbox**, read-only under Docker and copied in under OpenSandbox. There are no pinned commits yet, and the host tier doesn't refuse any plugin.
-- **Provider scope:** v1 is Claude-only (D1), but OpenCode was built as a second provider on 2026-10-18; whether it's in v1 is Agent Providers open question #38. Provider packs, the coverage counter, the provider filter, and the provider-match check are deferred. Codex is designed, not built.
-- **Deferred or out of scope:** bundle packs (D3), the `researcher` flow template (D31), and a plugin marketplace.
-- **Open:** how an agent's default model and effort reach a run (#21), whether a plugin's own agents become library agents (#22), whose allowlist an amber mark points at (#23), reusing steps across projects (#20), and a plugin's author (#26).
+- **Provider scope:** OpenCode reads a plugin's skills, so it needs no pack format of its own. Provider packs and Codex are deferred.
+- **Left for later:** [[Deferred Work#Skills library]].
 
 ### Related notes
 
-- [[Capability Library Decisions|The v1 design decisions, D1–D31]]
+- [[Capability Library Decisions|The design decisions, and what shipped as written]]
+- [[Capability Library Screen|The /library page]]
+- [[Capability Library API And Routes|The /api/library routes]]
+- [[Capability Storage On Disk|The store under the data folder]]
 - [[Capability Versus Provider Pack|Capability versus provider pack: the core split]]
 - [[Capabilities In Flows|How steps reference skills and agents]]
 - [[Capability Runtime Mounting|How a capability reaches a running agent]]
 - [[Installing A Capability From GitHub|Install a plugin: clone, parse, check, confirm]]
-- [[Updating And Removing Capabilities|Task pins, update preview, and blocked removal]]
+- [[Updating And Removing Capabilities|Update preview and blocked removal]]
 - [[Capability Tools And Egress|Network tools and the egress allowlist]]
-- [[Seeded Capabilities|The seed set and the Software delivery flow]]
 - [[Capability Library Open Questions|Open questions about the library]]
 
 ## Sandboxing
@@ -609,7 +633,7 @@ Sandboxing runs agent and shell steps inside a security boundary, a container or
 |---|---|
 | Isolation tier | How strong the boundary is. The design defines `IsolationTier = 'host' \| 'container' \| 'gvisor' \| 'microvm'`, weakest to strongest. lr-run-flow builds four: no sandbox (host), `runtime: docker`, `runtime: opensandbox`, and Docker under gVisor, which only an Untrusted project gets. No microVM tier exists. The project's trust picks the floor (host for Trusted, Docker for Normal, gVisor for Untrusted). |
 | `ExecHost` | The port that decides *where* a process runs, independent of *which* provider runs it. A provider builds the command; the `ExecHost` spawns it. That makes any provider work at any tier ("2×N, not N×M"). |
-| `SandboxProfile` | The settings an `ExecHost` applies: `tier`, `image`, `egressAllow`, `limits`, `mounts`, `env`, and `nonRoot`. |
+| `SandboxProfile` | The settings an `ExecHost` applies: `tier`, `image`, `egressAllow`, `limits`, `mounts`, `env` (the names of this machine's variables the process gets, never their values), and `nonRoot`. |
 | Egress allowlist | The outbound hosts a sandbox can reach; everything else is denied. The load-bearing control: prompt injection can't change what the firewall permits. |
 | Credential injection | The box holds a fake key; a proxy outside swaps in the real one on requests to the provider's host, so the environment holds nothing worth stealing. |
 | The box | One OpenSandbox sandbox that holds a whole flow run. lr-run-flow stays on the host and drives the box through a relay. |
@@ -619,7 +643,7 @@ Sandboxing runs agent and shell steps inside a security boundary, a container or
 
 ### How it works
 
-A run must start in a folder a Lamproom project owns, and the project's trust decides the sandbox (`cli/src/isolation.ts`): Trusted with no `sandbox:` key leaves `RunSpec.exec` unset, so both provider adapters spawn on the host with `hostExecHost` (`adapters/src/exec/host.ts`), a shell check is a plain host process, and an agent's file edits and shell commands ask you first. Normal with no key runs `{ runtime: docker, image: lamproom:cli }`. Untrusted runs Docker under gVisor, or is refused. A flow's own `sandbox:` key replaces the default when it is as strong. Whenever there is a sandbox, lr-run-flow (`cli/src/flow-exec.ts`) sets `spec.exec` for every agent run and sends shell checks through the same `ExecHost`. See [[Repository Trust And Sandboxing#Built]].
+A run must start in a folder a Lamproom project owns, and the project's trust decides the sandbox (`cli/src/isolation.ts`): Trusted with no `sandbox:` key leaves `RunSpec.exec` unset, so both provider adapters spawn on the host with `hostExecHost` (`adapters/src/exec/host.ts`), a shell check is a plain host process, and an agent's file edits and shell commands ask you first. **Allow from now on** saves a shell rule for a command prefix such as `pnpm test`, and the rule covers that prefix only when every word after it is plain: no option (a word starting with `-`), no force or delete refspec (a word starting with `+` or `:`), no `NAME=value`, and no quotes, braces, globs, `~`, `$`, backslash or backtick. git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool` are never saved. Normal with no key runs `{ runtime: docker, image: lamproom:cli }`. Untrusted runs Docker under gVisor, or is refused. A flow's own `sandbox:` key replaces the default when it is as strong. Whenever there is a sandbox, lr-run-flow (`cli/src/flow-exec.ts`) sets `spec.exec` for every agent run and sends shell checks through the same `ExecHost`. See [[Repository Trust And Sandboxing#Built]].
 
 ```mermaid
 flowchart LR
@@ -638,7 +662,7 @@ The three levels behave differently:
 | Keys | Host environment | Real values of the variables `sandbox.env` names, agent containers only | Fakes in the box; the real values are injected outside |
 | Your folder | Edited in place | Bind-mounted, edited in place | Untouched; the run ends with `changes.patch` |
 
-Under `runtime: docker`, every container runs as uid 1000 with `--read-only`, a tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, and `--pids-limit 512` (`adapters/src/exec/docker.ts`). The run's temp folder and the artifacts folder are mounted read-write. Lamproom's code, the run folder, and the step's plugin folders are mounted read-only, each at its host path. A Unix socket can't cross Docker Desktop's VM, so the `ask_user` shim reaches the broker over TCP: `LAMPROOM_ASK_SOCKET` is `host.docker.internal:<port>`, and a per-run `LAMPROOM_ASK_TOKEN` authenticates it.
+Under `runtime: docker`, every container runs as uid 1000 with `--read-only`, a tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, and `--pids-limit 512` (`adapters/src/exec/docker.ts`). The run's temp folder and the artifacts folder are mounted read-write. Lamproom's `packages/` and `node_modules/`, the step's plugin folders and the project's git dir are mounted read-only, each at its host path. The run folder and the rest of Lamproom's repo are not mounted, and a box never sees the runs folder, even when the project's folder holds it. A Unix socket can't cross Docker Desktop's VM, so the `ask_user` shim reaches the broker over TCP: `LAMPROOM_ASK_SOCKET` is `host.docker.internal:<port>`, and a per-run `LAMPROOM_ASK_TOKEN` authenticates it.
 
 Under `runtime: opensandbox`, `flow-run.ts` drives one box (`adapters/src/exec/opensandbox/box.ts`) through these stages:
 
@@ -695,7 +719,7 @@ A Normal project already runs each step in a local container (`lamproom:cli`) wi
 - **Resource limits.** Memory and CPUs are the project's, set in `.lamproom.yaml` in the repo, never in a flow. Docker caps every container at 512 processes and, when the project file sets no memory, at a quarter of Docker's memory. OpenSandbox uses the SDK's defaults, 1 CPU and 2 GiB, unless the project file sets them ([[Run Flow Reference#Project file]]). `timeout_minutes` is the wall clock: 30 minutes by default for a shell step, none for an agent step. No mapping from `max_turns` or `max_budget_usd` to physical limits exists.
 - **OpenSandbox limits.** The box holds only the last commit (no `node_modules`, submodules, or LFS objects), so install dependencies in a first shell step. Shell steps share the agents' allowlist. Anyone who can call the server can run root commands in the box.
 - **Failure handling.** A sandboxed shell check that exits 125 is a setup failure (*"exit code 125: the sandbox could not start the command"*) and opens a **run failed** gate. The 2026-11-10 Docker fixes are tested only without a Docker daemon.
-- **Built 2026-11-13:** the project's trust is the floor (Trusted: the machine with approvals; Normal: Docker; Untrusted: Docker under gVisor, refused where Docker has no `runsc`), and a run outside every project is refused. `--resume` works the isolation out again from the project's current trust and refuses if it changed or `flow.json` was edited. Untrusted boxes get only the agents' credentials, never the flow's `sandbox.env`.
+- **Built 2026-11-13:** the project's trust is the floor (Trusted: the machine with approvals; Normal: Docker; Untrusted: Docker under gVisor, refused where Docker has no `runsc`), and a run outside every project is refused. `--resume` first refuses a `flow.json` that does not match its signature (`flow.json.sig`, an HMAC under `<data>/run-key`), so any edit to it, or a run paused before runs were signed, is refused with *start the flow again*; it then works the isolation out again from the project's current trust and refuses if it changed. Untrusted boxes get only the agents' credentials, never the flow's `sandbox.env`.
 - **Design only:** the `microvm` tier, `settings.sandbox_profile`, the `runs.sandbox` column, a per-step override, a startup Docker probe, the `lamproom-runner` image, and an injection scan over artifacts.
 - **Residual risk, by design:** a hardened sandbox *"cannot stop a malicious repo from exfiltrating whatever is inside the sandbox … to whatever the allowlist permits."* Run trusted repos, keep the allowlist tight, and mount no host secrets. Plain containers also share the host kernel.
 

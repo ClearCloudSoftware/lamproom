@@ -10,7 +10,7 @@ export async function GET(request: Request, { params }: Params) {
   const { name } = await params;
   const no = refused(request) ?? badName(name);
   if (no) return no;
-  const file = readFlow(flowsDir(), name, modelRules(dataDir()));
+  const file = readFlow(flowsDir(), name, modelRules(dataDir()), dataDir());
   return file ? Response.json(file) : Response.json({ error: `no ${name}.yaml in the flows folder` }, { status: 404 });
 }
 
@@ -23,7 +23,7 @@ export async function PUT(request: Request, { params }: Params) {
   if (no) return no;
   const input = Save.safeParse(await body(request));
   if (!input.success) return Response.json({ error: 'send { draft, version }' }, { status: 400 });
-  const saved = saveFlow(flowsDir(), name, input.data.draft, input.data.version, modelRules(dataDir()));
+  const saved = saveFlow(flowsDir(), name, input.data.draft, input.data.version, modelRules(dataDir()), dataDir());
   if (saved.ok) return Response.json(saved.file);
   if ('conflict' in saved) return Response.json({ error: saved.conflict }, { status: 409 });
   return Response.json({ error: 'not saved: the recipe does not pass the check', check: saved.check }, { status: 422 });

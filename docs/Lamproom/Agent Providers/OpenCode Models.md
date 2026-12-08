@@ -175,7 +175,7 @@ Caveats:
 | `POST /api/openrouter/key` | Tests the key runs would use against OpenRouter's `/key` |
 | `PATCH /api/settings` `{ opencodeModels }` | Approves or withdraws models (the page sends the whole list) |
 
-Like every Lamproom route, they answer only on localhost, and refuse a change from another site.
+Like every Lamproom route, they answer only on localhost, and refuse a request from another site, a read as much as a change.
 
 ## Limits
 

@@ -28,6 +28,8 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#License]]
 - [[#Model classes]]
 - [[#Draft mode]]
+- [[#Skills library]]
+- [[#Run engine gaps]]
 - [[#Real runs]]
 - [[#Inbox]]
 
@@ -56,8 +58,7 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | Issue | Effect | Where |
 |---|---|---|
 | `--resume` runs the pinned `flow.json`, not the edited YAML | A prompt or setting fixed partway through a flow takes a new run; only `--budget-usd`, `--max-runs`, `--page` and `--over-project-budget` can be given again | `cli/src/flow-run.ts` (`resume`). Re-read the prompt files on resume if restarting for a prompt fix becomes a habit |
-| Skills and plugins are not pinned | `flow.json` pins the flow with its task and prompt text, but each launch reads a step's `skills:` and `plugins:` folders afresh, `--resume` included, so an edit to one partway through a flow reaches the runs after it (Claude's call, 2026-10-23) | `cli/src/run.ts` (`withAsking`). Pinning comes with the capability library's pins |
-| No hash names the recipe a run ran | `flow.json` pins each run's copy of the flow, but no version names it, so runs of one recipe can be matched only by comparing their copies. Now that a flow file is a reusable recipe, a hash of it would name its version; the flow library now hashes each recipe it opens (`versionOf`, for its save conflict check), but a run does not record that hash in `flow.json`, and nothing reads a run's recipe version (Claude's call, 2026-10-23, open to Alex's review) | `cli/src/flow-files.ts` (`versionOf`); `cli/src/flow-run.ts` (the `flow.json` pin). Write the hash into the pin when a reader of a run's recipe version, such as the Monitor, needs it |
+| Skills and plugins in folders are not pinned | Library plugins are pinned since 2026-12-06: `flow.json` keeps the commit folder's path, so an update never reaches a run that started. `flow.json` pins the flow with its task and prompt text, but each launch still reads a step's `skills:` and `plugins:` folders afresh, `--resume` included, so an edit to one partway through a flow reaches the runs after it (Claude's call, 2026-10-23) | `cli/src/run.ts` (`withAsking`). Copy those folders into the run, as the library's commit folders are kept, if that edit-mid-run case is felt |
 
 ### Run flow rough edges
 
@@ -67,6 +68,7 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | Shell and agent runs shape their log's `result` line differently | An agent run logs `{"kind":"result","result":{…}}`, as `lr-run-agent` does; a shell run puts `exitCode`, `costUsd`, `outcome` or `error`, `fingerprint` and `output` beside `kind`. A stopped agent run also puts `error` (why the host stopped it) beside `result`. A script reading the logs needs both shapes | `cli/src/flow-exec.ts` (`execShell`'s `finish`) |
 | A check's output has no live log | A shell run's log gets its output only when the shell exits, as the `result` line's `output` (the last 20,000 characters), and the terminal shows only the last line, `-- <step>: last output: …`. While a long check runs, neither shows what it prints | `cli/src/flow-exec.ts` (`execShell`): append the output to the run log as it arrives |
 | No flow-level status is stored | `state.json`'s `status` is `running`, `done` or `failed`. A paused flow (a step at a gate, nothing live) and a stopped one (a step running with no live run) both read `running`, and only the summary line names them (Claude's call, 2026-10-23). A flow paused because its budget is spent reads as one or the other; only its spend reaching `flow.json`'s `config.budgetUsd` tells it apart | `core/src/flow/engine.ts` (`FlowState`). A reader works them out from the steps and runs in `state.json` |
+| The app starts runs with a detached `lr-run-flow --page` | The design principle "routes never spawn" does not hold: `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`, so a run outlives a dev-server reload. Nothing records this as a decision (Claude's call, open to Alex's review) | `app/api/runs/route.ts`, `app/api/runs/[run]/resume/route.ts`; `cli/src/flow-start.ts` (`spawn` with `detached: true`). Settle it as a decision, or move the start behind a worker |
 
 ## Projects and the wizard
 
@@ -82,12 +84,42 @@ Minor problems the final review of the new project wizard found (branch `feature
 From [[Isolation Enforcement Handoff]] (merged into dev 6b3d3a6).
 
 - **No scan for a planted `.git` after a run.** A `.git` a box planted or rewrote stays on disk, and git you run in that folder uses it and runs its config (a shell prompt that runs `git status`, an IDE's git extension, a `git commit` you type). Lamproom refuses such a folder, but it does not remove the `.git` or warn after a run. Build a scan after each run that warns about such entries.
+- **Docker boxes are online and hold real credentials.** Agent steps in a docker box run on Docker's default network: Normal's default box, and Untrusted under gVisor. So they reach any host. A project's accepted network hosts apply only on OpenSandbox (`isolationFor` in `packages/cli/src/isolation.ts`). The agents' credentials (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`) go into the box as environment variables, so a prompt-injected agent can read them and send them anywhere. The fix is Lamproom's own egress and credential-injecting proxy for the docker runtime, as designed in *Sandboxing → Egress Allowlist* and *Credential Injecting Proxy*. Boxes sit on an internal Docker network with a relay as their only way out, only allowed hosts get through, the box holds fake tokens, and the proxy adds the real ones on the way out. It needs a spike first: do the Claude and OpenCode CLIs work through it? Alex decided 2026-12-06 it gets its own plan and branch after the security fixes. Code: `dockerArgs` in `packages/adapters/src/exec/docker.ts` ("no egress proxy yet") and `sandboxFor` in `packages/cli/src/flow-run.ts`.
+- **Untrusted projects can't run on macOS.** They need Docker with gVisor's `runsc` runtime, which Docker Desktop doesn't offer. So `isolationFor` refuses them, and the doctor says "not available on macOS". This fails closed. Ways forward: a Docker that has `runsc`, such as a Colima VM with gVisor installed (Lamproom finds `runsc` in any Docker through `docker info`); a Linux host; or a VM-per-container runtime as a new ExecHost. Alex decided 2026-12-06 to keep refusing for now.
 
 The review's deferred findings, lower priority. Its full list is in the ledger.
 
 - **Plugin tools.** On Claude, a plugin's tool that writes files passes without asking. Only the listed edit and shell tools ask. This applies only to a tool the flow's `permissions.allow` already lets run.
 - **"Every file edit" plus a saved script prefix.** Waiting on D-3. Together, rules like "every file edit" and `pnpm test` let an agent run anything: it edits `package.json`, then runs the script. With a check step such as `pnpm test`, the edit rule alone is enough.
 - **`projects.json` locking.** The app, lr-run-flow (`addApproval`) and the knowledge scheduler all write it with no lock, so a rare simultaneous write could be lost. Closes when projects move to SQLite.
+
+### Run folder trust
+
+- **`state.json` is unsigned.** It holds each gate's decision and each step's attempts, so whoever can write a run folder can mark a gate passed. Today only host processes can: a box never sees `runs/`. Sign it as `flow.json` is, if a box ever gets near the runs folder.
+- **The `flow.json` signature covers its text only, not the run it belongs to.** A signed `flow.json` and `flow.json.sig` copied in from another run are accepted. Sign the run's name together with the text.
+- **Two readers trust an unsigned `flow.json`.** `runFolders` in `packages/cli/src/workspace-git.ts` reads `config.folder` to decide whether a workspace counts as in use, and `packages/cli/src/flow-logs.ts` reads `pin.artifactsDir`, which decides which folder's `.md` files the artifact route serves. Check the signature there too, or take the values from somewhere a box cannot write.
+- **A box can forge the project lock.** It can write `<folder>/.lamproom/lock` with any `runDir`, and a later run's stale-lock cleanup (`stopLeftovers`) reads pid logs from that folder and can signal a process group. This was true before the signed runs; the lock lives in a folder the box writes.
+- **On a data folder without hard links, two first runs at once can read a half-written `run-key`** and refuse. The refusal is clean and the next run works.
+- **A runs folder that is `--folder` itself** gives the docker box a tmpfs over its whole workspace, and its edits are lost silently. Refuse the run at start.
+- **Env precedence differs between exec hosts.** The docker host lets a variable the caller set win over a profile name; the OpenSandbox relay lets the profile win. Harmless today, since nothing sets both.
+
+### Saved shell rules and the guard
+
+- **A saved shell rule is only as safe as the files its command reads.** Git hooks, aliases, `core.fsmonitor` in `.git/config`, `package.json` scripts and a Makefile all run when the command does, and an allowed edit can change them. Nothing denies edits under `.git/` in Trusted runs. `GIT_RUNNERS` is a deny-list and does not cover `instaweb`, `daemon` or `hook`. Deny edits under `.git/` and turn the list into an allow-list.
+- **`guard.ts` looks up `WRITE_TOOLS[tool]` with a model-supplied name on a plain object.** Use `Object.hasOwn`.
+- **`promptPath` has no link-chain test** (a link to a link to a folder outside the flows folder). Add one beside the dangling-link test in `packages/cli/test/flow-files.test.ts`.
+
+### Settings file
+
+- **An invalid `trust` or `budget` key in `settings.json` falls back to its default** (Normal, no cap), which quietly lowers protection. A key that guards something could refuse the run instead of falling back.
+- **Bad `agents` or `internal` values are replaced by the defaults without a warning.** `upgradeOld` turns a value that is not an object into the defaults first, so the "must be an object" branch in `packages/cli/src/app-settings.ts` is dead.
+- **Any settings key that falls back freezes two readers.** `budget()` in `packages/cli/src/flow-run.ts` keeps the last good value for the rest of the run, and `listAllAgentModels` (`packages/cli/src/agent-models.ts`) stops listing models, even when the key that fell back is not theirs. A key Lamproom does not know freezes neither.
+
+### Electron window
+
+- **`appUrl` is not origin-normalised.** With `LAMPROOM_PORT=80` the app's own links count as external.
+- **`will-redirect` is not guarded.** An own-origin route that redirects out, such as the Jira auth start, loads inside the window.
+- **`will-attach-webview` and `setPermissionCheckHandler` are not set.**
 
 ## Analysis agent
 
@@ -149,6 +181,7 @@ From [[Slack Escalation Handoff]].
 
 - **Two Lamproom servers on one data folder can both post.** The `globalThis` guard is per process, and each server records an ask as tried before it posts, so the other skips it for 60 s (`RETRY_MS`). A double post needs both servers' passes to read `escalations.json` before either records the ask (its read-modify-write in `update` isn't atomic), or a post that takes longer than the 60 s wait. The same holds for imports: at start each server fails every `running` import in the shared `lamproom.db`, so a second server starting mid-import ends the first one's import as failed.
 - **Answers from Slack need the server's socket.** While it reconnects, a click or a submission is delivered again by Slack on the next connection, or lost after Slack's retries.
+- **`escalations.json` keeps a secret-looking ask's prompt text for a week**, because the Slack repaint needs it. `looksSecret` knows only a few secret shapes. `askModal` still uses `stepOf` and is safe only because `escalation.ts` refuses secret asks before it builds one.
 - **Agents' questions in runs started without `--page`** (a terminal-only `pnpm lr-run-flow`) have no asks file and never escalate.
 
 ## Machine doctor
@@ -179,6 +212,7 @@ Found by the page's final review and left unfixed. None blocks merging.
   - `packages/adapters/test/opensandbox-relay.test.ts`: hung once
   - `packages/adapters/test/opencode-provider.test.ts`: the `stop()` test (listed before; not seen failing on
     2026-12-03, no cause found)
+  - `packages/adapters/test/opencode-provider.test.ts`: "cleans up the config dir on failure" sometimes leaves an `lr-oc-*` temp folder under the full suite
 
   The cause found so far is fixed: the relay test ran a machine-wide `pkill -f 'sleep 30$'`, which ended other
   files' checks mid-test, and `flow-exec.test.ts` waited fixed times for processes to start or end. The cases above
@@ -328,7 +362,6 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 2. **Missing tests.** Claude's default list is untested: the SDK needs a CLI that speaks its control protocol.
 3. **Tab strips without panels.** The tab strips in `app/settings/models.tsx`, `JiraPage.tsx` and `app/runs/run-view.tsx` declare tab roles without tabpanels (or arrow-key movement), as the Model classes page did before it moved to the shadcn `Tabs`.
 4. **Dead `data-open:`/`data-closed:` styles in `components/ui/select.tsx`.** About line 71 styles the popup with `data-open:`/`data-closed:`, but Radix Select sets `data-state`, so those rules never apply (as `tabs.tsx` did with `data-active:`).
-5. **Flow designer: no Class select.** The step and flow forms have no Class field: the chip and the summary show the class, and a class is set in the YAML. Typing a model removes the class on that level.
 
 ## Draft mode
 
@@ -343,11 +376,78 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 7. **Small gaps.**
    - **Limits left in `doctor-needs.ts`** (a `ponytail:` comment there): draft needs are not told per project (they also feed `openrouterInBox`); an OpenCode step with no resolvable cell lists no need; claude steps still count `token.claude` and `claude` under draft.
 
+## Skills library
+
+Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-skills-library-design.md`, and the page is under *Capability Library* in [[Running Agent Work]]. Left open:
+
+1. **Old commit folders are never deleted.** An update keeps the folder it leaves, because a run may have mounted it. Delete one once no unfinished run's `flow.json` names it (`packages/cli/src/library.ts`).
+2. **The URL takes no branch, tag or subfolder.** Install takes the remote's default branch. A repository whose only skill is a `SKILL.md` at its root doesn't install (`packages/cli/src/library.ts`, `library-git.ts`).
+3. **Skills only (S1).** No agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt` ([[Capability Library Decisions]]).
+4. **Used by is partial.** It sees the recipes in the flows folder and the runs in the app's runs folder. Recipes elsewhere on disk, and runs that `lr-run-flow` started in other folders, aren't seen, so Remove can pass while one of them still names the plugin (`packages/cli/src/library.ts`, `usedBy` and `removePlugin`).
+5. **A step mounts one plugin.** D14's `extra_plugin_ids` isn't built, so a step can't mount a second plugin beside the one its `skill:` names (`packages/cli/src/config.ts`).
+6. **No size limit on a clone.** A preview clones whatever the remote holds, one commit deep (`packages/cli/src/library-git.ts`).
+7. **A trailing slash makes a second plugin.** A URL is compared exactly after trimming, so `https://h/a/x/` and `https://h/a/x` of one repository count as two. The second gets a `409` instead of an update (`packages/cli/src/library.ts`).
+8. **Two processes can install one name at once.** The app and a CLI can both pass the URL check before the upsert. One process can't interleave with itself, because install is synchronous (`packages/cli/src/library.ts`).
+9. **A stale preview rolls a plugin back.** A preview of a URL, confirmed after a newer install of the same URL, moves the plugin to its older commit without a warning (`packages/cli/src/library.ts`, `installPreview`).
+10. **Git's own ssh settings are overridden.** `GIT_SSH_COMMAND` is always set, to keep ssh from prompting, so git's `core.sshCommand` and `GIT_SSH` are overridden; a user's own `GIT_SSH_COMMAND` is kept, with `-o BatchMode=yes` appended. The user's `~/.ssh/config` still applies (`packages/cli/src/library-git.ts`).
+11. **`lr-doctor` doesn't see the library.** It builds its own rules without it, so it doesn't flag a step naming a plugin the library lacks (`packages/cli/src/doctor-needs.ts`).
+12. **Remove knows two run statuses.** It counts a run as unfinished unless it is `done` or `failed`. A future terminal status would block Remove until it is added (`packages/cli/src/library.ts`, `removePlugin`).
+13. **A pending confirm survives Cancel and Esc.** Its late `onOpenChange(false)` can close a dialog opened since (`app/library/install.tsx`).
+14. **"Select a plugin." shows for a moment after an install.** The detail pane has no selection until the list refetches (`app/library/install.tsx`, `library.tsx`).
+15. **Reopening the install dialog during its exit animation keeps the old state** (`app/library/install.tsx`).
+16. **The page borrows the runs screen's `rn-list` class for its layout** (`app/library/library.tsx`).
+17. **An unexpected error after the clone is answered `400`, not `500`** (`packages/cli/src/library.ts`).
+18. **A URL holding credentials is shown as is.** `https://user:token@…` is stored in the `plugins` row and printed on the page (`packages/cli/src/library.ts`, `app/library/library.tsx`).
+19. **A paused run blocks Remove until it ends.** A stopped, parked or crashed run can still be resumed onto the plugin's folder, so Remove waits for it (Alex's call, 2026-12-07). The app can't discard a run, so a run that will never be resumed has to be deleted from the runs folder by hand (`packages/cli/src/library.ts`, `removePlugin`).
+
+## Run engine gaps
+
+Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run and pause, manual steps, a machine-wide run queue with **Runs at once**, park and resume, flow versions and the designer's new fields. The handoff is [[Run Engine Gaps Handoff]]. Left open:
+
+1. **The retry classifier reads error text** (a `ponytail:` comment in `isTransient`, `cli/src/flow-exec.ts`). One pattern matches a rate limit, an overload or a network error (a status number only after `API Error`, `HTTP` or `status`), and a kill by a signal or another nonzero exit is not retried. Let each adapter classify its own failures.
+2. **A reused pid keeps a dead host's queue rows** (a `ponytail:` comment in `sweep`, `cli/src/run-queue.ts`). Compare the process's start time (`processStart`) if it bites. Until then a killed host's slots stay held while another process has its pid.
+3. **A queue that cannot be opened lets the run go uncapped** (a `ponytail:` comment in `drive`, `cli/src/flow-run.ts`): `-- run queue: not opened: <why>; this run starts without waiting its turn`. The cap is not kept then.
+4. **Docker resumes a parked run only by replay.** The container took the session with it, so the answer starts a fresh run with the notes and the answers, not a fork. Keeping the session outside the container would let it fork.
+5. **Approval questions are not parked.** A Trusted project's *ask before edits* never reaches the broker, so a run waiting on one holds its slot and its process however long it waits.
+6. **An unreachable branch in `park`** (a `ponytail:` comment in `execAi`, `cli/src/flow-exec.ts`): the case where the broker parks with no batch open should never run. Delete it if a test proves it dead.
+7. **Quitting the app on Windows does not park a waiting agent.** `taskkill /T /F` ends the tree, so the agent is cut off and `--resume` reruns it (D4 says quit parks it). On macOS and Linux the run sees `LAMPROOM_APP_PID` go and parks. Needs a graceful stop on Windows.
+8. **A forked resume fails once an OpenSandbox box has expired.** The box lives 24 h unattended, and there is no replay fallback when the session is gone.
+9. **A question asked during a Pause waits the full 20 minutes before it parks**, holding the pause until then.
+10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
+11. **The page cannot discard one parked run by its id.**
+12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
+13. **A resumed run that then fails for another reason goes to the *run failed* gate**, and a person's Retry starts fresh without the answers, so they answer again.
+14. **Untested:** a grace-stopped agent that ends parked; the Docker replay branch; a Pause while a retry waits out its backoff; `--max-runs` not counting a manual step; the `run` command's `retry` field and the retry 2 / 3 numbering (the engine tests do not assert them); the version routes and the DB-error warning in `recordRecipe`; `guards` surviving a designer round trip; the designer's `egressError` and a run with no runtime.
+15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
+16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
+17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
+18. **A manual step's note is saved to project memory** as a non-agent step's output (`ai: false`) with an artifact; whether it should be is not decided. A failed manual run has no fingerprint, so the same **Not done** twice never escalates as *failed the same way twice*.
+19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
+20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
+21. **A retry prints "waits its turn" again for each of its runs**.
+22. **Saving can fail after the file is written.** If the second `recordVersion` fails after the write, Save answers 500 though the file is saved, and the next Save gets 409 (`saveFlow` in `cli/src/flow-files.ts`). A broken database blocks every Save, by design.
+23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
+24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
+25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
+26. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
+27. **Not checked:** two real `lr-run-flow` processes claiming the last slot at once (the claim is one immediate transaction, tested with an injected `alive` and one connection, not two processes), and any of this on Windows (the pid check, the stop and pause files, the quit path in item 7).
+28. **A Stop and a Pause in the same 400 ms poll turn a stopped manual step into an interrupted one.** `watchStop` (`cli/src/ask/page.ts`) handles `stops/<id>` then `pause` in one tick; the pause loop still finds the stopped manual run live and records it interrupted, so `--resume` asks it again instead of opening the *run failed* gate. Skip runs that have already ended in the pause loop.
+29. **`host.json` is now written by rename** (`publish` in `cli/src/pin.ts`). On Windows a rename refused by a handle opened without share-delete (an antivirus scan) throws inside `watchStop`'s unguarded interval and crashes the host; `save()` has the same exposure for `state.json`. Catch and retry the write, or guard the interval (see item 16).
+30. **The new screens have not been seen in a browser:** **Stop this run**, **Pause** and **Resume**, the queued banner, a manual step's **Done** and **Not done** on the runs page, **History** with **View** and **Restore**, the inspector's new groups and the **Runs at once** field. They pass typecheck, lint and unit tests only. Check them against a copy of the data folder until the branch is merged ([[Run Engine Gaps Handoff#Merging]]).
+
+### Run engine open questions
+
+Two rulings from the build, set aside on 2026-12-07 as yours to decide. Both are in [[Run Engine Gaps Handoff#Rulings made on your behalf]].
+
+1. **Should Retry keep the answers after a resumed run fails?** Ruling 12; the answer settles item 13. Today, when a resumed run fails and is not retried automatically, the *run failed* gate opens, and **Retry** starts the step fresh without the answers, so the person answers again. That includes a resumed run the person ended with **Stop this run**. The alternative is for **Retry** to resume the parked run again with the answers it already has (the Retry decision's `run_failed` branch in `advance`, `core/src/flow/engine.ts`, would pass on the failed run's `resumes`). Claude would keep the answers. Where resuming is what broke, as when the forked session has gone (item 8), the retry could replay with the notes instead of forking.
+2. **Should a database error block Save?** Ruling 14; the answer settles item 22. Today Save answers 500 and writes nothing when `lamproom.db` cannot record the version, and since 2026-12-07 creating a recipe does the same: it removes the file it wrote. That keeps the history complete, but a broken database then blocks every Save and every new recipe, while opening a recipe and starting a run carry on without it (`readFlow`, and ruling 3 for the run queue). The alternative is to write the file anyway and warn that no version was recorded. The next Save with a working database records the file as a `disk` version first, so the text still reaches the history, marked as a hand edit. Claude leans toward the alternative, so that Save matches the rest.
+
 ## Real runs
 
 Paths that have only run against fakes and stand-ins. Each needs one real run, which spends money or a subscription or needs a real account, so none is part of the test suites.
 
 - **OpenCode in an OpenSandbox box may not know the free router.** Draft mode runs every AI step on `openrouter/free`. Nothing checked that OpenCode inside a box knows that model when models.dev is blocked. Run one draft step in an OpenSandbox box with outbound traffic limited to OpenRouter, and see whether OpenCode finds the model.
+- **Park and resume have run only with scripted agents.** Run a real Claude and a real OpenCode through a question left unanswered for 20 minutes, then answer it, and check the notes file, the forked resume and the replay. Check too what a Claude run costs after a forked resume: the cost may include the parked session's earlier turns, counting them twice ([[Cost And Control Open Questions]] #16). Only a live run shows it.
 - **Project memory has run only with scripted agents.** Run a real agent through the commit and recall paths once, and check the notes it commits and the ones a later run recalls.
 - **Slack escalation has never run against a real workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
 - **The two Slack tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive. A real workspace is needed to confirm which field names the bot's app; then the check is code.
@@ -378,6 +478,7 @@ Known limits, and the final review's minor findings, not fixed:
 
 - The rail's Inbox count and the page are read a few seconds apart, since the rail polls every 5 s and the page follows the push. The rail also counts asks of a run whose host doesn't take page answers, and runs the page skips as unreadable.
 - A dismissed paused run comes back if anything rewrites its `state.json` without resuming it.
+- A step that parked on a question (run engine gaps) shows in the inbox while its run is live. Once the run is paused, only its gates get paused cards: the parked question waits for a resume with no card.
 - `answerAsk` and `stopRun` still read the whole run with `readRun`, logs included (`packages/cli/src/flow-logs.ts`). A run with an unreadable log shows a card that answers with a 500. `readBrief` has all `answerAsk` needs.
 - The server's `answerAsk` accepts `[]` for a required pick-many and blank text for required text. The inbox never sends those; the run page and a direct POST could.
 - A number is read with `Number()`, so `0x10` counts as 16.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
+import { appSettingsFallback, appSettingsForRun, appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
 import type { ProviderModel } from '@lamproom/core';
 import { APP_DEFAULTS, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
 
@@ -30,14 +30,73 @@ test('a settings.json that does not parse reads as the defaults and is named', (
   assert.match(appSettingsProblem(data)!, /does not parse/);
 });
 
-test('a save never overwrites a settings.json that does not pass', () => {
+test('a save never overwrites a settings.json that does not parse; one with an unknown key saves and keeps it', () => {
   const data = temp();
   const file = join(data, 'settings.json');
-  writeFileSync(file, '{ "trust": "trusted", "projectsFolder": "~/code", "someOldKey": 1 }');
+  writeFileSync(file, '{');
   const r = updateAppSettings(data, { draft: true });
   assert.ok(!r.ok && r.status === 409);
-  assert.match(r.error, /someOldKey/);
-  assert.equal(readFileSync(file, 'utf8'), '{ "trust": "trusted", "projectsFolder": "~/code", "someOldKey": 1 }');
+  assert.equal(readFileSync(file, 'utf8'), '{');
+  writeFileSync(file, '{ "trust": "trusted", "projectsFolder": "~/code", "someOldKey": 1 }');
+  assert.equal(updateAppSettings(data, { draft: true }).ok, true);
+  const raw = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(raw.someOldKey, 1);
+  assert.equal(raw.draft, true);
+});
+
+test('one bad key falls back alone: the rest of the file still applies', () => {
+  const data = temp();
+  writeFileSync(join(data, 'settings.json'), JSON.stringify({ budget: { ...APP_DEFAULTS.budget, capUsd: 50 }, knowledge: { ...APP_DEFAULTS.knowledge, extra: 1 } }));
+  const s = readAppSettings(data);
+  assert.equal(s.budget.capUsd, 50);
+  assert.deepEqual(s.knowledge, APP_DEFAULTS.knowledge);
+  assert.match(appSettingsProblem(data)!, /knowledge/);
+  assert.match(appSettingsFallback(data)!, /knowledge/);
+});
+
+test('a key Lamproom does not know is ignored and named, for the page and for a run', () => {
+  const data = temp();
+  writeFileSync(join(data, 'settings.json'), JSON.stringify({ budjet: { capUsd: 10, alertAt: 80, onLimit: 'pause' }, draft: true }));
+  const s = readAppSettings(data);
+  assert.equal(s.draft, true);
+  assert.equal(s.budget.capUsd, null);
+  assert.match(appSettingsProblem(data)!, /budjet: unknown setting/);
+  assert.match(appSettingsForRun(data).invalid!, /budjet: unknown setting/);
+  assert.equal(appSettingsFallback(data), undefined); // nothing reads as a default, so nothing keeps a last good value
+});
+
+test('a save keeps what it did not set: the cap and an unknown key survive a save of the address', () => {
+  const data = temp();
+  const file = join(data, 'settings.json');
+  writeFileSync(file, JSON.stringify({ budget: { ...APP_DEFAULTS.budget, capUsd: 50 }, someNewKey: 1 }));
+  assert.equal(updateAppSettings(data, { address: 'http://mac.local:3000' }).ok, true);
+  const raw = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(raw.budget.capUsd, 50);
+  assert.equal(raw.someNewKey, 1);
+});
+
+test('a file holding only the address gains only memory after a save of memory', () => {
+  const data = temp();
+  const file = join(data, 'settings.json');
+  writeFileSync(file, JSON.stringify({ address: 'http://localhost:3000' }));
+  assert.equal(updateAppSettings(data, { memory: APP_DEFAULTS.memory }).ok, true);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8'))).sort(), ['address', 'memory']);
+});
+
+test('an internal step this version does not know is ignored, and a bad one falls back alone', () => {
+  const data = temp();
+  writeFileSync(
+    join(data, 'settings.json'),
+    JSON.stringify({
+      internal: {
+        'repo-analyst': { adapter: 'nope', class: 'standard', budgetUsd: 0.5 },
+        'backlog-importer': { adapter: 'opencode', class: 'deep', budgetUsd: 1 },
+        'future-step': { adapter: 'claude-code', class: 'fast', budgetUsd: 0.1 },
+      },
+    }),
+  );
+  assert.deepEqual(readAppSettings(data).internal, { 'repo-analyst': APP_DEFAULTS.internal['repo-analyst'], 'backlog-importer': { adapter: 'opencode', class: 'deep', budgetUsd: 1 } });
+  assert.match(appSettingsProblem(data)!, /internal\.repo-analyst/);
 });
 
 test('precedence: app, then the type, then the project; each value says where it came from', () => {
@@ -150,6 +209,9 @@ test('a settings.json holding null, or a list, falls back to the defaults', () =
     const data = temp();
     writeFileSync(join(data, 'settings.json'), raw);
     assert.deepEqual(readAppSettings(data), APP_DEFAULTS);
+    const r = updateAppSettings(data, { draft: true });
+    assert.ok(!r.ok && r.status === 409);
+    assert.equal(readFileSync(join(data, 'settings.json'), 'utf8'), raw);
   }
 });
 
@@ -157,4 +219,16 @@ test("settings resolve on the app's values with no type, or one PROJECT_TYPES do
   assert.ok(Object.values(resolveSettings(APP_DEFAULTS, null, {})).every((s) => s.from === 'app'));
   assert.ok(Object.values(resolveSettings(APP_DEFAULTS, 'bogus' as ProjectTypeId, {})).every((s) => s.from === 'app'));
   assert.ok(Object.values(resolveSettings(APP_DEFAULTS, 'toString' as ProjectTypeId, {})).every((s) => s.from === 'app')); // an inherited key is not a type
+});
+
+test('maxRuns defaults to 4 and takes 0 to 64', () => {
+  const data = temp();
+  assert.equal(readAppSettings(data).maxRuns, 4);
+  value(updateAppSettings(data, { maxRuns: 0 }));
+  assert.equal(readAppSettings(data).maxRuns, 0);
+  value(updateAppSettings(data, { maxRuns: 64 }));
+  for (const bad of [65, -1, 1.5, '2']) {
+    assert.deepEqual(updateAppSettings(data, { maxRuns: bad as number }), { ok: false, status: 400, error: 'a whole number from 0 to 64; 0 for no limit' });
+  }
+  assert.equal(readAppSettings(data).maxRuns, 64);
 });

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { answerAsk, builtOf, dismissRun, isDismissed, readArtifact, listRuns, planOf, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { answerAsk, builtOf, dismissRun, isDismissed, readArtifact, listRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -261,4 +261,66 @@ test('readBrief reads a run without opening its logs', () => {
   );
   assert.equal(readBrief(runs, '..'), undefined);
   assert.equal(readBrief(runs, 'nope'), undefined);
+});
+
+test('stopRun with a run id asks for that run only, and only while it is live', () => {
+  const runsDir = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const name = 'r1';
+  const dir = join(runsDir, name);
+  mkdirSync(dir, { recursive: true });
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runsDir, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [{ id: 1, live: false }, { id: 2, live: true }] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true }));
+  assert.equal(stopRun(runsDir, name, 2), undefined);
+  assert.ok(existsSync(join(runsDir, name, 'stops', '2')));
+  assert.equal(stopRun(runsDir, name, 1), 'run 1 is not going; nothing to stop');
+});
+
+test('pauseRun writes pause only while the run is going', () => {
+  const runsDir = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runsDir, 'r1');
+  mkdirSync(dir, { recursive: true });
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runsDir, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true }));
+  assert.equal(readRun(runsDir, 'r1')?.pausing, false);
+  assert.equal(pauseRun(runsDir, 'r1'), undefined);
+  assert.ok(existsSync(join(dir, 'pause')));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true, pausing: true }));
+  assert.equal(readRun(runsDir, 'r1')?.pausing, true);
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true, pausing: true }));
+  assert.equal(readRun(runsDir, 'r1')?.pausing, false); // its host is gone
+  assert.equal(pauseRun(runsDir, 'r1'), 'the run is paused; nothing to pause');
+  assert.equal(pauseRun(runsDir, 'nope'), 'no run nope');
+});
+
+test('a run whose host says queued is queued; it can be stopped and paused, and once its host is gone it is paused', () => {
+  const runsDir = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runsDir, 'r1');
+  mkdirSync(dir, { recursive: true });
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runsDir, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true, queued: true }));
+  assert.equal(readRun(runsDir, 'r1')?.status, 'queued');
+  assert.equal(stopRun(runsDir, 'r1'), undefined);
+  assert.equal(pauseRun(runsDir, 'r1'), undefined);
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true, queued: true }));
+  assert.equal(readRun(runsDir, 'r1')?.status, 'paused');
+});
+
+test('a step whose latest run parked unanswered reads as parked; once answered, it does not', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r');
+  mkdirSync(dir);
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'a', requires: [], produces: [], approval: false, maxAttempts: 3 }], edges: [] }, steps: { a: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'arts') }));
+  const parked = { id: 1, step: 'a', attempt: 1, live: false, costUsd: 0.1, wasted: false, parked: { questions: [], notes: '/n.md' } };
+  const write = (runList: object[]) => writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: { a: { state: 'running', attempts: 1, inputs: [] } }, runs: runList }));
+  write([parked]);
+  assert.equal(readRun(runs, 'r')!.steps[0].parked, true);
+  write([{ ...parked, answers: {} }, { id: 2, step: 'a', attempt: 1, live: true, costUsd: 0, wasted: false, resumes: 1 }]);
+  assert.equal(readRun(runs, 'r')!.steps[0].parked, undefined);
 });

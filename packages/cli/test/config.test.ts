@@ -256,6 +256,10 @@ test('auto mode, "Bash" and "bash(*)" each need the opt-in', () => {
   ]);
 });
 
+test('"Monitor" runs shell commands too, so it needs the opt-in', () => {
+  assert.deepEqual(errorsOf(MINIMAL + 'permissions:\n  allow: [Monitor]\n').errors, [`task.yaml: permissions.allow: "Monitor" ${SHELL_TAIL}`]);
+});
+
 test('wildcard-only Bash patterns also need the opt-in', () => {
   for (const entry of ['Bash(:*)', 'Bash(**)', 'Bash(*:*)', 'Bash( * )', 'Bash ']) {
     assert.deepEqual(errorsOf(MINIMAL + `permissions:\n  allow: ["${entry}"]\n`).errors, [

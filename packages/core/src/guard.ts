@@ -16,7 +16,11 @@ export const DEFAULT_DENY_COMMANDS: string[] = [
   String.raw`\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b`,
 ];
 
-const WRITE_TOOLS: Record<string, string> = {
+/** Claude's tools that run a shell command: guarded and asked like Bash. */
+export const SHELL_TOOLS: ReadonlySet<string> = new Set(['Bash', 'Monitor']);
+
+/** Tools that write a file, and the input key that holds the path. */
+export const WRITE_TOOLS: Readonly<Record<string, string>> = {
   Write: 'file_path',
   Edit: 'file_path',
   MultiEdit: 'file_path',
@@ -145,7 +149,7 @@ export function checkToolCall(rules: GuardRules, tool: string, input: unknown, c
     if (glob) return `Path is a non-goal: ${glob}`;
   }
 
-  if (tool === 'Bash' && typeof args.command === 'string') {
+  if (SHELL_TOOLS.has(tool) && typeof args.command === 'string') {
     const command = args.command;
     const rm = rmReason(command, roots, shellCwd);
     if (rm) return rm;

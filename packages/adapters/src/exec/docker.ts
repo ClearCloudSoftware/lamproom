@@ -58,7 +58,7 @@ function hidden(profile: SandboxProfile, cwd: string): string[] {
 /**
  * The `container` tier: each spawn is a `docker run --rm` that ends with the process. Stopping the `docker`
  * client stops the container, and everything the process started goes with it.
- * Only env the caller set on top of this process's env goes in (plus `profile.env`): the host's PATH and HOME
+ * Only env the caller set on top of this process's env goes in (plus the variables `profile.env` names): the host's PATH and HOME
  * mean nothing inside the image.
  */
 export function dockerExecHost(profile: SandboxProfile, opts: { tmpDir?: string; docker?: string } = {}): ExecHost {
@@ -70,8 +70,10 @@ export function dockerExecHost(profile: SandboxProfile, opts: { tmpDir?: string;
     hostName: DOCKER_HOST_NAME,
     ...(tmpDir && { tmpDir }),
     spawn(command, args, { cwd, env = process.env, ports }) {
-      const extra = { ...Object.fromEntries(Object.entries(env).filter(([k, v]) => process.env[k] !== v)), ...profile.env };
-      return spawn(docker, dockerArgs(withTmp, command, args, cwd, Object.keys(extra), ports), {
+      const extra = Object.fromEntries(Object.entries(env).filter(([k, v]) => process.env[k] !== v));
+      // the docker client's env holds the values; `-e NAME` reads them there
+      const envNames = [...new Set([...Object.keys(extra), ...(profile.env ?? []).filter((k) => process.env[k] !== undefined)])];
+      return spawn(docker, dockerArgs(withTmp, command, args, cwd, envNames, ports), {
         env: { ...process.env, ...extra },
         stdio: 'pipe',
       });

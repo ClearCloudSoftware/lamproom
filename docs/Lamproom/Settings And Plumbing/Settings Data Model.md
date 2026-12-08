@@ -45,7 +45,7 @@ interface SandboxProfile {
   egressAllow: string[];   // default-deny; model endpoint (via the credential-injecting proxy) + registries; no git remote. [] = offline
   limits?: { memoryMb?: number; cpus?: number; pids?: number; wallClockMs?: number };
   mounts?: Array<{ source: string; target: string; readOnly?: boolean }>;  // never host secrets / docker.sock
-  env?: Record<string, string>;   // run-scoped; never a real credential (the proxy injects it), never baked into the image
+  env?: Record<string, string>;   // run-scoped; never a real credential (the proxy injects it), never baked into the image (now names, not values: string[] in the shipped port)
   nonRoot?: boolean;              // default true; bypassPermissions requires it
 }
 

@@ -14,8 +14,8 @@ How to check the two providers ([[Claude Code Adapter]], [[OpenCode Adapter]]) a
 ## Before you start
 
 - **Claude:** the `claude` CLI is installed and logged in with your subscription (`claude` opens without asking you to log in). No API key is used; runs spend subscription quota.
-- **OpenCode:** the `opencode` CLI is installed (1.19.3) with an OpenRouter key (`opencode auth login`). Runs cost real OpenRouter credit.
-- **Code:** the repo root in the main checkout, on `dev` (merged from `feature/agent-providers` on 2026-10-19). Run `pnpm install` there first: without it the suite fails with `ERR_MODULE_NOT_FOUND`.
+- **OpenCode:** the `opencode` CLI is installed (1.19.3) with an OpenRouter key (`opencode auth login`, or saved in the app under *Settings → LLM Provider → OpenRouter*). Each model must be approved in the app first (*Settings → Agents → OpenCode models*; see [[OpenCode Models]]), or the run is refused: `model: <model> is not an approved model; approve it in Settings → Agents → OpenCode models`. Runs cost real OpenRouter credit, except `:free` models and Ollama's.
+- **Code:** the repo root of a checkout on `dev` (or a branch cut from it); `<repo>` below is its absolute path. Run `pnpm install` there first: without it the suite fails with `ERR_MODULE_NOT_FOUND`.
 - **Node:** the suite and `lr-run-agent` run the TypeScript files directly, through Node's built-in type stripping. Checked with Node 24.11.1. Nothing in the repo pins a version (no `.nvmrc`, no `engines` field); `@types/node` is `^24`.
 
 ## 1. Automated suite (free)
@@ -27,7 +27,7 @@ pnpm typecheck:packages
 pnpm test:packages
 ```
 
-Expect no type errors and 226 tests: 212 pass, 14 skipped (the live ones), `fail 0`. This covers YAML validation, the YAML-to-run mapping, the guards, asking and answering questions, logging, exit codes and Ctrl+C handling, using fake CLIs, a fake OpenCode server and a replay provider, which spend nothing.
+Expect no type errors and `fail 0` in the test summary (the live tests show as skipped). This covers YAML validation, the YAML-to-run mapping, the guards, asking and answering questions, logging, exit codes and Ctrl+C handling, using fake CLIs, a fake OpenCode server and a replay provider, which spend nothing.
 
 The free suite cannot spend money: `pnpm test:packages` never loads a `*-live` file, so exporting `LAMPROOM_LIVE` changes nothing. Every test file removes the temp folders it creates.
 
@@ -37,24 +37,26 @@ The free suite cannot spend money: `pnpm test:packages` never loads a `*-live` f
 pnpm test:live
 ```
 
-Fourteen tests against the real CLIs, in four files:
+These are the files `test:live` in `package.json` runs, exactly these six, against the real CLIs and providers:
 
 | File | Tests | With a plain `pnpm test:live` |
 |---|---|---|
-| `adapters/test/claude-live.test.ts` | Claude: hello, a plugin skill, the write guard | All 3 run |
-| `adapters/test/opencode-live.test.ts` | OpenCode: the same three | All 3 skipped: they also need `LAMPROOM_OPENCODE_MODEL=providerID/modelID` |
-| `cli/test/cli-live.test.ts` | A YAML file through `lr-run-agent`, once per adapter | Both run |
-| `cli/test/ask-live.test.ts` | Per adapter: the agent asks through `ask_user` and uses the answer; a standalone `skills:` folder is mounted and its skill invoked; a question waits six minutes | 4 of 6 run: the two six-minute waits also need `LAMPROOM_LIVE_SLOW=1` |
+| `packages/adapters/test/claude-live.test.ts` | Claude: hello, a plugin skill, the write guard | Run |
+| `packages/adapters/test/opencode-live.test.ts` | OpenCode: the same three | Skipped: they also need `LAMPROOM_OPENCODE_MODEL=providerID/modelID` |
+| `packages/cli/test/cli-live.test.ts` | A YAML file through `lr-run-agent`, once per adapter | Run |
+| `packages/cli/test/ask-live.test.ts` | Per adapter: the agent asks through `ask_user` and uses the answer; a standalone `skills:` folder is mounted and its skill invoked; a question waits six minutes | Run, except the two six-minute waits, which also need `LAMPROOM_LIVE_SLOW=1` |
+| `packages/cli/test/flow-live.test.ts` | One flow across both providers (see [[Testing The Run Flow CLI]]) | Run |
+| `packages/cli/test/ollama-live.test.ts` | One OpenCode step on Ollama's first local tool-capable model | Run, free; skips when Ollama does not answer |
 
-So a plain `pnpm test:live` runs 9 tests and skips 5, and still spends OpenRouter credit: the OpenCode runs in `cli-live` and `ask-live` use `openrouter/deepseek/deepseek-v4.1-flash` unless `LAMPROOM_OPENCODE_MODEL` names another model. The Claude runs use `haiku` and spend subscription quota.
+A plain `pnpm test:live` still spends OpenRouter credit: the OpenCode runs in `cli-live`, `ask-live` and `flow-live` use `openrouter/deepseek/deepseek-v4.1-flash` unless `LAMPROOM_OPENCODE_MODEL` names another model. The Claude runs use `haiku` and spend subscription quota. Run it only when you mean to spend.
 
-To run all twelve quick tests:
+To include the OpenCode adapter's own tests:
 
 ```sh
 LAMPROOM_OPENCODE_MODEL=openrouter/deepseek/deepseek-v4.1-flash pnpm test:live
 ```
 
-Expect `pass 12`, with the two six-minute waits skipped. Add `LAMPROOM_LIVE_SLOW=1` to run them too: they take about twelve more minutes, and cost no more than the quick ones, because the model is idle while it waits.
+Expect `fail 0`, with the two six-minute waits skipped. Add `LAMPROOM_LIVE_SLOW=1` to run them too: they take about twelve more minutes, and cost no more than the quick ones, because the model is idle while it waits.
 
 ## 3. Hand-run scenarios
 
@@ -64,7 +66,7 @@ Paths in the YAML are relative to the folder you run the command from, and the l
 
 ```sh
 mkdir -p ~/lr-try/proj && cd ~/lr-try
-alias lrrun='pnpm -s --dir /Users/alex/projects/personal/flowboard/flowboard_v3 lr-run-agent'
+alias lrrun='pnpm -s --dir <repo> lr-run-agent'    # <repo>: the absolute path of the repo root
 ```
 
 `-s` hides pnpm's own *Command failed* banner. Check the exit code after each run with `echo "exit $?"`.
@@ -256,7 +258,7 @@ guards:
 
 ## Testing with free models
 
-Free OpenRouter models work through the OpenCode adapter and cost nothing, which makes them handy for hand-run scenarios. They behave differently from paid ones, though. Findings from a grill-me run on 2026-10-18 with `openrouter/dots-studio/dots-3-note-preview:free` (task: *write a TypeScript class for an animal and a dog*):
+Free OpenRouter models work through the OpenCode adapter and cost nothing, which makes them handy for hand-run scenarios once approved (*Settings → Agents → OpenCode models*; a free model prints a privacy warning as the run starts). They behave differently from paid ones, though. Findings from a grill-me run on 2026-10-18 with `openrouter/dots-studio/dots-3-note-preview:free` (task: *write a TypeScript class for an animal and a dog*):
 
 | What happened | Why | What to do |
 |---|---|---|
