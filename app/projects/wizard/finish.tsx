@@ -94,8 +94,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
               {done.repoPath} on <b>{done.baseBranch}</b> · {type.name}: {type.flows.join(', ')} · {s.trust}
             </span>
             <span>knowledge: {s.knowledge}</span>
-            {j?.projectFile === 'new' && <span className="text-wait">.lamproom.yaml is new in the repo: commit it so the limits travel with the code</span>}
-            {j?.projectFile === 'changed' && <span className="text-wait">the repo&apos;s .lamproom.yaml now holds the limits: commit it so they travel with the code</span>}
+            {j?.projectFile && <span className="text-muted-foreground">the repo&apos;s .lamproom.yaml holds the limits; Lamproom commits it on {done.baseBranch}, and the project page says if it could not</span>}
             <span className="text-muted-foreground">Next: accept the proposals below, or later on the project page.</span>
           </div>
         )}

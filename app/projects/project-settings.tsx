@@ -141,7 +141,7 @@ function General({ p }: { p: ProjectView }) {
               htmlFor="ps-check"
               text={
                 <>
-                  What a shell step with an empty <code>shell:</code> runs. Kept in <code>.lamproom.yaml</code> in the repo; commit it with the code.
+                  What a shell step with an empty <code>shell:</code> runs. Kept in <code>.lamproom.yaml</code> in the repo, which Lamproom commits on the base branch.
                 </>
               }
             >
@@ -230,7 +230,7 @@ function Inherited({ p, page }: { p: ProjectView; page: PageId }) {
                 Discard
               </Button>
             )}
-            <span className="text-xs text-muted-foreground">{!ok ? 'fix the fields marked in red' : page === 'sandbox' ? 'limits go into the repo’s .lamproom.yaml; commit it with the code' : ''}</span>
+            <span className="text-xs text-muted-foreground">{!ok ? 'fix the fields marked in red' : page === 'sandbox' ? 'limits go into the repo’s .lamproom.yaml, committed on the base branch' : ''}</span>
           </div>
         </>
       )}

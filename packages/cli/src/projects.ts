@@ -145,6 +145,19 @@ const gitOut = (repo: string, ...args: string[]) => {
 /** The branch checked out, even in a repo with no commits yet; undefined when HEAD is detached. */
 const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', '-q', 'HEAD');
 
+/**
+ * Commits `.lamproom.yaml` alone, as Lamproom just wrote it, when the base branch is checked out: a task worktree is
+ * cut from that branch's last commit, so its runs see the check command and limits only once they are committed. On
+ * another branch, or when git refuses (a hook, signing), the file stays uncommitted and `repoProblems` says so.
+ */
+function commitProjectFile(repo: string, base: string | null) {
+  const st = base && currentBranch(repo) === base ? gitOut(repo, 'status', '--porcelain=v1', '--untracked-files=normal', '--', PROJECT_FILE) : undefined;
+  if (!st) return; // another branch, nothing changed, or git cannot read the repo, which repoProblems reports
+  const xy = st.slice(0, 2);
+  const verb = xy === '??' || xy.includes('A') ? 'Add' : xy.includes('D') ? 'Remove' : 'Update';
+  if (gitOut(repo, 'add', '--', PROJECT_FILE) !== undefined) gitOut(repo, 'commit', '-q', '-m', `${verb} ${PROJECT_FILE}, Lamproom's project settings`, '--', PROJECT_FILE);
+}
+
 /** The first issue's message, as a 400. */
 const overridesError = (ov: unknown) => {
   const r = OverridesSchema.safeParse(ov);
@@ -189,6 +202,8 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
     const set = setLimits(root.value, input.limits);
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
+  const baseBranch = currentBranch(root.value) ?? null;
+  if (fileOk && (input.checkCommand?.trim() || hasLimits(input.limits))) commitProjectFile(root.value, baseBranch);
   const defaultFlow = type.flows.find((f) => isFile(join(flowsDir, `${f}.yaml`))) ?? null;
   excludeLamproom(root.value); // .lamproom/, where Lamproom keeps its own files in the repo, stays out of commits
   const project: Project = {
@@ -197,7 +212,7 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
     slug,
     repoPath: root.value,
     defaultFlow,
-    baseBranch: currentBranch(root.value) ?? null,
+    baseBranch,
     createdAt: now.toISOString(),
     type: type.id,
     source: input.source ?? { kind: 'local' },
@@ -248,6 +263,7 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     const set = setLimits(projects[at].repoPath, edit.limits);
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
+  if (edit.checkCommand !== undefined || edit.limits !== undefined) commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch);
   const p = {
     ...projects[at],
     ...(edit.name !== undefined && { name: edit.name.trim() }),

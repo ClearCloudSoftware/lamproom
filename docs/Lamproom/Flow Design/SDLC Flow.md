@@ -36,7 +36,7 @@ Left out of the port: the weekly loop that learns from people's reactions to rev
 
 ## Running it on a backlog
 
-1. Create the project and accept the repo analyst's check command and network hosts. The check command must be committed in `.lamproom.yaml`, because each task workspace starts from the base branch.
+1. Create the project and accept the repo analyst's check command and network hosts. Lamproom writes the check command to `.lamproom.yaml` and commits it on the base branch, where each task workspace starts. If another branch is checked out, or git refuses the commit, the project page says the file is not committed: commit it on the base branch yourself.
 2. Import the backlog: **Import** on the project page, or `POST /api/import/markdown?project=<id>` with `{ "path": "BACKLOG.md" }`.
 3. Start one item at a time with **New run**: flow `sdlc`, a task workspace named after the item, and the item's text as the task. Decide its gates on `/runs`.
 4. Land the reviewed branch on `/workspaces/land`, then start the next item. Items started before the previous one lands don't see its code, and they collide at landing when they touch the same files.
