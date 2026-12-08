@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spendOf, windowDays } from '../src/costs.ts';
+import { burnOf, spendOf, windowDays } from '../src/costs.ts';
 import { listRuns } from '../src/flow-logs.ts';
 
 process.env.TZ = 'Europe/Berlin'; // the DST dates below are the same on every machine
@@ -83,4 +83,33 @@ test('spendOf: odd records count nothing and never throw', () => {
   const s = spendOf(runs, listRuns(runs), [], 7, now);
   assert.deepEqual(s.days.at(-1), { day: '2026-12-06', keptUsd: 0, wastedUsd: 0 });
   assert.deepEqual([s.wasted, s.unpriced], [[], 0]);
+});
+
+test('burnOf: what the running agents spent in the last 10 minutes, per hour', () => {
+  const runs = tmp();
+  const t = (min: number) => new Date(now - min * 60_000).toISOString();
+  const use = (min: number, usage: object) => ({ kind: 'event', at: t(min), event: { type: 'usage', usage } });
+  const claude = (model: string) => ({ kind: 'ai', run: { adapter: 'claude-code', spec: { model } } });
+  const live = (id: number, step: string) => ({ id, step, attempt: 1, live: true, costUsd: 0, wasted: false });
+  const going = { status: 'running', host: process.pid };
+  const a = {
+    ...going,
+    steps: { plan: claude('sonnet'), check: { kind: 'shell', command: 'true' } },
+    runs: [live(1, 'plan'), live(2, 'check')],
+    logs: { '001-plan.jsonl': [{ kind: 'start', at: t(20) }, use(12, { input: 100_000, output: 0 }), use(1, { input: 200_000, output: 20_000 })] },
+  };
+  mkRun(runs, '2026-12-06T11-30-00-a', a);
+  mkRun(runs, '2026-12-06T11-55-00-b', {
+    ...going,
+    steps: { build: { kind: 'ai', run: { adapter: 'opencode', spec: { model: 'openrouter/x' } } } },
+    runs: [live(1, 'build')],
+    logs: { '001-build.jsonl': [{ kind: 'start', at: t(3) }, use(2, { input: 10, output: 10, costUsd: 0.05 })] },
+  });
+  mkRun(runs, '2026-12-06T11-56-00-c', { ...going, steps: { plan: claude('claude-mystery') }, runs: [live(1, 'plan')], logs: { '001-plan.jsonl': [{ kind: 'start', at: t(2) }, use(1, { input: 5, output: 5 })] } });
+  mkRun(runs, '2026-12-06T11-57-00-d', { ...a, host: 999999 }); // its host is gone, so it is paused
+  mkRun(runs, '2026-12-06T11-58-00-e', { ...going, steps: { plan: claude('opus') }, runs: [{ ...live(1, 'plan'), live: false, costUsd: 2 }] }); // waiting at a gate
+  mkRun(runs, '2026-12-06T11-59-00-f', { ...going, steps: { '../../../../x': claude('sonnet') }, runs: [live(1, '../../../../x')] });
+  const b = burnOf(runs, listRuns(runs), now);
+  assert.equal(b.usdPerHour.toFixed(2), '3.90'); // (0.90 - 0.30) x 6 + 0.05 x 6
+  assert.deepEqual([b.running, b.unpriced], [3, 1]); // A's plan, B and C; not the shell step, D, E or F
 });

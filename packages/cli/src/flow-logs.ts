@@ -215,7 +215,7 @@ export function waitingOf(lines: Record<string, any>[], now = Date.now()): numbe
   return ms;
 }
 
-const jsonl = (path: string): Record<string, any>[] =>
+export const jsonl = (path: string): Record<string, any>[] =>
   isFile(path)
     ? readFileSync(path, 'utf8')
         .split('\n')

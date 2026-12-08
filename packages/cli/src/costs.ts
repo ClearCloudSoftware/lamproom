@@ -6,7 +6,8 @@
 import { join } from 'node:path';
 import { z } from 'zod';
 import { dayOf } from './budget.ts';
-import { countedCost, json, type RunSummary } from './flow-logs.ts';
+import { countedCost, json, jsonl, type RunSummary } from './flow-logs.ts';
+import { liveCostUsd } from './live-cost.ts';
 import { type Project, runOwner, startOf } from './projects.ts';
 
 export const COST_WINDOWS = [7, 30, 90] as const;
@@ -61,4 +62,36 @@ export function spendOf(runsDir: string, runs: RunSummary[], projects: CostProje
     }
   }
   return { days: [...byDay.values()], unpriced, wasted: wasted.sort((a, b) => b.costUsd - a.costUsd) };
+}
+
+/** How far back the burn rate looks. */
+export const BURN_WINDOW_MS = 10 * 60_000;
+/** `running`: live agent step runs; `unpriced`: those of them with tokens but no live price. */
+export interface Burn { usdPerHour: number; running: number; unpriced: number }
+
+const STEP = /^[a-z0-9][a-z0-9_-]*$/; // the log name pattern: no other step name ever becomes a path
+const Live = z.object({ id: z.number().int().nonnegative(), step: z.string().regex(STEP), live: z.literal(true), queued: z.literal(false).optional() }); // the engine writes `queued: true` or leaves it out
+type Pin = { config?: { steps?: Record<string, { kind?: string; run?: { spec?: { model?: string } } }> } };
+
+/** What the agents running now spent in the last BURN_WINDOW_MS, per hour: each live agent step run's cost now less its cost then. */
+export function burnOf(runsDir: string, runs: RunSummary[], now: number): Burn {
+  const burn: Burn = { usdPerHour: 0, running: 0, unpriced: 0 };
+  for (const run of runs) {
+    if (run.status !== 'running' && run.status !== 'waiting') continue;
+    const dir = join(runsDir, run.name);
+    const steps = (json(join(dir, 'flow.json')) as Pin | undefined)?.config?.steps ?? {};
+    const state = (json(join(dir, 'state.json')) as { runs?: unknown } | undefined)?.runs;
+    for (const r of Array.isArray(state) ? state : []) {
+      const e = Live.safeParse(r);
+      const step = e.success ? steps[e.data.step] : undefined;
+      if (!e.success || step?.kind !== 'ai') continue;
+      const lines = jsonl(join(dir, `${String(e.data.id).padStart(3, '0')}-${e.data.step}.jsonl`));
+      const model = step.run?.spec?.model;
+      const nowCost = liveCostUsd(lines, model);
+      burn.running++;
+      if (nowCost === undefined) burn.unpriced++;
+      else burn.usdPerHour += (Math.max(0, countedCost(nowCost) - countedCost(liveCostUsd(lines, model, now - BURN_WINDOW_MS))) * 3_600_000) / BURN_WINDOW_MS;
+    }
+  }
+  return burn;
 }
