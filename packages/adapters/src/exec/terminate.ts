@@ -35,3 +35,40 @@ export function terminate(child: ChildProcess, graceMs = KILL_GRACE_MS, group = 
   timer.unref(); // never keeps Node alive on its own
   child.once('exit', () => clearTimeout(timer));
 }
+
+/**
+ * The process groups to end with this process, by leader pid. On `globalThis` with their one exit hook, so a bundled
+ * copy of this module and a dev-server reload share both.
+ */
+function groups(): Set<number> {
+  const g = globalThis as { __lrHostGroups?: Set<number> };
+  if (!g.__lrHostGroups) process.on('exit', endChildren);
+  return (g.__lrHostGroups ??= new Set());
+}
+
+/**
+ * `child`'s process group ends when this process ends, unless the group is gone first. When `child` exits, what it
+ * left running in its group gets SIGTERM, then SIGKILL after `KILL_GRACE_MS`; the group is tracked until then, and no
+ * longer, so a pid used again later is never signalled.
+ */
+export function endWithProcess(child: ChildProcess): void {
+  const { pid } = child;
+  if (!pid) return;
+  const tracked = groups().add(pid);
+  child.once('exit', () => {
+    if (!killTree(pid, 'SIGTERM', true)) tracked.delete(pid); // its group went with it
+    else setTimeout(() => tracked.delete(pid) && killTree(pid, 'SIGKILL', true), KILL_GRACE_MS).unref();
+  });
+}
+
+/**
+ * SIGKILL now to each group `endWithProcess` still tracks (on Windows, `taskkill /T /F`), as an exit hook gets no time
+ * for a grace. Calling it again does no harm, and it never throws.
+ */
+export function endChildren(): void {
+  const tracked = groups();
+  for (const pid of tracked) {
+    tracked.delete(pid);
+    killTree(pid, 'SIGKILL', true);
+  }
+}
