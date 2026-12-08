@@ -13,6 +13,15 @@ const fileOf = (dataDir: string) => join(dataDir, 'settings.json');
 /** Lamproom's data folder for the CLIs: `LAMPROOM_DATA_DIR`, else `data/` in the app's folder, as the app has it. */
 export const defaultDataDir = () =>
   process.env.LAMPROOM_DATA_DIR ? resolve(process.env.LAMPROOM_DATA_DIR) : resolve(dirname(fileURLToPath(import.meta.url)), '../../../data');
+/** The flows folder for the CLIs: `LAMPROOM_FLOWS_DIR`, else `flows/` in the app's folder (as `defaultDataDir`). */
+export const defaultFlowsDir = () =>
+  process.env.LAMPROOM_FLOWS_DIR ? resolve(process.env.LAMPROOM_FLOWS_DIR) : resolve(dirname(fileURLToPath(import.meta.url)), '../../../flows');
+/**
+ * The runs folder for the CLIs that read runs: `LAMPROOM_RUNS_DIR`, resolved from `cwd` (where pnpm ran) as
+ * lr-run-flow resolves it, else `runs/` in the app's folder, where the app's runs go.
+ */
+export const defaultRunsDir = (cwd: string) =>
+  process.env.LAMPROOM_RUNS_DIR ? resolve(cwd, process.env.LAMPROOM_RUNS_DIR) : resolve(dirname(fileURLToPath(import.meta.url)), '../../../runs');
 
 /**
  * A file from before model classes, made to fit: each agent keeps only its `path`, and an `internal` entry that still
