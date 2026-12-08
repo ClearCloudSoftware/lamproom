@@ -73,6 +73,17 @@ test('a run as the page shows it: steps with their state, spend and waste, artif
   assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'paused');
 });
 
+test('a run with a live host and no state yet is starting', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, '2026-10-27T10-00-00-delivery');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/w', flow: { steps: [], edges: [] }, steps: {} }, artifactsDir: join(runs, 'arts') }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid }));
+  assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'starting');
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));
+  assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'paused');
+});
+
 test("the page's answer is written only when it fits the open question", () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const dir = join(runs, 'r1');

@@ -1644,6 +1644,35 @@ test('a proxy that cannot start stops the run before any step', async (t) => {
   assert.equal(s.script.specs.length, 0);
 });
 
+test('host.json names the host before the run folder is printed', async (t) => {
+  const s = normalSetup(t, ONE_BUILD);
+  let seen: unknown;
+  s.deps.print = (l) => {
+    if (l.startsWith('-- run folder ')) seen = JSON.parse(readFileSync(join(s.runDir, 'host.json'), 'utf8'));
+    s.out.push(l);
+  };
+  await runFlow([...RUN, 'flow.yaml'], s.deps);
+  assert.deepEqual(seen, { pid: process.pid, page: false });
+});
+
+test('a run refused after its folder is made leaves no host.json', async (t) => {
+  const proxied = normalSetup(t, ONE_BUILD);
+  proxied.deps.openRunProxy = async () => {
+    throw new Error('no proxy');
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], proxied.deps), 2, proxied.err.join('\n'));
+  assert.ok(proxied.out.some((l) => l.startsWith('-- run folder ')), proxied.out.join('\n'));
+  assert.ok(!existsSync(join(proxied.runDir, 'host.json')));
+
+  const boxed = setup(BOXED(LINEAR));
+  boxed.deps.openBox = async () => {
+    throw new Error('no box');
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], boxed.deps), 2, boxed.err.join('\n'));
+  assert.ok(boxed.out.some((l) => l.startsWith('-- run folder ')), boxed.out.join('\n'));
+  assert.ok(!existsSync(join(boxed.runDir, 'host.json')));
+});
+
 test('an artifact a running agent produces is never pushed over its copy in the box', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-push-'));
   for (const f of ['plan.md', 'notes.md', 'check_output.md']) writeFileSync(join(dir, f), f);

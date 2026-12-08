@@ -220,7 +220,6 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | Issue | Effect | Where |
 |---|---|---|
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
-| The importer's run is read as paused before it starts | `startRun` returns once `lr-run-flow` prints its run folder, but `host.json` is written only after the sandbox is set up, and `statusOf` calls a run with neither `state.json` nor a live host `paused`. The import looks at once, so every markdown import is read by the parser (seen 2026-12-08: the import ended 0.4 s before the importer's run started, which then finished fine). Writing `host.json` when the folder is made would fix it for every caller, the inbox and the runs list included | `flow-run.ts` (`writeHost`), `flow-logs.ts` (`statusOf`) |
 | The parser drops `###` sections under a `##` | A file with no `##` reads its `###` headings as tasks (their sections are then `####`). A file with a `##` still reads only `##` as tasks, so a `###` in it is a section or dropped, and a file that mixes the two loses its `###` tasks to the agent, or entirely when the agent fails. [[Backlog File Shapes]] says the reference took `###` as tasks | `packages/adapters/src/ticket/markdown/normalize.ts` |
 
 ## Desktop app on Windows

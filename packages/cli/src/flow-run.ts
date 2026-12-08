@@ -324,6 +324,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
 
+    // The host is named before the folder line: startRun returns at that line, and a run with a host and no state yet reads as starting.
+    const hostFile = join(runDir, 'host.json');
+    publish(hostFile, JSON.stringify({ pid: process.pid, page: !!v.page }) + '\n', true);
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
     print(`-- run folder ${shown}`);
@@ -340,6 +343,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
         box = await (deps.openBox ?? openBox)({ image: sb.image, repo: repoPath, folder: config.folder, egress: sb.egress, credentials: sb.credentials, timeoutSeconds: BOX_SECONDS, ...(sb.limits && { limits: sb.limits }) });
       } catch (e) {
         printErr(`${yaml}: sandbox: cannot open an OpenSandbox box: ${(e as Error).message}`);
+        rmSync(hostFile, { force: true }); // ponytail: only this process has written it so far, so no pid check
         return 2;
       }
       writeFileSync(join(runDir, 'sandbox.json'), JSON.stringify({ id: box.id, token: box.token }) + '\n', { mode: 0o600 }); // the relay token
@@ -352,6 +356,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       opened?.lines.forEach((l) => print(l));
     } catch (e) {
       printErr(`${yaml}: sandbox: cannot start the egress proxy: ${(e as Error).message}`);
+      rmSync(hostFile, { force: true });
       return 2;
     }
     return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(capped!.cap && { project: capped!.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
