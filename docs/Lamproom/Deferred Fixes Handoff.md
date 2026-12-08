@@ -36,6 +36,9 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 ### Projects
 
+- When git refuses to commit `.lamproom.yaml` (a hook, signing, no user name), the save shows git's reason, on the page where you saved (project settings, the analysis proposals, the new-project wizard, `pnpm lr-project`).
+- Removing a project also removes its imported tasks and import history.
+
 ### Imports
 
 - Importing a markdown backlog now uses the importer agent whenever it can start; before, every import fell back to the simpler parser.
@@ -91,6 +94,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - **The project page's *last 7 days* counts the 7 calendar days the Cost page counts, not 168 hours** (Task 15). A run counts on the day it started, as it does everywhere else in the Cost page, so the two figures now agree. If wrong: a run started late on the 8th day back no longer counts, though it is under 168 hours old.
 - **`react-is` is pinned for the whole workspace, not for recharts alone** (Task 15). One `overrides:` entry is the least to keep right; `prop-types` shares the pin. If wrong: a package that needs `react-is` 16 fails when it loads, and the entry narrows to `recharts>react-is`.
 - **The notice for a cut file reads `Only the first 4 MB is shown; the whole file is in the run folder.`** (Task 16). The plan marked the wording a call; it mirrors the patch's notice. If wrong: only the sentence changes (one line in the artifact text component).
+- **Removing a project deletes its memory notes' old JSON files last** (Task 19). A file can't be rolled back, so they go only once the database deletes (memories, tasks, imports) have all worked. If wrong: a failed removal that used to lose the old files first now keeps them, which costs nothing.
 
 ## How it was checked
 
@@ -113,6 +117,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - Task 16: new tests `an artifact over 4 MB is read to 4 MB and says it is cut` (`packages/cli/test/flow-logs.test.ts`), `an artifact answers its text and whether it was cut` (`app/api/runs/[run]/artifact/route.test.ts`) and `a run names the slug of the project that owns it…` (`app/api/runs/[run]/route.test.ts`); the three failed before the change and pass after. The page was not opened in a browser: the notice and the link are checked by reading only.
 - Task 17: `grep -rn 'role="tab"' app` prints nothing; `pnpm typecheck:app`, `pnpm test:app` (102 pass) and `pnpm lint` pass. The tab strips were checked by reading, not in a browser.
 - Task 18: new tests `a draft project's flow with an OpenCode step and no model cell still needs OpenRouter`, `with every project in draft, claude steps need neither claude nor its token` and `a draft Trusted project beside a Normal boxed one doesn't need OpenRouter in a box` (`packages/cli/test/doctor.test.ts`), plus a `hasAi` line in the `readSetup` test; the three failed before the change and pass after. `pnpm test:packages`, `pnpm test:app`, `pnpm typecheck:packages` and `pnpm lint` pass.
+- Task 19: new tests `a commit git refuses is answered with git's reason, and the file stays uncommitted`, `removing a project removes its imported tasks and import history, not another project's` and `a project whose tasks cannot be deleted stays, with its memories and tasks` (`packages/cli/test/projects.test.ts`); all three failed before the change and pass after. The existing memory-trigger test in `app/api/projects/[id]/route.test.ts` passes unchanged. The pages' notices are checked by reading only, not in a browser.
 
 ## Left for later
 

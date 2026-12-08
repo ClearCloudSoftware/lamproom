@@ -79,12 +79,13 @@ export function projectCli(args: string[], io: { out: (line: string) => void; er
       if (!r.ok) return refused(r.error);
       out(`-- added ${r.value.name} (${r.value.slug}): ${r.value.repoPath}`);
       out(trustLine(resolveSettings(app, r.value.type, r.value.overrides).trust));
+      if (r.value.notCommitted) out(`-- .lamproom.yaml is not committed: ${r.value.notCommitted}`);
       return 0;
     }
     const p = readProjects(deps.dataDir).find((x) => x.slug === pos[0] || x.id === pos[0]);
     if (!p) return refused(`no project ${pos[0]}; pnpm lr-project list names them`);
     if (cmd === 'remove') {
-      if (!v.yes) return refused(`removing ${p.name} forgets its memory; its repo, runs and .lamproom.yaml stay. Add --yes to remove it`);
+      if (!v.yes) return refused(`removing ${p.name} forgets its memory, imported tasks and import history; its repo, runs and .lamproom.yaml stay. Add --yes to remove it`);
       const r = removeProject(deps.dataDir, p.id, listRuns(deps.runsDir));
       if (!r.ok) return refused(r.error);
       out(`-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
@@ -106,6 +107,7 @@ export function projectCli(args: string[], io: { out: (line: string) => void; er
     out(trustLine(s.trust));
     out(`-- budget: ${s.budget.value.capUsd === null ? 'no cap' : `$${s.budget.value.capUsd} a month`} (${FROM[s.budget.from]})`);
     out(`-- check command: ${file.ok ? (file.settings.checkCommand ?? 'none') : `unknown, ${file.errors.join('; ')}`}`);
+    if (r.value.notCommitted) out(`-- .lamproom.yaml is not committed: ${r.value.notCommitted}`);
     return 0;
   } catch (e) {
     return refused((e as Error).message);

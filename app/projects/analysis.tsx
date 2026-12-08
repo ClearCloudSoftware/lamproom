@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { analysisAccepted } from '../../packages/cli/src/analysis.ts';
 import { appSettingsQuery, projectsQuery, startAnalysis, updateProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
-import { Warn } from './settings-pages.tsx';
+import { NotCommitted, Warn } from './settings-pages.tsx';
 
 const small = 'text-[11px] text-muted-foreground';
 const head = 'text-[10px] tracking-[0.12em] text-muted-foreground uppercase';
@@ -56,6 +56,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
       {e!.message}
     </pre>
   ));
+  const notCommitted = accept.data?.notCommitted;
 
   let body;
   if (!a) {
@@ -166,6 +167,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
       </div>
       {body}
       {errors}
+      <NotCommitted reason={notCommitted} />
     </section>
   );
 }

@@ -45,7 +45,7 @@ export function recentParents(projects: Pick<Project, 'repoPath' | 'createdAt' |
 /** `parent`: the folder the clone goes inside, absolute or from `~/`; `makeDefault`: save it as the projects folder. */
 export interface CloneInput { repo: string; type: ProjectTypeId; parent: string; makeDefault: boolean; overrides: Overrides; limits: Limits }
 /** `lines`: git's output, a progress line replaced as it moves, then Lamproom's own `-- …` lines. */
-export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; error?: string; projectFile?: 'new' | 'changed' }
+export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; notCommitted?: string; error?: string; projectFile?: 'new' | 'changed' }
 
 // ponytail: jobs live in this process; a restart mid-clone loses the job (the wizard says so) and may leave a partial folder
 const jobs: Map<string, CloneJob> = ((globalThis as { __lrClones?: Map<string, CloneJob> }).__lrClones ??= new Map());
@@ -134,7 +134,8 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
     const hadFile = isFile(join(folder, PROJECT_FILE));
     const made = createProject(dataDir, flowsDir, { name, owner, repoPath: folder, type: input.type, source: { kind: 'github', repo: input.repo }, overrides: ov.data, limits: input.limits });
     if (!made.ok) return Object.assign(job, { phase: 'failed', error: made.error });
-    const p = made.value;
+    const { notCommitted, ...p } = made.value;
+    if (notCommitted) job.notCommitted = notCommitted;
     const own = Object.keys(p.overrides);
     const limits = [input.limits.memoryMb && `${input.limits.memoryMb} MB`, input.limits.cpus && `${input.limits.cpus} CPUs`].filter(Boolean).join(' · ');
     const wrote = limits && projectLimits(folder).ok;
@@ -145,6 +146,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
       '-- added .lamproom/ to .git/info/exclude',
       `-- project ${p.name} registered at /p/${p.slug}: ${type.name}, ${trustText(p.overrides.trust ?? type.defaults.trust ?? readAppSettings(dataDir).trust)}`,
       own.length ? `-- overrides: ${own.join(', ')}` : '-- every setting inherited',
+      ...(notCommitted ? [`-- .lamproom.yaml is not committed: ${notCommitted}`] : []),
       ...(!limits ? [] : wrote ? [`-- wrote .lamproom.yaml: sandbox limits ${limits}`] : ['-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why']),
     );
     if (!analyse) return Object.assign(job, { phase: 'done', project: p });

@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { FOLDER, FOLDER_RE, type ProjectType } from '../../../packages/cli/src/settings.ts';
 import { type AppView, cloneJobQuery, cloneLost, startClone, targetQuery } from '../api.ts';
 import { type Ctx, type Draft, fromLabel, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
-import { Warn } from '../settings-pages.tsx';
+import { NotCommitted, Warn } from '../settings-pages.tsx';
 import { Analysis } from '../analysis.tsx';
 import { Frame, type WizardState } from './wizard.tsx';
 
@@ -98,6 +98,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
             <span className="text-muted-foreground">Next: accept the proposals below, or later on the project page.</span>
           </div>
         )}
+        {done && <NotCommitted reason={j?.notCommitted} />}
         {done && <div className="mb-2.5"><Analysis projectId={done.id} mode="wizard" /></div>}
         {failed && <Warn>{failed}</Warn>}
         {!done && !failed && (
