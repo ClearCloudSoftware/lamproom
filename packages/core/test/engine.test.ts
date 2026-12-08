@@ -350,9 +350,11 @@ test('a transient failure reruns the same attempt as retry 1: wasted, no gate', 
 });
 
 test('the fourth transient failure in a row opens a run_failed gate that says so', () => {
-  const { state, log } = play(flow(['a'], []), [busy, busy, busy, busy]);
+  const { state, log, commands } = play(flow(['a'], []), [busy, busy, busy, busy]);
   assert.equal(log.at(-1), 'gate:a:run_failed');
   assert.equal(state.steps.a.gate?.reason, 'run failed: API Error: 529 Overloaded; retried 3 times');
+  // each rerun's command says which retry it is, all of the same attempt
+  assert.deepEqual(commands.flatMap((c) => (c.type === 'run' ? [[c.attempt, c.retry]] : [])), [[1, undefined], [1, 1], [1, 2], [1, 3]]);
 });
 
 test('a failure that is not transient opens the run_failed gate at once', () => {
