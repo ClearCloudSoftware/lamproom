@@ -21,6 +21,7 @@
     "lr-doctor": "node packages/cli/src/doctor-main.ts",
     "lr-project": "node packages/cli/src/project-main.ts",
     "lr-runs": "node packages/cli/src/runs-main.ts",
+    "lr-inbox": "node packages/cli/src/inbox-main.ts",
     "test:app": "node --test \"app/**/*.test.ts\"",
     "electron": "electron .",
     "electron:dev": "electron . --dev"

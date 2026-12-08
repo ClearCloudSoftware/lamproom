@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PageAsk } from '../src/ask/page.ts';
 import type { Prompts } from '../src/ask/terminal.ts';
-import { runAt, runsCli, type RunsDeps } from '../src/runs-cli.ts';
+import { inboxCli, runAt, runsCli, type RunsDeps } from '../src/runs-cli.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-runs-cli-')));
 const AT = Date.parse('2026-12-08T10:00:00.000Z');
@@ -151,4 +151,32 @@ test('Ctrl+C answers nothing; a run with nothing open says why', async () => {
   assert.match(paused.err, new RegExp(`^lr-runs: nothing to answer in r2: it is paused; continue it with: pnpm lr-run-flow --resume ${join(runs, 'r2')}, which asks its gates again$`, 'm'));
   makeRun(runs, 'r3', { page: false }); // a terminal's own run: alive, without --page
   assert.match((await cli(['answer', 'r3'], deps(runs))).err, /^lr-runs: nothing to answer in r3: it is running; it takes answers only in the terminal it runs in$/m);
+});
+
+function inbox(args: string[], d: Pick<RunsDeps, 'dataDir' | 'runsDir'>) {
+  const c = { out: '', err: '' };
+  const code = inboxCli(args, { out: (s) => void (c.out += s + '\n'), err: (s) => void (c.err += s + '\n') }, d);
+  return { code, ...c };
+}
+
+test('the inbox lists what waits on you with the command that answers it, then what is running', () => {
+  const runs = temp();
+  const gate = { kind: 'verdict', reason: 'approval needed', evidence: [], decisions: ['approve'] };
+  makeRun(runs, '2026-12-08T10-00-00-delivery', { asks: [{ ...GATE, questions: [{ ...GATE.questions[0], prompt: 'review: \x1b[31mred' }, GATE.questions[1]] }] });
+  makeRun(runs, '2026-12-08T09-00-00-delivery', { pid: 999999, state: { status: 'running', steps: { review: { state: 'awaiting_approval', attempts: 1, inputs: [], gate } }, runs: [] } });
+  makeRun(runs, '2026-12-08T11-00-00-delivery');
+  const d = { dataDir: temp(), runsDir: runs };
+  const { code, out } = inbox([], d);
+  assert.equal(code, 0);
+  assert.match(out, /^2 waiting on you$/m);
+  assert.match(out, /^gate  2026-12-08T10-00-00-delivery  review  \?\[31mred$/m);
+  assert.match(out, /^  → pnpm lr-runs answer 2026-12-08T10-00-00-delivery 1700-0$/m);
+  assert.match(out, /^paused  2026-12-08T09-00-00-delivery  review  approval needed$/m);
+  assert.match(out, new RegExp(`^  → pnpm lr-run-flow --resume ${join(runs, '2026-12-08T09-00-00-delivery')}$`, 'm'));
+  assert.match(out, /^running now$/m);
+  assert.match(out, /^  2026-12-08T11-00-00-delivery  review  shell$/m);
+  assert.doesNotMatch(out, /\x1b/);
+  assert.deepEqual(JSON.parse(inbox(['--json'], d).out).cards.map((c: { kind: string }) => c.kind), ['gate', 'paused']);
+  assert.match(inbox([], { dataDir: temp(), runsDir: temp() }).out, /^nothing waiting on you$/m);
+  assert.equal(inbox(['--nope'], d).code, 2);
 });

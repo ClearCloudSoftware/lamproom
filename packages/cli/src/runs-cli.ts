@@ -9,6 +9,7 @@ import { askStep } from '../../core/src/hitl/question.ts';
 import { printable, type Prompts, terminalAnswerer } from './ask/terminal.ts';
 import { answerInLamproom } from './escalation.ts';
 import { listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
+import { readInbox } from './inbox.ts';
 import { q } from './knowledge.ts';
 
 /** `tty`: stdin and stdout are both a terminal; `prompts`: stand-ins for @inquirer/prompts (tests). */
@@ -157,5 +158,35 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
     return 0;
   } catch (e) {
     return refused((e as Error).message);
+  }
+}
+
+/** `lr-inbox`: what waits on a person, oldest first, each with the command that answers it, then the steps running now. */
+export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' | 'runsDir'>): number {
+  const out = (s: string) => io.out(printable(s)); // summaries and step names come from run folders, as in lr-runs
+  let json: boolean;
+  try {
+    json = !!parseArgs({ args, options: { json: { type: 'boolean' } }, strict: true }).values.json;
+  } catch (e) {
+    io.err(printable(`${(e as Error).message}\nusage: pnpm lr-inbox [--json]`));
+    return 2;
+  }
+  try {
+    const { cards, running } = readInbox(deps.runsDir, deps.dataDir);
+    if (json) {
+      out(JSON.stringify({ cards, running }, null, 2));
+      return 0;
+    }
+    out(cards.length ? `${cards.length} waiting on you` : 'nothing waiting on you');
+    for (const c of cards) {
+      out(`${c.kind}  ${c.run}  ${c.step}  ${c.summary}`);
+      out(c.ask ? `  → pnpm lr-runs answer ${c.run} ${c.ask.id}` : `  → pnpm lr-run-flow --resume ${shown(join(deps.runsDir, c.run))}`);
+    }
+    if (running.length) out('running now');
+    for (const s of running) out(`  ${s.run}  ${s.step}  ${s.model}`);
+    return 0;
+  } catch (e) {
+    io.err(printable(`lr-inbox: ${(e as Error).message}`));
+    return 1;
   }
 }
