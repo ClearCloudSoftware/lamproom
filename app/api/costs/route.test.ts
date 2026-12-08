@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,4 +22,17 @@ test('GET /api/costs: the view for a window and a project; 400, 404 and 403 with
   const gone = await get('?project=nope');
   assert.deepEqual([gone.status, await gone.json()], [404, { error: 'no project nope' }]);
   assert.equal((await get('', 'evil.example')).status, 403);
+});
+
+test('GET /api/costs: 60 wasted runs answer the 50 costliest rows and wastedMore: 10', async () => {
+  const d = new Date();
+  const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); // a run folder is named by its local start
+  const dir = join(data, 'runs', `${day}T00-00-01-delivery`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/nowhere', steps: {} } }));
+  const runs = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, step: 'implement', attempt: 1, costUsd: (i + 1) / 100, wasted: true, error: 'x' }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs }));
+  const v = await (await get('?days=7')).json();
+  assert.equal(v.wasted.length, 50);
+  assert.equal(v.wastedMore, 10);
 });

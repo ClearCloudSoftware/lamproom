@@ -141,3 +141,22 @@ test('spendOf: two infra retries of one attempt stay two rows, told apart by the
   mkRun(runs, '2026-12-06T09-00-00-delivery', { runs: [fail(1), fail(2)] });
   assert.deepEqual(spendOf(runs, listRuns(runs), [], 7, now).wasted.map((w) => w.id), [1, 2]);
 });
+
+test('spendOf: a wasted row carries the infra retry it was; a first try has none', () => {
+  const runs = tmp();
+  mkRun(runs, '2026-12-06T09-00-00-delivery', { runs: [
+    { id: 1, step: 'implement', attempt: 1, costUsd: 0.5, wasted: true, error: 'rate limited' },
+    { id: 2, step: 'implement', attempt: 1, costUsd: 0.25, wasted: true, error: 'rate limited', retry: 2 },
+  ] });
+  assert.deepEqual(spendOf(runs, listRuns(runs), [], 7, now).wasted.map((w) => w.retry), [undefined, 2]);
+});
+
+test('costView: sends the 50 costliest wasted rows and how many it left out', () => {
+  const runs = tmp();
+  mkRun(runs, '2026-12-06T09-00-00-delivery', { runs: Array.from({ length: 60 }, (_, i) => ({ id: i + 1, step: 'implement', attempt: 1, costUsd: (i + 1) / 100, wasted: true, error: 'x' })) });
+  const v = costView(runs, [], { days: 7 }, now);
+  assert.equal(v.wasted.length, 50);
+  assert.equal(v.wastedMore, 10);
+  assert.equal(v.wasted[0].costUsd, 0.6);
+  assert.equal(v.wasted[49].costUsd, 0.11);
+});

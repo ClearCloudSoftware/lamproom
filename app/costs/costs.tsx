@@ -15,7 +15,6 @@ import { call } from '../flows/api.ts';
 import { Topbar } from '../projects/topbar.tsx';
 
 const WINDOWS = [7, 30, 90] as const satisfies readonly CostWindow[]; // costs.ts has Node imports: COST_WINDOWS stays on the server
-const ROWS = 50;
 const ALL = '*'; // never a slug
 const config = { keptUsd: { label: 'kept', color: 'var(--done)' }, wastedUsd: { label: 'wasted', color: 'var(--fail)' } } satisfies ChartConfig;
 const WHY: Record<WasteKind, string> = {
@@ -152,13 +151,13 @@ function View({ v, days }: { v: CostView; days: CostWindow }) {
 
       <section className="grid min-w-0 gap-2">
         <h2 className="m-0 font-sans text-sm font-semibold">Wasted runs</h2>
-        {v.wasted.length ? <Wasted rows={v.wasted} /> : <p className="m-0 text-xs text-muted-foreground">Nothing wasted in the last {days} days.</p>}
+        {v.wasted.length ? <Wasted rows={v.wasted} more={v.wastedMore} /> : <p className="m-0 text-xs text-muted-foreground">Nothing wasted in the last {days} days.</p>}
       </section>
     </>
   );
 }
 
-function Wasted({ rows }: { rows: WastedRun[] }) {
+function Wasted({ rows, more }: { rows: WastedRun[]; more: number }) {
   return (
     <>
       <div className="min-w-0 border border-border">
@@ -174,7 +173,7 @@ function Wasted({ rows }: { rows: WastedRun[] }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.slice(0, ROWS).map((w) => (
+            {rows.map((w) => (
               <TableRow key={`${w.run}/${w.id}`}>
                 <TableCell className={money}>{new Date(w.startedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</TableCell>
                 <TableCell className="font-mono">{w.project ? <Link href={`/p/${encodeURIComponent(w.project)}`}>{w.project}</Link> : '—'}</TableCell>
@@ -183,6 +182,7 @@ function Wasted({ rows }: { rows: WastedRun[] }) {
                 </TableCell>
                 <TableCell className="font-mono">
                   {w.step} · #{w.attempt}
+                  {w.retry ? ` · retry ${w.retry}` : ''}
                 </TableCell>
                 <TableCell className="min-w-48 whitespace-normal [overflow-wrap:anywhere]" title={WHY[w.kind]}>
                   {w.kind === 'failed' ? `failed: ${w.error}` : w.kind}
@@ -193,7 +193,7 @@ function Wasted({ rows }: { rows: WastedRun[] }) {
           </TableBody>
         </Table>
       </div>
-      {rows.length > ROWS && <p className="m-0 text-xs text-muted-foreground">{rows.length - ROWS} more not shown</p>}
+      {more > 0 && <p className="m-0 text-xs text-muted-foreground">{more} more not shown</p>}
     </>
   );
 }

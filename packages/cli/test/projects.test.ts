@@ -148,6 +148,18 @@ test("a card counts the runs in the project's repo by status, and what the last 
   assert.equal(view.weekSpendUsd, 3.5);
 });
 
+test("the last seven days are the same seven calendar days as the Cost page's", () => {
+  const r = repo();
+  const p = value(createProject(temp(), flows(), { type: 'software', name: 'Api', repoPath: r }));
+  const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
+  const run = (name: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder: r, status: 'done', spentUsd, inbox: 0 });
+  const [view] = viewProjects([p], [
+    run('2026-11-06T00-30-00-delivery', 1), // six calendar days ago, early: inside, though more than 6 x 24 h + 11 h ago
+    run('2026-11-05T23-30-00-delivery', 10), // seven calendar days ago, late: outside, though under 168 h ago
+  ], temp(), APP_DEFAULTS, now);
+  assert.equal(view.weekSpendUsd, 1);
+});
+
 test("a nested project's runs count only for it", () => {
   const fake = (id: string, repoPath: string): Project => ({ id, name: id, slug: id, repoPath, defaultFlow: null, baseBranch: null, createdAt: '', type: 'software', source: { kind: 'local' }, overrides: {} });
   const outer = fake('outer', join(tmpdir(), 'lr-no-such', 'outer'));

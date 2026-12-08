@@ -782,7 +782,6 @@ The page refreshes every 10 seconds. `GET /api/costs?days=7|30|90&project=<slug>
 
 - **Built 2026-12-08** at `/costs`, from `GET /api/costs` (`packages/cli/src/costs.ts`).
 - **Not built:** spend per step definition, per model × effort, cost per finished task by flow version ([[Spend Rollups]]), and a rate table ([[Pricing Service]]).
-- **Calendar days here, 168 hours on the project page.** The two "last 7 days" figures can differ by part of a day.
 - Known small gaps are in [[Deferred Work#Cost page]].
 
 ### Related notes

@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
-import { budgetState, monthName, monthOf } from './budget.ts';
+import { budgetState, dayOf, monthName, monthOf, windowDays } from './budget.ts';
 import { expandHome, isDir, isFile, writeJsonFile } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
@@ -362,7 +362,6 @@ const unread = (run: string): AnalysisView => ({ run, status: 'failed', spentUsd
 /** Until a caller passes `knowledgeView`, likewise. */
 const unbuilt = (p: Project, kn: Knowledge): KnowledgeView => (!kn.graphify && !kn.serena ? { status: 'off' } : p.knowledgeBuild ? { status: 'failed', error: 'not read' } : { status: 'never' });
 
-const WEEK_MS = 7 * 24 * 3600 * 1000;
 /** A run folder's name starts with its local start time, `2026-11-12T13-32-04`. */
 export const startOf = (run: string) => {
   const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)-(\d\d)/.exec(run);
@@ -430,13 +429,14 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
  * a knowledge build (`knowledgeView`): they are passed in, because importing them here would loop back through
  * `flow-logs.ts` and `isolation.ts` to this module.
  */
-// ponytail: "this week" is the last seven days, and a run's whole cost counts on the day it started (Projects OQ 11)
+// ponytail: "this week" is the last seven calendar days, as on the Cost page, and a run's whole cost counts on the day it started (Projects OQ 11)
 export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt): ProjectView[] {
+  const week = new Set(windowDays(7, now));
   return projects.map((p) => {
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
     const counts: ProjectView['runs'] = {};
     for (const r of mine) counts[r.status] = (counts[r.status] ?? 0) + 1;
-    const weekSpendUsd = mine.filter((r) => now - startOf(r.name) < WEEK_MS).reduce((n, r) => n + r.spentUsd, 0);
+    const weekSpendUsd = mine.filter((r) => week.has(dayOf(startOf(r.name)))).reduce((n, r) => n + r.spentUsd, 0);
     const month = monthOf(now);
     const monthSpendUsd = projectSpendUsd(runs, projects, p.id, month);
     const resolved = resolveSettings(app, p.type, p.overrides);

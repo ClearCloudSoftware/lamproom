@@ -495,16 +495,11 @@ From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/specs/2026-12-06-costs-page-design.md`. Left open:
 
 1. **A run's whole cost counts on the day it started.** A run that paused for days books its later spend on its first day, as the budget books it in its first month (Budget open question 1, D-4).
-2. **Calendar days here, 168 hours on the project page.** The "last 7 days" on `/costs` and on the project page can differ by part of a day.
 3. **Claude's live price is a list price by family.** A Claude model outside `haiku`, `sonnet` and `opus` shows as without a live price, and the burn rate leaves it out. The Pricing Service design is the fix.
 4. **Each poll reads every run folder**, plus the whole log of each live agent run, every 10 s. This is fine at hundreds of runs and logs of a few MB (Budget deferred findings).
 5. **OpenCode's $0 for a model it can't price counts as free**, in spend and in the burn rate. The run warns about it as it ends (`flow-exec.ts`). A rate table, or OpenRouter's own price list, would fix it.
 8. **From the final review (minors, left as they are):**
    - A `state.json` record without `id`, `step` or `attempt` adds its cost to the budget (`listRuns`) but not to `/costs` (`spendOf`). The engine never writes one, and an agent that can write the file can lower a cost anyway.
-   - Infra retries of one attempt show as identical `step · #1` rows; the run page's `retry n` label isn't shown.
-   - recharts resolved `react-is` 16 under React 19. The chart works, but a `Bar` wrapped in a fragment would vanish silently. Pin `react-is` to the React version.
-   - shadcn's chart legend and tooltip swatches keep `rounded-[2px]` (`components/ui/chart.tsx`).
-   - `/api/costs` sends every wasted step run while the page shows 50. Slice on the server once lists grow.
 
 ## SDLC flow
 
