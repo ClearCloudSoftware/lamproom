@@ -1,10 +1,10 @@
 ---
-tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design, execution, sandboxing]
+tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design, execution, sandboxing, cost-and-control]
 ---
 
 # Running agent work in Lamproom
 
-This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
+This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing, and ends with what the runs cost. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
 
 > [!note] Design versus build
 > Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. Where a note and the code disagree, the code-checked note wins.
@@ -51,6 +51,7 @@ Start by checking your machine, then follow one step from recipe to process:
 4. [Agent Providers](#agent-providers): how each agent step launches.
 5. [Capability Library](#capability-library): the plugin skills a step uses.
 6. [Sandboxing](#sandboxing): where the process runs.
+7. [Cost](#cost): what your runs spent, what is burning now, and what was thrown away.
 
 ## Check your machine
 
@@ -735,3 +736,57 @@ A Normal project already runs each step in a local container (`lamproom:cli`) wi
 - [[Sandbox Mounts|What is mounted, read-only, and never mounted]]
 - [[Sandboxing Open Questions|Every gap and contradiction in the sources]]
 
+## Cost
+
+The **Cost** page (`/costs`, in the rail's All projects scope) shows what your runs spent per day, what the agents running now spend per hour, and which step runs were thrown away. It reads the run folders, the same source as a project's monthly budget, so its numbers for a project agree with the budget's.
+
+### Key concepts
+
+| Term | Meaning |
+|---|---|
+| Spent | The sum of a run's step runs' `costUsd` in its `state.json`. A cost that isn't a positive number counts as $0, because an agent on a Trusted project can write that file. |
+| Kept | Spend on step runs that aren't wasted. |
+| Wasted | Spend on step runs the engine marked `wasted` ([[#Execution]], *Wasted spend*). Runs that **Fail the flow** stops aren't wasted. |
+| Burn rate | What the agent step runs going now spent in the last 10 minutes, per hour. |
+| Unpriced | A step run whose `costUsd` is `null`: a Claude run stopped before its result. It counts as $0, and the page says how many the window has. |
+| Without a live price | A live agent run with tokens but no price: a Claude model outside the `haiku`, `sonnet` and `opus` families. The burn rate leaves it out. |
+
+### How it works
+
+- **A run's whole cost counts on the day it started**, in local time, read from its folder name. The project budget counts its month and the project page its last seven days the same way, so the figures agree. A run that pauses for days books its later spend on its first day.
+- **Why a step run was wasted** comes from its record:
+
+  | Shown as | Record | Cause |
+  |---|---|---|
+  | `failed: <error>` | `wasted: true` and any other `error` | An infra or setup failure ended it. |
+  | `interrupted` | `wasted: true, error: 'interrupted'` | Stopped, or cut off by a crash, before it ended. |
+  | `redone` | `wasted: true` with no `error`, or `error: 'superseded'` | A rework, an escalation or a **Retry this step** at a verdict gate discarded it; `superseded` is a run still going when the rework came. |
+
+  A wasted step run that cost nothing (a shell step, or one that never launched) isn't listed.
+- **The burn rate** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run is live when its record says `live`, it isn't `queued`, and its run's host is alive (`running` or `waiting`). Shell steps aren't agents. A step run's cost at a moment is its last `usage` event's `costUsd` up to then, which OpenCode reports as it runs. Claude reports cost only with its result, so until then it is priced from tokens at list price by family (`packages/cli/src/live-cost.ts`, which the run page's footer uses too). Before any tokens, the cost is 0. A run waiting at a gate or a question adds nothing, so the rate falls to $0 when agents wait on you.
+- **OpenCode's own figure is taken as given**, including the $0 it reports for a model it can't price; the run warns about that as it ends.
+- **Only the app's `runs/` folder is read.** A run started elsewhere isn't counted.
+
+### Configure and use
+
+1. Click **Cost** in the rail (All projects scope).
+2. Pick **All runs** or one project, and **7 days**, **30 days** or **90 days** (the default is 30, today included). The URL keeps both (`/costs?days=7&project=api`), so a link opens the same view.
+3. Read the figures: **Burn now**, **Today**, **Last N days**, and **Wasted** with its share of spend. The bars show each day's kept spend in grey with wasted in brick on top; hover a bar for its figures.
+4. Click a row's run in **Wasted runs** to open it, or its project to open the project. The table lists the 50 costliest wasted step runs and says how many more there are.
+
+The page refreshes every 10 seconds. `GET /api/costs?days=7|30|90&project=<slug>` serves it, on localhost only; a project that doesn't exist answers 404 `no project <slug>`, and another window answers 400.
+
+### Limits and status
+
+- **Built 2026-12-08** at `/costs`, from `GET /api/costs` (`packages/cli/src/costs.ts`).
+- **Not built:** spend per step definition, per model × effort, cost per finished task by flow version ([[Spend Rollups]]), and a rate table ([[Pricing Service]]).
+- **Calendar days here, 168 hours on the project page.** The two "last 7 days" figures can differ by part of a day.
+- Known small gaps are in [[Deferred Work#Cost page]].
+
+### Related notes
+
+- [[Costs Page|What the screen must show, from the sources]]
+- [[Wasted Spend|What counts as wasted]]
+- [[Live Cost|Pricing a run before its result]]
+- [[Spend Rollups|The rollups still to build]]
+- The design: `docs/superpowers/specs/2026-12-06-costs-page-design.md`

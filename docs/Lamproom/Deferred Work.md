@@ -34,6 +34,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Real runs]]
 - [[#Inbox]]
 - [[#Docker egress proxy leftovers]]
+- [[#Cost page]]
 
 ## Run flow engine
 
@@ -511,3 +512,23 @@ From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 - **The real keys show in `docker inspect`.** The proxy container gets them by name (`-e NAME`), so its `Config.Env` holds the values. A box can't run `docker inspect`, but anyone with Docker access on this machine can.
 - **The Ollama forward goes around `egress: []`.** It is raw TCP to this machine's Ollama, so a box in a run with a local-model step can make Ollama `pull`, `push` or `create` against any registry. Fix: an HTTP route with no credential and an allow-list of the Ollama calls OpenCode makes, once they are recorded (the spike covered OpenRouter only) (`run-proxy.ts`, `flow-run.ts` `proxyFor`).
 - **Two of the second review's fixes have no lasting test.** That a silent proxy lives on was checked once with a script on 2026-12-07, on Docker Desktop for macOS only: a run paused 17 seconds kept its proxy, and a `docker run` client killed with `SIGKILL` took it down within a second. Nothing catches a silence timer added back. And no test runs a docker flow in its own image with checks only, which shouldn't need `lamproom:cli`: `RunDeps` has no stand-in for running a step, so the test would start a real container and Docker would try to pull the image (`packages/cli/test/flow-run.test.ts`).
+
+## Cost page
+
+Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/specs/2026-12-06-costs-page-design.md`. Left open:
+
+1. **A run's whole cost counts on the day it started.** A run that paused for days books its later spend on its first day, as the budget books it in its first month (Budget open question 1, D-4).
+2. **Calendar days here, 168 hours on the project page.** The "last 7 days" on `/costs` and on the project page can differ by part of a day.
+3. **Claude's live price is a list price by family.** A Claude model outside `haiku`, `sonnet` and `opus` shows as without a live price, and the burn rate leaves it out. The Pricing Service design is the fix.
+4. **Each poll reads every run folder**, plus the whole log of each live agent run, every 10 s. This is fine at hundreds of runs and logs of a few MB (Budget deferred findings).
+5. **OpenCode's $0 for a model it can't price counts as free**, in spend and in the burn rate. The run warns about it as it ends (`flow-exec.ts`). A rate table, or OpenRouter's own price list, would fix it.
+6. **Found while planning: `readRun` throws on a `state.json` whose `runs` isn't an array**, so the run page fails on that folder. `listRuns` already guards it (pinned by a test on this branch); `readRun` (`flow-logs.ts`) needs one line.
+7. **`pnpm lint` fails on `dev`** (77 problems before this branch, mostly `no-explicit-any` in tests and `flow-logs.ts`). The branch adds none, but two moved with `totalsOf` into `live-cost.ts`.
+8. **From the final review (minors, left as they are):**
+   - A `state.json` record without `id`, `step` or `attempt` adds its cost to the budget (`listRuns`) but not to `/costs` (`spendOf`). The engine never writes one, and an agent that can write the file can lower a cost anyway.
+   - A `usage` event with string token counts makes `totalsOf` join strings instead of adding numbers, which inflates **Burn now**. Coerce the counts with `Number(...) || 0` in `live-cost.ts`.
+   - Infra retries of one attempt show as identical `step · #1` rows; the run page's `retry n` label isn't shown.
+   - recharts resolved `react-is` 16 under React 19. The chart works, but a `Bar` wrapped in a fragment would vanish silently. Pin `react-is` to the React version.
+   - shadcn's chart legend and tooltip swatches keep `rounded-[2px]` (`components/ui/chart.tsx`).
+   - `/api/costs` sends every wasted step run while the page shows 50. Slice on the server once lists grow.
+

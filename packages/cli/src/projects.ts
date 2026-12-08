@@ -356,13 +356,16 @@ export const realOr = (path: string) => {
   }
 };
 
+/** The project a run in `folder` belongs to: the innermost holding its real folder. The one rule the budget, the project page and the Cost page share. */
+export const runOwner = <P extends Pick<Project, 'repoPath'>>(projects: P[], folder: string) => ownerOf(projects, realOr(folder));
+
 /**
  * What the project `projectId`'s runs that started in `month` (`'2026-11'`, `budget.ts`) have spent, the run named
  * `except` left out. A run counts toward the innermost project holding its folder (`ownerOf`).
  */
 export function projectSpendUsd(runs: RunSummary[], projects: Pick<Project, 'id' | 'repoPath'>[], projectId: string, month: string, except?: string): number {
   return runs
-    .filter((r) => r.name !== except && monthOf(startOf(r.name)) === month && ownerOf(projects, realOr(r.folder))?.id === projectId)
+    .filter((r) => r.name !== except && monthOf(startOf(r.name)) === month && runOwner(projects, r.folder)?.id === projectId)
     .reduce((n, r) => n + r.spentUsd, 0);
 }
 
@@ -408,7 +411,7 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
 // ponytail: "this week" is the last seven days, and a run's whole cost counts on the day it started (Projects OQ 11)
 export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt): ProjectView[] {
   return projects.map((p) => {
-    const mine = runs.filter((r) => ownerOf(projects, realOr(r.folder))?.id === p.id); // the innermost project owns a run, as projectSpendUsd counts it
+    const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
     const counts: ProjectView['runs'] = {};
     for (const r of mine) counts[r.status] = (counts[r.status] ?? 0) + 1;
     const weekSpendUsd = mine.filter((r) => now - startOf(r.name) < WEEK_MS).reduce((n, r) => n + r.spentUsd, 0);

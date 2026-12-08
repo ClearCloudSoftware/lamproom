@@ -52,6 +52,8 @@ The monitor topbar's `burn /hr` and the inbox panel's `costing you $/hr` are a r
 
 Real runs are not priced by the minute. No source defines burn for real data. **Proposal** (from Monitor Open Questions #15): Σ over running runs of (cost added in the last *N* minutes) × 60 / *N*. See [[Cost And Control Open Questions]] #3.
 
+*As built (2026-12-08):* the Cost page's **Burn now** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run's cost at a moment is its last `usage` event's `costUsd` up to then (OpenCode), else an estimate from its tokens at list price by family (Claude), else 0 before any tokens (`packages/cli/src/costs.ts` `burnOf`, `live-cost.ts` `liveCostUsd`). See [[Running Agent Work#Cost]].
+
 The monitor guide's reason for showing it: *"To know what leaving the board running will cost you while you make coffee."* And the rate table's comment: *"Four agents at once is not a small number — that's the point of showing it."*
 
 ## When the number stops
