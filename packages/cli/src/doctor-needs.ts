@@ -4,8 +4,7 @@
  * doctor (`doctor.ts`) turns each need into how a broken check counts: `yes` fails, `new` and `no` only warn.
  */
 import { readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { appSettingsProblem, readAppSettings } from './app-settings.ts';
 import { isDir, type ModelRules } from './config.ts';
 import { agentNeeds, loadFlow, NEEDS, type Sandbox } from './flow-config.ts';
@@ -48,10 +47,6 @@ export interface Needs {
   /** Check id → why it is needed, as shown beside it. */
   why: Record<string, string>;
 }
-
-/** The flows folder for the CLIs: `LAMPROOM_FLOWS_DIR`, else `flows/` in the app's folder (as `defaultDataDir`). */
-export const defaultFlowsDir = () =>
-  process.env.LAMPROOM_FLOWS_DIR ? resolve(process.env.LAMPROOM_FLOWS_DIR) : resolve(dirname(fileURLToPath(import.meta.url)), '../../../flows');
 
 const FLOW_NEEDS = Object.entries(NEEDS) as [FlowNeed, (typeof NEEDS)[FlowNeed]][];
 

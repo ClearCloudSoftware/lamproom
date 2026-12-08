@@ -9,6 +9,17 @@ pnpm lr-doctor          # what your projects need, what's up, and how to fix wha
 pnpm -s lr-doctor --json   # the same report as JSON (-s: without pnpm's own banner); exit 0 ready, 1 something needed is broken, 2 bad argument
 ```
 
+## Projects and runs from a terminal
+
+```bash
+pnpm lr-project add ~/code/app --trust trusted   # register a repo; lr-run-flow runs only in a project's repo
+pnpm lr-project list | set <project> … | remove <project> --yes
+pnpm lr-inbox                                    # what waits on you, each with the command that answers it
+pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>]
+```
+
+These commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM_RUNS_DIR`), so a terminal and the app can steer the same run. `--json` prints what the app's routes return; add `-s` (`pnpm -s`) to drop pnpm's banner. Exit 0 means done, 1 refused (with why), and 2 a bad argument. Only a run started with `--page`, as the app starts its runs, takes answers from another terminal.
+
 ## The flow designer
 
 ```bash

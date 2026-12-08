@@ -16,6 +16,7 @@
 - `pnpm test:packages` and `pnpm typecheck:packages`: package tests and types. `pnpm test:app`: app tests. `pnpm lint`.
 - `pnpm test:live` calls real providers: OpenRouter costs money and Claude uses the subscription login. Run it only when asked.
 - `pnpm lr-run-flow <flow.yaml>`: run a flow from the CLI.
+- `pnpm lr-project`, `pnpm lr-runs`, `pnpm lr-inbox`: register projects and steer runs from a terminal; `--json` for scripts.
 - `pnpm db:generate --name <what>` after changing `packages/cli/src/schema.ts`: writes a migration into `packages/cli/drizzle/` (SQLite at `<data>/lamproom.db`); the app applies it on its next start.
 
 ## UI

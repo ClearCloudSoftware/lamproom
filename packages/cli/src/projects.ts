@@ -292,17 +292,23 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
   return { ok: true, value: projects[at] };
 }
 
+/** A run with a host still at it (the runs page's LIVE); a paused run can be resumed under any project. */
+const LIVE = new Set<RunStatus>(['starting', 'running', 'queued', 'waiting']);
+
 /**
- * Forgets the project and its memory; its repo, runs and `.lamproom.yaml` stay where they are. The memory goes first:
- * a store that cannot be written leaves the project in place, not its notes orphaned.
+ * Forgets the project and its memory: 404 when there is none, 409 while `runs` has a live run in its repo; its repo,
+ * runs and `.lamproom.yaml` stay where they are. The memory goes first: a store that cannot be written throws and
+ * leaves the project in place, not its notes orphaned. The caller lists the runs (listRuns), as for projectSpendUsd.
  */
-export function removeProject(dataDir: string, id: string): boolean {
+export function removeProject(dataDir: string, id: string, runs: RunSummary[]): Result<Project> {
   const projects = readProjects(dataDir);
-  const kept = projects.filter((p) => p.id !== id);
-  if (kept.length === projects.length) return false;
+  const p = projects.find((x) => x.id === id);
+  if (!p) return fail(404, 'no such project');
+  const live = runs.filter((r) => LIVE.has(r.status) && owns(p, r.folder)).length;
+  if (live) return fail(409, `${live} of its runs ${live === 1 ? 'is' : 'are'} still going; stop ${live === 1 ? 'it' : 'them'} first`);
   forgetAll(dataDir, id);
-  writeProjects(dataDir, kept);
-  return true;
+  writeProjects(dataDir, projects.filter((x) => x !== p));
+  return { ok: true, value: p };
 }
 
 // Plain git: the scratch repo is one Lamproom makes here, before any run.

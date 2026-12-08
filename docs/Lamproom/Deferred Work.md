@@ -36,6 +36,8 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Docker egress proxy leftovers]]
 - [[#Cost page]]
 - [[#SDLC flow]]
+- [[#Command line]]
+- [[#Checks]]
 
 ## Run flow engine
 
@@ -518,6 +520,7 @@ From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 - **The real keys show in `docker inspect`.** The proxy container gets them by name (`-e NAME`), so its `Config.Env` holds the values. A box can't run `docker inspect`, but anyone with Docker access on this machine can.
 - **The Ollama forward goes around `egress: []`.** It is raw TCP to this machine's Ollama, so a box in a run with a local-model step can make Ollama `pull`, `push` or `create` against any registry. Fix: an HTTP route with no credential and an allow-list of the Ollama calls OpenCode makes, once they are recorded (the spike covered OpenRouter only) (`run-proxy.ts`, `flow-run.ts` `proxyFor`).
 - **Two of the second review's fixes have no lasting test.** That a silent proxy lives on was checked once with a script on 2026-12-07, on Docker Desktop for macOS only: a run paused 17 seconds kept its proxy, and a `docker run` client killed with `SIGKILL` took it down within a second. Nothing catches a silence timer added back. And no test runs a docker flow in its own image with checks only, which shouldn't need `lamproom:cli`: `RunDeps` has no stand-in for running a step, so the test would start a real container and Docker would try to pull the image (`packages/cli/test/flow-run.test.ts`).
+- **`egress-proxy.test.ts` fails about half its runs.** The test *listenHost binds CONNECT, the routes and the forwards to that address only* (`packages/adapters/test/egress-proxy.test.ts:461`) ends before an `ECONNRESET` from one of its sockets arrives. `node:test` then fails the whole file on that uncaught exception, though every assertion passed. Two of four runs failed on macOS on 2026-12-08, one of them in a full `pnpm test:packages`. The reset likely comes from `reach()` destroying its socket just after connecting to the forward the test opened. Nobody has checked whether the proxy's forward or the test lacks the error listener.
 
 ## Cost page
 
@@ -549,3 +552,74 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 5. **The review is read-only.** It reads the diff and the check's output; nothing runs the app or its UI. On a repo without tests, such as the demo app, the check is only lint and a typecheck.
 6. **The review's base branch is `main` unless the agent works out another.** The flow doesn't know the project's base branch, so the prompt names `main` and asks for the branch the task's branch started from otherwise.
 
+## Command line
+
+What the app can do that the `lr-*` commands can't, from a review of the app's 59 API routes on 2026-12-08. Every route wraps a function in `packages/cli/src/`, so each item below is a thin command once a use for it appears. The first group, `lr-project`, `lr-runs` and `lr-inbox`, is built on `feature/cli-projects-and-runs` (plan: `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md`). Alex left the rest for later.
+
+### Decisions in lr-project, lr-runs and lr-inbox
+
+These are Claude's calls while building, open to Alex's review.
+
+1. **Three scripts with subcommands.** `lr-project add | list | set | remove`, `lr-runs list | show | stop | pause | answer`, and `lr-inbox`, with no `lr` dispatcher. The code is in `packages/cli/src/project-cli.ts` and `runs-cli.ts`.
+2. **Exit codes as `lr-doctor` uses them.** 0 done, 1 refused (one line, `lr-<name>: <why>`, on stderr), 2 a bad argument, 130 Ctrl+C at a question.
+3. **Reads print text, or with `--json` what the code behind the app's pages returns.** That is `listRuns`, `readRun` and `readInbox`. `lr-project list --json` prints each project record with its resolved `settings`. Writes print `-- ` lines.
+4. **Every row prints on one line, through `printableLine`.** Agents in Trusted runs can write run folders and `projects.json`. Text from them can't drive the terminal, or start a line that looks like one of the commands' own `→ pnpm …` hints. JSON output keeps its own line breaks.
+5. **A project is named by its slug or its id.**
+6. **`add` registers software projects only**, the one type offered. A project is named after its repo folder unless `--name` gives a name.
+7. **`set` covers trust, the monthly budget and the check command.** It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A new budget keeps the alert and on-limit values it resolves to now.
+8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going in the runs folder it reads; that check moved from the route into `removeProject`.
+9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
+10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. In `show` and `answer`, an ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers. A paused run's leftover ask files get no answer hint, because `answerAsk` would refuse an answer to them.
+11. **Answers go through the answer files**, through `answerInLamproom`, which the page's route also calls, so Slack's message says *Answered in Lamproom*. Gap 19 of the software-factory note (answers only through the host's broker) would change this.
+12. **No `start` or `resume` in `lr-runs`.** `show`, `stop`, `pause`, `answer` and `lr-inbox` print `pnpm lr-run-flow --resume <run folder>`, quoted the way `lr-run-flow` quotes it.
+13. **A Trusted run's agent can answer its own gate.** `lr-runs answer --answers` is made for scripts and agents, and nothing tells an agent from a person. Such an agent could already write the answer file itself, so the command opens no new way in. A gate holds against a Trusted agent only once answers go through the host's broker (gap 19).
+
+Known limits:
+
+- **Two processes write `escalations.json`.** `lr-runs answer` closes the ask's Slack record from its own process, while the app's escalation tick writes the same file. Each write reads the file, changes it and renames a new copy into place, with no lock. The file is never torn, but in the instant both write, one update can be lost. At worst, Slack says *No longer waiting* instead of *Answered in Lamproom*, or posts another waiting question twice.
+- **`LAMPROOM_DATA_DIR` and `LAMPROOM_FLOWS_DIR` resolve from the repo root**, as in `lr-doctor` and `lr-run-flow`, while `LAMPROOM_RUNS_DIR` resolves from where pnpm ran. A relative data folder given in a subfolder points into the repo root.
+- **`projects.json` has another writer.** `lr-project add`, `set` and `remove` read, change and rewrite it, with no lock, while the app's scheduler may do the same. The list of writers at `projects.ts:71` doesn't name them. A `set` that races a knowledge build can be lost after it printed success.
+- **`remove` sees only the runs in the folder it reads**, as the app's **Remove** does. A run that `lr-run-flow` keeps in another runs folder doesn't stop the removal.
+- **Suggested commands quote paths for POSIX shells.** A path with a space prints in single quotes, as in `lr-run-flow`'s own hint. cmd.exe doesn't understand single quotes, so on Windows you quote such a path yourself.
+
+Minor findings from the branch's final review (2026-12-08), left for later:
+
+- **An early `lr-project add` means Scratch is never seeded.** The app seeds the Scratch project only while `projects.json` doesn't exist (`seedOnce`, `projects.ts`), and `add` creates that file. Step 2 of *Running Agent Work* still offers Scratch. Either `lr-project` seeds first, or step 2 says that only the app's first look makes Scratch.
+- **`add --check-command` is dropped without a word** when the repo's `.lamproom.yaml` doesn't parse, because `createProject` skips the write. `add` never prints the check command. It could print `-- check command: …` afterwards, as `set` does.
+- **`add` expands only `~/`.** `~\code\app` (cmd.exe) and a bare `~` are taken as folder names; `expandHome` (`config.ts`) handles all three.
+- **Wrong advice when a run's host dies while you answer.** You get `answerAsk`'s "start it with --page"; the paused run's `--resume` hint would be right.
+- **`answer` waits for Slack's repaint** before it prints `-- answered`, although the answer is already written. When Slack is unreachable, that's up to 15 seconds. It could print first, then wait.
+- **`docs/Development.md` overstates `--json` for projects.** `lr-project list --json` prints project records with their `settings`, not what the projects route returns.
+- **Small duplications.**
+  - `shown` in `runs-cli.ts` copies `arg` in `flow-run.ts`.
+  - The live-status set is in `projects.ts`, `flow-logs.ts` and `inbox.ts`.
+  - `openAsks` sorts an ask without a time as `NaN`, where the inbox ranks it.
+  - `--budget-usd 0x10` is accepted as $16.
+- **No test covers the DELETE route's mapping** of `removeProject`'s result (`app/api/projects/[id]/route.ts`).
+
+### Commands to add when needed
+
+- **Workspaces.** `lr-workspace list | diff | update | land` over `listWorkspaces`, `diffOf`, `updateFromBase`, `dryRun` and `land` (`packages/cli/src/workspace-git.ts`), with `lr-clean-workspace` folded in as `clean`. Landing checks what plain git doesn't, such as no run still going in the workspace and a clean tree. That matters once landing is automated.
+- **Skills library.** `lr-library list | add <git url> | check | remove <name>` over `listPlugins`, `previewPlugin` then `installPreview`, `checkUpdates` and `removePlugin` (`library.ts`). Without it, a flow that names a library skill fails on a machine set up without a browser.
+- **App settings.** `lr-settings show | set '<json>'` over `readAppSettings` and `updateAppSettings` (`app-settings.ts`), for *Runs at once*, the default trust, the approved OpenCode models and draft mode.
+- **Markdown backlog import.** `lr-import markdown <file> --project <project>` over `startBacklogImport` (`backlog-import.ts`). There are two catches. The server marks every running import as failed when it starts (`failRunningImports`, `instrumentation-node.ts`), so a restart would cut off an import a command is running. And the command must wait on its importer run, as the page polls `GET /api/imports/<id>`.
+- **Jira import.** It needs the API-token credential (`POST /api/jira/credentials`) first. Its guard against importing one project twice at once (`runningImports`, `app/api/import/jira/route.ts`) lives in the server process, so a command and the app could both import at the same time.
+- **Dismissing a paused run.** `lr-runs dismiss` over `dismissRun` (`flow-logs.ts`) would take its gates out of the inbox, as the inbox page's **Dismiss** does.
+- **The project settings `lr-project set` leaves out.** Escalation, memory, knowledge, draft, limits, network hosts and saved approvals (`updateProject`, `projects.ts`).
+- **Project memory.** Listing and forgetting a project's memories (`readMemories`, `forgetMemory` and `forgetAll` in `memory.ts`).
+
+### Kept in the app
+
+These are Claude's calls from the same review, open to Alex's review. None of them needs a command, for the reason given.
+
+- **Page plumbing.** The two event streams (`/api/runs/[run]/events`, `/api/inbox/events`), the previews (`/api/workspace-preview`, `/api/jira/preview`, `/api/library/preview`) and the clone target (`GET /api/projects/clone`) exist to serve the pages.
+- **The flow designer, prompts and versions** (`/api/flows/*`, `/api/prompts`). Edit the YAML and prompt files in an editor; `lr-run-flow --check` and `--mermaid` already check and draw a recipe.
+- **Run logs, artifacts and the built diff** (`/api/runs/[run]/logs`, `artifact`, `built`). They are files in the run folder; `lr-runs show` lists the artifacts and the patch.
+- **GitHub and cloning** (`/api/github/*`, `/api/projects/clone`). Use `gh auth status`, `gh repo list`, `gh auth switch` and `gh repo clone`, then `lr-project add`.
+- **The Claude token and the OpenRouter key** (`/api/claude/token`, `/api/openrouter/key`). Export `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` where Lamproom runs; `lr-doctor` says when one is missing.
+- **What needs the running server.** This covers the Slack tokens and the Slack connection (`/api/slack`), Jira's OAuth sign-in and its callback, and starting a repo analysis or a knowledge build (`/api/projects/[id]/analysis`, `knowledge`), which the server's scheduler also starts.
+- **Agent and model lists** (`/api/agents`, `/api/agents/models`, `/api/models`). `lr-doctor` checks the agent CLIs, and the lists serve the settings forms.
+
+## Checks
+
+- **`pnpm lint` fails on dev:** 58 errors and 19 warnings in 29 files, counted on 2026-12-08 when `feature/cli-projects-and-runs` merged in. They are the same 77 problems as the Cost page's item 7; none are in that branch's files. Most are `no-explicit-any` (48) and `no-require-imports` (7). Three are React hook rules in app pages, and these can be real bugs, not only style: `set-state-in-effect` in `app/flows/prompt-editor.tsx:18` and `app/settings/connections/tasks/jira/JiraPage.tsx:121`, and `purity` in `app/runs/run-view.tsx:109`. Until they are fixed, check a change by linting the files it touches (`pnpm exec eslint <files>`).
