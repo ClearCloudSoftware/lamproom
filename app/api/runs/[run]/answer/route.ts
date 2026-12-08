@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { closedText, noteAnswered } from '../../../../../packages/cli/src/escalation.ts';
-import { answerAsk } from '../../../../../packages/cli/src/flow-logs.ts';
+import { answerInLamproom } from '../../../../../packages/cli/src/escalation.ts';
 import { body, dataDir, refused, runsDir } from '../../../flows/local.ts';
 
 const Answer = z.object({ id: z.string().regex(/^[\w-]+$/), answers: z.record(z.string(), z.unknown()) });
@@ -12,8 +11,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ run
   const { run } = await params;
   const input = Answer.safeParse(await body(request));
   if (!input.success) return Response.json({ error: 'send { id, answers }' }, { status: 400 });
-  const why = answerAsk(runsDir(), run, input.data.id, input.data.answers);
-  if (why) return Response.json({ error: why === 'already answered' ? (closedText(dataDir(), runsDir(), run, input.data.id) ?? 'Already answered in Lamproom.') : why }, { status: 409 });
-  void noteAnswered(dataDir(), runsDir(), run, input.data.id, input.data.answers, 'Lamproom');
+  const r = answerInLamproom(dataDir(), runsDir(), run, input.data.id, input.data.answers);
+  if ('error' in r) return Response.json({ error: r.error }, { status: 409 });
+  void r.noted; // Slack's repaint finishes after the reply
   return Response.json({ ok: true });
 }

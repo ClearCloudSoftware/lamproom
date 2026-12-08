@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PageAsk } from '../src/ask/page.ts';
 import { answerAsk } from '../src/flow-logs.ts';
-import { escalationHost, escalationTick, forgetTokenRefusal, noteAnswered, onInteraction, readEscalations, slackProblems, startEscalation } from '../src/escalation.ts';
+import { answerInLamproom, escalationHost, escalationTick, forgetTokenRefusal, noteAnswered, onInteraction, readEscalations, slackProblems, startEscalation } from '../src/escalation.ts';
 import { removeSlack, saveSlackTokens } from '../src/slack.ts';
 import { fakeSlack, type FakeSlack, until } from './fake-slack.ts';
 
@@ -246,6 +246,20 @@ test("the page's answer repaints the message; a late Answer click says so", () =
     assert.equal(v.body.view.submit, undefined);
     await escalationTick(data, runs, { now: AT + 7 * MIN, base: slack.base, log });
     assert.equal(slack.of('chat.update').length, 1); // painted once
+  }));
+
+test('answering in Lamproom writes the answer and repaints Slack; a second answer says who was first', () =>
+  withSlack(async (slack) => {
+    const { data, runs } = setup();
+    saveSlackTokens(data, { bot: BOT });
+    await escalationTick(data, runs, { now: AT + 5 * MIN, base: slack.base, log });
+    const r = answerInLamproom(data, runs, RUN, '1700-0', { decision: 'retry', note: '' }, slack.base);
+    assert.ok('noted' in r);
+    await r.noted;
+    assert.deepEqual(JSON.parse(readFileSync(join(runs, RUN, 'answers', '1700-0.json'), 'utf8')), { decision: 'retry', note: null });
+    assert.match(texts(slack.of('chat.update')[0].body.blocks), /Answered in Lamproom/);
+    assert.deepEqual(answerInLamproom(data, runs, RUN, '1700-0', { decision: 'approve' }, slack.base), { error: 'Already answered in Lamproom.' });
+    assert.deepEqual(answerInLamproom(data, runs, RUN, 'nope', { decision: 'approve' }, slack.base), { error: 'that question is no longer open' });
   }));
 
 test('an answer that lands while the post is in flight keeps its source', () =>

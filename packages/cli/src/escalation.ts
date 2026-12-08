@@ -269,6 +269,17 @@ export async function noteAnswered(dataDir: string, runsDir: string, run: string
   }
 }
 
+/**
+ * Answers the open ask `id` of `run` as the runs page does (`answerAsk`), then closes and repaints its Slack message
+ * (`noteAnswered`, by 'Lamproom'). `error`: why not, for a person; an answer given elsewhere first says where
+ * (`closedText`, else 'Already answered in Lamproom.'). `noted` settles once Slack is told, and never rejects.
+ */
+export function answerInLamproom(dataDir: string, runsDir: string, run: string, id: string, answers: Record<string, unknown>, base?: string): { error: string } | { noted: Promise<void> } {
+  const why = answerAsk(runsDir, run, id, answers);
+  if (why) return { error: why === 'already answered' ? (closedText(dataDir, runsDir, run, id) ?? 'Already answered in Lamproom.') : why };
+  return { noted: noteAnswered(dataDir, runsDir, run, id, answers, 'Lamproom', { base }) };
+}
+
 /** Why `<run>/<id>` can no longer be answered, or undefined while it still can: its host is alive and the ask is there. */
 export function closedText(dataDir: string, runsDir: string, run: string, id: string): string | undefined {
   const c = readEscalations(dataDir).asks[`${run}/${id}`]?.closed;
