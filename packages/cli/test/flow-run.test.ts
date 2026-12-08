@@ -1290,7 +1290,21 @@ test('a failed docker step can be retried with a host let through first; the pro
   assert.deepEqual(JSON.parse(readFileSync(join(s.runDir, 'flow.json'), 'utf8')).config.sandbox.egress, ['registry.npmjs.org']);
 });
 
-test('--resume opens a fresh proxy with the pinned egress', { timeout: 10_000 }, async (t) => {
+test('a docker agent that ends without its output is offered a host before the retry; a failed check is not', async (t) => {
+  const s = normalSetup(t, `${HEAD}steps:\n  plan: { prompt: prompts/plan.md, produces: [plan] }\n  check: { shell: 'exit 1', produces: [check_output] }\nedges:\n  - { from: plan, to: check }\n`, { plan: ['no-output', 'pass'] });
+  const asked: Question[][] = [];
+  s.deps.answer = async (questions) => {
+    asked.push(questions);
+    return asked.length === 1 ? { decision: 'retry', note: null, allow_host: 'example.com' } : { decision: 'fail', note: null, allow_host: null };
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 1, s.out.join('\n'));
+  assert.ok(asked[0].some((q) => q.id === 'allow_host'), JSON.stringify(asked[0]));
+  assert.ok(s.proxy.calls.includes('allow:example.com'), s.proxy.calls.join());
+  assert.equal(asked.length, 2, s.out.join('\n'));
+  assert.ok(!asked[1].some((q) => q.id === 'allow_host'), JSON.stringify(asked[1]));
+});
+
+test('--resume opens a fresh proxy with the pinned egress',{ timeout: 10_000 }, async (t) => {
   const s = normalSetup(t, GATE, { review: ['none'] });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   editPin(s, (c) => void ((c.sandbox as { egress: string[] }).egress = ['registry.npmjs.org']));

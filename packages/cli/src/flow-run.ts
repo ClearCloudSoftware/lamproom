@@ -1075,8 +1075,9 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         options: gate.decisions.map((value) => ({ value, label: DECISION_LABELS[value] })),
       },
       { id: 'note', kind: 'text', prompt: 'Note for the next run (optional)', required: false },
-      // A sandboxed step that failed may have been refused a host: a retry can let the box reach it first.
-      ...((d.box || d.proxy) && gate.decisions.includes('retry') && gate.kind !== 'verdict'
+      // A sandboxed step that failed may have been refused a host: a retry can let the box reach it first. An agent
+      // refused a host often ends without its output, a verdict gate, so those ask too. A docker check runs offline.
+      ...((d.box || (d.proxy && d.config.steps[step]?.kind === 'ai')) && gate.decisions.includes('retry')
         ? [{ id: 'allow_host', kind: 'text' as const, prompt: 'Host to allow before the retry, like registry.npmjs.org (optional)', required: false }]
         : []),
     ];
