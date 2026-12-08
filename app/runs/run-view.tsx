@@ -13,6 +13,7 @@ import type { RunDetail, StepLog } from './api.ts';
 import type { ApiError } from '../flows/api.ts';
 import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
 import type { Entry, Filter, ToolEntry } from './log-lines.ts';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader } from '@/components/loader';
 import { startsRaw } from './artifact-render.ts';
 import { ArtifactText } from './artifact-text.tsx';
@@ -248,6 +249,7 @@ function Log({ run, logs, shown, setTab, questions, now }: { run: RunDetail; log
   const [follow, setFollow] = useState(true);
   const [on, setOn] = useState<Set<string>>(new Set(['said', 'tools', 'errors', 'other']));
   const body = useRef<HTMLDivElement>(null);
+  const tab = shown ? String(shown.run) : ''; // '' with no logs: the empty body still sits in a panel
   const lines = shown?.lines ?? [];
   const entries = entriesOf(lines);
   const step = run.steps.find((s) => s.name === shown?.step);
@@ -265,86 +267,90 @@ function Log({ run, logs, shown, setTab, questions, now }: { run: RunDetail; log
   }, [follow, lines.length, shown?.run, mine.length]);
 
   return (
-    <section className="lg open rv-log" aria-label="Agent logs">
-      <div className="lg-h">
-        <span className="lg-tabs" role="tablist">
-          {logs?.map((l) => (
-            <button key={l.run} type="button" role="tab" aria-selected={l.run === shown?.run} onClick={() => setTab(l.run)}>
-              <i className={`lg-dot ${dot(l, run)}`} />
-              {l.step}
-              {logs.filter((x) => x.step === l.step).length > 1 && <small>#{l.run}</small>}
+    <Tabs asChild value={tab} onValueChange={(v) => setTab(Number(v))} className="gap-0">
+      <section className="lg open rv-log" aria-label="Agent logs">
+        <div className="lg-h">
+          <TabsList className="lg-tabs h-auto! w-auto items-stretch justify-start gap-0 rounded-none bg-transparent p-0 text-foreground">
+            {logs?.map((l) => (
+              <TabsTrigger key={l.run} value={String(l.run)} className="h-auto flex-none rounded-none shadow-none group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none">
+                <i className={`lg-dot ${dot(l, run)}`} />
+                {l.step}
+                {logs.filter((x) => x.step === l.step).length > 1 && <small>#{l.run}</small>}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {record?.live && (
+            <button
+              type="button"
+              className="act danger"
+              disabled={stopOne.isPending}
+              onClick={() => window.confirm(`Stop ${record.step} #${record.attempt}? It waits for you to Retry or Fail.`) && stopOne.mutate(record.id)}
+            >
+              <Square size={14} /> Stop this run
             </button>
-          ))}
-        </span>
-        {record?.live && (
-          <button
-            type="button"
-            className="act danger"
-            disabled={stopOne.isPending}
-            onClick={() => window.confirm(`Stop ${record.step} #${record.attempt}? It waits for you to Retry or Fail.`) && stopOne.mutate(record.id)}
-          >
-            <Square size={14} /> Stop this run
-          </button>
-        )}
-        {stopOne.error && <em className="in-err">{stopOne.error.message}</em>}
-        <span className="sp" />
-        <span className="rv-filters">
-          {FILTERS.map((f) => (
-            <button key={f.key} type="button" aria-pressed={on.has(f.key)} onClick={() => toggle(f.key)}>
-              {f.label}
-            </button>
-          ))}
-        </span>
-        <label className="check lg-f">
-          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> follow
-        </label>
-      </div>
-      {step && (
-        <div className="rv-chips">
-          <span className="chip">{step.kind === 'shell' ? `shell · ${step.command}` : step.kind === 'manual' ? `manual · ${step.instructions}` : [step.adapter, step.model, step.effort].filter(Boolean).join(' · ')}</span>
-          {step.class && <span className="chip">{step.class} in {step.profile}</span>}
-          {record && <span className="chip">attempt {record.attempt} of {step.maxAttempts}</span>}
-          {record?.outcome && <span className={`chip ${record.outcome === 'fail' ? 'bad' : 'out'}`}>{record.outcome}</span>}
-          {record?.wasted && <span className="chip bad">wasted</span>}
-          {record?.error && <span className="chip bad">{record.error}</span>}
-          {step.gate?.note && <span className="chip back">← {step.gate.note}</span>}
-        </div>
-      )}
-      <div className="lg-b" ref={body} onWheel={(e) => e.deltaY < 0 && setFollow(false)}>
-        {!shown ? (
-          <div className="in-empty">{logs ? 'This run has no step logs yet.' : <Loader />}</div>
-        ) : on.has('raw') ? (
-          <pre className="rv-raw">{lines.map((l) => JSON.stringify(l)).join('\n')}</pre>
-        ) : (
-          entries.filter(visible).map((e, i) => <EntryView key={i} e={e} folder={run.folder} />)
-        )}
-        {mine.map((q) => (
-          <Ask key={q.id} run={run.name} ask={q} />
-        ))}
-      </div>
-      <div className="rv-foot">
-        <span>
-          <span className="lbl">elapsed</span> <b>{span(totals.startedAt, totals.endedAt, now)}</b>
-        </span>
-        <span>
-          <span className="lbl">turns</span> <b>{totals.turns}</b>
-        </span>
-        <span>
-          <span className="lbl">tokens</span> <b>{kTokens(totals.input)} in · {kTokens(totals.output)} out</b>
-        </span>
-        <span>
-          <span className="lbl">cost</span>{' '}
-          {totals.costUsd !== undefined || totals.endedAt || !estimate ? (
-            <b>{usd(totals.costUsd ?? record?.costUsd)}</b>
-          ) : (
-            <>
-              <b>≈ {usd(estimate)}</b>
-              <span className="lbl"> estimated from tokens until the result</span>
-            </>
           )}
-        </span>
-      </div>
-    </section>
+          {stopOne.error && <em className="in-err">{stopOne.error.message}</em>}
+          <span className="sp" />
+          <span className="rv-filters">
+            {FILTERS.map((f) => (
+              <button key={f.key} type="button" aria-pressed={on.has(f.key)} onClick={() => toggle(f.key)}>
+                {f.label}
+              </button>
+            ))}
+          </span>
+          <label className="check lg-f">
+            <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> follow
+          </label>
+        </div>
+        {step && (
+          <div className="rv-chips">
+            <span className="chip">{step.kind === 'shell' ? `shell · ${step.command}` : step.kind === 'manual' ? `manual · ${step.instructions}` : [step.adapter, step.model, step.effort].filter(Boolean).join(' · ')}</span>
+            {step.class && <span className="chip">{step.class} in {step.profile}</span>}
+            {record && <span className="chip">attempt {record.attempt} of {step.maxAttempts}</span>}
+            {record?.outcome && <span className={`chip ${record.outcome === 'fail' ? 'bad' : 'out'}`}>{record.outcome}</span>}
+            {record?.wasted && <span className="chip bad">wasted</span>}
+            {record?.error && <span className="chip bad">{record.error}</span>}
+            {step.gate?.note && <span className="chip back">← {step.gate.note}</span>}
+          </div>
+        )}
+        <TabsContent value={tab} className="contents text-[length:inherit]">
+          <div className="lg-b" ref={body} onWheel={(e) => e.deltaY < 0 && setFollow(false)}>
+            {!shown ? (
+              <div className="in-empty">{logs ? 'This run has no step logs yet.' : <Loader />}</div>
+            ) : on.has('raw') ? (
+              <pre className="rv-raw">{lines.map((l) => JSON.stringify(l)).join('\n')}</pre>
+            ) : (
+              entries.filter(visible).map((e, i) => <EntryView key={i} e={e} folder={run.folder} />)
+            )}
+            {mine.map((q) => (
+              <Ask key={q.id} run={run.name} ask={q} />
+            ))}
+          </div>
+        </TabsContent>
+        <div className="rv-foot">
+          <span>
+            <span className="lbl">elapsed</span> <b>{span(totals.startedAt, totals.endedAt, now)}</b>
+          </span>
+          <span>
+            <span className="lbl">turns</span> <b>{totals.turns}</b>
+          </span>
+          <span>
+            <span className="lbl">tokens</span> <b>{kTokens(totals.input)} in · {kTokens(totals.output)} out</b>
+          </span>
+          <span>
+            <span className="lbl">cost</span>{' '}
+            {totals.costUsd !== undefined || totals.endedAt || !estimate ? (
+              <b>{usd(totals.costUsd ?? record?.costUsd)}</b>
+            ) : (
+              <>
+                <b>≈ {usd(estimate)}</b>
+                <span className="lbl"> estimated from tokens until the result</span>
+              </>
+            )}
+          </span>
+        </div>
+      </section>
+    </Tabs>
   );
 }
 

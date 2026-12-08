@@ -348,8 +348,6 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 
 1. **App-start listing.** The listings run one CLI at a time, and `harnessStatus` (up to about 2 x 20 s) runs outside the 60 s list timeout, so a slow check delays the later CLIs; a `ponytail:` comment in `listAllAgentModels` names it. Run the CLIs in parallel, with `harnessStatus` under the timeout, if that is felt.
 2. **Missing tests.** Claude's default list is untested: the SDK needs a CLI that speaks its control protocol.
-3. **Tab strips without panels.** The tab strips in `app/settings/models.tsx`, `JiraPage.tsx` and `app/runs/run-view.tsx` declare tab roles without tabpanels (or arrow-key movement), as the Model classes page did before it moved to the shadcn `Tabs`.
-4. **Dead `data-open:`/`data-closed:` styles in `components/ui/select.tsx`.** About line 71 styles the popup with `data-open:`/`data-closed:`, but Radix Select sets `data-state`, so those rules never apply (as `tabs.tsx` did with `data-active:`).
 
 ## Draft mode
 

@@ -23,6 +23,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 - Stopping an OpenCode step while its server is still starting now ends it at once, where before the Stop waited for the server to come up (up to 30 seconds).
 - A run that is still setting up shows as starting, not paused.
 - A run whose files an agent damaged still opens.
+- The tabs on a run's log now work with the arrow keys and screen readers.
 
 ### Inbox
 
@@ -57,6 +58,8 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 ### Settings
 
+- The tabs on the model source page and the Jira sign-in page now work with the arrow keys and screen readers.
+
 ### Terminal
 
 - `lr-project set --budget-usd` takes only a plain decimal.
@@ -86,6 +89,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - **The project page's *last 7 days* counts the 7 calendar days the Cost page counts, not 168 hours** (Task 15). A run counts on the day it started, as it does everywhere else in the Cost page, so the two figures now agree. If wrong: a run started late on the 8th day back no longer counts, though it is under 168 hours old.
 - **`react-is` is pinned for the whole workspace, not for recharts alone** (Task 15). One `overrides:` entry is the least to keep right; `prop-types` shares the pin. If wrong: a package that needs `react-is` 16 fails when it loads, and the entry narrows to `recharts>react-is`.
 - **The notice for a cut file reads `Only the first 4 MB is shown; the whole file is in the run folder.`** (Task 16). The plan marked the wording a call; it mirrors the patch's notice. If wrong: only the sentence changes (one line in the artifact text component).
+- **The dead `data-open:` and `data-closed:` styles are deleted from the dialogs, menus, sheet, tooltip and sidebar, not made to work** (Task 17). Radix marks these parts `data-state`, never `data-open`, so the styles never applied; deleting them changes nothing you see, where reviving them would add open and close animations to every dialog, menu and tooltip. If wrong: the animations are missing, and a later change can add them back with `data-[state=open]:` and `data-[state=closed]:`.
 
 ## How it was checked
 

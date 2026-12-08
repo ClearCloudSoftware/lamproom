@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { KeyTest } from '../../packages/cli/src/openrouter.ts';
 import { type ApprovedModel, type CatalogueModel, CONTEXT_FLOOR, FREE_WARNING, isLocal, type OllamaModel } from '../../packages/cli/src/settings.ts';
 import { modelsQuery, type ModelsView, refreshModels, removeOpenRouterKey, saveOpenRouterKey, testOpenRouterKey, updateAppSettings } from '../projects/api.ts';
@@ -211,16 +212,16 @@ export function OpencodeModelsPage() {
           </span>
         </div>
       ))}
-      <div role="tablist" aria-label="Source" className="flex border-b border-border">
-        {(['openrouter', 'ollama'] as const).map((s) => (
-          <button key={s} type="button" role="tab" aria-selected={source === s} onClick={() => setSource(s)} className={`-mb-px border-b-2 px-3 py-1.5 font-sans text-sm ${source === s ? 'border-foreground text-foreground' : 'border-transparent text-[var(--ink-2)] hover:text-foreground'}`}>
-            {s === 'openrouter' ? 'OpenRouter' : 'Ollama'} <span className="text-xs text-muted-foreground">({count(s)} approved)</span>
-          </button>
-        ))}
-      </div>
+      <Tabs value={source} onValueChange={(s) => setSource(s as Source)} className="contents">
+        <TabsList aria-label="Source" className="h-auto! w-full justify-start gap-0 rounded-none border-b border-border bg-transparent p-0 text-foreground">
+          {(['openrouter', 'ollama'] as const).map((s) => (
+            <TabsTrigger key={s} value={s} className="-mb-px h-auto flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-3 py-1.5 font-sans text-sm font-normal text-[var(--ink-2)] hover:text-foreground data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none">
+              {s === 'openrouter' ? 'OpenRouter' : 'Ollama'} <span className="text-xs text-muted-foreground">({count(s)} approved)</span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-      {source === 'openrouter' ? (
-        <>
+        <TabsContent value="openrouter" className="contents text-[length:inherit]">
           {view.data.error && <p className={warn}>{view.data.error}</p>}
           {view.data.key.source === null && (
             <p className={warn}>
@@ -293,9 +294,8 @@ export function OpencodeModelsPage() {
               </tbody>
             </table>
           </div>
-        </>
-      ) : (
-        <>
+        </TabsContent>
+        <TabsContent value="ollama" className="contents text-[length:inherit]">
           {ollama.error && (
             <p className={warn}>
               {ollama.error}{' '}
@@ -362,8 +362,8 @@ export function OpencodeModelsPage() {
               </tbody>
             </table>
           </div>
-        </>
-      )}
+        </TabsContent>
+      </Tabs>
 
       <AlertDialog open={asked !== null} onOpenChange={(o) => !o && setAsked(null)}>
         <AlertDialogContent>
