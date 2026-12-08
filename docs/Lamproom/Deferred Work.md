@@ -198,13 +198,6 @@ Found by the page's final review and left unfixed. None blocks merging.
    `ponytail:` comment on the serial phase in `doctor.ts`). With Docker stuck the page waits about 20 s, plus `gh`'s time.
    The phase goes, with its test, once no blocking probe can be passed in.
 
-### Found outside the doctor
-
-- **A removed Claude token stays in the running server until a restart.** A run copies the token saved in Settings →
-  Agents into the server's own `process.env` (`applySavedKey`), so afterwards it reads as exported and **Remove**
-  takes effect only after Lamproom restarts. The OpenRouter key works the same way. The app still takes nothing but
-  `PATH` from your shell (`electron/path.js`); saving the token in Settings is how it gets one.
-
 ## Markdown backlog import
 
 What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the importer-agent-first import from `feature/markdown-task-source` onto the task-source stack. How it works is in [[Backlog Importer Agent]].

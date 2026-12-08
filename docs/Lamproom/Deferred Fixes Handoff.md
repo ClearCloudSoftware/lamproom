@@ -63,6 +63,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 - The tabs on the model source page and the Jira sign-in page now work with the arrow keys and screen readers.
 - System status no longer asks for Claude when every project runs in draft mode, and asks for OpenRouter for any draft project's flow with an AI step.
+- Removing or replacing the Claude token or the OpenRouter key takes effect at once; before, the old one stayed in use until Lamproom restarted.
 
 ### Terminal
 
@@ -118,6 +119,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - Task 17: `grep -rn 'role="tab"' app` prints nothing; `pnpm typecheck:app`, `pnpm test:app` (102 pass) and `pnpm lint` pass. The tab strips were checked by reading, not in a browser.
 - Task 18: new tests `a draft project's flow with an OpenCode step and no model cell still needs OpenRouter`, `with every project in draft, claude steps need neither claude nor its token` and `a draft Trusted project beside a Normal boxed one doesn't need OpenRouter in a box` (`packages/cli/test/doctor.test.ts`), plus a `hasAi` line in the `readSetup` test; the three failed before the change and pass after. `pnpm test:packages`, `pnpm test:app`, `pnpm typecheck:packages` and `pnpm lint` pass.
 - Task 19: new tests `a commit git refuses is answered with git's reason, and the file stays uncommitted`, `removing a project removes its imported tasks and import history, not another project's` and `a project whose tasks cannot be deleted stays, with its memories and tasks` (`packages/cli/test/projects.test.ts`); all three failed before the change and pass after. The existing memory-trigger test in `app/api/projects/[id]/route.test.ts` passes unchanged. The pages' notices are checked by reading only, not in a browser.
+- Task 20: new test `a removed or replaced key or token leaves env at once, but only the copy Lamproom made` (`packages/cli/test/openrouter.test.ts`); it failed before the change and passes after. `pnpm test:packages`, `pnpm test:app`, `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` pass.
 
 ## Left for later
 

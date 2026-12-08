@@ -92,6 +92,41 @@ test('the Claude token: saved beside the key, copied to CLAUDE_CODE_OAUTH_TOKEN 
   assert.deepEqual(claudeTokenView(data, {}), { source: null, last4: null });
   assert.equal(savedKey(data), KEY);
 });
+test('a removed or replaced key or token leaves env at once, but only the copy Lamproom made', () => {
+  const TOKEN = `sk-ant-oat01-${'b'.repeat(40)}cafe`;
+  const NEW_KEY = `sk-or-v1-${'c'.repeat(60)}f00d`;
+  const NEW_TOKEN = `sk-ant-oat01-${'d'.repeat(40)}f00d`;
+  const data = temp();
+  saveKey(data, KEY);
+  saveClaudeToken(data, TOKEN);
+  const env: NodeJS.ProcessEnv = {};
+  applySavedKey(data, env);
+  saveKey(data, NEW_KEY, env);
+  saveClaudeToken(data, NEW_TOKEN, env);
+  assert.equal(env.OPENROUTER_API_KEY, NEW_KEY);
+  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, NEW_TOKEN);
+  removeKey(data, env);
+  removeClaudeToken(data, env);
+  assert.ok(!('OPENROUTER_API_KEY' in env) && !('CLAUDE_CODE_OAUTH_TOKEN' in env));
+  // an exported value that differs from the copy survives a replace and a remove
+  saveKey(data, KEY);
+  saveClaudeToken(data, TOKEN);
+  const mine: NodeJS.ProcessEnv = { OPENROUTER_API_KEY: 'mine', CLAUDE_CODE_OAUTH_TOKEN: 'mine' };
+  applySavedKey(data, mine);
+  saveKey(data, NEW_KEY, mine);
+  saveClaudeToken(data, NEW_TOKEN, mine);
+  assert.deepEqual(mine, { OPENROUTER_API_KEY: 'mine', CLAUDE_CODE_OAUTH_TOKEN: 'mine' });
+  removeKey(data, mine);
+  removeClaudeToken(data, mine);
+  assert.deepEqual(mine, { OPENROUTER_API_KEY: 'mine', CLAUDE_CODE_OAUTH_TOKEN: 'mine' });
+  // a value exported later that happens to be changed after the copy is not the copy
+  saveKey(data, KEY);
+  const changed: NodeJS.ProcessEnv = {};
+  applySavedKey(data, changed);
+  changed.OPENROUTER_API_KEY = 'changed';
+  removeKey(data, changed);
+  assert.equal(changed.OPENROUTER_API_KEY, 'changed');
+});
 test('the model list is fetched when stale, kept when fresh, and the saved one serves when OpenRouter cannot be reached', async () => {
   const data = temp();
   let calls = 0;
