@@ -53,6 +53,8 @@ The Claude stream carries per-message tokens mid-run (`message_start`, `message_
 
 Every mockup prices by the minute per model. Real cost comes from tokens. No source defines burn. **Proposal** (from Monitor Open Questions #15, linked from [[Burn Today And Wasted]]): Σ over running runs of (cost added in the last *N* minutes) × 60 / *N*. Depends on #2. Monitor Open Questions #15.
 
+*As built (2026-12-08):* answered by the proposal, with *N* = 10, over live agent step runs (`BURN_WINDOW_MS` in `packages/cli/src/costs.ts`). See [[Running Agent Work#Cost]].
+
 ### 4. What are "today" and "this week"?
 
 Monitor and inbox *today*, chrome *"spend today"* (backlog 9.2), projects list *"this week's spend"* (PRD §13). Backlog 1.3: *"decide rolling 7 d vs calendar week"* (**DEC**). Local midnight or rolling 24 hours? By `started_at` or `ended_at`? A run spanning midnight? Monitor Open Questions #16 has a **proposal** for *today*; [[Projects Open Questions]] #11 asks the same of *this week*.

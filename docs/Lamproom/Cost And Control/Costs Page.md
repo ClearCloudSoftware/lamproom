@@ -5,6 +5,8 @@ module: Cost And Control
 
 # Costs Page
 
+*As built (2026-12-08):* `/costs` shows spend per day for 7, 30 or 90 days, kept and wasted apart, the burn rate of the agents running now, and the 50 costliest wasted step runs, for all runs or one project ([[Running Agent Work#Cost]]). It leaves out the other PRD §13 rollups: per step definition, per model × effort, and cost per finished task by flow version ([[Spend Rollups]]).
+
 `/costs`, the screen for the rollups. **There is no mockup and no field guide.** The old design handoff lists it as *"Not in this bundle (designed later): task detail sheet, live session viewer, costs, flow editor."* (`docs/old/design/README.md`). The newer mockups (`docs/mockups/`) cover the monitor, inbox, task detail, flow designer and capability library, not `/costs`.
 
 Everything below comes from prose specs.
