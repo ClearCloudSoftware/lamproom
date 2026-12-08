@@ -35,6 +35,16 @@ Retries needed.
 
 → `filter-list-by-status`, `export-csv`. Separators the reference accepts between title and body: `-`, `–`, `—`, `:`. A `*` bullet works as well as `-`.
 
+As built (2026-12-08), a GitHub task-list box before the bold title is allowed, and a title written as a sentence loses its closing `.` or `:`. A plain checkbox line without a bold title is still not a task.
+
+```markdown
+## MVP
+- [ ] **Add a todo.** Type in a text input and press Enter.
+- [x] **Delete a todo:** Each todo has a delete button.
+```
+
+→ `add-a-todo` (*Add a todo*, body *"Type in a text input and press Enter."*), `delete-a-todo`. A ticked box imports like an empty one. A `##` heading named *Out of scope* or *Non-goals* is never a task, and neither are its bullets: it says what no task does.
+
 ## Sub-sections: acceptance criteria and non-goals
 
 The PRD's importer reads two optional sub-sections: *"`{ import_key, title, body, acceptance_criteria?, non_goals? }` (the last two from "Acceptance criteria" / "Non-goals" sub-sections when present)"* (PRD §15).

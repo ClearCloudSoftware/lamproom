@@ -58,6 +58,8 @@ const EXPLICIT_ID_RE = /^(.*?)\s*\{#([a-z0-9][a-z0-9-]*)((?:\s+(?:\.[a-z]+|paren
 const AFTER_BOLD_RE = /^[ \t]*\{#[^}\n]*\}/;
 const ACCEPTANCE_RE = /^(acceptance criteria|ac|done when)\s*:?$/i;
 const NON_GOALS_RE = /^(non[- ]goals?|out of scope)\s*:?$/i;
+/** A GitHub task-list box, `[ ] ` or `[x] `: remark without GFM leaves it as text in front of the bold title. */
+const TASK_BOX_RE = /^\[[ xX]\][ \t]+$/;
 const POLICY_NEVER = { trust: 'never' as const };
 
 /** A task before its key: what the file (or the importer agent) says. `id`: an explicit id, used as the key as is. */
@@ -97,6 +99,8 @@ export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[]
 
   const raw: UnkeyedTask[] = [];
   for (const span of spans) {
+    // `## Out of scope` says what no task does; it is not one, and nor are its bullets.
+    if (NON_GOALS_RE.test(textContent(span.heading).trim())) continue;
     const { bodyNodes, acceptanceCriteria, nonGoals } = splitSpan(span.from, span.to, children, depth + 1);
     const fields = {
       ...(acceptanceCriteria.length > 0 && { acceptanceCriteria }),
@@ -155,31 +159,40 @@ export function keyMarkdownTasks(raw: UnkeyedTask[], sourceId: SourceId): Parsed
   });
 }
 
-/** A list item that opens with bold text: `- **Title** — text`. */
-function isBoldItem(item: MdastNode): boolean {
+/** Where the bold title sits in a list item's first paragraph: first, or after a task-list box. -1: no bold title. */
+function boldAt(item: MdastNode): number {
   const first = item.children?.[0];
-  return first?.type === 'paragraph' && first.children?.[0]?.type === 'strong';
+  if (first?.type !== 'paragraph') return -1;
+  const kids = first.children ?? [];
+  const i = kids[0]?.type === 'text' && TASK_BOX_RE.test(kids[0].value ?? '') ? 1 : 0;
+  return kids[i]?.type === 'strong' ? i : -1;
 }
+
+/** A list item that opens with bold text: `- **Title** — text`, or `- [ ] **Title.** text`. */
+const isBoldItem = (item: MdastNode): boolean => boldAt(item) >= 0;
 
 /**
  * A bullet's title and attributes. The `{#id ...}` block sits inside the bold (`**Title {#id}**`) or right after it
  * (`**Title** {#id .bug} — text`); `block` is the text after the bold that held it, to keep it out of the body.
+ * A title written as a sentence, `**Add a todo.**` or `**Add a todo:**`, loses its closing `.` or `:`.
  */
 function splitBullet(item: MdastNode): { title: string; attrs: Omit<ReturnType<typeof splitTitleAndExplicitId>, 'title'>; block?: string } {
-  const [strong, next] = item.children![0]!.children!;
+  const i = boldAt(item);
+  const [strong, next] = item.children![0]!.children!.slice(i, i + 2);
   const inside = splitTitleAndExplicitId(textContent(strong!));
   const block = inside.id === undefined && next?.type === 'text' ? next.value?.match(AFTER_BOLD_RE)?.[0] : undefined;
+  const bare = (title: string) => title.replace(/\s*[.:]$/, '');
   if (block) {
     const { title, ...attrs } = splitTitleAndExplicitId(`${inside.title} ${block.trim()}`);
-    if (attrs.id !== undefined) return { title, attrs, block };
+    if (attrs.id !== undefined) return { title: bare(title), attrs, block };
   }
   const { title, ...attrs } = inside;
-  return { title, attrs };
+  return { title: bare(title), attrs };
 }
 
 /** The item's text after its bold title and separator, verbatim from the source; a `{#id ...}` block that followed the bold is not part of it. */
 function bulletBody(content: string, item: MdastNode, block?: string): string | undefined {
-  const from = item.children![0]!.children![0]!.position?.end.offset;
+  const from = item.children![0]!.children![boldAt(item)]!.position?.end.offset;
   const to = item.position?.end.offset;
   if (from === undefined || to === undefined) return undefined;
   let text = content.slice(from, to);
