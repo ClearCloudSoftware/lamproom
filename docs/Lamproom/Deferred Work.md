@@ -525,12 +525,12 @@ These are Claude's calls while building, open to Alex's review.
 1. **Three scripts with subcommands.** `lr-project add | list | set | remove`, `lr-runs list | show | stop | pause | answer`, and `lr-inbox`, with no `lr` dispatcher. The code is in `packages/cli/src/project-cli.ts` and `runs-cli.ts`.
 2. **Exit codes as `lr-doctor` uses them.** 0 done, 1 refused (one line, `lr-<name>: <why>`, on stderr), 2 a bad argument, 130 Ctrl+C at a question.
 3. **Reads print text, or with `--json` what the code behind the app's pages returns.** That is `listRuns`, `readRun` and `readInbox`. `lr-project list --json` prints each project record with its resolved `settings`. Writes print `-- ` lines.
-4. **Every line goes through `printable`.** Text from run folders and `projects.json`, which agents in Trusted runs can write, can't drive the terminal.
+4. **Every row prints on one line, through `printableLine`.** Agents in Trusted runs can write run folders and `projects.json`. Text from them can't drive the terminal, or start a line that looks like one of the commands' own `→ pnpm …` hints. JSON output keeps its own line breaks.
 5. **A project is named by its slug or its id.**
 6. **`add` registers software projects only**, the one type offered. A project is named after its repo folder unless `--name` gives a name.
 7. **`set` covers trust, the monthly budget and the check command.** It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A new budget keeps the alert and on-limit values it resolves to now.
 8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going; that check moved from the route into `removeProject`.
-9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. A run argument that holds a `/` is a run folder's path. `lr-runs list` names the folder it read.
+9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
 10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. An ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers.
 11. **Answers go through the answer files**, through `answerInLamproom`, which the page's route also calls, so Slack's message says *Answered in Lamproom*. Gap 19 of the software-factory note (answers only through the host's broker) would change this.
 12. **No `start` or `resume` in `lr-runs`.** `show`, `stop`, `pause`, `answer` and `lr-inbox` print `pnpm lr-run-flow --resume <run folder>`, quoted the way `lr-run-flow` quotes it.
@@ -539,6 +539,22 @@ Known limits:
 
 - **Two processes write `escalations.json`.** `lr-runs answer` closes the ask's Slack record from its own process, while the app's escalation tick writes the same file. Each write reads the file, changes it and renames a new copy into place, with no lock. The file is never torn, but in the instant both write, one update can be lost. At worst, Slack says *No longer waiting* instead of *Answered in Lamproom*, or posts another waiting question twice.
 - **`LAMPROOM_DATA_DIR` and `LAMPROOM_FLOWS_DIR` resolve from the repo root**, as in `lr-doctor` and `lr-run-flow`, while `LAMPROOM_RUNS_DIR` resolves from where pnpm ran. A relative data folder given in a subfolder points into the repo root.
+- **`projects.json` has another writer.** `lr-project add`, `set` and `remove` read, change and rewrite it, with no lock, while the app's scheduler may do the same. The list of writers at `projects.ts:71` doesn't name them. A `set` that races a knowledge build can be lost after it printed success.
+
+Minor findings from the branch's final review (2026-12-08), left for later:
+
+- **An early `lr-project add` means Scratch is never seeded.** The app seeds the Scratch project only while `projects.json` doesn't exist (`seedOnce`, `projects.ts`), and `add` creates that file. Step 2 of *Running Agent Work* still offers Scratch. Either `lr-project` seeds first, or step 2 says that only the app's first look makes Scratch.
+- **`add --check-command` is dropped without a word** when the repo's `.lamproom.yaml` doesn't parse, because `createProject` skips the write. `add` never prints the check command. It could print `-- check command: …` afterwards, as `set` does.
+- **`add` expands only `~/`.** `~\code\app` (cmd.exe) and a bare `~` are taken as folder names; `expandHome` (`config.ts`) handles all three.
+- **Wrong advice when a run's host dies while you answer.** You get `answerAsk`'s "start it with --page"; the paused run's `--resume` hint would be right.
+- **`answer` waits for Slack's repaint** before it prints `-- answered`, although the answer is already written. When Slack is unreachable, that's up to 15 seconds. It could print first, then wait.
+- **`docs/Development.md` overstates `--json` for projects.** `lr-project list --json` prints project records with their `settings`, not what the projects route returns.
+- **Small duplications.**
+  - `shown` in `runs-cli.ts` copies `arg` in `flow-run.ts`.
+  - The live-status set is in `projects.ts`, `flow-logs.ts` and `inbox.ts`.
+  - `openAsks` sorts an ask without a time as `NaN`, where the inbox ranks it.
+  - `--budget-usd 0x10` is accepted as $16.
+- **No test covers the DELETE route's mapping** of `removeProject`'s result (`app/api/projects/[id]/route.ts`).
 
 ### Commands to add when needed
 
