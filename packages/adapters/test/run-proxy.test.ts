@@ -296,7 +296,7 @@ setInterval(() => {}, 1e6);`;
   assert.equal(docker(['network', 'ls', '-q', '--filter', `name=lr-net-${id}`]), '');
 });
 
-test("killing only the docker run client ends the proxy's container", { skip: noDocker }, async () => {
+test("killing only the docker run client ends the proxy's container", { skip: noDocker || (process.platform === 'win32' && 'needs pgrep') }, async () => {
   const rp = await open();
   try {
     assert.notEqual(docker(['ps', '-q', '--filter', `name=${rp.hostName}`]), '', 'the proxy container runs');
