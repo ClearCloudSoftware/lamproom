@@ -52,6 +52,9 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 ### Artifacts
 
+- A file over 4 MB says it is cut, on the run page and the Artifacts page: *Only the first 4 MB is shown; the whole file is in the run folder.*
+- Each artifact on a run's page links to its project's Artifacts page (a run that no project owns shows no link).
+
 ### Settings
 
 ### Terminal
@@ -82,6 +85,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - **A `##` with no text of its own before its first `###` is a group whose `###` headings are the tasks (and the `##` is a task too when its heading carries an `{#id ...}` block); with text, its `###` headings stay sections** (Task 14). The triage said to read `###` as tasks, as the reference did, but that would turn every `### Notes` under a task into a task of its own. Under a `##` with text, the names *Acceptance criteria*, *AC*, *Done when*, *Non-goals* and *Out of scope* work as before and any other `###` section stays in the task's text. A heading with an `{#id ...}` block is marked as an item on purpose, so it stays a task; a bare one only groups. If wrong: a group heading with an id you meant only as a label shows up as an extra task, and a backlog that puts a note or a one-line description directly under a `##` and then `###` tasks reads that `##` as one task with the `###` text inside it, not as a group (the importer agent, which runs first, usually reads it right).
 - **The project page's *last 7 days* counts the 7 calendar days the Cost page counts, not 168 hours** (Task 15). A run counts on the day it started, as it does everywhere else in the Cost page, so the two figures now agree. If wrong: a run started late on the 8th day back no longer counts, though it is under 168 hours old.
 - **`react-is` is pinned for the whole workspace, not for recharts alone** (Task 15). One `overrides:` entry is the least to keep right; `prop-types` shares the pin. If wrong: a package that needs `react-is` 16 fails when it loads, and the entry narrows to `recharts>react-is`.
+- **The notice for a cut file reads `Only the first 4 MB is shown; the whole file is in the run folder.`** (Task 16). The plan marked the wording a call; it mirrors the patch's notice. If wrong: only the sentence changes (one line in the artifact text component).
 
 ## How it was checked
 
@@ -101,9 +105,11 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - Task 13: new tests `an analysis given its summary is read without reading the run: …` (`packages/cli/test/analysis.test.ts`) and `a build given its summary is read without reading the run: …` (`packages/cli/test/knowledge.test.ts`); both plant a directory where a running run's step log goes, which makes `readRun` throw, and failed before the change and pass after. `pnpm test:packages`, `pnpm test:app`, `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` pass.
 - Task 14: new tests `a ## with nothing of its own is a group: its ### headings are the tasks` (replaces *### sections under a ## are still not tasks*), `a ## with text keeps an unknown ### section in its text`, `a file mixing a ## task and a ## group reads both` and `#### Acceptance criteria under a group's task is a section` (`packages/adapters/test/markdown-normalize.test.ts`); all four failed before the change and pass after. The test *body stops at acceptance criteria heading* is now `body keeps the prose before the acceptance criteria; the criteria are not part of it`, as its old claim (prose after a section is dropped) no longer holds. `pnpm test:packages`, `pnpm typecheck:packages` and eslint on the touched files pass.
 - Task 15: new tests `the last seven days are the same seven calendar days as the Cost page's` (`packages/cli/test/projects.test.ts`), `a wasted row carries the infra retry it was; a first try has none` and `costView: sends the 50 costliest wasted rows and how many it left out` (`packages/cli/test/costs.test.ts`) and `60 wasted runs answer the 50 costliest rows and wastedMore: 10` (`app/api/costs/route.test.ts`); all four failed before the change and pass after. `pnpm view react-is@19.3.0 version` printed `19.3.0`; after `pnpm install` `pnpm-lock.yaml` names `react-is@19.3.0` for recharts. `pnpm test:packages`, `pnpm test:app`, `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` pass. The page was not opened in a browser.
+- Task 16: new tests `an artifact over 4 MB is read to 4 MB and says it is cut` (`packages/cli/test/flow-logs.test.ts`), `an artifact answers its text and whether it was cut` (`app/api/runs/[run]/artifact/route.test.ts`) and `a run names the slug of the project that owns it…` (`app/api/runs/[run]/route.test.ts`); the three failed before the change and pass after. The page was not opened in a browser: the notice and the link are checked by reading only.
 
 ## Left for later
 
 Entries of [[Deferred Work]] this branch rewrote or added:
 - [[Deferred Work#Run engine gaps]]: item 27, *Not checked on Windows* (rewritten) (Task 7).
 - [[Deferred Work#Inbox]]: *An agent's question left unanswered for 20 minutes parks…* (added) (Task 12).
+- [[Deferred Work#Artifacts page]]: item 3, *No type filter* (rewritten), and item 5, *Past 4 MB* (removed) (Task 16).

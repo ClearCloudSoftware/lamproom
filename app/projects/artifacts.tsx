@@ -200,7 +200,7 @@ function Pane({ id, item, loaded, listError, onClose }: { id: string; item?: Run
             <Loader inline />
           )
         ) : text !== undefined ? (
-          <ArtifactText text={text} raw={raw} />
+          <ArtifactText text={text} raw={raw} cut={q.data?.cut} />
         ) : q.isError ? (
           <p role="alert" className="text-fail">{q.error.message}</p>
         ) : (

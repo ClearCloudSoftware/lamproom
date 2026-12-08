@@ -3,7 +3,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { askStep, isGateAsk } from '../../packages/core/src/hitl/question.ts';
-import { Pause, Square } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowUpRight, Pause, Square } from 'lucide-react';
 import { INFRA_RETRIES } from '../../packages/core/src/flow/engine.ts';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
@@ -498,12 +499,19 @@ function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
         <h3>artifacts</h3>
         {run.artifacts.length === 0 && !run.patch && <p className="lbl">none yet</p>}
         {run.artifacts.map((a) => (
-          <button key={a.type} type="button" className="rv-art" aria-expanded={open === a.type} onClick={() => setOpen(open === a.type ? undefined : a.type)}>
-            <span className="ty">{a.type}</span>
-            <small>
-              {a.by ?? '?'} · {a.bytes < 1024 ? `${a.bytes} B` : `${(a.bytes / 1024).toFixed(1)} kB`}
-            </small>
-          </button>
+          <div key={a.type} className="flex items-baseline">
+            <button type="button" className="rv-art" aria-expanded={open === a.type} onClick={() => setOpen(open === a.type ? undefined : a.type)}>
+              <span className="ty">{a.type}</span>
+              <small>
+                {a.by ?? '?'} · {a.bytes < 1024 ? `${a.bytes} B` : `${(a.bytes / 1024).toFixed(1)} kB`}
+              </small>
+            </button>
+            {run.projectSlug && (
+              <Link href={`/p/${encodeURIComponent(run.projectSlug)}/artifacts?a=${encodeURIComponent(`${run.name}/${a.type}`)}`} className="shrink-0 pl-2 text-muted-foreground" aria-label={`Open ${a.type} on the project's Artifacts page`} title="Open on the project's Artifacts page">
+                <ArrowUpRight className="size-3.5" aria-hidden />
+              </Link>
+            )}
+          </div>
         ))}
         {run.patch && (
           <button type="button" className="rv-art" aria-expanded={open === 'patch'} onClick={() => setOpen(open === 'patch' ? undefined : 'patch')}>
@@ -514,7 +522,7 @@ function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
         {open === 'patch' && run.patch && <Diff text={run.patch.text} cut={run.patch.cut} />}
         {open && open !== 'patch' && (
           <div className="rv-file">
-            {artifact.data ? <ArtifactText text={artifact.data.text} raw={startsRaw(art?.kind, artifact.data.text)} compact /> : artifact.isError ? artifact.error.message : <Loader inline />}
+            {artifact.data ? <ArtifactText text={artifact.data.text} raw={startsRaw(art?.kind, artifact.data.text)} cut={artifact.data.cut} compact /> : artifact.isError ? artifact.error.message : <Loader inline />}
           </div>
         )}
       </div>
@@ -676,7 +684,7 @@ export function Compare({ run, onClose }: { run: RunDetail; onClose: () => void 
         <section>
           <h3>plan{plan ? ` · ${plan}` : ''}</h3>
           <div className="rv-file">
-            {!plan ? 'This run has no plan artifact.' : planText.data ? <ArtifactText text={planText.data.text} raw={startsRaw(planArt?.kind, planText.data.text)} /> : planText.isError ? planText.error.message : <Loader inline />}
+            {!plan ? 'This run has no plan artifact.' : planText.data ? <ArtifactText text={planText.data.text} raw={startsRaw(planArt?.kind, planText.data.text)} cut={planText.data.cut} /> : planText.isError ? planText.error.message : <Loader inline />}
           </div>
         </section>
         <section>

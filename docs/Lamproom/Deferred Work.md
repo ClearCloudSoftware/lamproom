@@ -370,9 +370,8 @@ Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs
 
 1. **Artifacts go with their workspace.** Cleaning up a workspace deletes `.lamproom/<run>/` with it, and the page only counts such runs. Open question: keep a copy, read them from the branch, or leave it?
 2. **Compare has no diff.** Two runs' plans are read side by side, not diffed.
-3. **No type filter, and no link from the run page to this one.**
+3. **No type filter.**
 4. **Mermaid blocks show as code.** The docs page draws them; artifacts don't.
-5. **Past 4 MB.** An artifact over `ARTIFACT_MAX_BYTES` shows its first 4 MB with no notice, as on the run page.
 6. **Nested projects on the project page.** Its run list and the rail's counts use `inProject`, a prefix test, so they include a nested project's runs; the Artifacts page uses `ownerOf` and doesn't.
 7. **The renderer leans on marked's internals.** `renderArtifact` resets marked 16.4.2's `escaped` flag on text tokens (`walkTokens`), because text after an inline `<pre>`, `<code>`, `<kbd>` or `<script>` comes out raw otherwise. A `marked` upgrade needs the spike again.
 

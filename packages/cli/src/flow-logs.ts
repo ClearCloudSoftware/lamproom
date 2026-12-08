@@ -188,6 +188,8 @@ export interface RunDetail extends RunBrief {
   spentUsd: number;
   wastedUsd: number;
   artifacts: ArtifactView[];
+  /** The slug of the project that owns the run's folder; none when no project does. */
+  projectSlug?: string;
   /** `changes.patch` (an OpenSandbox run's edits), cut at PATCH_MAX bytes. */
   patch?: { text: string; cut: boolean };
   /** Time gates have waited on a person, in ms: from each gate opening to its decision, or to now if still open. */
@@ -367,11 +369,14 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
   };
 }
 
-/** The artifact `type` of run `name`, read for the page; undefined unless the run pinned an artifact of that type. */
-export function readArtifact(runsDir: string, name: string, type: string): string | undefined {
+/** The artifact `type` of run `name`, read for the page, `cut` when the file is over `ARTIFACT_MAX_BYTES`; undefined unless the run pinned an artifact of that type. */
+export function readArtifact(runsDir: string, name: string, type: string): { text: string; cut: boolean } | undefined {
   const pin = pinOf(runsDir, name);
   const a = pin && artifactsOf(pin)?.find((x) => x.type === type);
-  return a && readPlain(a.file, ARTIFACT_MAX_BYTES);
+  const text = a && readPlain(a.file, ARTIFACT_MAX_BYTES + 1); // one byte more than shown: that byte is how a longer file is known
+  if (text === undefined) return undefined;
+  const bytes = Buffer.from(text);
+  return bytes.length > ARTIFACT_MAX_BYTES ? { text: bytes.subarray(0, ARTIFACT_MAX_BYTES).toString(), cut: true } : { text, cut: false };
 }
 
 /**

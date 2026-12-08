@@ -33,7 +33,7 @@ export interface ImportInput { content?: string; path?: string }
 export type RunLook = (run: string) => { status: RunStatus; output?: string } | undefined;
 const lookRun = (runsDir: string): RunLook => (run) => {
   const r = readRun(runsDir, run);
-  return r && { status: r.status, ...(r.status === 'done' && { output: readArtifact(runsDir, run, 'tasks') }) };
+  return r && { status: r.status, ...(r.status === 'done' && { output: readArtifact(runsDir, run, 'tasks')?.text }) };
 };
 
 export interface ImportDeps {

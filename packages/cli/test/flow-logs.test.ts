@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { answerAsk, builtOf, dismissRun, isDismissed, listArtifacts, readArtifact, listRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, listArtifacts, readArtifact, listRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -199,7 +199,25 @@ test('an artifact that is a link is neither listed nor read', () => {
 
   assert.deepEqual(readRun(runs, '2026-10-27T10-00-00-delivery')!.artifacts.map((a) => a.type), ['plan']);
   assert.equal(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'review_notes'), undefined);
-  assert.equal(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'plan'), 'the plan');
+  assert.deepEqual(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'plan'), { text: 'the plan', cut: false });
+});
+
+test('an artifact over 4 MB is read to 4 MB and says it is cut', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, '2026-12-09T10-00-00-delivery');
+  const arts = join(runs, 'arts');
+  mkdirSync(dir);
+  mkdirSync(arts);
+  writeFileSync(join(arts, 'big.md'), 'x'.repeat(ARTIFACT_MAX_BYTES + 10));
+  writeFileSync(join(arts, 'exact.md'), 'y'.repeat(ARTIFACT_MAX_BYTES));
+  const config = { name: 'delivery', folder: '/w', budgetUsd: 5, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: arts }));
+  const big = readArtifact(runs, '2026-12-09T10-00-00-delivery', 'big')!;
+  assert.equal(big.cut, true);
+  assert.equal(big.text.length, ARTIFACT_MAX_BYTES);
+  const exact = readArtifact(runs, '2026-12-09T10-00-00-delivery', 'exact')!;
+  assert.equal(exact.cut, false);
+  assert.equal(exact.text.length, ARTIFACT_MAX_BYTES);
 });
 
 test("a run's cost counts only when it is a positive finite number", () => {

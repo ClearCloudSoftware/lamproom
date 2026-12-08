@@ -33,7 +33,7 @@ export const projectArtifactsQuery = (projectId: string) =>
 
 /** `version`: the artifact's `modifiedAt`, so a rewritten file is read again instead of served from the cache. */
 export const artifactQuery = (run: string, type: string, version = 0) =>
-  queryOptions({ queryKey: ['artifact', run, type, version], queryFn: () => call<{ text: string }>(`${at(run)}/artifact?type=${encodeURIComponent(type)}`) });
+  queryOptions({ queryKey: ['artifact', run, type, version], queryFn: () => call<{ text: string; cut: boolean }>(`${at(run)}/artifact?type=${encodeURIComponent(type)}`) });
 
 const post = (url: string, body: unknown = {}) => call<{ ok: true }>(url, { method: 'POST', body: JSON.stringify(body) });
 export const answerRun = (run: string, id: string, answers: Record<string, unknown>) => post(`${at(run)}/answer`, { id, answers });
