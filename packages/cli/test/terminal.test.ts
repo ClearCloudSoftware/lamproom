@@ -4,15 +4,16 @@ import type { Question } from '@lamproom/core';
 import { noTerminal, parseTyped, terminalAnswerer } from '../src/ask/terminal.ts';
 import type { Prompts } from '../src/ask/terminal.ts';
 
-type Call = { kind: 'select' | 'checkbox' | 'input'; config: any };
+type Config = { message: string; choices: { name: string; value: unknown }[]; required?: boolean; validate: (v: string) => unknown };
+type Call = { kind: 'select' | 'checkbox' | 'input'; config: Config };
 
 /** Fake prompts: each call is recorded and answered by `reply(call)`. */
 function fakePrompts(reply: (call: Call) => unknown) {
   const calls: Call[] = [];
-  const make = (kind: Call['kind']) => (async (config: any) => {
+  const make = (kind: Call['kind']) => (async (config: Config) => {
     calls.push({ kind, config });
     return reply({ kind, config });
-  }) as any;
+  }) as never; // each of the three prompts has its own type; the fake answers all of them alike
   const prompts: Prompts = { select: make('select'), checkbox: make('checkbox'), input: make('input') };
   return { calls, prompts };
 }
@@ -79,13 +80,13 @@ test('yes_no maps to Yes/No and returns a boolean; optional adds Skip → null',
   const { calls, prompts } = fakePrompts(() => true);
   assert.deepEqual(await terminalAnswerer(prompts, () => {})([yn()], signal), { ok: true });
   assert.deepEqual(
-    calls[0].config.choices.map((c: any) => c.name),
+    calls[0].config.choices.map((c) => c.name),
     ['Yes', 'No'],
   );
-  const optional = fakePrompts((c) => c.config.choices.at(-1).value);
+  const optional = fakePrompts((c) => c.config.choices.at(-1)!.value);
   assert.deepEqual(await terminalAnswerer(optional.prompts, () => {})([yn(false)], signal), { ok: null });
   assert.deepEqual(
-    optional.calls[0].config.choices.map((c: any) => c.name),
+    optional.calls[0].config.choices.map((c) => c.name),
     ['Yes', 'No', 'Skip'],
   );
 });
@@ -94,10 +95,10 @@ test('single_select returns the option value; optional adds Skip → null', asyn
   const { calls, prompts } = fakePrompts((c) => c.config.choices[1].value);
   assert.deepEqual(await terminalAnswerer(prompts, () => {})([pick('single_select')], signal), { p: 'b' });
   assert.deepEqual(
-    calls[0].config.choices.map((c: any) => c.name),
+    calls[0].config.choices.map((c) => c.name),
     ['Alpha', 'Beta'],
   );
-  const optional = fakePrompts((c) => c.config.choices.at(-1).value);
+  const optional = fakePrompts((c) => c.config.choices.at(-1)!.value);
   assert.deepEqual(await terminalAnswerer(optional.prompts, () => {})([pick('single_select', false)], signal), { p: null });
 });
 
@@ -114,9 +115,9 @@ test('multi_select: required needs a tick; optional with none ticked → null', 
 test('the prompts get the abort signal', async () => {
   const seen: unknown[] = [];
   const prompts: Prompts = {
-    select: (async (_c: any, ctx: any) => (seen.push(ctx?.signal), true)) as any,
-    checkbox: (async () => []) as any,
-    input: (async () => '') as any,
+    select: (async (_c: unknown, ctx?: { signal?: AbortSignal }) => (seen.push(ctx?.signal), true)) as never,
+    checkbox: (async () => []) as never,
+    input: (async () => '') as never,
   };
   await terminalAnswerer(prompts, () => {})([yn()], signal);
   assert.equal(seen[0], signal);

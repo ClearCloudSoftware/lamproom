@@ -43,6 +43,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 - The OpenCode provider's tests now use their own temp folder, so other test files' temp folders no longer make them fail at random.
 - The test suite no longer fails at random: the proxy's network test used to be reported as failed on some runs although every check in it passed.
+- `pnpm lint` now passes with no problems, so a new warning or error in a change stands out. Types stand in for `any` in the Slack, run-log and test code, and unused code is gone; nothing runs differently. The OpenCode provider's tests also point `TEMP` and `TMP` at their own temp folder, as they already did `TMPDIR`, so the fix for random failures holds on Windows too.
 - The clone, run-lock and sandbox-relay tests no longer fail or hang when the machine is busy: the clone test's stand-in `gh` keeps talking while it works, the lock test writes its forged lock in one piece, and the relay test gives up after 10 seconds and says what it was waiting for.
 
 ## Calls made without asking
@@ -57,6 +58,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - Task 2: `node --test packages/adapters/test/opencode-provider.test.ts` 10 times while `pnpm test:packages` ran once alongside — all 10 passed, the suite had 0 failures; new test `stop() while the server is still starting ends it at once` failed before the change (settled after 2992 ms) and passes after; `stop() before the server is up still kills it` now waits for the fake's pid and asserts that process is gone.
 - Task 3: `node --test` on `packages/cli/test/clone.test.ts`, `packages/cli/test/flow-run.test.ts` and `packages/adapters/test/opensandbox-relay.test.ts`, 10 runs each while two `pnpm test:packages` loops ran alongside — before the change `clone.test.ts` failed 2 of 10 (a clone that finished stays done: the quiet timer fired during a silent `git clone -q`), `flow-run.test.ts` and `opensandbox-relay.test.ts` 0 of 10; after, all 30 passed. `pnpm test:packages` three times in a row — 1275 tests, 1267 pass, 0 fail, 8 skipped each time.
 - Task 4: `pnpm exec eslint app/flows/prompt-editor.tsx app/settings/connections/tasks/jira/JiraPage.tsx app/runs/run-view.tsx app/use-now.ts` — the three `react-hooks` errors are gone (one unrelated unused-variable warning remains for Task 5); `pnpm typecheck:app` clean; `pnpm test:app` 89 pass, 0 fail. No unit test: the change is a React hook and the app has no rendering test setup.
+- Task 5: `pnpm lint` — 74 problems (55 errors, 19 warnings) before, 0 after; `pnpm typecheck:packages` and `pnpm typecheck:app` clean; `pnpm test:packages` 1275 tests, 1267 pass, 0 fail, 8 skipped; `pnpm test:app` 89 pass, 0 fail.
 
 ## Left for later
 

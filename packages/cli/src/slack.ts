@@ -5,6 +5,7 @@
  * `SLACK_API_URL` points it elsewhere (the tests' fake Slack).
  */
 import { readSecret, setSecret } from './secrets.ts';
+import type { ModalValues } from './slack-blocks.ts';
 
 export const slackBase = () => process.env.SLACK_API_URL || 'https://slack.com/api';
 
@@ -71,12 +72,25 @@ export async function testSlack(dataDir: string, base = slackBase()): Promise<{ 
 
 export type SocketState = { state: 'connecting' } | { state: 'connected'; team: string; appId: string } | { state: 'error'; error: string };
 
+/** An interactive payload from Slack: only what Lamproom reads. It arrives over the socket and is not checked. */
+export interface InteractivePayload {
+  type?: string;
+  api_app_id?: string;
+  trigger_id?: string;
+  team?: { id?: string };
+  user?: { username?: string; name?: string; id?: string };
+  actions?: { action_id?: string; value?: unknown }[];
+  view?: { callback_id?: string; private_metadata?: unknown; state?: { values?: ModalValues } };
+}
+/** A Socket Mode message, likewise. */
+interface Envelope { type?: string; envelope_id?: unknown; reason?: unknown; connection_info?: { app_id?: unknown }; payload?: InteractivePayload }
+
 export interface SocketOptions {
   bot: string;
   app: string;
   base?: string;
   /** An interactive payload of this app in this workspace; what it returns is sent back with the ack (a modal's response). */
-  onInteraction(payload: any): Promise<object | undefined>;
+  onInteraction(payload: InteractivePayload): Promise<object | undefined>;
   onState(s: SocketState): void;
   /** Waits before each reconnect; the last repeats, and a `hello` starts it over. */
   backoffMs?: number[];
@@ -159,7 +173,7 @@ export function connectSocket(o: SocketOptions): { close(): void } {
       fail(why);
     };
     sock.addEventListener('message', (ev) => {
-      let m: any;
+      let m: Envelope | null;
       try {
         m = JSON.parse(String(ev.data));
       } catch {
@@ -173,12 +187,13 @@ export function connectSocket(o: SocketOptions): { close(): void } {
       }
       if (m?.type === 'disconnect') return gone(`Slack asked to reconnect (${String(m.reason ?? 'no reason')})`);
       if (typeof m?.envelope_id !== 'string') return;
+      const envelopeId = m.envelope_id;
       const p = m.payload;
       const ours = m.type === 'interactive' && !!appId && p?.api_app_id === appId && p?.team?.id === teamId;
-      const handled = ours ? o.onInteraction(p).catch((e) => (console.error(`-- slack: an interaction failed: ${(e as Error).message}`), undefined)) : Promise.resolve(undefined);
+      const handled = ours ? o.onInteraction(p as InteractivePayload).catch((e) => (console.error(`-- slack: an interaction failed: ${(e as Error).message}`), undefined)) : Promise.resolve(undefined);
       void handled.then((payload) => {
         try {
-          sock.send(JSON.stringify(payload ? { envelope_id: m.envelope_id, payload } : { envelope_id: m.envelope_id }));
+          sock.send(JSON.stringify(payload ? { envelope_id: envelopeId, payload } : { envelope_id: envelopeId }));
         } catch {
           // the socket closed first; Slack sends the envelope again on the next one
         }

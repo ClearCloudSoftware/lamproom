@@ -20,7 +20,9 @@ export interface QueryBase {
 
 /** The CLI's environment without an API key: runs (and listings) use the installed CLI's own login, so an inherited key never switches billing. */
 export function cliEnv(inherited: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, ...env } = inherited;
+  const env = { ...inherited };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
   return env;
 }
 

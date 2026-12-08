@@ -5,10 +5,13 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
+import type { Kit, View } from '../src/slack-blocks.ts';
 
-export interface Call { method: string; token: string; body: any }
-export interface Conn { send(value: unknown): void; received: any[]; close(): void; closed: boolean }
-type Reply = (body: any, n: number) => object;
+/** A Web API request body, as far as the tests read it. `view` and `blocks` are there for the methods that send them. */
+export interface Body { channel?: string; ts?: string; text?: string; unfurl_links?: boolean; unfurl_media?: boolean; trigger_id?: string; view: View; blocks: Kit[] }
+export interface Call { method: string; token: string; body: Body }
+export interface Conn { send(value: unknown): void; received: unknown[]; close(): void; closed: boolean }
+type Reply = (body: Body, n: number) => object;
 
 /** Polls `fn` until it gives a truthy value; fails after `ms`. */
 export async function until<T>(fn: () => T, ms = 5000, what = 'a condition'): Promise<NonNullable<T>> {
@@ -50,8 +53,13 @@ function accept(req: IncomingMessage, socket: Socket, conns: Conn[]) {
       const opcode = buf[0] & 0x0f;
       let len = buf[1] & 0x7f;
       let at = 2;
-      if (len === 126) (len = buf.readUInt16BE(2)), (at = 4);
-      else if (len === 127) (len = Number(buf.readBigUInt64BE(2))), (at = 10);
+      if (len === 126) {
+        len = buf.readUInt16BE(2);
+        at = 4;
+      } else if (len === 127) {
+        len = Number(buf.readBigUInt64BE(2));
+        at = 10;
+      }
       const masked = buf[1] & 0x80;
       const mask = masked ? buf.subarray(at, at + 4) : undefined;
       if (masked) at += 4;
@@ -90,16 +98,16 @@ export async function fakeSlack() {
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
       const method = (req.url ?? '').replace(/^\/api\//, '').split('?')[0];
-      let body: any = {};
+      let body: unknown = {};
       try {
         body = raw ? JSON.parse(raw) : {};
       } catch {
         body = raw;
       }
-      calls.push({ method, token: String(req.headers.authorization ?? '').replace(/^Bearer /, ''), body });
+      calls.push({ method, token: String(req.headers.authorization ?? '').replace(/^Bearer /, ''), body: body as Body });
       const r = reply[method];
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify(r ? r(body, calls.filter((c) => c.method === method).length) : { ok: false, error: 'unknown_method' }));
+      res.end(JSON.stringify(r ? r(body as Body, calls.filter((c) => c.method === method).length) : { ok: false, error: 'unknown_method' }));
     });
   });
   const sockets = new Set<Socket>();

@@ -13,6 +13,8 @@ import { hostExecHost } from '../src/exec/host.ts';
 // and the check that the provider leaves none behind would see theirs. The provider and the fake read TMPDIR per call.
 const ownTmp = mkdtempSync(join(tmpdir(), 'lrtest-tmp-'));
 process.env.TMPDIR = ownTmp;
+process.env.TEMP = ownTmp; // os.tmpdir() reads TEMP and TMP on Windows
+process.env.TMP = ownTmp;
 
 /** Temp folders made by this file's tests, removed once they are done. */
 const temps: string[] = [ownTmp];
@@ -26,7 +28,7 @@ function tempDir(prefix: string) {
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 const FAKE = fixture('fake-opencode.mjs');
 
-type Logged = { env?: Record<string, string | undefined>; method?: string; path?: string; body?: any };
+type Logged = { env?: Record<string, string | undefined>; method?: string; path?: string; body: Record<string, unknown> };
 
 /** A fake server scripted with `script`; `requests()` reads what it saw. */
 function setup(script: object[], extraEnv: Record<string, string> = {}) {

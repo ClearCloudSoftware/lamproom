@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PageAsk } from '../src/ask/page.ts';
-import { answersFromView, askMessage, askModal, clip, closedMessage, escapeMrkdwn, noticeModal, secretAsk, stepOf } from '../src/slack-blocks.ts';
+import { answersFromView, askMessage, askModal, clip, closedMessage, escapeMrkdwn, type Kit, noticeModal, secretAsk, stepOf, type Text } from '../src/slack-blocks.ts';
 
 const RUN = '2026-11-15T10-00-00-delivery';
 const ask = (questions: PageAsk['questions'], heading = '-- review asks:'): PageAsk => ({ id: '1700-0', heading, questions, at: '2026-11-15T10:00:00.000Z' });
@@ -13,10 +13,12 @@ const GATE = ask(
   '',
 );
 
+/** One object of a Block Kit tree, any kind: `text` is a string in a `plain_text` object and an object in a block. */
+type Node = { type?: string; text?: Text | string; label?: Text; hint?: Text; options?: { text: Text; value: string }[] };
 /** Every object in a Block Kit tree. */
-const walk = (v: unknown, out: any[] = []): any[] => {
+const walk = (v: unknown, out: Node[] = []): Node[] => {
   if (v && typeof v === 'object') {
-    out.push(v);
+    out.push(v as Node);
     for (const x of Object.values(v)) walk(x, out);
   }
   return out;
@@ -25,17 +27,18 @@ const walk = (v: unknown, out: any[] = []): any[] => {
 test('the message is plain text with an Answer button and a link', () => {
   const m = askMessage({ project: 'Scratch', run: RUN, ask: GATE, address: 'http://localhost:3000' });
   assert.equal(m.blocks[0].type, 'header');
-  assert.equal((m.blocks[0] as any).text.text, 'Lamproom: a question is waiting');
-  assert.equal((m.blocks[1] as any).elements[0].text, `Scratch · run ${RUN} · review`);
-  const sections = m.blocks.filter((b: any) => b.type === 'section') as any[];
+  assert.equal(m.blocks[0].text!.text, 'Lamproom: a question is waiting');
+  assert.equal((m.blocks[1].elements![0] as Text).text, `Scratch · run ${RUN} · review`);
+  const sections = m.blocks.filter((b) => b.type === 'section');
   assert.equal(sections.length, 2);
-  assert.equal(sections[0].text.type, 'plain_text');
-  assert.match(sections[0].text.text, /^review: the verdict says changes are needed\nOptions: Approve · Retry · Stop$/);
-  const actions = m.blocks.at(-1) as any;
+  assert.equal(sections[0].text!.type, 'plain_text');
+  assert.match(sections[0].text!.text, /^review: the verdict says changes are needed\nOptions: Approve · Retry · Stop$/);
+  const actions = m.blocks.at(-1)!;
+  const buttons = actions.elements as Kit[];
   assert.equal(actions.type, 'actions');
-  assert.deepEqual(actions.elements[0], { type: 'button', action_id: 'lr_answer', style: 'primary', text: { type: 'plain_text', text: 'Answer', emoji: false }, value: `${RUN}/1700-0` });
-  assert.equal(actions.elements[1].url, `http://localhost:3000/runs?run=${RUN}`);
-  assert.equal(actions.elements[1].text.text, 'Open in Lamproom');
+  assert.deepEqual(buttons[0], { type: 'button', action_id: 'lr_answer', style: 'primary', text: { type: 'plain_text', text: 'Answer', emoji: false }, value: `${RUN}/1700-0` });
+  assert.equal(buttons[1].url, `http://localhost:3000/runs?run=${RUN}`);
+  assert.equal(buttons[1].text!.text, 'Open in Lamproom');
   assert.match(m.text, /Scratch/);
 });
 
@@ -56,9 +59,9 @@ test('hostile text is cut to Block Kit’s limits and never mrkdwn', () => {
   const v = askModal({ run: RUN, ask: a });
   for (const o of [...walk(m.blocks), ...walk(v)]) {
     assert.notEqual(o.type, 'mrkdwn');
-    if (o.type === 'plain_text') assert.ok(o.text.length >= 1 && o.text.length <= 3000, `a text of ${o.text.length}`);
-    if (o.type === 'header') assert.ok(o.text.text.length <= 150);
-    if (o.type === 'input') assert.ok(o.label.text.length <= 2000 && (!o.hint || o.hint.text.length <= 2000));
+    if (o.type === 'plain_text') assert.ok((o.text as string).length >= 1 && (o.text as string).length <= 3000, `a text of ${(o.text as string).length}`);
+    if (o.type === 'header') assert.ok((o.text as Text).text.length <= 150);
+    if (o.type === 'input') assert.ok(o.label!.text.length <= 2000 && (!o.hint || o.hint.text.length <= 2000));
     if (Array.isArray(o.options)) {
       assert.ok(o.options.length <= 100);
       for (const opt of o.options) assert.ok(opt.text.text.length <= 75 && opt.value.length <= 150);
@@ -68,7 +71,7 @@ test('hostile text is cut to Block Kit’s limits and never mrkdwn', () => {
   assert.ok(!m.text.includes('<'), m.text);
   assert.match(m.text, /&lt;!channel&gt;/);
   assert.ok(v.title.text.length <= 24);
-  assert.ok(v.private_metadata.length <= 3000);
+  assert.ok(v.private_metadata!.length <= 3000);
   assert.equal(escapeMrkdwn('a & <b> c'), 'a &amp; &lt;b&gt; c');
   assert.equal(clip('abcdef', 4), 'abc…');
   assert.equal(clip('abc', 4), 'abc');
@@ -88,11 +91,11 @@ test('the modal holds every question, as the control its kind needs', () => {
   assert.equal(v.type, 'modal');
   assert.equal(v.callback_id, 'lr_answer');
   assert.equal(v.title.text, 'Answer Lamproom');
-  assert.equal(v.submit.text, 'Send');
+  assert.equal(v.submit!.text, 'Send');
   assert.equal(v.close.text, 'Cancel');
-  assert.deepEqual(JSON.parse(v.private_metadata), { run: RUN, id: '1700-0' });
-  const inputs = v.blocks.filter((b: any) => b.type === 'input');
-  assert.deepEqual(inputs.map((b: any) => [b.block_id, b.element.type, b.element.action_id, !!b.optional]), [
+  assert.deepEqual(JSON.parse(v.private_metadata!), { run: RUN, id: '1700-0' });
+  const inputs = v.blocks.filter((b) => b.type === 'input');
+  assert.deepEqual(inputs.map((b) => [b.block_id, b.element!.type, b.element!.action_id, !!b.optional]), [
     ['q0', 'radio_buttons', 'v', false],
     ['q1', 'radio_buttons', 'v', false],
     ['q2', 'static_select', 'v', false],
@@ -100,9 +103,9 @@ test('the modal holds every question, as the control its kind needs', () => {
     ['q4', 'plain_text_input', 'v', false],
     ['q5', 'plain_text_input', 'v', true],
   ]);
-  assert.deepEqual(inputs[0].element.options.map((o: any) => [o.text.text, o.value]), [['Yes', '0'], ['No', '1']]);
-  assert.deepEqual(inputs[1].element.options.map((o: any) => o.value), ['0', '1', '2']);
-  assert.equal(inputs[5].element.multiline, true);
+  assert.deepEqual(inputs[0].element!.options!.map((o) => [o.text.text, o.value]), [['Yes', '0'], ['No', '1']]);
+  assert.deepEqual(inputs[1].element!.options!.map((o) => o.value), ['0', '1', '2']);
+  assert.equal(inputs[5].element!.multiline, true);
 });
 
 test('a submitted modal becomes answers; a number that is not one is an error on its block', () => {
@@ -125,7 +128,7 @@ test('the repaint says where and what, and has no buttons', () => {
   assert.ok(texts.includes('Answered in Slack by alex'));
   assert.ok(texts.includes('review: the verdict says changes are needed: Approve'));
   assert.ok(texts.includes('Note for the next run (optional)')); // exact match: a typed question shows its prompt alone
-  assert.ok(!m.blocks.some((b: any) => b.type === 'actions'));
+  assert.ok(!m.blocks.some((b) => b.type === 'actions'));
   assert.match(m.text, /Answered in Slack by alex/);
   const y = closedMessage({ project: 'S', run: RUN, ask: FIVE, by: 'Lamproom', answers: { ok: true, one: 'a', twelve: 'o1', many: ['x', 'y'], n: 3, why: 'because' } });
   const yt = walk(y.blocks).filter((o) => o.type === 'plain_text').map((o) => o.text);
@@ -134,7 +137,7 @@ test('the repaint says where and what, and has no buttons', () => {
   assert.ok(walk(t.blocks).some((o) => o.text === 'Answered in the terminal'));
   const gone = closedMessage({ project: 'S', run: RUN, ask: GATE, by: null });
   assert.ok(walk(gone.blocks).some((o) => o.text === 'No longer waiting: the run ended'));
-  assert.ok(!gone.blocks.some((b: any) => b.type === 'actions'));
+  assert.ok(!gone.blocks.some((b) => b.type === 'actions'));
   const n = noticeModal('Already answered in Lamproom.');
   assert.equal(n.type, 'modal');
   assert.equal(n.submit, undefined);

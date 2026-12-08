@@ -131,8 +131,7 @@ export async function streamRun(
       if (ev.type === 'tool_result' && !ev.ok) failedTools += 1;
       if (ev.type === 'assistant_text') lastText = ev.text;
       if (ev.type === 'thinking') lastThinking = ev.text;
-      const { raw: _raw, ...shown } = ev;
-      show(`${ev.type.padEnd(14)} ${JSON.stringify(shown).slice(0, 160)}`);
+      show(`${ev.type.padEnd(14)} ${JSON.stringify({ ...ev, raw: undefined }).slice(0, 160)}`); // raw is left out: JSON skips undefined
     }
     return { result: await run.result, failedTools, last: lastText ?? lastThinking };
   } catch (e) {

@@ -15,6 +15,10 @@ const eslintConfig = defineConfig([
     // Notes, mockups and the old reference code, not the app.
     "docs/**",
   ]),
+  // A parameter a port's signature needs but an implementation ignores starts with an underscore.
+  { rules: { "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_" }] } },
+  // CommonJS on purpose: relay.cjs runs with plain node inside a box.
+  { files: ["**/*.cjs"], rules: { "@typescript-eslint/no-require-imports": "off" } },
 ]);
 
 export default eslintConfig;

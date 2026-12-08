@@ -19,7 +19,7 @@ import { findProject } from './isolation.ts';
 import { projectSpendUsd, readProjects } from './projects.ts';
 import { resolveSettings } from './settings.ts';
 import { answersFromView, askMessage, askModal, type Blocks, clip, closedMessage, noteMessage, noticeModal, secretAsk, type Where } from './slack-blocks.ts';
-import { connectSocket, REFUSED, slackCall, type SocketState, slackTokens } from './slack.ts';
+import { connectSocket, type InteractivePayload, REFUSED, slackCall, type SocketState, slackTokens } from './slack.ts';
 
 /** One escalated ask, keyed `<run>/<id>`: where it went (`slackChannel`, `ts` once posted) and how it ended (`closed`). */
 export interface Escalated {
@@ -294,11 +294,11 @@ export function closedText(dataDir: string, runsDir: string, run: string, id: st
  * what this returns is the modal's response: errors on a block, the notice, or nothing to close it.
  */
 // ponytail: anyone in the channel who can click may answer (single-user app); check payload.user.id if that changes
-export async function onInteraction(dataDir: string, runsDir: string, payload: any, base?: string): Promise<object | undefined> {
+export async function onInteraction(dataDir: string, runsDir: string, payload: InteractivePayload, base?: string): Promise<object | undefined> {
   const { bot } = slackTokens(dataDir);
   if (!bot) return undefined;
   if (payload?.type === 'block_actions') {
-    const value = payload.actions?.find((a: { action_id?: string }) => a.action_id === 'lr_answer')?.value;
+    const value = payload.actions?.find((a) => a.action_id === 'lr_answer')?.value;
     if (typeof value !== 'string' || !value.includes('/')) return undefined;
     const run = value.slice(0, value.indexOf('/'));
     const id = value.slice(value.indexOf('/') + 1);

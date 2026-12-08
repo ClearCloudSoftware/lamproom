@@ -198,24 +198,27 @@ export interface RunDetail extends RunBrief {
   waitingMs: number;
 }
 
+/** A `flow.jsonl` line as `waitingOf` reads it. The file is the run's own, but an agent can write there: nothing here is checked. */
+export interface FlowLine { at?: string; event?: { type: string; step?: string }; commands?: { type: string; step?: string }[] }
+
 /** Gate waits from `flow.jsonl`: a gate opens with its command (a resume asking it again keeps it open) and closes on its decide. */
-export function waitingOf(lines: Record<string, any>[], now = Date.now()): number {
-  const open = new Map<string, number>();
+export function waitingOf(lines: FlowLine[], now = Date.now()): number {
+  const open = new Map<string | undefined, number>();
   let ms = 0;
   for (const l of lines) {
-    const at = Date.parse(l.at);
+    const at = Date.parse(l.at as string);
     if (l.event?.type === 'decide' && open.has(l.event.step)) {
       ms += at - open.get(l.event.step)!;
       open.delete(l.event.step);
     }
     for (const c of l.commands ?? []) if (c.type === 'gate' && !open.has(c.step)) open.set(c.step, at);
-    if (l.commands?.some((c: { type: string }) => c.type === 'end')) open.clear();
+    if (l.commands?.some((c) => c.type === 'end')) open.clear();
   }
   for (const at of open.values()) ms += now - at;
   return ms;
 }
 
-export const jsonl = (path: string): Record<string, any>[] =>
+export const jsonl = (path: string): Record<string, unknown>[] =>
   isFile(path)
     ? readFileSync(path, 'utf8')
         .split('\n')
@@ -338,7 +341,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     wastedUsd: cost(runs.filter((r) => r.wasted)),
     artifacts: artifactsOf(pin) ?? [],
     ...(patch && { patch }),
-    waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl'))),
+    waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl')) as FlowLine[]),
   };
 }
 

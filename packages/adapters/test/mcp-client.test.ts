@@ -7,7 +7,7 @@ import { RetryableError } from '@lamproom/core';
 function makeFakeTransport(responses: Record<string, unknown>): { transport: McpTransport; ops: string[] } {
   const ops: string[] = [];
   const transport: McpTransport = {
-    async callTool(name, _args, _signal) {
+    async callTool(name) {
       ops.push(`callTool:${name}`);
       if (!(name in responses)) throw new Error(`no fake response for ${name}`);
       const res = responses[name];

@@ -166,7 +166,7 @@ export function notesOf(text: string): string[] {
 
 const LOG = /^(\d{3,})-([a-z0-9][a-z0-9_-]*)\.jsonl$/;
 /** A step's log lines; one that cannot be read, or is past 4 MB, has none (its tail is cut, so its last line may go). */
-const lines = (file: string): Record<string, any>[] =>
+const lines = (file: string): Record<string, unknown>[] =>
   (readPlain(file, LOG_MAX_BYTES) ?? '')
     .split('\n')
     .flatMap((l) => {

@@ -59,7 +59,7 @@ export interface RunIntakeResult {
 const DEFAULT_BUDGET: IntakeBudget = { maxTasks: 500, maxMs: 5 * 60 * 1000 };
 
 export async function runIntake(db: LamproomDb, opts: RunIntakeOptions): Promise<RunIntakeResult> {
-  const { importId, finished } = startIntake(db, opts);
+  const { finished } = startIntake(db, opts);
   return finished;
 }
 

@@ -99,7 +99,7 @@ export function RunView({ name }: { name: string }) {
         </div>
       )}
       <div className="rv-body">
-        <Log run={run} logs={logs.data} shown={shown} setTab={setTab} questions={questions} live={live} now={now} />
+        <Log run={run} logs={logs.data} shown={shown} setTab={setTab} questions={questions} now={now} />
         <Side run={run} onCompare={() => setComparing(true)} />
       </div>
       {comparing && <Compare run={run} onClose={() => setComparing(false)} />}
@@ -243,7 +243,7 @@ const FILTERS: { key: Filter | 'tools' | 'raw'; label: string }[] = [
   { key: 'raw', label: 'raw' },
 ];
 
-function Log({ run, logs, shown, setTab, questions, live, now }: { run: RunDetail; logs?: StepLog[]; shown?: StepLog; setTab: (n: number) => void; questions: PageAsk[]; live: boolean; now: number }) {
+function Log({ run, logs, shown, setTab, questions, now }: { run: RunDetail; logs?: StepLog[]; shown?: StepLog; setTab: (n: number) => void; questions: PageAsk[]; now: number }) {
   const [follow, setFollow] = useState(true);
   const [on, setOn] = useState<Set<string>>(new Set(['said', 'tools', 'errors', 'other']));
   const body = useRef<HTMLDivElement>(null);

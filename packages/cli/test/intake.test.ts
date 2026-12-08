@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ParsedTask, SourceInput, SourceResult, TaskSource } from '@lamproom/core';
+import type { ParsedTask, SourceResult, TaskSource } from '@lamproom/core';
 import { runIntake } from '../src/intake.ts';
 import { getImport, listTasks, openDb } from '../src/storage.ts';
 
@@ -24,7 +24,7 @@ function fakeSource(pages: SourceResult[]): TaskSource {
   return {
     id: 'jira',
     capabilities: new Set(['pull', 'pagination']),
-    async fetch(_input: SourceInput): Promise<SourceResult> {
+    async fetch(): Promise<SourceResult> {
       if (i >= pages.length) throw new Error('fake source: exhausted');
       return pages[i++]!;
     },

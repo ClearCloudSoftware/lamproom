@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeKey, saveKey, savedKey } from '../src/openrouter.ts';
-import { connectSocket, removeSlack, saveSlackTokens, type SocketState, slackTokens, testSlack } from '../src/slack.ts';
+import { connectSocket, removeSlack, saveSlackTokens, type InteractivePayload, type SocketState, slackTokens, testSlack } from '../src/slack.ts';
 import { fakeSlack, until } from './fake-slack.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-slack-')));
@@ -63,7 +63,7 @@ const envelope = (id: string, payload: object) => ({ envelope_id: id, type: 'int
 test('Socket Mode: an interactive envelope is acked with what the handler returns, through a real WebSocket', async () => {
   const slack = await fakeSlack();
   const states: SocketState[] = [];
-  const seen: any[] = [];
+  const seen: InteractivePayload[] = [];
   const sock = connectSocket({ bot: BOT, app: APP, base: slack.base, onState: (s) => states.push(s), onInteraction: async (p) => (seen.push(p), { response_action: 'clear' }) });
   try {
     const conn = await until(() => slack.conns[0], 5000, 'a socket');
@@ -87,7 +87,7 @@ test('Socket Mode: an envelope from another app or team is acked and not handled
   let handled = 0;
   const sock = connectSocket({ bot: BOT, app: APP, base: slack.base, onState: () => {}, onInteraction: async (p) => {
     handled++;
-    if (p.boom) throw new Error('boom');
+    if ((p as { boom?: boolean }).boom) throw new Error('boom');
     return undefined;
   } });
   try {
