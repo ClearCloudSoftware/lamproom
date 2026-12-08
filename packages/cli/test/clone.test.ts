@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cloneJob, cloneTarget, recentParents, startClone, type CloneJob, type CloneInput } from '../src/clone.ts';
+import { cloneJob, cloneTarget, recentParents, startClone, stopClones, type CloneJob, type CloneInput } from '../src/clone.ts';
 import type { Project } from '../src/projects.ts';
 import { createProject, readProjects } from '../src/projects.ts';
 import { readAppSettings } from '../src/app-settings.ts';
@@ -153,6 +153,40 @@ test('a clone that goes quiet is stopped and fails, so the repo can be tried aga
   assert.equal(done.error, 'git went quiet for 0.3 s, so the clone was stopped; check the network and the GitHub CLI’s login, then try again');
   assert.ok(Date.now() - started < 5000);
   assert.equal(startClone(data, flows(), input(temp(), { repo: 'lamproom/stuck' }), gh, 300).ok, true); // no longer "being cloned"
+});
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test('stopClones ends a running clone and what it started', { skip: process.platform === 'win32' && 'needs sleep and kill -0' }, async () => {
+  const dir = temp();
+  const pids = (name: string) => readFileSync(join(dir, name), 'utf8').trim();
+  const gh = fakeGh({ 'repo clone lamproom/slow *': `sleep 30 & echo $! > '${dir}/child'; echo $$ > '${dir}/gh'; sleep 30` });
+  const job = value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/slow' }), gh));
+  let ids: number[] = [];
+  try {
+    await until(() => existsSync(join(dir, 'gh')) && pids('gh') !== '');
+    ids = [Number(pids('child')), Number(pids('gh'))];
+    assert.ok(ids.every(alive));
+    stopClones();
+    await until(() => ids.every((p) => !alive(p)), 2000);
+  } finally {
+    for (const p of ids) if (alive(p)) process.kill(p, 'SIGKILL');
+    await finished(job);
+  }
+  assert.equal(cloneJob(job.id)!.phase, 'failed');
+  stopClones(); // nothing left to stop
+});
+
+test('a clone job that finished over an hour ago is dropped when another starts', async () => {
+  const data = temp();
+  const gone = fakeGh({ 'repo clone *': 'echo "GraphQL: Could not resolve to a Repository" >&2; exit 1' });
+  const old = await finished(value(startClone(data, flows(), input(temp(), { repo: 'lamproom/old' }), gone)));
+  const recent = await finished(value(startClone(data, flows(), input(temp(), { repo: 'lamproom/recent' }), gone)));
+  assert.equal(typeof old.finishedAt, 'number');
+  old.finishedAt = Date.now() - 61 * 60_000;
+  await finished(value(startClone(data, flows(), input(temp(), { repo: 'lamproom/next' }), gone)));
+  assert.equal(cloneJob(old.id), undefined);
+  assert.equal(cloneJob(recent.id)?.phase, 'failed'); // a job finished minutes ago is still there for a late poll
 });
 
 test('a clone that finished stays done after the quiet time has passed', async () => {

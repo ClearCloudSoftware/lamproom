@@ -14,6 +14,16 @@ export async function start() {
       console.error(`-- ${what}: ${(e as Error).message}`);
     }
   };
+  // A clone runs in a process group of its own, so the server's end doesn't reach it. Next's server handles SIGINT and
+  // SIGTERM itself and leaves through process.exit (start-server.js), so 'exit' covers both; it is synchronous, as
+  // stopClones is. Once only: start() runs again when the dev server reloads.
+  await step('clones stop with the server', async () => {
+    const g = globalThis as { __lrCloneExit?: boolean };
+    if (g.__lrCloneExit) return;
+    g.__lrCloneExit = true;
+    const { stopClones } = await import('./packages/cli/src/clone.ts');
+    process.on('exit', stopClones);
+  });
   await step("Lamproom's API key", async () => {
     const { apiKey } = await import('./app/api/flows/key.ts');
     console.log(`Lamproom: open http://127.0.0.1:${process.env.PORT ?? 3000}/?key=${apiKey()}`);
