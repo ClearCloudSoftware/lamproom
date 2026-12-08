@@ -34,6 +34,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Real runs]]
 - [[#Inbox]]
 - [[#Docker egress proxy leftovers]]
+- [[#Command line]]
 
 ## Run flow engine
 
@@ -511,3 +512,30 @@ From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 - **The real keys show in `docker inspect`.** The proxy container gets them by name (`-e NAME`), so its `Config.Env` holds the values. A box can't run `docker inspect`, but anyone with Docker access on this machine can.
 - **The Ollama forward goes around `egress: []`.** It is raw TCP to this machine's Ollama, so a box in a run with a local-model step can make Ollama `pull`, `push` or `create` against any registry. Fix: an HTTP route with no credential and an allow-list of the Ollama calls OpenCode makes, once they are recorded (the spike covered OpenRouter only) (`run-proxy.ts`, `flow-run.ts` `proxyFor`).
 - **Two of the second review's fixes have no lasting test.** That a silent proxy lives on was checked once with a script on 2026-12-07, on Docker Desktop for macOS only: a run paused 17 seconds kept its proxy, and a `docker run` client killed with `SIGKILL` took it down within a second. Nothing catches a silence timer added back. And no test runs a docker flow in its own image with checks only, which shouldn't need `lamproom:cli`: `RunDeps` has no stand-in for running a step, so the test would start a real container and Docker would try to pull the image (`packages/cli/test/flow-run.test.ts`).
+
+## Command line
+
+What the app can do that the `lr-*` commands can't, from a review of the app's 59 API routes on 2026-12-08. Every route wraps a function in `packages/cli/src/`, so each item below is a thin command once a use for it appears. The first group, `lr-project`, `lr-runs` and `lr-inbox`, is planned in `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md` on `feature/cli-projects-and-runs`. Alex left the rest for later.
+
+### Commands to add when needed
+
+- **Workspaces.** `lr-workspace list | diff | update | land` over `listWorkspaces`, `diffOf`, `updateFromBase`, `dryRun` and `land` (`packages/cli/src/workspace-git.ts`), with `lr-clean-workspace` folded in as `clean`. Landing checks what plain git doesn't, such as no run still going in the workspace and a clean tree. That matters once landing is automated.
+- **Skills library.** `lr-library list | add <git url> | check | remove <name>` over `listPlugins`, `previewPlugin` then `installPreview`, `checkUpdates` and `removePlugin` (`library.ts`). Without it, a flow that names a library skill fails on a machine set up without a browser.
+- **App settings.** `lr-settings show | set '<json>'` over `readAppSettings` and `updateAppSettings` (`app-settings.ts`), for *Runs at once*, the default trust, the approved OpenCode models and draft mode.
+- **Markdown backlog import.** `lr-import markdown <file> --project <project>` over `startBacklogImport` (`backlog-import.ts`). There are two catches. The server marks every running import as failed when it starts (`failRunningImports`, `instrumentation-node.ts`), so a restart would cut off an import a command is running. And the command must wait on its importer run, as the page polls `GET /api/imports/<id>`.
+- **Jira import.** It needs the API-token credential (`POST /api/jira/credentials`) first. Its guard against importing one project twice at once (`runningImports`, `app/api/import/jira/route.ts`) lives in the server process, so a command and the app could both import at the same time.
+- **Dismissing a paused run.** `lr-runs dismiss` over `dismissRun` (`flow-logs.ts`) would take its gates out of the inbox, as the inbox page's **Dismiss** does.
+- **The project settings `lr-project set` leaves out.** Escalation, memory, knowledge, draft, limits, network hosts and saved approvals (`updateProject`, `projects.ts`).
+- **Project memory.** Listing and forgetting a project's memories (`readMemories`, `forgetMemory` and `forgetAll` in `memory.ts`).
+
+### Kept in the app
+
+These are Claude's calls from the same review, open to Alex's review. None of them needs a command, for the reason given.
+
+- **Page plumbing.** The two event streams (`/api/runs/[run]/events`, `/api/inbox/events`), the previews (`/api/workspace-preview`, `/api/jira/preview`, `/api/library/preview`) and the clone target (`GET /api/projects/clone`) exist to serve the pages.
+- **The flow designer, prompts and versions** (`/api/flows/*`, `/api/prompts`). Edit the YAML and prompt files in an editor; `lr-run-flow --check` and `--mermaid` already check and draw a recipe.
+- **Run logs, artifacts and the built diff** (`/api/runs/[run]/logs`, `artifact`, `built`). They are files in the run folder, which `lr-runs show` lists.
+- **GitHub and cloning** (`/api/github/*`, `/api/projects/clone`). Use `gh auth status`, `gh repo list`, `gh auth switch` and `gh repo clone`, then `lr-project add`.
+- **The Claude token and the OpenRouter key** (`/api/claude/token`, `/api/openrouter/key`). Export `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` where Lamproom runs; `lr-doctor` says when one is missing.
+- **What needs the running server.** This covers the Slack tokens and the Slack connection (`/api/slack`), Jira's OAuth sign-in and its callback, and starting a repo analysis or a knowledge build (`/api/projects/[id]/analysis`, `knowledge`), which the server's scheduler also starts.
+- **Agent and model lists** (`/api/agents`, `/api/agents/models`, `/api/models`). `lr-doctor` checks the agent CLIs, and the lists serve the settings forms.
