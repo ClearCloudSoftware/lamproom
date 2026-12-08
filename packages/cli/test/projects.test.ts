@@ -17,6 +17,8 @@ const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.na
 const repo = (bare = false) => {
   const dir = temp();
   git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.name', 't'); // Lamproom's own commits use the repo's identity, as landing does
+  git(dir, 'config', 'user.email', 't@t');
   if (!bare) git(dir, 'commit', '-q', '--allow-empty', '-m', 'init');
   return dir;
 };
@@ -74,7 +76,8 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
   const bad = updateProject(data, lib, p.id, { checkCommand: 'pnpm lint' });
   assert.ok(!bad.ok && bad.status === 400 && bad.error.includes('check'), JSON.stringify(bad));
   assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'check: oops\n'); // a broken file is not written over
-  assert.equal(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems.length, 2); // the file's error, and that it is not committed
+  // Lamproom committed the file, so a hand edit is a change to commit; the file's error comes first.
+  assert.deepEqual(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems.slice(1), ['1 uncommitted change; a run will not start until they are committed or stashed', NOT_COMMITTED]);
 
   const fresh = repo();
   const q = value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: fresh, checkCommand: 'pnpm test' }));
@@ -198,6 +201,30 @@ test('an uncommitted .lamproom.yaml is a problem: a task worktree would not see 
   assert.deepEqual(repoProblems({ repoPath: r, baseBranch: 'main' }), []);
 });
 
+test('saving the check command or limits commits .lamproom.yaml alone on the base branch; on another branch it stays uncommitted', () => {
+  const data = temp();
+  const lib = flows();
+  const r = repo();
+  writeFileSync(join(r, 'wip.txt'), 'staged by its owner');
+  git(r, 'add', 'wip.txt');
+  const last = () => git(r, 'log', '-1', '--format=%s', '--name-status').stdout.split('\n').filter(Boolean);
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r, checkCommand: 'pnpm test' }));
+  assert.deepEqual(last(), ["Add .lamproom.yaml, Lamproom's project settings", 'A\t.lamproom.yaml']);
+  assert.equal(git(r, 'diff', '--cached', '--name-only').stdout, 'wip.txt\n'); // still staged, not in Lamproom's commit
+  value(updateProject(data, lib, p.id, { limits: { cpus: 2 } }));
+  assert.deepEqual(last(), ["Update .lamproom.yaml, Lamproom's project settings", 'M\t.lamproom.yaml']);
+
+  git(r, 'checkout', '-q', '-b', 'topic');
+  value(updateProject(data, lib, p.id, { checkCommand: 'make' }));
+  assert.deepEqual(last(), ["Update .lamproom.yaml, Lamproom's project settings", 'M\t.lamproom.yaml']); // nothing committed on topic
+  assert.ok(repoProblems({ repoPath: r, baseBranch: 'main' }).includes(NOT_COMMITTED));
+
+  git(r, 'checkout', '-q', 'main');
+  value(updateProject(data, lib, p.id, { checkCommand: null, limits: {} }));
+  assert.deepEqual(last(), ["Remove .lamproom.yaml, Lamproom's project settings", 'D\t.lamproom.yaml']);
+  assert.equal(git(r, 'diff', '--cached', '--name-only').stdout, 'wip.txt\n');
+});
+
 test("a project whose default flow runs the check command, in a repo that sets none, is told so before a run", () => {
   const data = temp();
   const lib = flows();
@@ -206,7 +233,7 @@ test("a project whose default flow runs the check command, in a repo that sets n
   const p = value(updateProject(data, lib, value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r })).id, { defaultFlow: 'checked' }));
   assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].problems, ["checked's lint, test run the project's check command, and none is set; set one, or a run will be refused"]);
   value(updateProject(data, lib, p.id, { checkCommand: 'make test' }));
-  assert.deepEqual(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems, [NOT_COMMITTED]);
+  assert.deepEqual(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems, []); // set, and committed on main
 });
 
 const asResult = (r: { ok: true } | { ok: false; errors: string[] }) => (r.ok ? { ok: true as const, value: true } : { ok: false as const, error: r.errors.join('\n') });

@@ -119,7 +119,7 @@ A Normal project's agent containers hold fake keys and reach only their model AP
 
 ## Project file
 
-A sandboxed run reads `.lamproom.yaml` in `--folder`, the repo it works in, as it starts; it is meant to be committed with the repo. What a step may use depends on the repo and the machine, not on the recipe, so a flow cannot set these (Alex, 2026-11-10). The project page and the new project wizard write `check_command` and the `sandbox` limits here, keeping the file's other keys and comments. Trust, network access and budget are never read from this file: they are Lamproom's, on the project record, so a repo cannot grant itself any of them; a file that names them fails the check below.
+A sandboxed run reads `.lamproom.yaml` in `--folder`, the repo it works in, as it starts; it is meant to be committed with the repo. What a step may use depends on the repo and the machine, not on the recipe, so a flow cannot set these (Alex, 2026-11-10). The project page and the new project wizard write `check_command` and the `sandbox` limits here, keeping the file's other keys and comments. They then commit the file, and nothing else, when the project's base branch is checked out, because a run in a task worktree reads the copy cut from that branch's last commit (2026-12-08). On another branch, or when git refuses the commit (a hook, signing), the file stays uncommitted and the project page says so. Trust, network access and budget are never read from this file: they are Lamproom's, on the project record, so a repo cannot grant itself any of them; a file that names them fails the check below.
 
 ```yaml
 check_command: pnpm lint && pnpm test   # what a step with an empty shell: runs

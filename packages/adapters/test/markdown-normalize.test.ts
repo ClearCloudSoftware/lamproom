@@ -129,6 +129,26 @@ test('shape B: bold bullets under a grouping heading are the tasks', () => {
   assert.deepEqual(tasks[2]?.nonGoals, ['src/legacy/**']);
 });
 
+test('task-list bullets: - [ ] **Title.** text is a task; the box and a closing . or : are not part of the title', () => {
+  const content = [
+    '## MVP',
+    '',
+    '- [ ] **Add a todo.** Type in a text input and press Enter.',
+    '- [x] **Delete a todo:** Each todo has a delete button.',
+    '- [ ] a plain checkbox is not a task',
+    '',
+  ].join('\n');
+  assert.deepEqual(parseMarkdown(content, 'markdown').map((t) => [t.importKey, t.title, t.body]), [
+    ['add-a-todo', 'Add a todo', 'Type in a text input and press Enter.'],
+    ['delete-a-todo', 'Delete a todo', 'Each todo has a delete button.'],
+  ]);
+});
+
+test('a ## Out of scope or ## Non-goals section is not a task, nor are its bullets', () => {
+  const content = '## Add a todo\n\nType it.\n\n## Out of scope\n\nAccounts and sync.\n\n## Non-goals\n\n- **Tags** — later\n';
+  assert.deepEqual(parseMarkdown(content, 'markdown').map((t) => t.title), ['Add a todo']);
+});
+
 test('AC is an alias for acceptance criteria', () => {
   const [t] = parseMarkdown('## a\n\n### AC\n\n- one\n', 'markdown');
   assert.deepEqual(t?.acceptanceCriteria, ['one']);

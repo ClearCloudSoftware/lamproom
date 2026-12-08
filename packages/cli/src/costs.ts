@@ -1,0 +1,107 @@
+/**
+ * The Cost page's numbers, added up from the run folders (`docs/superpowers/specs/2026-12-06-costs-page-design.md`).
+ * A run's whole cost counts on the local day it started, as the budget counts it in its month. Every cost goes through
+ * `countedCost`: an agent on a Trusted project can write `state.json`.
+ */
+import { join } from 'node:path';
+import { z } from 'zod';
+import { dayOf } from './budget.ts';
+import { countedCost, json, jsonl, listRuns, type RunSummary } from './flow-logs.ts';
+import { liveCostUsd } from './live-cost.ts';
+import { type Project, runOwner, startOf } from './projects.ts';
+
+export const COST_WINDOWS = [7, 30, 90] as const;
+export type CostWindow = (typeof COST_WINDOWS)[number];
+export type CostProject = Pick<Project, 'id' | 'slug' | 'repoPath'>;
+export interface CostDay { day: string; keptUsd: number; wastedUsd: number }
+/** `failed`: an infra or setup failure; `interrupted`: stopped or cut off; `redone`: a rework, escalation or Retry discarded it. */
+export type WasteKind = 'failed' | 'interrupted' | 'redone';
+/** `id`: its step run's number in the run; `project`: its owner's slug, null when no project holds its folder; `error` only when `failed`. */
+export interface WastedRun { run: string; id: number; flow: string; startedAt: number; project: string | null; step: string; attempt: number; costUsd: number; kind: WasteKind; error?: string }
+/** `unpriced`: step runs whose `costUsd` is null (stopped before their result), counted as $0. */
+export interface Spend { days: CostDay[]; unpriced: number; wasted: WastedRun[] }
+
+/** The last `days` local days, oldest first, ending on the day of `now`. Built by date, not by 24 h steps: a DST day has 23 or 25 hours. */
+export function windowDays(days: number, now: number): string[] {
+  const t = new Date(now);
+  return Array.from({ length: days }, (_, i) => dayOf(new Date(t.getFullYear(), t.getMonth(), t.getDate() - (days - 1 - i)).getTime()));
+}
+
+const Entry = z.object({ id: z.number(), step: z.string(), attempt: z.number(), wasted: z.boolean().default(false), error: z.string().optional(), costUsd: z.unknown() });
+/** A run's step-run records from its `state.json`; a malformed one is skipped, a `runs` that isn't a list is empty. */
+const entriesOf = (dir: string) => {
+  const runs = (json(join(dir, 'state.json')) as { runs?: unknown } | undefined)?.runs;
+  return (Array.isArray(runs) ? runs : []).flatMap((r) => {
+    const e = Entry.safeParse(r);
+    return e.success ? [e.data] : [];
+  });
+};
+
+const kindOf = (error: string | undefined): WasteKind => (error === 'interrupted' ? 'interrupted' : !error || error === 'superseded' ? 'redone' : 'failed');
+
+/** Spend per day over the last `days` days, kept and wasted apart, and the wasted step runs, costliest first. */
+export function spendOf(runsDir: string, runs: RunSummary[], projects: CostProject[], days: CostWindow, now: number): Spend {
+  const byDay = new Map(windowDays(days, now).map((day) => [day, { day, keptUsd: 0, wastedUsd: 0 }]));
+  const wasted: WastedRun[] = [];
+  let unpriced = 0;
+  for (const run of runs) {
+    const startedAt = startOf(run.name);
+    const day = byDay.get(dayOf(startedAt));
+    if (!day) continue;
+    for (const e of entriesOf(join(runsDir, run.name))) {
+      const cost = countedCost(e.costUsd);
+      if (e.costUsd === null) unpriced++;
+      if (!e.wasted) {
+        day.keptUsd += cost;
+        continue;
+      }
+      day.wastedUsd += cost;
+      if (cost <= 0) continue;
+      const kind = kindOf(e.error);
+      wasted.push({ run: run.name, id: e.id, flow: run.flow, startedAt, project: runOwner(projects, run.folder)?.slug ?? null, step: e.step, attempt: e.attempt, costUsd: cost, kind, ...(kind === 'failed' && { error: e.error }) });
+    }
+  }
+  return { days: [...byDay.values()], unpriced, wasted: wasted.sort((a, b) => b.costUsd - a.costUsd) };
+}
+
+/** How far back the burn rate looks. */
+export const BURN_WINDOW_MS = 10 * 60_000;
+/** `running`: live agent step runs; `unpriced`: those of them with tokens but no live price. */
+export interface Burn { usdPerHour: number; running: number; unpriced: number }
+
+const STEP = /^[a-z0-9][a-z0-9_-]*$/; // the log name pattern: no other step name ever becomes a path
+const Live = z.object({ id: z.number().int().nonnegative(), step: z.string().regex(STEP), live: z.literal(true), queued: z.literal(false).optional() }); // the engine writes `queued: true` or leaves it out
+type Pin = { config?: { steps?: Record<string, { kind?: string; run?: { spec?: { model?: string } } }> } };
+
+/** What the agents running now spent in the last BURN_WINDOW_MS, per hour: each live agent step run's cost now less its cost then. */
+export function burnOf(runsDir: string, runs: RunSummary[], now: number): Burn {
+  const burn: Burn = { usdPerHour: 0, running: 0, unpriced: 0 };
+  for (const run of runs) {
+    if (run.status !== 'running' && run.status !== 'waiting') continue;
+    const dir = join(runsDir, run.name);
+    const steps = (json(join(dir, 'flow.json')) as Pin | undefined)?.config?.steps ?? {};
+    const state = (json(join(dir, 'state.json')) as { runs?: unknown } | undefined)?.runs;
+    for (const r of Array.isArray(state) ? state : []) {
+      const e = Live.safeParse(r);
+      const step = e.success ? steps[e.data.step] : undefined;
+      if (!e.success || step?.kind !== 'ai') continue;
+      const lines = jsonl(join(dir, `${String(e.data.id).padStart(3, '0')}-${e.data.step}.jsonl`));
+      const model = step.run?.spec?.model;
+      const nowCost = liveCostUsd(lines, model);
+      burn.running++;
+      if (nowCost === undefined) burn.unpriced++;
+      else burn.usdPerHour += (Math.max(0, countedCost(nowCost) - countedCost(liveCostUsd(lines, model, now - BURN_WINDOW_MS))) * 3_600_000) / BURN_WINDOW_MS;
+    }
+  }
+  return burn;
+}
+
+/** What `/api/costs` serves. `projects`: every project's slug, for the page's select. */
+export type CostView = Spend & { burn: Burn; projects: string[] };
+
+/** The Cost page's view over `days`, of every run or only those `project` (a slug) owns. */
+export function costView(runsDir: string, projects: CostProject[], opts: { days: CostWindow; project?: string }, now = Date.now()): CostView {
+  const all = listRuns(runsDir);
+  const runs = opts.project === undefined ? all : all.filter((r) => runOwner(projects, r.folder)?.slug === opts.project);
+  return { ...spendOf(runsDir, runs, projects, opts.days, now), burn: burnOf(runsDir, runs, now), projects: projects.map((p) => p.slug) };
+}

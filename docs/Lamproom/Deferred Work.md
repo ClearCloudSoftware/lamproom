@@ -34,6 +34,8 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Real runs]]
 - [[#Inbox]]
 - [[#Docker egress proxy leftovers]]
+- [[#Cost page]]
+- [[#SDLC flow]]
 - [[#Command line]]
 - [[#Checks]]
 
@@ -82,12 +84,16 @@ Minor problems the final review of the new project wizard found (branch `feature
 
 - **A clone started from the app outlives the app.** `packages/cli/src/clone.ts` spawns `gh repo clone` detached (its own process group) on macOS and Linux, so quitting the app leaves it running until it finishes or goes quiet. It is the one process the app starts that `LAMPROOM_APP_PID` doesn't stop. Kill each running clone's group (`killTree(child.pid, 'SIGKILL', true)`) when the server stops, or have the clone poll the app's pid as `watchStop` does. On Windows the tree kill on quit already reaches it.
 - **Finished clone jobs are never dropped.** `globalThis.__lrClones` in `clone.ts` keeps every job until the server restarts. Drop done or failed jobs after some minutes.
+- **A failed commit of `.lamproom.yaml` doesn't say why.** Saving the check command or limits commits the file on the base branch (2026-12-08). When git refuses (a hook, signing, no user name), the project page says only that the file is not committed; git's own reason is lost. Pass it back in the save's answer and show it where the save was made.
+- **Removing a project leaves its tasks and imports.** `DELETE /api/projects/<id>` (`removeProject`) takes the project out of `projects.json` and forgets its memory, but its `tasks` and `imports` rows stay in `lamproom.db` (seen 2026-12-08: 10 tasks and 1 import). A project made again gets a new id, so they never show; delete them in the same call.
 
 ## Isolation enforcement
 
 From [[Isolation Enforcement Handoff]] (merged into dev 6b3d3a6).
 
 - **No scan for a planted `.git` after a run.** A `.git` a box planted or rewrote stays on disk, and git you run in that folder uses it and runs its config (a shell prompt that runs `git status`, an IDE's git extension, a `git commit` you type). Lamproom refuses such a folder, but it does not remove the `.git` or warn after a run. Build a scan after each run that warns about such entries.
+- **An agent can change the check that judges its next run.** A run in a task workspace reads `.lamproom.yaml` from the workspace, as the run starts (`flow-run.ts`, the second `loadFlow`, and `projectLimits(config.folder)`). Its agents may edit and commit that copy, so a later run of the same workspace uses their check command and sandbox limits; landing also carries the edit into the base branch, where a person sees it in the diff. Trust, network and budget are safe: they are on the project record. Read the file from the project's repo, at the base branch's commit, instead (found 2026-12-08).
+- **Lamproom's own commits run the repo's hooks.** Landing and the commit of `.lamproom.yaml` go through `hostGit`, which runs hooks because they live in the git dir a box can't write. A repo with `core.hooksPath` in its work tree (husky's `.husky/_`) keeps them where a run without a task workspace writes, so a hook a box planted would run on this machine at the next landing or settings save. Turn hooks off for Lamproom's own commits (`core.hooksPath` pointing at an empty folder, set in `hostGit`); it changes landing too, so it waits for Alex (found 2026-12-08).
 - **Untrusted projects can't run on macOS.** They need Docker with gVisor's `runsc` runtime, which Docker Desktop doesn't offer. So `isolationFor` refuses them, and the doctor says "not available on macOS". This fails closed. Ways forward: a Docker that has `runsc`, such as a Colima VM with gVisor installed (Lamproom finds `runsc` in any Docker through `docker info`); a Linux host; or a VM-per-container runtime as a new ExecHost. Alex decided 2026-12-06 to keep refusing for now.
 
 The review's deferred findings, lower priority. Its full list is in the ledger.
@@ -229,6 +235,7 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | Issue | Effect | Where |
 |---|---|---|
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
+| The importer's run is read as paused before it starts | `startRun` returns once `lr-run-flow` prints its run folder, but `host.json` is written only after the sandbox is set up, and `statusOf` calls a run with neither `state.json` nor a live host `paused`. The import looks at once, so every markdown import is read by the parser (seen 2026-12-08: the import ended 0.4 s before the importer's run started, which then finished fine). Writing `host.json` when the folder is made would fix it for every caller, the inbox and the runs list included | `flow-run.ts` (`writeHost`), `flow-logs.ts` (`statusOf`) |
 | The parser drops `###` sections under a `##` | A file with no `##` reads its `###` headings as tasks (their sections are then `####`). A file with a `##` still reads only `##` as tasks, so a `###` in it is a section or dropped, and a file that mixes the two loses its `###` tasks to the agent, or entirely when the agent fails. [[Backlog File Shapes]] says the reference took `###` as tasks | `packages/adapters/src/ticket/markdown/normalize.ts` |
 
 ## Desktop app on Windows
@@ -515,6 +522,36 @@ From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 - **Two of the second review's fixes have no lasting test.** That a silent proxy lives on was checked once with a script on 2026-12-07, on Docker Desktop for macOS only: a run paused 17 seconds kept its proxy, and a `docker run` client killed with `SIGKILL` took it down within a second. Nothing catches a silence timer added back. And no test runs a docker flow in its own image with checks only, which shouldn't need `lamproom:cli`: `RunDeps` has no stand-in for running a step, so the test would start a real container and Docker would try to pull the image (`packages/cli/test/flow-run.test.ts`).
 - **`egress-proxy.test.ts` fails about half its runs.** The test *listenHost binds CONNECT, the routes and the forwards to that address only* (`packages/adapters/test/egress-proxy.test.ts:461`) ends before an `ECONNRESET` from one of its sockets arrives. `node:test` then fails the whole file on that uncaught exception, though every assertion passed. Two of four runs failed on macOS on 2026-12-08, one of them in a full `pnpm test:packages`. The reset likely comes from `reach()` destroying its socket just after connecting to the forward the test opened. Nobody has checked whether the proxy's forward or the test lacks the error listener.
 
+## Cost page
+
+Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/specs/2026-12-06-costs-page-design.md`. Left open:
+
+1. **A run's whole cost counts on the day it started.** A run that paused for days books its later spend on its first day, as the budget books it in its first month (Budget open question 1, D-4).
+2. **Calendar days here, 168 hours on the project page.** The "last 7 days" on `/costs` and on the project page can differ by part of a day.
+3. **Claude's live price is a list price by family.** A Claude model outside `haiku`, `sonnet` and `opus` shows as without a live price, and the burn rate leaves it out. The Pricing Service design is the fix.
+4. **Each poll reads every run folder**, plus the whole log of each live agent run, every 10 s. This is fine at hundreds of runs and logs of a few MB (Budget deferred findings).
+5. **OpenCode's $0 for a model it can't price counts as free**, in spend and in the burn rate. The run warns about it as it ends (`flow-exec.ts`). A rate table, or OpenRouter's own price list, would fix it.
+6. **Found while planning: `readRun` throws on a `state.json` whose `runs` isn't an array**, so the run page fails on that folder. `listRuns` already guards it (pinned by a test on this branch); `readRun` (`flow-logs.ts`) needs one line.
+7. **`pnpm lint` fails on `dev`** (77 problems before this branch, mostly `no-explicit-any` in tests and `flow-logs.ts`). The branch adds none, but two moved with `totalsOf` into `live-cost.ts`.
+8. **From the final review (minors, left as they are):**
+   - A `state.json` record without `id`, `step` or `attempt` adds its cost to the budget (`listRuns`) but not to `/costs` (`spendOf`). The engine never writes one, and an agent that can write the file can lower a cost anyway.
+   - A `usage` event with string token counts makes `totalsOf` join strings instead of adding numbers, which inflates **Burn now**. Coerce the counts with `Number(...) || 0` in `live-cost.ts`.
+   - Infra retries of one attempt show as identical `step · #1` rows; the run page's `retry n` label isn't shown.
+   - recharts resolved `react-is` 16 under React 19. The chart works, but a `Bar` wrapped in a fragment would vanish silently. Pin `react-is` to the React version.
+   - shadcn's chart legend and tooltip swatches keep `rounded-[2px]` (`components/ui/chart.tsx`).
+   - `/api/costs` sends every wasted step run while the page shows 50. Slice on the server once lists grow.
+
+## SDLC flow
+
+What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [[SDLC Flow]].
+
+1. **A finished task ends at a branch, not a pull request.** Lamproom doesn't push or open PRs, and nothing writes back to the backlog or the issue, so `BACKLOG.md` keeps its boxes unticked. Alex chose landing for the demo (2026-12-08).
+2. **Every task is started by hand.** **New run** takes the task's text, not the task, and the board can't start runs yet, so the task's status doesn't follow its run.
+3. **Tasks must run one at a time.** A task workspace branches from the base when it is made, so a second task started before the first lands doesn't see the first one's code.
+4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow.
+5. **The review is read-only.** It reads the diff and the check's output; nothing runs the app or its UI. On a repo without tests, such as the demo app, the check is only lint and a typecheck.
+6. **The review's base branch is `main` unless the agent works out another.** The flow doesn't know the project's base branch, so the prompt names `main` and asks for the branch the task's branch started from otherwise.
+
 ## Command line
 
 What the app can do that the `lr-*` commands can't, from a review of the app's 59 API routes on 2026-12-08. Every route wraps a function in `packages/cli/src/`, so each item below is a thin command once a use for it appears. The first group, `lr-project`, `lr-runs` and `lr-inbox`, is built on `feature/cli-projects-and-runs` (plan: `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md`). Alex left the rest for later.
@@ -585,4 +622,4 @@ These are Claude's calls from the same review, open to Alex's review. None of th
 
 ## Checks
 
-- **`pnpm lint` fails on dev:** 58 errors and 19 warnings in 28 files, seen on 2026-12-08 while building `feature/cli-projects-and-runs`. None of them are in that branch's files. Most are `no-explicit-any` (48) and `no-require-imports` (7). Three are React hook rules in app pages, and these can be real bugs, not only style: `set-state-in-effect` in `app/flows/prompt-editor.tsx:18` and `app/settings/connections/tasks/jira/JiraPage.tsx:121`, and `purity` in `app/runs/run-view.tsx:109`. Until they are fixed, check a change by linting the files it touches (`pnpm exec eslint <files>`).
+- **`pnpm lint` fails on dev:** 58 errors and 19 warnings in 29 files, counted on 2026-12-08 when `feature/cli-projects-and-runs` merged in. They are the same 77 problems as the Cost page's item 7; none are in that branch's files. Most are `no-explicit-any` (48) and `no-require-imports` (7). Three are React hook rules in app pages, and these can be real bugs, not only style: `set-state-in-effect` in `app/flows/prompt-editor.tsx:18` and `app/settings/connections/tasks/jira/JiraPage.tsx:121`, and `purity` in `app/runs/run-view.tsx:109`. Until they are fixed, check a change by linting the files it touches (`pnpm exec eslint <files>`).

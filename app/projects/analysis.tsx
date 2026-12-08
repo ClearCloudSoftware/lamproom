@@ -137,7 +137,7 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
         )}
         <div className="border border-border">
           {pr.checkCommand
-            ? row('checkCommand', 'Check command', <code className="font-mono text-xs [overflow-wrap:anywhere]">{pr.checkCommand}</code>, `from ${pr.evidence.checkCommand.join(', ') || 'the repo'}${replaces ? `; replaces \`${p.checkCommand}\`` : ''}; written to the repo’s .lamproom.yaml; commit it`, replaces ? 'Replace' : 'Accept')
+            ? row('checkCommand', 'Check command', <code className="font-mono text-xs [overflow-wrap:anywhere]">{pr.checkCommand}</code>, `from ${pr.evidence.checkCommand.join(', ') || 'the repo'}${replaces ? `; replaces \`${p.checkCommand}\`` : ''}; written to the repo’s .lamproom.yaml and committed on the base branch`, replaces ? 'Replace' : 'Accept')
             : nothing('Check command')}
           {pr.networkHosts?.length
             ? row(

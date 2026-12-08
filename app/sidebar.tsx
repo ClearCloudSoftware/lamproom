@@ -188,7 +188,7 @@ function Rail({ path }: { path: string }) {
               </Item>
               <Item href="/flows" icon={Workflow} label="Flows" active={path.startsWith('/flows')} />
               <Item href="/library" icon={Blocks} label="Library" active={path.startsWith('/library')} />
-              <Soon icon={Coins} label="Cost" />
+              <Item href="/costs" icon={Coins} label="Cost" active={path.startsWith('/costs')} />
               <Item href="/settings" icon={Settings} label="Settings" active={path.startsWith('/settings')} />
             </SidebarMenu>
           )}

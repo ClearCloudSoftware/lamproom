@@ -55,6 +55,7 @@ Flow Design is the Lamproom module where you define the **recipe** a task follow
 ## Content and direction
 
 - [[Seeded Flows]] — the default pipeline, templates, and the mockup's sample library
+- [[SDLC Flow]] — `flows/sdlc.yaml`: Oz's triage, spec, implement and review, one task to a reviewed branch
 - [[Role Starter Flows]] — a ready-made flow per job function
 - [[Flow Design Roadmap]] — v1 scope, designed beyond the PRD, ideas, out of scope
 - [[Flow Design Open Questions]] — places where the sources disagree

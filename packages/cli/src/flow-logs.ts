@@ -38,7 +38,7 @@ export interface StepLog { run: number; step: string; lines: Record<string, unkn
 const RUN = /^[\w.-]+$/;
 export const ARTIFACT_MAX_BYTES = 4 * 1024 * 1024;
 const LOG = /^(\d{3,})-([a-z0-9][a-z0-9_-]*)\.jsonl$/;
-const json = (path: string): unknown => {
+export const json = (path: string): unknown => {
   try {
     return JSON.parse(readFileSync(path, 'utf8'));
   } catch {
@@ -215,13 +215,14 @@ export function waitingOf(lines: Record<string, any>[], now = Date.now()): numbe
   return ms;
 }
 
-const jsonl = (path: string): Record<string, any>[] =>
+export const jsonl = (path: string): Record<string, any>[] =>
   isFile(path)
     ? readFileSync(path, 'utf8')
         .split('\n')
         .flatMap((l) => {
           try {
-            return l ? [JSON.parse(l)] : [];
+            const v = l ? JSON.parse(l) : undefined;
+            return v && typeof v === 'object' ? [v] : []; // an agent can write the run folder: a line that isn't an object is skipped
           } catch {
             return [];
           }
