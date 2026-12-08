@@ -86,13 +86,25 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
   // A memory store that cannot be written: the project stays, with its notes, rather than leave them orphaned.
   const db = new Database(join(data, 'lamproom.db'));
   db.exec("CREATE TRIGGER refuse BEFORE DELETE ON memories BEGIN SELECT RAISE(ABORT, 'disk full'); END");
-  assert.throws(() => removeProject(data, p.id), /disk full/);
+  assert.throws(() => removeProject(data, p.id, []), /disk full/);
   assert.ok(readProjects(data).some((x) => x.id === p.id));
   db.exec('DROP TRIGGER refuse');
   db.close();
-  assert.equal(removeProject(data, p.id), true);
+  assert.equal(removeProject(data, p.id, []).ok, true);
   assert.deepEqual(readMemories(data, p.id), []); // a re-added repo is a new project: its memory would be an orphan
-  assert.equal(removeProject(data, p.id), false);
+  assert.deepEqual(removeProject(data, p.id, []), { ok: false, status: 404, error: 'no such project' });
+});
+
+test('a project with a run still going is not removed; paused, ended and other repos’ runs do not stop it', () => {
+  const data = temp();
+  const r = repo();
+  const p = value(createProject(data, flows(), { type: 'software', name: 'Web', repoPath: r }));
+  const run = (status: RunSummary['status'], folder = r): RunSummary => ({ name: `2026-12-08T10-00-00-${status}`, flow: 'delivery', status, folder, spentUsd: 0, inbox: 0 });
+  assert.deepEqual(removeProject(data, p.id, [run('running'), run('waiting', join(r, 'sub'))]), { ok: false, status: 409, error: '2 of its runs are still going; stop them first' });
+  assert.deepEqual(removeProject(data, p.id, [run('queued')]), { ok: false, status: 409, error: '1 of its runs is still going; stop it first' });
+  assert.ok(readProjects(data).some((x) => x.id === p.id));
+  assert.equal(removeProject(data, p.id, [run('paused'), run('done'), run('running', temp())]).ok, true);
+  assert.deepEqual(readProjects(data), []);
 });
 
 test('the first look seeds a scratch project with a commit and a passing check, once', () => {
@@ -105,7 +117,7 @@ test('the first look seeds a scratch project with a commit and a passing check, 
   assert.equal(spawnSync('git', ['rev-list', '--count', 'HEAD'], { cwd: p.repoPath, encoding: 'utf8' }).stdout.trim(), '1');
   assert.equal(viewProjects([p], [], lib, APP_DEFAULTS)[0].checkCommand, 'node --test');
   assert.equal(spawnSync('node', ['--test'], { cwd: p.repoPath }).status, 0);
-  removeProject(data, p.id);
+  removeProject(data, p.id, []);
   seedOnce(data, lib);
   assert.deepEqual(readProjects(data), []); // removing the seed does not bring it back
 });
