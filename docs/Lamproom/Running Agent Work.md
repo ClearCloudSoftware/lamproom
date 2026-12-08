@@ -322,7 +322,7 @@ To run a flow from the terminal, follow these steps:
    pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>
    ```
 
-2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Open the app once to seed the *Scratch* project and use `--folder data/scratch`, or add your own repo with **New project**. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
+2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Open the app once to seed the *Scratch* project and use `--folder data/scratch`, or add your own repo with **New project** or `pnpm lr-project add <repo folder>`. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
 
 3. Start the run in that folder, with a task file. `--workspace <task id>` works in that task's own worktree and branch instead of the folder itself:
 
@@ -333,6 +333,8 @@ To run a flow from the terminal, follow these steps:
 4. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
 
 To steer a run from the browser, start it with `--page`, or click **+ New run** on `/runs`. The page then offers **Approve**, **Send back**, **Retry**, and **Fail** at each gate; the first answer, terminal or page, wins. **Stop run** works on any run whose host is alive. Since 2026-12-06 the page also offers **Pause**, which lets the runs going finish and starts nothing new, and, on a run that is still going, **Stop this run**, which ends only that run. **Settings → General → Runs at once** sets how many runs go at once on this machine.
+
+To steer a run from another terminal, run `pnpm lr-inbox`: it lists every question and gate waiting on you. `pnpm lr-runs answer <run>` asks the oldest one there. `pnpm lr-runs stop <run>` and `pnpm lr-runs pause <run>` do what the page's **Stop run** and **Pause** do. Like the page, these commands answer only a run started with `--page`.
 
 With Slack connected (**Settings → Connections → Escalation channels**), a question that waits longer than the project's escalation minutes is also posted to its Slack channel. Slack never shows a typed (text or number) answer, and a question that looks like it holds a secret is posted as a link to Lamproom only.
 

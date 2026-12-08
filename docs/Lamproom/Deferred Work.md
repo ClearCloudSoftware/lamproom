@@ -516,7 +516,29 @@ From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 
 ## Command line
 
-What the app can do that the `lr-*` commands can't, from a review of the app's 59 API routes on 2026-12-08. Every route wraps a function in `packages/cli/src/`, so each item below is a thin command once a use for it appears. The first group, `lr-project`, `lr-runs` and `lr-inbox`, is planned in `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md` on `feature/cli-projects-and-runs`. Alex left the rest for later.
+What the app can do that the `lr-*` commands can't, from a review of the app's 59 API routes on 2026-12-08. Every route wraps a function in `packages/cli/src/`, so each item below is a thin command once a use for it appears. The first group, `lr-project`, `lr-runs` and `lr-inbox`, is built on `feature/cli-projects-and-runs` (plan: `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md`). Alex left the rest for later.
+
+### Decisions in lr-project, lr-runs and lr-inbox
+
+These are Claude's calls while building, open to Alex's review.
+
+1. **Three scripts with subcommands.** `lr-project add | list | set | remove`, `lr-runs list | show | stop | pause | answer`, and `lr-inbox`, with no `lr` dispatcher. The code is in `packages/cli/src/project-cli.ts` and `runs-cli.ts`.
+2. **Exit codes as `lr-doctor` uses them.** 0 done, 1 refused (one line, `lr-<name>: <why>`, on stderr), 2 a bad argument, 130 Ctrl+C at a question.
+3. **Reads print text, or with `--json` what the code behind the app's pages returns.** That is `listRuns`, `readRun` and `readInbox`. `lr-project list --json` prints each project record with its resolved `settings`. Writes print `-- ` lines.
+4. **Every line goes through `printable`.** Text from run folders and `projects.json`, which agents in Trusted runs can write, can't drive the terminal.
+5. **A project is named by its slug or its id.**
+6. **`add` registers software projects only**, the one type offered. A project is named after its repo folder unless `--name` gives a name.
+7. **`set` covers trust, the monthly budget and the check command.** It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A new budget keeps the alert and on-limit values it resolves to now.
+8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going; that check moved from the route into `removeProject`.
+9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. A run argument that holds a `/` is a run folder's path. `lr-runs list` names the folder it read.
+10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. An ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers.
+11. **Answers go through the answer files**, through `answerInLamproom`, which the page's route also calls, so Slack's message says *Answered in Lamproom*. Gap 19 of the software-factory note (answers only through the host's broker) would change this.
+12. **No `start` or `resume` in `lr-runs`.** `show`, `stop`, `pause`, `answer` and `lr-inbox` print `pnpm lr-run-flow --resume <run folder>`, quoted the way `lr-run-flow` quotes it.
+
+Known limits:
+
+- **Two processes write `escalations.json`.** `lr-runs answer` closes the ask's Slack record from its own process, while the app's escalation tick writes the same file. Each write reads the file, changes it and renames a new copy into place, with no lock. The file is never torn, but in the instant both write, one update can be lost. At worst, Slack says *No longer waiting* instead of *Answered in Lamproom*, or posts another waiting question twice.
+- **`LAMPROOM_DATA_DIR` and `LAMPROOM_FLOWS_DIR` resolve from the repo root**, as in `lr-doctor` and `lr-run-flow`, while `LAMPROOM_RUNS_DIR` resolves from where pnpm ran. A relative data folder given in a subfolder points into the repo root.
 
 ### Commands to add when needed
 
@@ -535,7 +557,7 @@ These are Claude's calls from the same review, open to Alex's review. None of th
 
 - **Page plumbing.** The two event streams (`/api/runs/[run]/events`, `/api/inbox/events`), the previews (`/api/workspace-preview`, `/api/jira/preview`, `/api/library/preview`) and the clone target (`GET /api/projects/clone`) exist to serve the pages.
 - **The flow designer, prompts and versions** (`/api/flows/*`, `/api/prompts`). Edit the YAML and prompt files in an editor; `lr-run-flow --check` and `--mermaid` already check and draw a recipe.
-- **Run logs, artifacts and the built diff** (`/api/runs/[run]/logs`, `artifact`, `built`). They are files in the run folder, which `lr-runs show` lists.
+- **Run logs, artifacts and the built diff** (`/api/runs/[run]/logs`, `artifact`, `built`). They are files in the run folder; `lr-runs show` lists the artifacts and the patch.
 - **GitHub and cloning** (`/api/github/*`, `/api/projects/clone`). Use `gh auth status`, `gh repo list`, `gh auth switch` and `gh repo clone`, then `lr-project add`.
 - **The Claude token and the OpenRouter key** (`/api/claude/token`, `/api/openrouter/key`). Export `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY` where Lamproom runs; `lr-doctor` says when one is missing.
 - **What needs the running server.** This covers the Slack tokens and the Slack connection (`/api/slack`), Jira's OAuth sign-in and its callback, and starting a repo analysis or a knowledge build (`/api/projects/[id]/analysis`, `knowledge`), which the server's scheduler also starts.
