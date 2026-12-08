@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { listRuns } from '../src/flow-logs.ts';
 import { buildCommand, KNOWLEDGE_DIR } from '../src/knowledge.ts';
 import { buildThenAnalyse, dueBuild, KNOWLEDGE_TASK, knowledgeTick, startScheduler, knowledgeFlowText, knowledgeView, startKnowledgeBuild } from '../src/knowledge-run.ts';
 import type { startRun } from '../src/flow-start.ts';
@@ -152,6 +153,18 @@ function buildRun(runsDir: string, name: string, status: string | null, output?:
   if (host !== undefined) writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: host, page: true }));
   if (output !== undefined) writeFileSync(join(artifactsDir, 'build.md'), output);
 }
+
+test('a build given its summary is read without reading the run: a running one whose step log is unreadable still shows', () => {
+  const runs = temp();
+  const { p, r } = project('normal');
+  const name = '2026-11-15T10-00-01-knowledge-build';
+  const at: Project = { ...p, baseBranch: 'main', knowledgeBuild: { run: name, commit: r.head() } };
+  buildRun(runs, name, 'running', undefined, process.pid);
+  mkdirSync(join(runs, name, '001-build.jsonl')); // a log that can't be read: readRun throws on it
+  assert.throws(() => knowledgeView(runs, at, BOTH));
+  const summary = listRuns(runs).find((s) => s.name === name);
+  assert.deepEqual(knowledgeView(runs, at, BOTH, summary), { status: 'building', run: name, commit: r.head() });
+});
 
 test('a build is read from its run and the base branch: building, built, stale, failed with why, gone, off, never', () => {
   const runs = temp();

@@ -139,12 +139,6 @@ The final review declined to judge these. I left each as it is.
 1. **Whether the analyst's skill files can be reached inside a box.** The skill folder lives in the app, outside the repo, but the run copies it into the step's temp folder (`withAsking` in `run.ts`, since `6732849`), and every box gets that folder. What is left is one real run in each tier; a draft-mode run costs $0 and needs the OpenRouter key.
 2. **The cost of an automatic analysis after every clone.** Waiting on D-8. Up to $0.50 each by default, set at `/settings/internal`. That is the mockup's design; see decision 2.
 
-### Analysis agent problems
-
-Minor problems the review found and that were left unfixed.
-
-- **The projects list still reads each analysed project's run twice per poll**: `listRuns` reads every run, then `analysisView` and `knowledgeView` each read their run once more (they no longer read it a second time for the artifact). Passing the summaries from `listRuns` in would make it one.
-
 ## Knowledge assets
 
 From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open to your review*; m-numbers to its *Review*.
