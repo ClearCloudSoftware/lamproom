@@ -82,6 +82,7 @@ Minor problems the final review of the new project wizard found (branch `feature
 
 - **A clone started from the app outlives the app.** `packages/cli/src/clone.ts` spawns `gh repo clone` detached (its own process group) on macOS and Linux, so quitting the app leaves it running until it finishes or goes quiet. It is the one process the app starts that `LAMPROOM_APP_PID` doesn't stop. Kill each running clone's group (`killTree(child.pid, 'SIGKILL', true)`) when the server stops, or have the clone poll the app's pid as `watchStop` does. On Windows the tree kill on quit already reaches it.
 - **Finished clone jobs are never dropped.** `globalThis.__lrClones` in `clone.ts` keeps every job until the server restarts. Drop done or failed jobs after some minutes.
+- **Removing a project leaves its tasks and imports.** `DELETE /api/projects/<id>` (`removeProject`) takes the project out of `projects.json` and forgets its memory, but its `tasks` and `imports` rows stay in `lamproom.db` (seen 2026-12-08: 10 tasks and 1 import). A project made again gets a new id, so they never show; delete them in the same call.
 
 ## Isolation enforcement
 
