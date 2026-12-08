@@ -17,7 +17,7 @@ export async function register() {
   };
   await step("Lamproom's API key", async () => {
     const { apiKey } = await import('./app/api/flows/key.ts');
-    console.log(`Lamproom: open http://localhost:${process.env.PORT ?? 3000}/?key=${apiKey()}`);
+    console.log(`Lamproom: open http://127.0.0.1:${process.env.PORT ?? 3000}/?key=${apiKey()}`);
   });
   const { join } = await import('node:path');
   const { dataDir, runsDir } = await import('./app/api/flows/local.ts');

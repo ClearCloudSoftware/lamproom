@@ -29,7 +29,8 @@ export class ApiError extends Error {
 export async function call<T>(url: string, init?: { method: string; body: string }): Promise<T> {
   const res = await fetch(url, init && { ...init, headers: { 'content-type': 'application/json' } });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, body);
+  // A body without `error` is not our API: e.g. another app answering on this port.
+  if (!res.ok) throw new ApiError(res.status, { error: `${init?.method ?? 'GET'} ${url} answered HTTP ${res.status} with no reason: is another app on this port?`, ...body });
   return body as T;
 }
 

@@ -59,7 +59,7 @@ pnpm install
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported. To use the desktop app instead, run `pnpm electron:dev`.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported. To use the desktop app instead, run `pnpm electron:dev`.
 
 > [!NOTE]
 > The flows API answers only on `localhost`, `127.0.0.1`, or `[::1]`. Lamproom is single-user and has no accounts.
