@@ -18,15 +18,16 @@ export function totalsOf(lines: Record<string, unknown>[]) {
   });
   const end = lines.findLast((l) => l.kind === 'result');
   const u = (end?.result as LogResult | undefined)?.usage ?? usages.at(-1) ?? {};
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0); // the log is a file an agent can write: only numbers count
   return {
     startedAt: lines[0]?.at as string | undefined,
     endedAt: end?.at as string | undefined,
-    turns: u.numTurns ?? 0,
-    input: u.input ?? 0,
-    output: u.output ?? 0,
-    cacheRead: u.cacheRead ?? 0,
-    cacheWrite: u.cacheWrite ?? 0,
-    costUsd: u.costUsd,
+    turns: n(u.numTurns),
+    input: n(u.input),
+    output: n(u.output),
+    cacheRead: n(u.cacheRead),
+    cacheWrite: n(u.cacheWrite),
+    costUsd: typeof u.costUsd === 'number' && Number.isFinite(u.costUsd) ? u.costUsd : undefined,
   };
 }
 

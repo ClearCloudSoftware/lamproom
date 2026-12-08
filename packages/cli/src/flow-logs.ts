@@ -276,7 +276,12 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
   const pin = pinOf(runsDir, name);
   if (!pin) return undefined;
   const { config } = pin;
-  const state = json(join(dir, 'state.json')) as FlowState | undefined;
+  // A box can write state.json: `runs` not an array reads as none, `steps` not an object as none, a record that isn't an object is dropped.
+  const raw = json(join(dir, 'state.json')) as FlowState | null | undefined;
+  const isObj = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const state: FlowState | undefined = isObj(raw)
+    ? { ...raw!, runs: Array.isArray(raw!.runs) ? raw!.runs.filter(isObj) : [], steps: isObj(raw!.steps) ? raw!.steps : {} }
+    : undefined;
   const steps = config.flow.steps.map((def): StepView => {
     const step = config.steps[def.id];
     const at = state?.steps[def.id];

@@ -410,6 +410,22 @@ test('a step whose latest run parked unanswered reads as parked; once answered, 
   assert.equal(readRun(runs, 'r')!.steps[0].parked, undefined);
 });
 
+test('readRun and readBrief read a state.json an agent mangled without throwing', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r');
+  mkdirSync(dir);
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'a', requires: [], produces: [], approval: false, maxAttempts: 3 }], edges: [] }, steps: { a: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'arts') }));
+  for (const bad of [{ status: 'running', runs: 'x', steps: 5 }, { status: 'running', runs: [null, 3], steps: null }, 'text', null]) {
+    writeFileSync(join(dir, 'state.json'), JSON.stringify(bad));
+    const run = readRun(runs, 'r')!;
+    assert.deepEqual([run.runs, run.steps[0].state, run.spentUsd], [[], 'pending', 0]);
+    assert.equal(readBrief(runs, 'r')!.steps[0].state, 'pending');
+    assert.equal(typeof answerAsk(runs, 'r', 'q', {}), 'string');
+    assert.equal(typeof stopRun(runs, 'r'), 'string');
+  }
+});
+
 test('listRuns: a state.json an agent mangled counts nothing and never throws', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   for (const [name, rs] of [['2026-12-06T08-00-01-b', 'x'], ['2026-12-06T08-00-02-c', [null, 3, { costUsd: 0.5 }]]] as const) {

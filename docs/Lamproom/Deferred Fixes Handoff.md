@@ -22,6 +22,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 - On an OpenSandbox box, a question an agent asks right after an earlier one could go unanswered and leave the step waiting for ever; the first words of such a question are no longer dropped.
 - Stopping an OpenCode step while its server is still starting now ends it at once, where before the Stop waited for the server to come up (up to 30 seconds).
 - A run that is still setting up shows as starting, not paused.
+- A run whose files an agent damaged still opens.
 
 ### Inbox
 
@@ -36,6 +37,8 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 - A prompt you are editing is no longer replaced when the page reloads its data while the editor is open.
 
 ### Costs
+
+- A malformed log line can no longer inflate the burn rate.
 
 ### Artifacts
 
@@ -57,6 +60,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - **The two OpenCode `stop()` tests press Stop once the fake server has started, not at the very first instant** (Task 2). A Stop before the process has started can end it before it writes anything, so the test could not tell whether it was gone. If wrong: a Stop in that first instant is not covered by a test, only by the code path.
 - **"A run with no runtime" is tested as a flow whose `sandbox:` names an image but no `runtime`, which the designer shows as docker** (Task 6). The loader's default runtime is docker, and that is the one case the brief's wording leaves open. If wrong: the intended case is a different one, and it still has no test.
 - **The two-process queue test makes the database before its two processes start** (Task 7). Two processes making a new `lamproom.db` at the same moment is a race of its own, in opening the database, and a failure there would fail a test of the queue that is correct. If wrong: two processes making a new database at once has no test; the storage test covers two opening an existing one a migration behind.
+- **A run whose `state.json` is damaged shows its open questions in the inbox instead of being hidden** (Task 10). Reading such a file no longer throws, so a live run's real question is no longer dropped with it. If wrong: a damaged run's question shows although the run is odd; answering it still works.
 
 ## How it was checked
 
@@ -70,6 +74,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - Task 8: new tests `a silent proxy lives on: …` and `killing only the docker run client ends the proxy's container` (`packages/adapters/test/run-proxy.test.ts`) and `a docker flow in its own image with checks only needs no lamproom:cli` (`packages/cli/test/flow-run.test.ts`), with a new `RunDeps` stand-in for each step's container. The third failed before the stand-in (the check tried a real `docker run` and the run paused, exit 3 instead of 0) and passes after. The docker-gated test RAN here (Docker up, `lamproom:cli` present) and passed; `docker ps -a` showed no Lamproom container left. Both files pass; `pnpm test:packages` 1288 tests, 1280 pass, 0 fail, 8 skipped; `pnpm typecheck:packages` and `pnpm lint` clean. The first two pass without a code change, so they only guard against a silence timer or a lost stdin tie coming back.
 
 - Task 9: new tests `a run with a live host and no state yet is starting` (`packages/cli/test/flow-logs.test.ts`), `host.json names the host before the run folder is printed` and `a run refused after its folder is made leaves no host.json` (`packages/cli/test/flow-run.test.ts`). The second failed before the change (no `host.json` at the folder line); the first and third passed before it and now guard the dead-pid reading and the cleanup. `pnpm test:packages` 1291 tests, 1283 pass, 0 fail, 8 skipped; `pnpm typecheck:packages` and eslint on the touched files clean.
+- Task 10: new tests `readRun and readBrief read a state.json an agent mangled without throwing` (`packages/cli/test/flow-logs.test.ts`; four mangled shapes, with `answerAsk` and `stopRun` answering instead of throwing) and `totalsOf counts only numbers` (`packages/cli/test/live-cost.test.ts`); both failed before the change and pass after. The inbox test `a run folder of an odd shape hides no other card…` changed: a live run with a mangled `state.json` and an open question used to be hidden because reading it threw, and now shows its question (the card is real). `pnpm test:packages` and `pnpm test:app` pass; `pnpm typecheck:packages` clean.
 
 ## Left for later
 

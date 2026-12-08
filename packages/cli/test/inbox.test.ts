@@ -91,7 +91,7 @@ test('touchesInbox: asks, answers, state and host files only', () => {
   for (const f of ['A/001-plan.jsonl', 'A/flow.jsonl', 'A/state.json.123.tmp', '.started/1.log', 'A']) assert.equal(touchesInbox(f), false, String(f));
 });
 
-test('a run folder of an odd shape hides no other card, and odd fields render as text', () => {
+test('a run folder of an odd shape hides no other card, and odd fields render as text (a mangled state.json still shows its open ask)', () => {
   const ask = { id: '1-0', heading: '-- plan asks:', at: at(0), questions: [{ id: 'q', kind: 'text', prompt: 'Why?' }] } as Ask;
   make('G', { pid: process.pid, steps: { plan: running }, asks: [ask] });
   writeFileSync(join(runs, 'G', 'flow.json'), JSON.stringify({ version: 1, config: { name: 'g', folder: '/w' } })); // no flow
@@ -100,8 +100,8 @@ test('a run folder of an odd shape hides no other card, and odd fields render as
   make('J', { pid: process.pid, steps: { plan: running }, asks: [{ id: '1-0', heading: '-- plan asks:', at: at(0), questions: [] }] });
   make('K', { pid: 999999, steps: { plan: { state: 'awaiting_approval', attempts: 1, inputs: [], gate: { kind: 'verdict', reason: { x: 1 }, evidence: 'x', decisions: [] } } }, asks: [] });
   const { cards } = readInbox(runs, data);
-  assert.deepEqual(cards.filter((c) => 'GHIJ'.includes(c.run)), []);
-  assert.deepEqual(cards.filter((c) => c.run !== 'K').map((c) => c.key), ['B/1-0', 'A/1-0', 'A/2-0', 'C/1-0', 'D/plan']);
+  assert.deepEqual(cards.filter((c) => 'GIJ'.includes(c.run)), []);
+  assert.deepEqual(cards.filter((c) => c.run !== 'K').map((c) => c.key), ['B/1-0', 'H/1-0', 'A/1-0', 'A/2-0', 'C/1-0', 'D/plan']);
   const k = cards.find((c) => c.run === 'K')!;
   assert.deepEqual([k.summary, k.gate?.evidence], ['', []]);
 });
