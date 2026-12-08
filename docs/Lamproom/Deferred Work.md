@@ -214,7 +214,6 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | Issue | Effect | Where |
 |---|---|---|
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
-| The parser drops `###` sections under a `##` | A file with no `##` reads its `###` headings as tasks (their sections are then `####`). A file with a `##` still reads only `##` as tasks, so a `###` in it is a section or dropped, and a file that mixes the two loses its `###` tasks to the agent, or entirely when the agent fails. [[Backlog File Shapes]] says the reference took `###` as tasks | `packages/adapters/src/ticket/markdown/normalize.ts` |
 
 ## Desktop app on Windows
 

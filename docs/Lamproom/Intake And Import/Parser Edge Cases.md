@@ -7,13 +7,15 @@ module: Intake And Import
 
 How the reference [[Markdown Task Source]] behaves on input the sources do not discuss. Every row was run against `docs/old/reference/adapters/source/markdown/markdown-source.ts` with Node 24.11. These are observations of the reference code, not stated rules; whether each one is intended is listed in [[Intake And Import Open Questions]].
 
+v3's parser (`packages/adapters/src/ticket/markdown/normalize.ts`) differs from the reference on the `###` rows. The rows say what the reference does; the paragraph after the table says what v3 does.
+
 | Input | Result | Why |
 |---|---|---|
 | Text before the first heading | dropped | *"ponytail: lines before the first heading are ignored (no ambiguous parent)"* (one of two cases the code comments on; the other is the de-dupe row below) |
 | `# Title` (level 1) | not a task; before the first `##` it is dropped, after it it is body text | only `#{2,3}` opens a block |
 | `#### Sub` (level 4) | becomes body text of the block above | same |
 | `##NoSpace` | not a heading | the regex needs whitespace after the hashes |
-| `### Acceptance criteria` under a task | a **separate task** keyed `acceptance-criteria` | `###` opens a block like `##` |
+| `### Acceptance criteria` under a task | a **separate task** keyed `acceptance-criteria` | `###` opens a block like `##` (v3: a section of the task, see below) |
 | Plain bullets (`- one`) under a heading | the heading is the task; the bullets are its body | only **bold** bullets make a category |
 | A category block with prose and a plain bullet beside bold bullets | prose and the plain bullet are dropped | in a category block only bold bullets are read |
 | An indented line under a bold bullet | dropped; the task has no body | only the text on the bullet's own line is kept |
@@ -25,6 +27,14 @@ How the reference [[Markdown Task Source]] behaves on input the sources do not d
 | `日本語` | key `""` (empty) | nothing survives `slugify` |
 | YAML front matter with `id: foo` | ignored; the key is the heading slug | the reference has no front-matter reader |
 | Empty content | `[]` | — |
+
+## What v3 does with `###`
+
+- A `##` with no text of its own before its first `###` is a group. Each `###` under it that is not *Acceptance criteria*, *AC*, *Done when*, *Non-goals* or *Out of scope* is a task; the `##` is not.
+- A `##` with text of its own is a task. Its `###` headings are sections: the names above work as acceptance criteria and non-goals, and any other `###` section stays in the task's text, heading and all.
+- A file with no `##` takes `###` as its tasks, with `####` sections. A `##` named *Out of scope* or *Non-goals* is skipped.
+- A `##` whose only text is a list of bold bullets groups those bullets as tasks, as before; a `###` after the bullets is a section, and bold bullets under it are not tasks.
+- A group's own heading attributes (`{#id .epic}`) are not read: the group is not a task.
 
 ## What follows on re-import
 
