@@ -236,6 +236,25 @@ test('a relayed child has no pid on this machine', async () => {
   await closed(c);
 });
 
+test('bytes that arrive in the same chunk as the upgrade answer are not lost', async () => {
+  // The relay pairs a waiting /listen upgrade with a shim that connected earlier, so its first bytes can follow the 101 at once.
+  const { upgrade: open } = await import('../src/exec/opensandbox/relay-host.ts');
+  const raw = createServer((s) => {
+    s.once('data', () => s.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nthe shim spoke first'));
+  });
+  await new Promise<void>((r) => raw.listen(0, '127.0.0.1', r));
+  let sock: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    sock = await open({ connect: async () => ({ url: `http://127.0.0.1:${(raw.address() as AddressInfo).port}` }), token: TOKEN }, '/listen', { path: '/x' });
+    const got = read(sock);
+    await until(() => got.text.length >= 20);
+    assert.equal(got.text, 'the shim spoke first');
+  } finally {
+    sock?.destroy();
+    raw.close();
+  }
+});
+
 // Deferred minors.
 test('a malformed request is refused, and the relay keeps serving everyone else', async () => {
   const { upgrade: open } = await import('../src/exec/opensandbox/relay-host.ts');

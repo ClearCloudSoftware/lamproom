@@ -33,7 +33,10 @@ export async function upgrade(o: Pick<RelayOptions, 'connect' | 'token' | 'name'
   return new Promise((resolve, reject) => {
     // The token in a header, not the URL, which gateways log.
     const req = request(target, { agent: false, headers: { ...headers, ...UPGRADE, 'x-relay-token': o.token } }); // never a kept-alive socket: each upgrade owns its connection
-    req.on('upgrade', (_res, sock) => resolve(sock));
+    req.on('upgrade', (_res, sock, head) => {
+      if (head.length) sock.unshift(head); // bytes that followed the answer in the same chunk, or the first words are lost
+      resolve(sock);
+    });
     req.on('response', (res) => {
       res.resume();
       reject(new Error(`the sandbox relay${o.name ? ` (${o.name})` : ''} refused: HTTP ${res.statusCode}`));
