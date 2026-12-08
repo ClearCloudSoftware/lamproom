@@ -4,6 +4,7 @@
 //   a permission.asked waits for its reply; { "hold": true } waits for an abort).
 // FAKE_HOLD_PROVIDERS: GET /config/providers never answers.
 // FAKE_OPENCODE_LOG: JSONL of the startup env and every request.
+// FAKE_START_DELAY_MS: wait this long before listening, so the ready line comes late.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 
@@ -65,7 +66,7 @@ const json = (res, body, status = 200) => {
   res.end(JSON.stringify(body));
 };
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
   const path = new URL(req.url, 'http://x').pathname;
@@ -106,6 +107,11 @@ createServer(async (req, res) => {
   } else {
     json(res, { error: 'not found' }, 404);
   }
-}).listen(Number(process.argv[process.argv.indexOf('--port') + 1] || 0), '127.0.0.1', function () {
-  console.log(`opencode server listening on http://127.0.0.1:${this.address().port}`);
 });
+setTimeout(
+  () =>
+    server.listen(Number(process.argv[process.argv.indexOf('--port') + 1] || 0), '127.0.0.1', function () {
+      console.log(`opencode server listening on http://127.0.0.1:${this.address().port}`);
+    }),
+  Number(env.FAKE_START_DELAY_MS || 0),
+);

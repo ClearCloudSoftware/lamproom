@@ -9,8 +9,13 @@ import { OpencodeProvider } from '../src/agent/opencode/provider.ts';
 import { startServer } from '../src/agent/opencode/server.ts';
 import { hostExecHost } from '../src/exec/host.ts';
 
+// This file's own temp folder: other test files (each its own process) make `lr-oc-*` folders in the shared one,
+// and the check that the provider leaves none behind would see theirs. The provider and the fake read TMPDIR per call.
+const ownTmp = mkdtempSync(join(tmpdir(), 'lrtest-tmp-'));
+process.env.TMPDIR = ownTmp;
+
 /** Temp folders made by this file's tests, removed once they are done. */
-const temps: string[] = [];
+const temps: string[] = [ownTmp];
 after(() => temps.forEach((d) => rmSync(d, { recursive: true, force: true })));
 function tempDir(prefix: string) {
   const dir = mkdtempSync(prefix);
@@ -278,14 +283,36 @@ const alive = (pid: number) => {
   }
 };
 
+/** The fake's pid, read from its log once it has written it; fails if that takes over 2 s. */
+async function waitForPid(serverPid: () => number | undefined) {
+  for (let i = 0; i < 40; i++) {
+    const pid = serverPid();
+    if (pid) return pid;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.fail('the fake server never logged its pid');
+}
+
 test('stop() before the server is up still kills it', { timeout: 10_000 }, async () => {
-  const { spec, provider, serverPid } = setup([idle]);
+  const { spec, provider, serverPid } = setup([idle], { FAKE_START_DELAY_MS: '500' });
   const run = provider().launch(spec);
+  const pid = await waitForPid(serverPid);
   run.stop();
   const res = await run.result;
   assert.equal(res.error, 'stopped');
-  const pid = serverPid();
-  if (pid) assert.equal(alive(pid), false);
+  assert.equal(alive(pid), false);
+});
+
+test('stop() while the server is still starting ends it at once', { timeout: 10_000 }, async () => {
+  const { spec, provider, serverPid } = setup([idle], { FAKE_START_DELAY_MS: '3000' });
+  const run = provider().launch(spec);
+  const pid = await waitForPid(serverPid);
+  const t0 = Date.now();
+  run.stop();
+  const res = await run.result;
+  assert.equal(res.error, 'stopped');
+  assert.ok(Date.now() - t0 < 2000, `settled after ${Date.now() - t0} ms`);
+  assert.equal(alive(pid), false);
 });
 
 test('a forked session does not replay its history', async () => {

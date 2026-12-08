@@ -220,9 +220,6 @@ Found by the page's final review and left unfixed. None blocks merging.
     not pass…" (timeouts)
   - `packages/cli/test/flow-run.test.ts`: "a lock a check deletes is taken again"
   - `packages/adapters/test/opensandbox-relay.test.ts`: hung once
-  - `packages/adapters/test/opencode-provider.test.ts`: the `stop()` test (listed before; not seen failing on
-    2026-12-03, no cause found)
-  - `packages/adapters/test/opencode-provider.test.ts`: "cleans up the config dir on failure" sometimes leaves an `lr-oc-*` temp folder under the full suite
 
   The cause found so far is fixed: the relay test ran a machine-wide `pkill -f 'sleep 30$'`, which ended other
   files' checks mid-test, and `flow-exec.test.ts` waited fixed times for processes to start or end. The cases above
@@ -622,4 +619,3 @@ These are Claude's calls from the same review, open to Alex's review. None of th
 ## Checks
 
 - **`pnpm lint` fails on dev:** 58 errors and 19 warnings in 29 files, counted on 2026-12-08 when `feature/cli-projects-and-runs` merged in. They are the same 77 problems as the Cost page's item 7; none are in that branch's files. Most are `no-explicit-any` (48) and `no-require-imports` (7). Three are React hook rules in app pages, and these can be real bugs, not only style: `set-state-in-effect` in `app/flows/prompt-editor.tsx:18` and `app/settings/connections/tasks/jira/JiraPage.tsx:121`, and `purity` in `app/runs/run-view.tsx:109`. Until they are fixed, check a change by linting the files it touches (`pnpm exec eslint <files>`).
-- **`opencode-provider.test.ts` can fail when the whole suite runs.** Its test *cleans up the config dir on failure* (`packages/adapters/test/opencode-provider.test.ts:256`) expects no new `lr-oc-*` folder in the system temp folder. But `node --test` runs test files in parallel, and the `packages/cli` tests that launch OpenCode (`flow-exec`, `flow-run`, `ollama`, `run`) make their own `lr-oc-*` folders there at the same time. It failed once on 2026-12-08 on `dev` (3272ce9). The file then passed three times on its own, and the full suite passed again. Fix: give the file its own temp folder by setting `TMPDIR` at its top, since each test file runs in its own process.

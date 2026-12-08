@@ -18,6 +18,8 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 ### Runs
 
+- Stopping an OpenCode step while its server is still starting now ends it at once, where before the Stop waited for the server to come up (up to 30 seconds).
+
 ### Inbox
 
 ### Projects
@@ -36,15 +38,19 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 ### Behind the scenes
 
+- The OpenCode provider's tests now use their own temp folder, so other test files' temp folders no longer make them fail at random.
 - The test suite no longer fails at random: the proxy's network test used to be reported as failed on some runs although every check in it passed.
 
 ## Calls made without asking
 
 Each choice made on Alex's behalf: what was decided, why, and what it costs if it is wrong.
 
+- **The two OpenCode `stop()` tests press Stop once the fake server has started, not at the very first instant** (Task 2). A Stop before the process has started can end it before it writes anything, so the test could not tell whether it was gone. If wrong: a Stop in that first instant is not covered by a test, only by the code path.
+
 ## How it was checked
 
 - Task 1: `for i in $(seq 40); do node --test packages/adapters/test/egress-proxy.test.ts >/dev/null 2>&1 || echo "fail $i"; done` — no `fail` line in 40 runs (the same loop never failed in 20 runs before the change on this machine, so the fix rests on the missing listener, not on a reproduced failure).
+- Task 2: `node --test packages/adapters/test/opencode-provider.test.ts` 10 times while `pnpm test:packages` ran once alongside — all 10 passed, the suite had 0 failures; new test `stop() while the server is still starting ends it at once` failed before the change (settled after 2992 ms) and passes after; `stop() before the server is up still kills it` now waits for the fake's pid and asserts that process is gone.
 
 ## Left for later
 

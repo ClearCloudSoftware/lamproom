@@ -19,10 +19,10 @@ export class ServerStartError extends Error {
   }
 }
 
-/** Spawn `opencode serve` on loopback and resolve once it prints its URL. */
+/** Spawn `opencode serve` on loopback and resolve once it prints its URL. `signal` aborting stops the child and rejects. */
 export function startServer(
   exec: ExecHost,
-  opts: { opencodePath: string; cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number; killGraceMs?: number; port?: number },
+  opts: { opencodePath: string; cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number; killGraceMs?: number; port?: number; signal?: AbortSignal },
 ): Promise<StartedServer> {
   const { timeoutMs = 30_000 } = opts;
   // In a sandbox the server must listen on every interface of its own box, on a port this machine can reach.
@@ -36,8 +36,10 @@ export function startServer(
 
   return new Promise((resolve, reject) => {
     let out = '';
+    let aborted = false;
     const done = () => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
       child.stdout.off('data', onData);
       child.off('close', onClose);
       child.off('error', onError);
@@ -57,11 +59,16 @@ export function startServer(
     // 'close', not 'exit': stderr is fully read by then.
     const onClose = (code: number | null) => {
       done();
-      reject(new ServerStartError(`opencode server exited with code ${code}: ${tail.trim()}`, code ?? 1));
+      reject(aborted ? new ServerStartError('stopped before the opencode server was up', 130) : new ServerStartError(`opencode server exited with code ${code}: ${tail.trim()}`, code ?? 1));
     };
     const onError = (e: Error) => {
       done();
       reject(new ServerStartError(`opencode server failed to start: ${e.message}`, 127));
+    };
+    // Rejects once the child has closed (onClose), so nothing of it is left running when the caller moves on.
+    const onAbort = () => {
+      aborted = true;
+      terminate(child, opts.killGraceMs);
     };
     const timer = setTimeout(() => {
       done();
@@ -71,5 +78,7 @@ export function startServer(
     child.stdout.on('data', onData);
     child.once('close', onClose);
     child.once('error', onError);
+    if (opts.signal?.aborted) onAbort();
+    else opts.signal?.addEventListener('abort', onAbort, { once: true });
   });
 }

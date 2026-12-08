@@ -121,6 +121,7 @@ export class OpencodeProvider implements AgentProvider {
     sessionId.catch(() => {});
 
     const streamAbort = new AbortController();
+    const startAbort = new AbortController(); // a stop() while the server is still starting
     let client: ReturnType<typeof createOpencodeClient> | undefined;
     let sessionID: string | undefined;
     let finished = false; // the result arrived
@@ -172,6 +173,7 @@ export class OpencodeProvider implements AgentProvider {
             cwd: directory,
             env: run.env,
             killGraceMs: this.killGraceMs,
+            signal: startAbort.signal,
           });
         for (let attempt = 1; ; attempt++) {
           try {
@@ -326,6 +328,7 @@ export class OpencodeProvider implements AgentProvider {
       stop() {
         if (finished) return;
         stopped = true;
+        startAbort.abort();
         const end = () => streamAbort.abort();
         if (client && sessionID) client.session.abort({ sessionID, directory }).then(end, end);
         else end();
