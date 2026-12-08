@@ -564,7 +564,7 @@ test('a lock a check deletes is taken again; one another host took meanwhile is 
   assert.equal(await runFlow([...RUN, 'flow.yaml'], again.deps), 0, again.out.join('\n'));
   assert.equal(existsSync(join(again.base, 'proj', '.lamproom', 'lock')), false);
   assert.deepEqual(JSON.parse(readFileSync(join(again.base, 'proj', 'lock.copy'), 'utf8')), { pid: process.pid, runDir: again.runDir });
-  const other = setup(`${HEAD}steps:\n  swap: { shell: 'printf %s "{\\"pid\\": ${process.ppid}}" > .lamproom/lock' }\n`);
+  const other = setup(`${HEAD}steps:\n  swap: { shell: 'printf %s "{\\"pid\\": ${process.ppid}}" > .lamproom/lock.tmp && mv .lamproom/lock.tmp .lamproom/lock' }\n`);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], other.deps), 0, other.out.join('\n'));
   assert.ok(other.out.some((l) => l.startsWith(`-- warning: a check deleted this folder's lock, and another lr-run-flow (pid ${process.ppid}) took it`)), other.out.join('\n'));
   assert.equal(readFileSync(join(other.base, 'proj', '.lamproom', 'lock'), 'utf8'), `{"pid": ${process.ppid}}`);

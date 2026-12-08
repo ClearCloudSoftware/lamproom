@@ -41,12 +41,21 @@ const read = (s: NodeJS.ReadableStream) => {
   s.on('data', (d) => (out.text += d));
   return out;
 };
-const closed = (c: ChildProcessWithoutNullStreams) =>
-  new Promise<{ code: number | null; signal: string | null; exit: [number | null, string | null] }>((resolve) => {
-    let exit: [number | null, string | null] = [null, null];
-    c.on('exit', (code, signal) => (exit = [code, signal]));
-    c.on('close', (code, signal) => resolve({ code, signal, exit }));
-  });
+/** `p`, or a failure naming what it waited for: a dead relay must not hang the test run. */
+const within = <T>(p: Promise<T>, what: string, ms = 10_000) => {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`timed out after ${ms / 1000} s waiting for ${what}`)), ms)));
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+};
+const closed = (c: ChildProcessWithoutNullStreams, what = 'the process to close') =>
+  within(
+    new Promise<{ code: number | null; signal: string | null; exit: [number | null, string | null] }>((resolve) => {
+      let exit: [number | null, string | null] = [null, null];
+      c.on('exit', (code, signal) => (exit = [code, signal]));
+      c.on('close', (code, signal) => resolve({ code, signal, exit }));
+    }),
+    what,
+  );
 const until = async (cond: () => boolean, ms = 3000) => {
   const end = Date.now() + ms;
   while (!cond()) {
@@ -106,14 +115,14 @@ test('two children at once keep their streams apart', async () => {
   const a = host().spawn('sh', ['-c', loop('A')], { cwd: '/' });
   const b = host().spawn('sh', ['-c', loop('B')], { cwd: '/' });
   const [oa, ob] = [read(a.stdout), read(b.stdout)];
-  await Promise.all([closed(a), closed(b)]);
+  await Promise.all([closed(a, 'child A to close'), closed(b, 'child B to close')]);
   assert.deepEqual(oa.text.trim().split('\n'), ['A1', 'A2', 'A3']);
   assert.deepEqual(ob.text.trim().split('\n'), ['B1', 'B2', 'B3']);
 });
 
 test('a wrong token is refused', async () => {
   const c = host('wrong').spawn('true', [], { cwd: '/' });
-  const e = await new Promise<Error>((resolve) => c.on('error', resolve));
+  const e = await within(new Promise<Error>((resolve) => c.on('error', resolve)), 'the refusal of a wrong token');
   assert.match(e.message, /403/);
 });
 
@@ -235,7 +244,7 @@ test('a malformed request is refused, and the relay keeps serving everyone else'
   const bad = await open({ connect: async () => ({ url }), token: TOKEN }, '/spawn', {});
   bad.resume(); // read it, or its end is never seen
   bad.write(encodeFrame(6, Buffer.from('{not json')));
-  await new Promise((r) => bad.once('close', r));
+  await within(new Promise((r) => bad.once('close', r)), 'the relay to close a malformed request');
   const c = host().spawn('echo', ['still up'], { cwd: '/' });
   const out = read(c.stdout);
   await closed(c);

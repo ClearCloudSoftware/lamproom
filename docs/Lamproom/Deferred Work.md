@@ -214,16 +214,6 @@ Found by the page's final review and left unfixed. None blocks merging.
   Agents into the server's own `process.env` (`applySavedKey`), so afterwards it reads as exported and **Remove**
   takes effect only after Lamproom restarts. The OpenRouter key works the same way. The app still takes nothing but
   `PATH` from your shell (`electron/path.js`); saving the token in Settings is how it gets one.
-- **Some existing tests are flaky under load.** These time out or hang now and then while the whole suite runs at
-  full parallelism, and pass when run alone (seen 2026-12-03 on `fix/deferred-work`):
-  - `packages/cli/test/clone.test.ts`: "a clone that finished stays done…" and "a repo whose `.lamproom.yaml` does
-    not pass…" (timeouts)
-  - `packages/cli/test/flow-run.test.ts`: "a lock a check deletes is taken again"
-  - `packages/adapters/test/opensandbox-relay.test.ts`: hung once
-
-  The cause found so far is fixed: the relay test ran a machine-wide `pkill -f 'sleep 30$'`, which ended other
-  files' checks mid-test, and `flow-exec.test.ts` waited fixed times for processes to start or end. The cases above
-  still need a cause. A run with `--test-concurrency=4` passes: 1016 tests, 984 pass, 0 fail, 32 live tests skipped.
 
 ## Markdown backlog import
 

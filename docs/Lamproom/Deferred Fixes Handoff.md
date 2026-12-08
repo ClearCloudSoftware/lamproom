@@ -40,6 +40,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 - The OpenCode provider's tests now use their own temp folder, so other test files' temp folders no longer make them fail at random.
 - The test suite no longer fails at random: the proxy's network test used to be reported as failed on some runs although every check in it passed.
+- The clone, run-lock and sandbox-relay tests no longer fail or hang when the machine is busy: the clone test's stand-in `gh` keeps talking while it works, the lock test writes its forged lock in one piece, and the relay test gives up after 10 seconds and says what it was waiting for.
 
 ## Calls made without asking
 
@@ -51,6 +52,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 
 - Task 1: `for i in $(seq 40); do node --test packages/adapters/test/egress-proxy.test.ts >/dev/null 2>&1 || echo "fail $i"; done` — no `fail` line in 40 runs (the same loop never failed in 20 runs before the change on this machine, so the fix rests on the missing listener, not on a reproduced failure).
 - Task 2: `node --test packages/adapters/test/opencode-provider.test.ts` 10 times while `pnpm test:packages` ran once alongside — all 10 passed, the suite had 0 failures; new test `stop() while the server is still starting ends it at once` failed before the change (settled after 2992 ms) and passes after; `stop() before the server is up still kills it` now waits for the fake's pid and asserts that process is gone.
+- Task 3: `node --test` on `packages/cli/test/clone.test.ts`, `packages/cli/test/flow-run.test.ts` and `packages/adapters/test/opensandbox-relay.test.ts`, 10 runs each while two `pnpm test:packages` loops ran alongside — before the change `clone.test.ts` failed 2 of 10 (a clone that finished stays done: the quiet timer fired during a silent `git clone -q`), `flow-run.test.ts` and `opensandbox-relay.test.ts` 0 of 10; after, all 30 passed. `pnpm test:packages` three times in a row — 1275 tests, 1267 pass, 0 fail, 8 skipped each time.
 
 ## Left for later
 

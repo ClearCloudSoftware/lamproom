@@ -36,7 +36,7 @@ const flows = () => {
   writeFileSync(join(dir, 'delivery.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
   return dir;
 };
-const until = async (done: () => boolean, ms = 10_000) => {
+const until = async (done: () => boolean, ms = 30_000) => {
   for (const end = Date.now() + ms; !done(); ) {
     if (Date.now() > end) assert.fail('timed out');
     await new Promise((r) => setTimeout(r, 20));
@@ -156,8 +156,8 @@ test('a clone that goes quiet is stopped and fails, so the repo can be tried aga
 });
 
 test('a clone that finished stays done after the quiet time has passed', async () => {
-  const gh = fakeGh({ 'repo clone lamproom/api *': `git clone -q '${remote()}' "$4"; printf 'last words, no newline' >&2` });
-  // long enough for a silent `git clone -q` on a busy machine; the last words then start a clock that must not fire
+  // a line every 200 ms while git works, so a slow `git clone -q` on a busy machine is never "quiet"; the last words then start a clock that must not fire
+  const gh = fakeGh({ 'repo clone lamproom/api *': `(while :; do echo working >&2; sleep 0.2; done) & tick=$!; git clone -q '${remote()}' "$4"; kill $tick; printf 'last words, no newline' >&2` });
   const done = await finished(value(startClone(temp(), flows(), input(temp()), gh, 2000)));
   assert.equal(done.phase, 'done', done.error);
   await new Promise((r) => setTimeout(r, 2300));
