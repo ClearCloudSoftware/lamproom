@@ -608,4 +608,4 @@ These are Claude's calls from the same review, open to Alex's review. None of th
 
 ## Checks
 
-- **`pnpm lint` fails on dev:** 58 errors and 19 warnings in 29 files, counted on 2026-12-08 when `feature/cli-projects-and-runs` merged in. They are the same 77 problems as the Cost page's item 7; none are in that branch's files. Most are `no-explicit-any` (48) and `no-require-imports` (7). Three are React hook rules in app pages, and these can be real bugs, not only style: `set-state-in-effect` in `app/flows/prompt-editor.tsx:18` and `app/settings/connections/tasks/jira/JiraPage.tsx:121`, and `purity` in `app/runs/run-view.tsx:109`. Until they are fixed, check a change by linting the files it touches (`pnpm exec eslint <files>`).
+- **`pnpm lint` fails on dev:** 58 errors and 19 warnings in 29 files, counted on 2026-12-08 when `feature/cli-projects-and-runs` merged in. They are the same 77 problems as the Cost page's item 7; none are in that branch's files. Most are `no-explicit-any` (48) and `no-require-imports` (7). Until they are fixed, check a change by linting the files it touches (`pnpm exec eslint <files>`).

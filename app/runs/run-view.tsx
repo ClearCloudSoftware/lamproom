@@ -17,11 +17,12 @@ import { startsRaw } from './artifact-render.ts';
 import { ArtifactText } from './artifact-text.tsx';
 import { gateAnswers } from '../inbox/model.ts';
 import { usePush } from './push.ts';
+import { useNow } from '../use-now.ts';
 
 const usd = (n: number | null | undefined) => (typeof n === 'number' ? dollars(n) : '—');
-const span = (from?: string, to?: string) => {
+const span = (from: string | undefined, to: string | undefined, now: number) => {
   if (!from) return '—';
-  const s = Math.max(0, Math.round(((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000));
+  const s = Math.max(0, Math.round(((to ? Date.parse(to) : now) - Date.parse(from)) / 1000));
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 };
 const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
@@ -40,6 +41,7 @@ export function RunView({ name }: { name: string }) {
   const runs = useQuery(runQuery(name, false));
   const run = runs.data;
   const live = !!run && LIVE.has(run.status);
+  const now = useNow(1000, live);
   const logs = useQuery({ ...logsQuery(name, false), enabled: !!run });
   const [tab, setTab] = useState<number>();
   const [comparing, setComparing] = useState(false);
@@ -60,17 +62,17 @@ export function RunView({ name }: { name: string }) {
 
   return (
     <div className="rv">
-      <Summary run={run} logs={logs.data ?? []} />
+      <Summary run={run} logs={logs.data ?? []} now={now} />
       <nav className="rv-bar" aria-label="Steps">
         {run.steps.map((s) => {
           const runsOf = run.runs.filter((r) => r.step === s.name);
           const last = runsOf.at(-1);
-          const tip = [s.parked ? PARKED : s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
+          const tip = [s.parked ? PARKED : s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt, now), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
           return (
             <button key={s.name} type="button" className={`rv-cell ${s.parked ? 'gate' : (CELL[s.state] ?? 'pending')}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
               {s.name}
               {s.attempts > 1 && <span className="n">×{s.attempts}</span>}
-              <small>{s.kind === 'ai' ? s.model : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of ${INFRA_RETRIES}` : ''}</small>
+              <small>{s.kind === 'ai' ? s.model : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt, now)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of ${INFRA_RETRIES}` : ''}</small>
             </button>
           );
         })}
@@ -97,7 +99,7 @@ export function RunView({ name }: { name: string }) {
         </div>
       )}
       <div className="rv-body">
-        <Log run={run} logs={logs.data} shown={shown} setTab={setTab} questions={questions} live={live} />
+        <Log run={run} logs={logs.data} shown={shown} setTab={setTab} questions={questions} live={live} now={now} />
         <Side run={run} onCompare={() => setComparing(true)} />
       </div>
       {comparing && <Compare run={run} onClose={() => setComparing(false)} />}
@@ -105,8 +107,8 @@ export function RunView({ name }: { name: string }) {
   );
 }
 
-function Summary({ run, logs }: { run: RunDetail; logs: StepLog[] }) {
-  const agentMs = run.runs.reduce((n, r) => n + (r.startedAt ? (r.endedAt ? Date.parse(r.endedAt) : Date.now()) - Date.parse(r.startedAt) : 0), 0);
+function Summary({ run, logs, now }: { run: RunDetail; logs: StepLog[]; now: number }) {
+  const agentMs = run.runs.reduce((n, r) => n + (r.startedAt ? (r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt) : 0), 0);
   const retries = run.runs.filter((r) => r.attempt > 1).length;
   const started = logs[0]?.lines[0]?.at as string | undefined;
   return (
@@ -117,7 +119,7 @@ function Summary({ run, logs }: { run: RunDetail; logs: StepLog[] }) {
       </div>
       <div>
         <span className="lbl">agent time</span>
-        <b>{span(new Date(0).toISOString(), new Date(agentMs).toISOString())}</b>
+        <b>{span(new Date(0).toISOString(), new Date(agentMs).toISOString(), now)}</b>
       </div>
       <div>
         <span className="lbl">started</span>
@@ -125,7 +127,7 @@ function Summary({ run, logs }: { run: RunDetail; logs: StepLog[] }) {
       </div>
       <div>
         <span className="lbl">waiting on you</span>
-        <b>{span(new Date(0).toISOString(), new Date(run.waitingMs).toISOString())}</b>
+        <b>{span(new Date(0).toISOString(), new Date(run.waitingMs).toISOString(), now)}</b>
       </div>
       <div>
         <span className="lbl">retries</span>
@@ -241,7 +243,7 @@ const FILTERS: { key: Filter | 'tools' | 'raw'; label: string }[] = [
   { key: 'raw', label: 'raw' },
 ];
 
-function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; logs?: StepLog[]; shown?: StepLog; setTab: (n: number) => void; questions: PageAsk[]; live: boolean }) {
+function Log({ run, logs, shown, setTab, questions, live, now }: { run: RunDetail; logs?: StepLog[]; shown?: StepLog; setTab: (n: number) => void; questions: PageAsk[]; live: boolean; now: number }) {
   const [follow, setFollow] = useState(true);
   const [on, setOn] = useState<Set<string>>(new Set(['said', 'tools', 'errors', 'other']));
   const body = useRef<HTMLDivElement>(null);
@@ -321,7 +323,7 @@ function Log({ run, logs, shown, setTab, questions, live }: { run: RunDetail; lo
       </div>
       <div className="rv-foot">
         <span>
-          <span className="lbl">elapsed</span> <b>{span(totals.startedAt, totals.endedAt)}</b>
+          <span className="lbl">elapsed</span> <b>{span(totals.startedAt, totals.endedAt, now)}</b>
         </span>
         <span>
           <span className="lbl">turns</span> <b>{totals.turns}</b>

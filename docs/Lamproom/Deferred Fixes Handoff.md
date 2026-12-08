@@ -18,6 +18,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 ### Runs
 
+- A live run's agent time now counts up every second, where before it stood still until the page fetched the run again.
 - Stopping an OpenCode step while its server is still starting now ends it at once, where before the Stop waited for the server to come up (up to 30 seconds).
 
 ### Inbox
@@ -27,6 +28,8 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 ### Imports
 
 ### Flows
+
+- A prompt you are editing is no longer replaced when the page reloads its data while the editor is open.
 
 ### Costs
 
@@ -53,6 +56,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - Task 1: `for i in $(seq 40); do node --test packages/adapters/test/egress-proxy.test.ts >/dev/null 2>&1 || echo "fail $i"; done` — no `fail` line in 40 runs (the same loop never failed in 20 runs before the change on this machine, so the fix rests on the missing listener, not on a reproduced failure).
 - Task 2: `node --test packages/adapters/test/opencode-provider.test.ts` 10 times while `pnpm test:packages` ran once alongside — all 10 passed, the suite had 0 failures; new test `stop() while the server is still starting ends it at once` failed before the change (settled after 2992 ms) and passes after; `stop() before the server is up still kills it` now waits for the fake's pid and asserts that process is gone.
 - Task 3: `node --test` on `packages/cli/test/clone.test.ts`, `packages/cli/test/flow-run.test.ts` and `packages/adapters/test/opensandbox-relay.test.ts`, 10 runs each while two `pnpm test:packages` loops ran alongside — before the change `clone.test.ts` failed 2 of 10 (a clone that finished stays done: the quiet timer fired during a silent `git clone -q`), `flow-run.test.ts` and `opensandbox-relay.test.ts` 0 of 10; after, all 30 passed. `pnpm test:packages` three times in a row — 1275 tests, 1267 pass, 0 fail, 8 skipped each time.
+- Task 4: `pnpm exec eslint app/flows/prompt-editor.tsx app/settings/connections/tasks/jira/JiraPage.tsx app/runs/run-view.tsx app/use-now.ts` — the three `react-hooks` errors are gone (one unrelated unused-variable warning remains for Task 5); `pnpm typecheck:app` clean; `pnpm test:app` 89 pass, 0 fail. No unit test: the change is a React hook and the app has no rendering test setup.
 
 ## Left for later
 

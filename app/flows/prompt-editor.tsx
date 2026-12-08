@@ -15,7 +15,6 @@ function Editor({ title, note, text, busy, error, onSave, onClose }: {
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState(text);
-  useEffect(() => setValue(text), [text]);
   useEffect(() => ref.current?.showModal(), []);
   const dirty = value !== text;
   return (

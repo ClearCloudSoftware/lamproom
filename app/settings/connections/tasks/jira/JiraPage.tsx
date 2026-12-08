@@ -10,7 +10,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/loader';
@@ -115,11 +115,12 @@ function AuthStatusBanner({ status }: { status: JiraStatus }) {
   // Read ?auth=... once on mount instead of via useSearchParams, which forces
   // dynamic rendering of the whole route in Next.js 15+ and triggers a
   // Turbopack hot-reload loop in dev.
-  const [auth, setAuth] = useState<string | null>(null);
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    setAuth(new URLSearchParams(window.location.search).get('auth'));
-  }, []);
+  // The server snapshot is null, so hydration matches and the real value shows right after.
+  const auth = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get('auth'),
+    () => null,
+  );
   if (status.connected) {
     if (status.kind === 'atlassian_oauth')
       return (
