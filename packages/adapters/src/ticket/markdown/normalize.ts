@@ -7,7 +7,8 @@
  *
  *   - `##` headings open tasks; a file with no `##` takes its `###` headings as tasks instead (their sections are
  *     then at depth 4). `#` and deeper headings do not open tasks.
- *   - A `##` with no text of its own before its first `###` is a group, not a task: each `###` under it that is not
+ *   - A `##` with no text of its own before its first `###` is a group, not a task, unless its heading
+ *     carries an `{#id ...}` block (then it is a task too): each `###` under it that is not
  *     a section name (acceptance, non-goals) opens a task, with its sections at depth 4. Under a `##` that has text,
  *     `###` headings are sections.
  *   - Prose before the first `##` is dropped.
@@ -154,13 +155,17 @@ const isSectionName = (node: MdastNode): boolean => {
 /** A `##` span with no text of its own before a `###` that isn't a section name is a group: its tasks are the `###`s. */
 function groupSpans(span: Span, children: MdastNode[]): Span[] {
   const first = children[span.from];
+  if (NON_GOALS_RE.test(textContent(span.heading).trim())) return [span]; // `## Out of scope` is skipped whole
   if (span.from >= span.to || first?.type !== 'heading' || first.depth !== 3 || isSectionName(first)) return [span];
   const starts: number[] = [];
   for (let i = span.from; i < span.to; i++) {
     const n = children[i]!;
     if (n.type === 'heading' && n.depth === 3 && !isSectionName(n)) starts.push(i);
   }
-  return starts.map((at, k) => ({ heading: children[at]!, from: at + 1, to: starts[k + 1] ?? span.to, group: true }));
+  const tasks = starts.map((at, k) => ({ heading: children[at]!, from: at + 1, to: starts[k + 1] ?? span.to, group: true }));
+  // A group heading that carries an `{#id ...}` block is an item on purpose: it stays a task, with no body.
+  const own = splitTitleAndExplicitId(textContent(span.heading)).id !== undefined;
+  return own ? [{ heading: span.heading, from: span.from, to: span.from }, ...tasks] : tasks;
 }
 
 /**

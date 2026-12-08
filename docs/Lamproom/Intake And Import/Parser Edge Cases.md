@@ -34,7 +34,8 @@ v3's parser (`packages/adapters/src/ticket/markdown/normalize.ts`) differs from 
 - A `##` with text of its own is a task. Its `###` headings are sections: the names above work as acceptance criteria and non-goals, and any other `###` section stays in the task's text, heading and all.
 - A file with no `##` takes `###` as its tasks, with `####` sections. A `##` named *Out of scope* or *Non-goals* is skipped.
 - A `##` whose only text is a list of bold bullets groups those bullets as tasks, as before; a `###` after the bullets is a section, and bold bullets under it are not tasks.
-- A group's own heading attributes (`{#id .epic}`) are not read: the group is not a task.
+- A `##` with no text whose heading carries an `{#id ...}` block (`## Intl {#intl .epic}`) is still a task, with no body, and its `###` headings are tasks too. Only a bare `##` is just a group.
+- A `## Out of scope` or `## Non-goals` is skipped whole, `###` headings under it included.
 
 ## What follows on re-import
 

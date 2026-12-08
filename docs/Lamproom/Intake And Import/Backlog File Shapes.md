@@ -25,7 +25,7 @@ Retries needed.
 
 ### A `##` that groups `###` tasks
 
-A `##` with no text of its own before its first `###` is a group, not a task. Each `###` under it opens a task, and the `##` itself is not one.
+A `##` with no text of its own before its first `###` is a group, not a task. Each `###` under it opens a task, and the `##` itself is not one, unless its heading carries an `{#id ...}` block (`## Intl {#intl .epic}`): then the `##` is a task as well, with no body, so an epic can hold its stories.
 
 ```markdown
 ## Phase 1

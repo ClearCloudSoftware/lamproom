@@ -74,6 +74,18 @@ test('a file mixing a ## task and a ## group reads both', () => {
   assert.deepEqual(tasks.map((t) => t.title), ['A', 'B']);
 });
 
+test('a ## Out of scope or ## Non-goals followed by ### headings is still skipped whole', () => {
+  assert.deepEqual(parseMarkdown('## Out of scope\n\n### Mobile app\n\nnot now.\n\n### Billing\n\nlater.\n', 'markdown'), []);
+  assert.deepEqual(parseMarkdown('## Non-goals\n\n### Mobile app\n\nnot now.\n', 'markdown'), []);
+});
+
+test('a group heading with an {#id} block stays a task, and its ### headings are tasks too', () => {
+  const [epic, story, ...rest] = parseMarkdown('## Intl {#intl .epic}\n\n### Story {#s .story parent=intl}\n\nx.\n', 'markdown');
+  assert.equal(rest.length, 0);
+  assert.deepEqual([epic!.title, epic!.importKey, epic!.type, epic!.body], ['Intl', 'intl', 'epic', undefined]);
+  assert.deepEqual([story!.title, story!.importKey, story!.type, story!.parentKey, story!.body], ['Story', 's', 'story', 'intl', 'x.']);
+});
+
 test('#### Acceptance criteria under a group\'s task is a section', () => {
   const tasks = parseMarkdown('## G\n\n### T\n\nbody.\n\n#### Acceptance criteria\n\n- x\n', 'markdown');
   assert.equal(tasks.length, 1);
