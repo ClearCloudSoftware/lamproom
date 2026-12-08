@@ -1,8 +1,11 @@
 /** The flows API, as TanStack Query options and calls. Types are the server's own (`packages/cli/src/flow-files.ts`). */
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 import type { FlowCheck, FlowFile, FlowSummary, PromptFile } from '../../packages/cli/src/flow-files.ts';
+import type { FlowVersion } from '../../packages/cli/src/flow-versions.ts';
 
-export type { FlowCheck, FlowFile, FlowSummary, PromptFile };
+export type { FlowCheck, FlowFile, FlowSummary, FlowVersion, PromptFile };
+/** A saved text of a recipe, with the runs that started on it and what they spent. */
+export type VersionRow = FlowVersion & { runs: number; spentUsd: number };
 /** `dir`: where the recipes are, as `pnpm lr-run-flow` in the app's folder would name it: relative when inside it. */
 export interface Library { dir: string; flows: FlowSummary[] }
 export interface Draft { text: string; check: FlowCheck }
@@ -26,7 +29,8 @@ export class ApiError extends Error {
 export async function call<T>(url: string, init?: { method: string; body: string }): Promise<T> {
   const res = await fetch(url, init && { ...init, headers: { 'content-type': 'application/json' } });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, body);
+  // A body without `error` is not our API: e.g. another app answering on this port.
+  if (!res.ok) throw new ApiError(res.status, { error: `${init?.method ?? 'GET'} ${url} answered HTTP ${res.status} with no reason: is another app on this port?`, ...body });
   return body as T;
 }
 
@@ -53,3 +57,10 @@ export const promptQuery = (path: string) =>
 
 export const savePrompt = (path: string, text: string, version: string | null) =>
   call<PromptFile>('/api/prompts', { method: 'PUT', body: JSON.stringify({ path, text, version }) });
+
+/** A recipe's saved versions, newest first; refetched when its History opens, as a save or a run changes them. */
+export const versionsQuery = (name: string) =>
+  queryOptions({ queryKey: ['versions', name], queryFn: () => call<{ versions: VersionRow[] }>(`/api/flows/${name}/versions`) });
+
+export const versionQuery = (name: string, version: number) =>
+  queryOptions({ queryKey: ['version', name, version], queryFn: () => call<FlowVersion & { text: string }>(`/api/flows/${name}/versions/${version}`) });

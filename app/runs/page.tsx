@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { Runs } from './runs.tsx';
 import '../flows/flows.css';
+import '../docs/docs.css';
 
 export const metadata: Metadata = { title: 'Runs · Lamproom' };
 

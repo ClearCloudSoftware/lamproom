@@ -5,6 +5,7 @@
 import { offeredModels } from './agent-models.ts';
 import { readAppSettings } from './app-settings.ts';
 import type { ModelRules } from './config.ts';
+import { installedDir } from './library.ts';
 import { localModels, ollamaConfig, readOllamaList, refreshOllama, type OllamaState } from './ollama.ts';
 import { applySavedKey, readCatalogue, refreshCatalogue } from './openrouter.ts';
 import { isLocal, type LocalModels, modelProblem, modelWarning, resolveCell } from './settings.ts';
@@ -23,6 +24,8 @@ export function modelRules(dataDir: string, ollama?: OllamaState): ModelRules {
     // A saved cell is checked again: the CLI's list may have changed since it was saved.
     resolveClass: (cls, cli) => resolveCell(modelClasses, cls, cli, offeredModels(dataDir, cli), approved.map((a) => a.id)),
     efforts: (cli, model) => offeredModels(dataDir, cli)?.find((m) => m.id === model)?.efforts,
+    // ponytail: the library rides on ModelRules, the one object every check already gets from the data folder; rename it when a third kind of rule joins
+    libraryPlugin: (name) => installedDir(dataDir, name),
   };
 }
 

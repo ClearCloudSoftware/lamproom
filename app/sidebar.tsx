@@ -105,7 +105,8 @@ function Rail({ path }: { path: string }) {
 
   const scoped = p ? all.filter((r) => inProject(p.repoPath, r.folder)) : all;
   const waiting = scoped.filter((r) => r.status === 'waiting' || r.status === 'paused').length;
-  const running = scoped.filter((r) => r.status === 'starting' || r.status === 'running').length;
+  const running = scoped.filter((r) => r.status === 'starting' || r.status === 'running' || r.status === 'queued').length;
+  const inbox = all.reduce((n, r) => n + r.inbox, 0);
 
   return (
     <Sidebar collapsible="icon" className="font-mono text-[13px]">
@@ -172,19 +173,21 @@ function Rail({ path }: { path: string }) {
                 <Counts waiting={waiting} running={running} />
               </Item>
               <Item href={`/workspaces?folder=${enc(p.repoPath)}`} icon={GitBranch} label="Workspaces" active={path.startsWith('/workspaces')} />
-              <Soon icon={FileText} label="Artifacts" />
+              <Item href={`/p/${enc(p.slug)}/artifacts`} icon={FileText} label="Artifacts" active={path === `/p/${enc(p.slug)}/artifacts`} />
               <Soon icon={Database} label="Memory" />
               <Item href={`/p/${enc(p.slug)}/settings`} icon={Settings} label="Settings" active={path.startsWith(`/p/${enc(p.slug)}/settings`)} />
             </SidebarMenu>
           ) : (
             <SidebarMenu>
-              <Soon icon={Inbox} label="Inbox" />
+              <Item href="/inbox" icon={Inbox} label="Inbox" active={path.startsWith('/inbox')}>
+                <Counts waiting={inbox} running={0} />
+              </Item>
               <Item href="/" icon={FolderGit2} label="Projects" active={path === '/'} />
               <Item href="/runs" icon={Activity} label="Runs" active={path.startsWith('/runs')}>
                 <Counts waiting={waiting} running={running} />
               </Item>
               <Item href="/flows" icon={Workflow} label="Flows" active={path.startsWith('/flows')} />
-              <Soon icon={Blocks} label="Library" />
+              <Item href="/library" icon={Blocks} label="Library" active={path.startsWith('/library')} />
               <Soon icon={Coins} label="Cost" />
               <Item href="/settings" icon={Settings} label="Settings" active={path.startsWith('/settings')} />
             </SidebarMenu>

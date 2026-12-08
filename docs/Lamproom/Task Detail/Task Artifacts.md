@@ -60,6 +60,9 @@ The mockup's names are neither type keys nor numbered. It also has a `changes.pa
 
 Backlog Story 9.1 records a past bug: *"`markdown.tsx`: `prose dark:prose-invert` (today dark‑only → unreadable in the default theme)."*
 
+> [!check] Built 2026-12-06 on feature/artifacts
+> A project's **Artifacts** page (`/p/<slug>/artifacts`) lists every artifact its runs wrote and opens one rendered, or two side by side. The run page renders them too. Agent-written markdown is untrusted: raw HTML shows as text (also the text after an inline `<pre>`, `<code>`, `<kbd>` or `<script>`), only `http(s)` and `mailto` links stay links, and images never load. A shell step's output and JSON open raw. Cleaning up a workspace deletes its runs' artifacts. The design is `docs/superpowers/specs/2026-12-06-artifacts-design.md`.
+
 ## Ideas
 
 - **Discuss an artifact** — *"comment on the plan or the review and @mention a teammate, so the conversation lives next to the document it is about."* (feature map §15)

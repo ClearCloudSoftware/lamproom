@@ -5,6 +5,10 @@ module: Capability Library
 
 # Capability Library Screen
 
+> [!check] Built as `/library`, 2026-12-06
+> One app-wide page, reached from the rail's *Library* item, for plugins and their skills only. See [[Capability Library Decisions|As built, 2026-12-06]].
+
+
 The `lamproom/library` screen of the mockup; PRD §13 and backlog Stories 7.1 and 7.2 route it at `/p/[slug]/library`. Mockup: `docs/mockups/capability-library.html`; field guide: `docs/mockups/capability-library-guide.html`. House design: light only, zero border-radius, IBM Plex Mono/Sans, hairlines instead of shadows. PRD §13 says *"Dark-first"* instead: [[Capability Library Open Questions]] #24.
 
 > [!check] v1 differences from the mockup

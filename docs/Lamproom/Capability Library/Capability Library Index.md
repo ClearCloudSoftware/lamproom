@@ -5,6 +5,10 @@ module: Capability Library
 
 # Capability Library Index
 
+> [!check] Built as a skills-only library, 2026-12-06
+> One app-wide library of plugins at `<data>/skills/`, with `/api/library` and the `/library` page. No agents, seeds or packs. See [[Capability Library Decisions|As built, 2026-12-06]].
+
+
 The Capability Library is the Lamproom module that holds the reusable building blocks that flow steps draw on: **skills**, **agents**, and **packs**. Flows reference capabilities by name. The library is where those names come from.
 
 > [!important] The one idea to get right first

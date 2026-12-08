@@ -120,7 +120,7 @@ function runFolders(runsDir: string): Array<{ name: string; flow: string; status
   });
 }
 
-const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'waiting']);
+const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
 
 function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: ReturnType<typeof runFolders>): WorkspaceRow {
   const path = wtPath(repo, id), branch = branchOf(id);

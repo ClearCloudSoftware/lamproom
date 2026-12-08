@@ -9,7 +9,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
 import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
 import type { Box, BoxProxy, ProxyEvent, RunProxy } from '@lamproom/adapters';
-import { advance, entries, GIT, newFlowState } from '@lamproom/core';
+import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
@@ -17,7 +17,7 @@ import { noTerminal, printable, terminalAnswerer } from './ask/terminal.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
-import { artifactPath, execAi, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
+import { artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
@@ -27,6 +27,9 @@ import { approver } from './approvals.ts';
 import { budgetState, monthName, monthOf, nextMonthName, usd } from './budget.ts';
 import { listRuns } from './flow-logs.ts';
 import { addMemories, readMemories, recall, runNotes } from './memory.ts';
+import { recordVersion } from './flow-versions.ts';
+import type { FlowVersion } from './flow-versions.ts';
+import { openRunQueue, type RunQueue } from './run-queue.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
 import { DRAFT_MODEL, isLocal, resolveSettings, TRUST } from './settings.ts';
@@ -47,8 +50,12 @@ const USAGE = [
   '       pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>',
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
+/** How long a run waits before its 1st, 2nd and 3rd automatic retry of a rate limit, an overload or a network error. */
+export const INFRA_BACKOFF_MS = [30_000, 120_000, 480_000];
 /** setTimeout's longest delay; a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** How often a run waiting for a slot on this machine looks again: another host's end cannot wake it. */
+const QUEUE_POLL_MS = 1000;
 /**
  * Git commands that throw away uncommitted edits, which in a flow are the earlier steps' work: agent steps may
  * not run them. Staged-only restores, dry-run cleans and `git stash list`/`show` pass.
@@ -148,7 +155,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;
   // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
   const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
-  let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }) } : undefined, undefined, models);
+  // A run reads its recipe once: the text it is checked on, and the text its version is recorded for.
+  const recipe = !v.check && !v.mermaid ? recipeText(yaml, deps.cwd) : undefined;
+  let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }) } : undefined, recipe, models);
   // Where a run works is its project's to say, before a workspace changes the repo; a check or a diagram runs nothing.
   let isolated: Isolated | undefined;
   let capped: Capped | undefined;
@@ -160,8 +169,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       r.refused.forEach((l) => printErr(l));
       return 2;
     }
-    if (noOneAsks(r.isolation, steps, !!v.page, deps)) {
-      printErr(`${yaml}: ${NO_ONE}`);
+    const mute = noOneAsks(r.isolation, steps, !!v.page, deps);
+    if (mute) {
+      printErr(`${yaml}: ${mute}`);
       return 2;
     }
     isolated = r;
@@ -181,7 +191,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
     print(`-- workspace ${ws.path} on branch ${ws.branch}${ws.reused ? ', picked up again' : ', new'}`);
-    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }) }, undefined, models);
+    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }) }, recipe, models);
   }
   if (!loaded.ok) {
     loaded.errors.forEach((l) => printErr(l));
@@ -189,7 +199,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   }
   const config = loaded.config;
   if (v.mermaid) {
-    toMermaid(config.flow).split('\n').forEach((l) => print(l));
+    toMermaid(config.flow, config.steps).split('\n').forEach((l) => print(l));
     return 0;
   }
   config.warnings.forEach((w) => print(`-- warning: ${w}`));
@@ -302,7 +312,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       if (maps.serena) s.run.spec.tools = [...(s.run.spec.tools ?? []), maps.serena];
       if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
     }
-    const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null }, null, 2) + '\n';
+    // Lamproom's own flows (the repo analyst, knowledge builds) change with each build: not versions of anything a person edits.
+    const version = recipe === undefined || inside(join(dataDir, 'internal'), config.yamlPath) ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
+    const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null, ...(version && { recipe: { version: version.version, hash: version.hash } }) }, null, 2) + '\n';
     try {
       writePin(dataDir, runDir, pinned);
     } catch (e) {
@@ -426,9 +438,13 @@ function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { ser
 }
 
 const NO_ONE = 'this project is Trusted, so agents ask before edits and shell commands, and no one can answer here; run it in a terminal or from the runs page';
-/** True when the run's agents would ask before edits and shell commands and neither a terminal nor the page can answer. */
-const noOneAsks = (iso: Isolation, steps: FlowConfig['steps'], page: boolean, deps: RunDeps) =>
-  iso.approvals && Object.values(steps).some((s) => s.kind === 'ai') && !page && !(deps.canAsk ?? (!!deps.answer || !!process.stdin.isTTY));
+const NO_ONE_MANUAL = 'this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page';
+/** Why the run is refused when its agents would ask before edits and shell commands, or it has a manual step, and neither a terminal nor the page can answer. */
+const noOneAsks = (iso: Isolation, steps: FlowConfig['steps'], page: boolean, deps: RunDeps): string | undefined => {
+  if (page || (deps.canAsk ?? (!!deps.answer || !!process.stdin.isTTY))) return undefined;
+  const kinds = Object.values(steps).map((s) => s.kind);
+  return kinds.includes('manual') ? NO_ONE_MANUAL : iso.approvals && kinds.includes('ai') ? NO_ONE : undefined;
+};
 
 /** Where run folders go: LAMPROOM_RUNS_DIR, which the runs page sets, else runs/ where lr-run-flow starts. */
 const runsDirOf = (deps: RunDeps) => (process.env.LAMPROOM_RUNS_DIR ? resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR) : join(deps.cwd, 'runs'));
@@ -490,6 +506,25 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
  * `knowledge`: its knowledge setting, the commit its maps were last built from, and whether that build made them.
  */
 interface Isolated { sandbox?: Sandbox; isolation: Isolation; line: string; repoPath: string; knowledge: { kn: Knowledge; commit?: string | null; built: boolean } }
+
+/** The recipe at `yaml`, read once for a run; undefined when it cannot be read, as loadFlow then says. */
+function recipeText(yaml: string, cwd: string): string | undefined {
+  try {
+    return readFileSync(toAbs(yaml, cwd), 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** The recipe's version for its text, recording a file edited by hand since its last save; a database that fails costs the run its `recipe`, not the run. */
+function recordRecipe(dataDir: string, path: string, text: string, print: (line: string) => void): FlowVersion | undefined {
+  try {
+    return recordVersion(dataDir, path, text, 'disk');
+  } catch (e) {
+    print(`-- warning: the recipe's version was not recorded: ${(e as Error).message}`);
+    return undefined;
+  }
+}
 
 /** Whether the project `folder` is in has draft mode on (app → type → project); false for a folder in no project. */
 function draftFor(dataDir: string, folder: string): boolean {
@@ -776,7 +811,8 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const bare = (sb: Sandbox | undefined) => sb && { ...sb, limits: undefined, egress: undefined };
   const same = isDeepStrictEqual(bare(now.sandbox), bare(pinned.config.sandbox)) && (!was || (was.tier === now.isolation.tier && was.approvals === now.isolation.approvals));
   if (!same) return refuse(EDITED);
-  if (noOneAsks(now.isolation, pinned.config.steps, !!given.page, deps)) return refuse(NO_ONE);
+  const mute = noOneAsks(now.isolation, pinned.config.steps, !!given.page, deps);
+  if (mute) return refuse(mute);
   const config = { ...pinned.config, isolation: now.isolation, budgetUsd: given.budget ?? pinned.config.budgetUsd ?? 0 };
   const held = parseJson(readText(join(runDir, 'sandbox.json'))) as { id?: unknown; token?: unknown } | undefined;
   const recorded = typeof held?.id === 'string' && typeof held.token === 'string' ? { id: held.id, token: held.token } : undefined;
@@ -963,10 +999,21 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     overProject = projectLeft() <= 0;
     return overFlow || overProject;
   };
-  const queued: RunCommand[] = [];
+  /** Runs waiting to launch; `due` is when, in ms since the epoch (0: now), later for an automatic retry's wait. */
+  const queued: { cmd: RunCommand; due: number }[] = [];
+  const place = (c: RunCommand) => ({ runDir: d.runDir, run: c.run });
+  /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the runs that said so. */
+  let slotWait = false;
+  const told = new Set<number>();
+  /** Manual runs a Pause ended: interrupted, not failed, so --resume asks them again. */
+  const pausedManual = new Set<number>();
+  /** What host.json says: a due run waits for a slot and none of this flow's runs is going. */
+  let hostQueued = false;
   const inbox: FlowEvent[] = [];
   let ended: 'done' | 'failed' | undefined;
   let stopping = false;
+  /** A page Pause: the runs going finish, nothing new starts, and the flow ends paused once none is live. */
+  let pausing = false;
   let crashed: { error: unknown } | undefined;
   let wake = () => {};
   const post = (event: FlowEvent) => {
@@ -1005,6 +1052,15 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     return p && resolveSettings(readAppSettings(d.dataDir), p.type, p.overrides).memory.value ? { id: iso.projectId, trust: iso.trust } : undefined;
   };
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0];
+  /** This machine's line for run slots, shared by every lr-run-flow (Settings → General → Runs at once). */
+  let slots: RunQueue;
+  try {
+    slots = openRunQueue(d.dataDir);
+  } catch (e) {
+    // ponytail: a database that cannot be opened must not stop a run (memory does the same); the cap is not kept then
+    show(`-- run queue: not opened: ${why(e)}; this run starts without waiting its turn`);
+    slots = { enqueue() {}, claim: () => true, release() {}, releaseAll() {} };
+  }
   /** Memory is never on a run's critical path: a store that cannot be read leaves the attempt without it. */
   const recallFor = (step: string, query: string): string | undefined => {
     try {
@@ -1057,6 +1113,34 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
 
   /** Gate prompts open or waiting their turn, by step. */
   const asks = new Map<string, AbortController>();
+  /** Parked runs' questions open or waiting their turn, by run id. */
+  const parkAsks = new Map<number, AbortController>();
+  /** The run `step` waits on for answers: its latest, parked without any yet, while the step runs. */
+  const parkedRun = (step: string) => {
+    const r = state.runs.findLast((x) => x.step === step);
+    return state.status === 'running' && state.steps[step]?.state === 'running' && r?.parked && !r.answers ? r : undefined;
+  };
+  const askPark = (c: Extract<FlowCommand, { type: 'park' }>, ask: NonNullable<typeof asker>) => {
+    parkAsks.get(c.run)?.abort();
+    const abort = new AbortController();
+    parkAsks.set(c.run, abort);
+    ask(c.questions, abort.signal, `-- ${c.step} asks:`)
+      .then((answers) => post({ type: 'answered', run: c.run, answers }))
+      .catch((e) => {
+        if (abort.signal.aborted) return;
+        if ((e as Error).name === 'ExitPromptError') interrupt();
+        else crash(e);
+      })
+      .catch(crash) // as askGate's
+      .finally(() => {
+        if (parkAsks.get(c.run) === abort) parkAsks.delete(c.run);
+        wake();
+      });
+  };
+  /** Takes down every open question: --resume asks them again. */
+  const abortAsks = () => {
+    for (const abort of [...asks.values(), ...parkAsks.values()]) abort.abort();
+  };
   const askGate = (step: string, gate: Gate, ask: NonNullable<typeof asker>) => {
     asks.get(step)?.abort();
     const abort = new AbortController();
@@ -1140,18 +1224,31 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     for (const c of r.commands) act(c);
     // A gate the engine has moved past (a rework replaced its step, the flow ended) needs no answer.
     for (const [step, abort] of asks) if (state.steps[step]?.state !== 'awaiting_approval') abort.abort();
+    // A parked run answered, discarded by a rework, or the flow ended: its question needs no answer.
+    for (const [id, abort] of parkAsks) {
+      const r = state.runs.find((x) => x.id === id);
+      if (!r || parkedRun(r.step) !== r) abort.abort();
+    }
   };
   const act = (c: FlowCommand) => {
-    if (c.type === 'run') queued.push(c);
+    if (c.type === 'run') {
+      const wait = c.retry ? (deps.infraBackoffMs ?? INFRA_BACKOFF_MS)[c.retry - 1] ?? 0 : 0;
+      if (c.retry) show(`-- ${c.step}: retrying in ${wait < 60_000 ? `${Math.round(wait / 1000)} s` : `${Math.round(wait / 60_000)} min`} (${c.retry} of ${INFRA_RETRIES})`);
+      queued.push({ cmd: c, due: wait ? Date.now() + wait : 0 });
+    }
     else if (c.type === 'gate') {
       show(`-- ${c.step} needs a decision`);
-      if (asker && !stopping) askGate(c.step, c.gate, asker); // once stopping, --resume asks it again
+      if (asker && !stopping && !pausing) askGate(c.step, c.gate, asker); // once stopping or pausing, --resume asks it again
+    }
+    else if (c.type === 'park') {
+      show(`-- ${c.step} parked: its question waits for you; nothing runs or bills meanwhile`);
+      if (asker && !stopping && !pausing) askPark(c, asker);
     }
     else if (c.type === 'stop') {
       for (const id of c.runs) {
         live.get(id)?.run.stop();
-        const i = queued.findIndex((q) => q.run === id);
-        if (i !== -1) queued.splice(i, 1);
+        const i = queued.findIndex((q) => q.cmd.run === id);
+        if (i !== -1) slots.release(place(queued.splice(i, 1)[0].cmd));
       }
     } else ended = c.status;
   };
@@ -1162,15 +1259,15 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     // In a box, an agent's outputs are newest there until it ends: no other step's push may overwrite them.
     const mine = step.kind === 'ai' && d.box ? produces.map((type) => artifactPath(d.artifactsDir, type)) : [];
     for (const f of mine) producing.add(f);
-    show(`-- ${cmd.step} attempt ${cmd.attempt} (${step.kind === 'shell' ? 'shell' : `${step.run.adapter} ${step.run.spec.model}${step.draft ? ', draft mode' : step.resolved ? `, ${step.resolved.class} in ${step.resolved.profile}` : ''}`})`);
+    show(`-- ${cmd.step} attempt ${cmd.attempt} (${step.kind === 'shell' || step.kind === 'manual' ? step.kind : `${step.run.adapter} ${step.run.spec.model}${step.draft ? ', draft mode' : step.resolved ? `, ${step.resolved.class} in ${step.resolved.profile}` : ''}`})`);
     mkdirSync(d.runDir, { recursive: true });
     mkdirSync(d.artifactsDir, { recursive: true });
     // timeout_minutes counts the run's own time: the clock stops while one of its questions waits for a person.
-    const minutes = step.timeoutMinutes;
+    const minutes = step.kind === 'manual' ? undefined : step.timeoutMinutes;
     let left = minutes === undefined ? undefined : Math.min(minutes * 60_000, MAX_TIMER_MS);
     let timer: NodeJS.Timeout | undefined;
     let since = 0;
-    let over = false; // an answer coming in after the run ended must not start its clock again
+    let over = false; // the run ended or parked: an answer coming in after must not start its clock again
     const startClock = () => {
       if (left === undefined || over) return;
       since = Date.now();
@@ -1198,7 +1295,19 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     // ponytail: parallel runs may each spend all that is left; the ceiling is checked again as each one ends.
     const mayStill = Math.min(budget > 0 ? budget - sumCost(state.runs) : Infinity, projectLeft());
     const capUsd = mayStill === Infinity ? undefined : mayStill;
-    const run = step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx) : execAi(step.run, cmd, produces, runCtx, { verdict: step.verdict, capUsd });
+    // A run that picks a parked one up: a fork of its session, except in a Docker box, which took the session with it.
+    const was = cmd.resumes ? state.runs.find((r) => r.id === cmd.resumes) : undefined;
+    const resume = was?.parked && { parked: was.parked, answers: was.answers ?? {}, replay: config.sandbox?.runtime === 'docker' };
+    const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
+      : step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx)
+      : execAi(step.run, cmd, produces, runCtx, {
+        verdict: step.verdict, capUsd, parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }),
+        // A run saving its place is bounded by its park grace: its clock stops for good, so a timeout cannot fail the park.
+        onPark: () => {
+          over = true;
+          stopClock();
+        },
+      });
     live.set(cmd.run, { cmd, run });
     void run.ended.then(() => mine.forEach((f) => producing.delete(f))); // pulled back by now: the host's copy is current
     running.add(run);
@@ -1209,29 +1318,70 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       .then((end) => {
         over = true;
         stopClock();
+        slots.release(place(cmd)); // its slot, however it ended
         if (stopping) return; // stopAll feeds it
         live.delete(cmd.run);
-        show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
+        if (pausedManual.has(cmd.run)) return post({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }); // paused, not failed: --resume asks it again
+        show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.parked ? 'parked' : end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
         post({ type: 'run_ended', run: cmd.run, ...end });
       })
       .catch(crash);
   };
-  const pump = () => {
-    while (!stopping && queued.length && live.size < d.maxRuns) launch(queued.shift()!);
+  /** A manual step only waits for a person; it never counts toward --max-runs. */
+  const manual = (c: RunCommand) => config.steps[c.step].kind === 'manual';
+  /** Launches the due runs in order; `t` is the time this look is made at, ms since the epoch. */
+  const pump = (t: number) => {
+    slotWait = false;
+    let atOnce: number | undefined; // the machine's cap, from Settings, read fresh each look; not --max-runs
+    for (let i = 0; !stopping && !pausing && i < queued.length; ) {
+      const { cmd, due } = queued[i];
+      if (!manual(cmd)) {
+        const full = [...live.values()].filter((x) => !manual(x.cmd)).length >= d.maxRuns;
+        // still waiting, or no room: the ones behind it may go. A run that waits for a slot does not hold the others
+        // back: this host's array is not its order in the line (a retry comes due behind later runs), and `claim`
+        // grants only the first in line, so each due run is tried, and first come, first served still holds.
+        if (due > t || full) {
+          if (full) slots.release(place(cmd)); // a place held while this flow is full would block the other hosts: it rejoins at the back
+          i++;
+          continue;
+        }
+        atOnce ??= readAppSettings(d.dataDir).maxRuns;
+        slots.enqueue(place(cmd));
+        if (!slots.claim(place(cmd), atOnce)) {
+          slotWait = true;
+          if (!told.has(cmd.run)) {
+            told.add(cmd.run);
+            show(`-- ${cmd.step} waits its turn: this machine runs ${atOnce} at once (Settings → General → Runs at once)`);
+          }
+          i++;
+          continue;
+        }
+      } else if (due > t) {
+        i++;
+        continue;
+      }
+      launch(queued.splice(i, 1)[0].cmd);
+    }
   };
 
-  /** Stops launching and stops every live run; each one's end is fed as interrupted, so --resume reruns it. */
-  const stopAll = async () => {
+  /**
+   * Stops launching and stops every live run; each one's end is fed as interrupted, so --resume reruns it. With `park`
+   * (not on a crash), an agent waiting on a question parks instead, and --resume asks it again.
+   */
+  const stopAll = async (park = true) => {
     stopping = true;
     // Runs that ended just before go first, so what they would start is stopped with the rest.
     while (inbox.length) feed(inbox.shift()!);
     const runs = [...live.values()];
     const unlaunched = queued.splice(0);
+    unlaunched.forEach(({ cmd }) => slots.release(place(cmd)));
     live.clear();
-    runs.forEach((x) => x.run.stop());
+    const parking = new Set(park ? runs.filter((x) => x.run.park()) : []);
+    if (parking.size) show(`-- stopping: ${parking.size} agent(s) waiting on a question save their place first`);
+    runs.forEach((x) => parking.has(x) || x.run.stop());
     const ends = await Promise.all(runs.map((x) => x.run.ended));
-    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], interrupted: true }));
-    unlaunched.forEach((cmd) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
+    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], ...(!ends[i].parked && { interrupted: true }) }));
+    unlaunched.forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
   };
 
   // Ctrl+C, SIGTERM or SIGHUP (R13, R29): the first stops the flow so --resume can continue it; another,
@@ -1244,7 +1394,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       firstPress = at;
       print('-- stopping');
       stopAsked = true;
-      for (const abort of asks.values()) abort.abort();
+      abortAsks();
       wake();
     } else if (at - firstPress > 300) {
       // Nothing waits any more: what still runs is killed. The lock stays behind, so the next lr-run-flow says so.
@@ -1259,9 +1409,39 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const sig of STOP_SIGNALS) signals.on(sig, interrupt);
   // The page sees which host drives this run, and stops it as a first Ctrl+C would.
-  writeFileSync(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page }) + '\n');
+  const writeHost = () => publish(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page, ...(pausing && { pausing }), ...(hostQueued && { queued: true }) }) + '\n', true); // whole, so a reader never sees it half-written
+  writeHost();
   // A second Stop on the page is a repeat, not a second Ctrl+C: the page promises --resume can continue the run.
-  const unwatch = watchStop(d.runDir, () => stopAsked || interrupt());
+  const unwatch = watchStop(d.runDir, {
+    stop: () => stopAsked || interrupt(),
+    pause: () => {
+      if (stopAsked || stopping || pausing) return;
+      pausing = true;
+      show('-- pausing: the runs going now finish, and nothing new starts');
+      writeHost();
+      queued.forEach(({ cmd }) => slots.release(place(cmd))); // none starts now: they must not hold the line for other hosts
+      for (const { cmd, run } of live.values()) {
+        if (run.park()) continue; // an agent waiting on a question saves its place and ends
+        if (manual(cmd)) {
+          pausedManual.add(cmd.run); // a manual step's question is its own: it ends interrupted, and --resume asks it again
+          run.stop();
+        }
+      }
+      abortAsks(); // --resume asks them again
+      wake();
+    },
+    run: (id) => {
+      if (stopAsked || stopping) return;
+      // a launched run ends with that reason and its step waits at a gate; a queued one (a retry's wait included) never starts
+      const l = live.get(id);
+      if (l) return l.run.stop(STOPPED_BY_YOU);
+      const i = queued.findIndex((q) => q.cmd.run === id);
+      if (i !== -1) {
+        slots.release(place(queued.splice(i, 1)[0].cmd));
+        post({ type: 'run_ended', run: id, costUsd: 0, error: STOPPED_BY_YOU });
+      } // any other id is ignored
+    },
+  });
 
   try {
     feed(d.first);
@@ -1269,7 +1449,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (crashed) throw crashed.error;
       if (!stopAsked && spentOut()) {
         overBudget = true;
-        for (const abort of asks.values()) abort.abort(); // --resume asks them again
+        abortAsks(); // --resume asks them again
       }
       if (stopAsked || overBudget) {
         await stopAll();
@@ -1279,15 +1459,33 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         feed(inbox.shift()!);
         continue;
       }
-      pump();
+      const t = Date.now();
+      pump(t);
       if (inbox.length) continue; // the launches pump just reported
-      if (!live.size && !queued.length && !asks.size) break; // ended, or waiting on a person who is not here
+      if (hostQueued !== (slotWait && !live.size)) {
+        hostQueued = !hostQueued;
+        writeHost();
+      }
+      if (pausing && !live.size) {
+        // what never launched is recorded as such, and --resume starts it
+        queued.splice(0).forEach(({ cmd }) => {
+          slots.release(place(cmd));
+          feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true });
+        });
+        break;
+      }
+      if (!live.size && !queued.length && !asks.size && !parkAsks.size) break; // ended, or waiting on a person who is not here
+      // wakes for an event, when the earliest waiting retry is due (by the same clock reading pump used), and while a run waits for a slot
+      const next = Math.min(...queued.map((q) => q.due).filter((x) => x > t));
+      const ms = Math.min(next === Infinity ? Infinity : Math.max(0, next - Date.now()), slotWait ? (deps.queuePollMs ?? QUEUE_POLL_MS) : Infinity);
+      const timer = ms === Infinity ? undefined : setTimeout(() => wake(), Math.min(ms, MAX_TIMER_MS));
       await new Promise<void>((r) => (wake = r));
+      clearTimeout(timer);
       wake = () => {};
     }
   } catch (e) {
     try {
-      await stopAll();
+      await stopAll(false);
       save();
     } finally {
       if (state.status === 'running') print(`-- continue with: pnpm lr-run-flow --resume ${arg(d.shown)}`);
@@ -1296,6 +1494,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   } finally {
     for (const sig of STOP_SIGNALS) signals.off(sig, interrupt);
     unwatch();
+    slots.releaseAll(); // a host killed outright cannot: the next claim finds its pid gone
     rmSync(join(d.runDir, 'host.json'), { force: true });
   }
 
@@ -1322,6 +1521,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   print(`-- flow ${status}: ${plural(launched.length, 'run')}, ${total(launched)}${of} spent, ${total(launched.filter((r) => r.wasted))} wasted${unpriced}`);
   const waiting = config.flow.steps.map((s) => s.id).filter((id) => state.steps[id]?.state === 'awaiting_approval');
   if (status === 'paused' && waiting.length) print(`-- waiting for a decision: ${waiting.join(', ')}`);
+  const answering = config.flow.steps.map((s) => s.id).filter((id) => parkedRun(id));
+  if (status === 'paused' && answering.length) print(`-- waiting for an answer: ${answering.join(', ')}`);
   if (status === 'paused' && overFlow) print(`-- the budget is spent: ${total(state.runs)} of ${usd(budget)}`);
   if (status === 'paused' && overProject) {
     const cap = projectCapUsd() ?? 0;
