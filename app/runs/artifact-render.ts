@@ -18,7 +18,8 @@ const marked = new Marked({
   renderer: {
     html: ({ text }) => esc(text),
     link({ href, tokens }) {
-      const label = this.parser.parseInline(tokens);
+      // An image inside a link (a README badge) shows its alt text, so the link holds no second link.
+      const label = this.parser.parseInline(tokens.map((t) => (t.type === 'image' ? { type: 'text', raw: t.raw, text: t.text || t.href, escaped: false } : t)));
       return OUTSIDE.test(href) ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
     },
     image: ({ href, text }) =>

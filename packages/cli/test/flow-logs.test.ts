@@ -245,6 +245,11 @@ test("a project's artifacts: newest run first, in step order within a run, with 
   );
   assert.equal(gone, 1);
 
+  // A live run whose folder isn't there yet is not counted as lost.
+  run('2026-12-05T10-00-00-delivery', repo);
+  writeFileSync(join(runs, '2026-12-05T10-00-00-delivery', 'host.json'), JSON.stringify({ pid: process.pid }));
+  assert.equal(listArtifacts(runs, owned).gone, 1);
+
   // A rework rewrites plan.md: its version moves on, so an open pane fetches it again.
   utimesSync(join(repo, '.lamproom', '2026-12-01T10-00-00-delivery', 'plan.md'), new Date(), new Date(Date.now() + 60_000));
   assert.ok(listArtifacts(runs, owned).artifacts[1].modifiedAt > artifacts[1].modifiedAt);

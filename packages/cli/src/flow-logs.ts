@@ -186,6 +186,7 @@ const jsonl = (path: string): Record<string, any>[] =>
     : [];
 
 const PATCH_MAX = 300_000;
+const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'waiting']);
 
 type Pin = { config: FlowConfig; artifactsDir: string };
 
@@ -201,10 +202,15 @@ function pinOf(runsDir: string, name: string): Pin | undefined {
 
 /** A run's artifacts in step order (those no step makes last, then by type); undefined when its folder is gone. */
 function artifactsOf(pin: Pin): ArtifactView[] | undefined {
-  if (!isDir(pin.artifactsDir)) return undefined;
+  let files: string[];
+  try {
+    files = readdirSync(pin.artifactsDir);
+  } catch {
+    return undefined; // missing, or deleted while we read
+  }
   const { flow, steps } = pin.config;
   const order = (a: ArtifactView) => (a.by ? flow.steps.findIndex((s) => s.id === a.by) : flow.steps.length);
-  return readdirSync(pin.artifactsDir)
+  return files
     .filter((f) => f.endsWith('.md'))
     .flatMap((f) => {
       const file = join(pin.artifactsDir, f);
@@ -291,7 +297,9 @@ export function listArtifacts(runsDir: string, owned: (folder: string) => boolea
     const pin = pinOf(runsDir, r.name);
     if (!pin) continue; // not a pin the page can read: skipped, not "gone"
     const found = artifactsOf(pin);
-    if (!found) gone++;
+    if (!found) {
+      if (!LIVE.has(r.status)) gone++; // a live run's folder can be missing for a moment (not made yet, or reset): not lost
+    }
     else artifacts.push(...found.map((a) => ({ ...a, run: r.name, flow: r.flow, status: r.status })));
   }
   return { artifacts, gone };

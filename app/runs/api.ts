@@ -27,7 +27,8 @@ export const projectArtifactsQuery = (projectId: string) =>
   queryOptions({
     queryKey: ['artifacts', projectId],
     queryFn: () => call<{ artifacts: RunArtifact[]; gone: number }>(`/api/projects/${encodeURIComponent(projectId)}/artifacts`),
-    refetchInterval: 10_000,
+    // ponytail: each poll reads every run's pin; poll fast only while one of the project's runs is live, a new run shows on the next slow poll or on focus. Index runs by project if run folders reach the thousands.
+    refetchInterval: (q) => (q.state.data?.artifacts.some((a) => a.status === 'starting' || a.status === 'running' || a.status === 'waiting') ? 10_000 : 60_000),
   });
 
 /** `version`: the artifact's `modifiedAt`, so a rewritten file is read again instead of served from the cache. */

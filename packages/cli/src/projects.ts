@@ -347,7 +347,8 @@ export const startOf = (run: string) => {
   return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : NaN;
 };
 
-const realOr = (path: string) => {
+/** `path` with its links resolved, or as given when it no longer exists. */
+export const realOr = (path: string) => {
   try {
     return realpathSync(path);
   } catch {

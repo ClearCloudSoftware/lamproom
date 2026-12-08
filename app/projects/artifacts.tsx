@@ -12,6 +12,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Columns2, FileText, X } from 'lucide-react';
 import { Loader } from '@/components/loader';
+import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { artifactQuery, projectArtifactsQuery, type RunArtifact } from '../runs/api.ts';
 import { startsRaw } from '../runs/artifact-render.ts';
@@ -21,7 +22,7 @@ import { DOT, when } from './project.tsx';
 import { Topbar } from './topbar.tsx';
 
 const keyOf = (a: RunArtifact) => `${a.run}/${a.type}`;
-const sizeOf = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} kB`);
+const sizeOf = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} kB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 const ACCENT = 'shadow-[inset_2px_0_0_var(--run)]';
 
 export function ArtifactsPage() {
@@ -31,9 +32,9 @@ export function ArtifactsPage() {
   const projects = useQuery(projectsQuery);
   const p = projects.data?.find((x) => x.slug === slug);
   const list = useQuery({ ...projectArtifactsQuery(p?.id ?? ''), enabled: !!p });
-  // `?b=` alone is read as the one open artifact.
+  // `?b=` alone is read as the one open artifact, and `?b=` the same as `?a=` as one open.
   const a = sp.get('a') ?? sp.get('b') ?? undefined;
-  const b = sp.get('a') ? (sp.get('b') ?? undefined) : undefined;
+  const b = sp.get('a') && sp.get('b') !== a ? (sp.get('b') ?? undefined) : undefined;
   const go = (next: { a?: string; b?: string }) => {
     const q = new URLSearchParams();
     if (next.a) q.set('a', next.a);
@@ -51,13 +52,18 @@ export function ArtifactsPage() {
   }
   const gone = list.data?.gone ?? 0;
   const pane = (key: string, close: () => void) => (
-    <Pane key={key} id={key} item={items.find((it) => keyOf(it) === key)} loaded={!!list.data || list.isError} onClose={close} />
+    <Pane key={key} id={key} item={items.find((it) => keyOf(it) === key)} loaded={!!list.data} listError={list.data ? undefined : list.error?.message} onClose={close} />
   );
 
   return (
     <div className="flex h-dvh flex-col text-[13px]">
       <Topbar slug={slug} here="artifacts" />
       {projects.isPending && <Loader />}
+      {projects.isError && (
+        <p role="alert" className="m-4 border-l-2 border-fail bg-[var(--fail-soft)] px-3 py-2 text-fail">
+          {projects.error.message}
+        </p>
+      )}
       {projects.data && !p && (
         <p className="p-4">
           No project has the slug <code>{slug}</code>.{' '}
@@ -93,28 +99,29 @@ export function ArtifactsPage() {
                     const isOpen = key === a || key === b;
                     return (
                       <li key={key} className={`flex items-stretch ${isOpen ? `bg-secondary ${ACCENT}` : ''}`}>
-                        <button
-                          type="button"
+                        <Button
+                          variant="ghost"
                           aria-current={isOpen ? 'true' : undefined}
                           onClick={() => go({ a: key })}
-                          className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left hover:bg-secondary"
+                          className="h-auto min-w-0 flex-1 justify-start gap-2 px-3 py-1.5 text-left text-[13px] font-normal hover:bg-secondary"
                         >
                           <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                           <span className="truncate font-mono">{it.type}</span>
                           <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">
                             {it.by ?? '?'} · {sizeOf(it.bytes)}
                           </span>
-                        </button>
+                        </Button>
                         {a && !isOpen && (
-                          <button
-                            type="button"
+                          <Button
+                            variant="ghost"
+                            size="icon"
                             aria-label={`Compare ${it.type} beside the open one`}
                             title={`Compare ${it.type} beside the open one`}
                             onClick={() => go({ a, b: key })}
-                            className="px-2 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                            className="h-auto w-8 text-muted-foreground hover:bg-secondary"
                           >
                             <Columns2 className="size-4" aria-hidden />
-                          </button>
+                          </Button>
                         )}
                       </li>
                     );
@@ -148,7 +155,7 @@ export function ArtifactsPage() {
 }
 
 /** One open artifact: its header, the formatted/raw choice, and its text. `item` is undefined once its run is gone. */
-function Pane({ id, item, loaded, onClose }: { id: string; item?: RunArtifact; loaded: boolean; onClose: () => void }) {
+function Pane({ id, item, loaded, listError, onClose }: { id: string; item?: RunArtifact; loaded: boolean; listError?: string; onClose: () => void }) {
   // A rework bumps `modifiedAt`; keep the old text on screen until the new one arrives.
   const q = useQuery({ ...artifactQuery(item?.run ?? '', item?.type ?? '', item?.modifiedAt), enabled: !!item, placeholderData: keepPreviousData });
   const [mode, setMode] = useState<'formatted' | 'raw' | undefined>(undefined);
@@ -179,13 +186,19 @@ function Pane({ id, item, loaded, onClose }: { id: string; item?: RunArtifact; l
             <ToggleGroupItem value="raw" className="text-xs">raw</ToggleGroupItem>
           </ToggleGroup>
         )}
-        <button type="button" aria-label="Close" title="Close" onClick={onClose} className="text-muted-foreground hover:text-foreground">
+        <Button variant="ghost" size="icon-sm" aria-label="Close" title="Close" onClick={onClose} className="text-muted-foreground">
           <X className="size-4" aria-hidden />
-        </button>
+        </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
         {!item ? (
-          loaded ? <p className="text-muted-foreground">This artifact is gone from the project&apos;s runs.</p> : <Loader inline />
+          listError ? (
+            <p role="alert" className="text-fail">{listError}</p>
+          ) : loaded ? (
+            <p className="text-muted-foreground">This artifact is gone from the project&apos;s runs.</p>
+          ) : (
+            <Loader inline />
+          )
         ) : text !== undefined ? (
           <ArtifactText text={text} raw={raw} />
         ) : q.isError ? (

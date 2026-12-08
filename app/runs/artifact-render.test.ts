@@ -32,6 +32,8 @@ test('renderArtifact: only http(s) and mailto stay links, and they open outside 
 test('renderArtifact: an image is a link to it, never loaded', () => {
   assert.equal(renderArtifact('![chart](https://e.com/c.png)'), `<p><a href="https://e.com/c.png" ${OUT}>chart</a></p>\n`);
   assert.equal(renderArtifact('![local](c.png)'), '<p>local</p>\n');
+  // A linked image (a badge) is one link to the link's target, never a link inside a link.
+  assert.equal(renderArtifact('[![CI <b>](https://e.com/b.svg)](https://e.com/ci)'), `<p><a href="https://e.com/ci" ${OUT}>CI &lt;b&gt;</a></p>\n`);
 });
 
 test('renderArtifact: markdown still renders: headings, task lists, tables and escaped code', () => {
