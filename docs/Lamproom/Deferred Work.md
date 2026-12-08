@@ -485,9 +485,6 @@ Known limits, and the final review's minor findings, not fixed:
 - The rail's Inbox count and the page are read a few seconds apart, since the rail polls every 5 s and the page follows the push. The rail also counts asks of a run whose host doesn't take page answers, and runs the page skips as unreadable.
 - A dismissed paused run comes back if anything rewrites its `state.json` without resuming it.
 - A step that parked on a question (run engine gaps) shows in the inbox while its run is live. Once the run is paused, only its gates get paused cards: the parked question waits for a resume with no card.
-- `answerAsk` and `stopRun` still read the whole run with `readRun`, logs included (`packages/cli/src/flow-logs.ts`). A run with an unreadable log shows a card that answers with a 500. `readBrief` has all `answerAsk` needs.
-- The server's `answerAsk` accepts `[]` for a required pick-many and blank text for required text. The inbox never sends those; the run page and a direct POST could.
-- A number is read with `Number()`, so `0x10` counts as 16.
 - When a host dies while you're on its gate, the status bar says the card closed, though the same gate comes back at the bottom as a paused card.
 - The *no longer waiting on you* line can show for your own answer, if the host takes it and the pushed refetch lands before the POST returns.
 
@@ -572,7 +569,6 @@ Minor findings from the branch's final review (2026-12-08), left for later:
   - `shown` in `runs-cli.ts` copies `arg` in `flow-run.ts`.
   - The live-status set is in `projects.ts`, `flow-logs.ts` and `inbox.ts`.
   - `openAsks` sorts an ask without a time as `NaN`, where the inbox ranks it.
-  - `--budget-usd 0x10` is accepted as $16.
 
 ### Commands to add when needed
 

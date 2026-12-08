@@ -14,7 +14,7 @@ import { CHOICES, type PageAsk } from './ask/page.ts';
 import { readAppSettings } from './app-settings.ts';
 import { budgetState, monthName, monthOf, nextMonthName } from './budget.ts';
 import { isFile, writeJsonFile } from './config.ts';
-import { answerAsk, listRuns, readRun } from './flow-logs.ts';
+import { answerAsk, listRuns, readBrief } from './flow-logs.ts';
 import { findProject } from './isolation.ts';
 import { projectSpendUsd, readProjects } from './projects.ts';
 import { resolveSettings } from './settings.ts';
@@ -177,7 +177,7 @@ export async function escalationTick(dataDir: string, runsDir: string, o: TickOp
   };
   for (const r of runs) {
     if (r.status !== 'waiting') continue;
-    const detail = readRun(runsDir, r.name);
+    const detail = readBrief(runsDir, r.name);
     if (!detail?.page) continue;
     for (const ask of detail.asks) open.add(`${r.name}/${ask.id}`); // every one is open, escalated or not
     const ctx = contextOf(dataDir, r.folder, r.flow);
@@ -284,7 +284,7 @@ export function answerInLamproom(dataDir: string, runsDir: string, run: string, 
 export function closedText(dataDir: string, runsDir: string, run: string, id: string): string | undefined {
   const c = readEscalations(dataDir).asks[`${run}/${id}`]?.closed;
   if (c) return c.by ? `Already answered in ${c.by}.` : 'No longer waiting.';
-  const r = readRun(runsDir, run);
+  const r = readBrief(runsDir, run);
   return r?.page && r.asks.some((a) => a.id === id) ? undefined : 'No longer waiting.';
 }
 
@@ -304,7 +304,7 @@ export async function onInteraction(dataDir: string, runsDir: string, payload: I
     const id = value.slice(value.indexOf('/') + 1);
     if (!ID.test(id)) return undefined;
     const text = closedText(dataDir, runsDir, run, id);
-    const ask = text ? undefined : readRun(runsDir, run)?.asks.find((a) => a.id === id);
+    const ask = text ? undefined : readBrief(runsDir, run)?.asks.find((a) => a.id === id);
     const view = ask && secretAsk(ask) ? noticeModal('This question may hold a secret: answer it in Lamproom.') : ask ? askModal({ run, ask }) : noticeModal(text ?? 'No longer waiting.');
     // Not awaited: the envelope is acked at once, and the trigger_id lasts 3 seconds.
     void slackCall(bot, 'views.open', { trigger_id: payload.trigger_id, view }, base).then((r) => !r.ok && console.error(`-- escalation: could not open the answer modal: ${r.error}`));
@@ -321,7 +321,7 @@ export async function onInteraction(dataDir: string, runsDir: string, payload: I
     const { run, id } = meta as { run: string; id: string };
     const notice = (text: string) => ({ response_action: 'update', view: noticeModal(text) });
     const closed = closedText(dataDir, runsDir, run, id);
-    const ask = readRun(runsDir, run)?.asks.find((a) => a.id === id);
+    const ask = readBrief(runsDir, run)?.asks.find((a) => a.id === id);
     if (closed || !ask) return notice(closed ?? 'No longer waiting.');
     const r = answersFromView(ask, payload.view.state?.values ?? {});
     if ('errors' in r) return { response_action: 'errors', errors: r.errors };

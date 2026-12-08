@@ -119,6 +119,8 @@ test('a submitted modal becomes answers; a number that is not one is an error on
   };
   assert.deepEqual(answersFromView(FIVE, values), { answers: { ok: false, one: 'c', twelve: 'o11', many: ['y', 'x'], n: 2.5, why: null } });
   assert.deepEqual(answersFromView(FIVE, { ...values, q4: { v: { type: 'plain_text_input', value: 'abc' } } }), { errors: { q4: 'a number, like 3 or 2.5' } });
+  for (const bad of ['0x10', '1e3']) assert.deepEqual(answersFromView(FIVE, { ...values, q4: { v: { type: 'plain_text_input', value: bad } } }), { errors: { q4: 'a number, like 3 or 2.5' } });
+  assert.deepEqual(answersFromView(FIVE, { ...values, q4: { v: { type: 'plain_text_input', value: '.5' } } }), { answers: { ok: false, one: 'c', twelve: 'o11', many: ['y', 'x'], n: 0.5, why: null } });
   assert.deepEqual(answersFromView(FIVE, { ...values, q1: { v: { type: 'radio_buttons', selected_option: { value: '9' } } } }), { errors: { q1: 'not one of its options' } });
 });
 

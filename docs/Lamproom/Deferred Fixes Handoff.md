@@ -26,6 +26,10 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 
 ### Inbox
 
+- A number answer takes only plain decimals (`16`, `2.5`, `-3`); `0x10` or `1e3` is refused, in the inbox, the terminal and Slack alike.
+- A required question can't be answered with blank text or no picks.
+- A question whose run has a damaged log can still be answered.
+
 ### Projects
 
 ### Imports
@@ -45,6 +49,8 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 ### Settings
 
 ### Terminal
+
+- `lr-project set --budget-usd` takes only a plain decimal.
 
 ### Behind the scenes
 
@@ -75,6 +81,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 
 - Task 9: new tests `a run with a live host and no state yet is starting` (`packages/cli/test/flow-logs.test.ts`), `host.json names the host before the run folder is printed` and `a run refused after its folder is made leaves no host.json` (`packages/cli/test/flow-run.test.ts`). The second failed before the change (no `host.json` at the folder line); the first and third passed before it and now guard the dead-pid reading and the cleanup. `pnpm test:packages` 1291 tests, 1283 pass, 0 fail, 8 skipped; `pnpm typecheck:packages` and eslint on the touched files clean.
 - Task 10: new tests `readRun and readBrief read a state.json an agent mangled without throwing` (`packages/cli/test/flow-logs.test.ts`; four mangled shapes, with `answerAsk` and `stopRun` answering instead of throwing) and `totalsOf counts only numbers` (`packages/cli/test/live-cost.test.ts`); both failed before the change and pass after. The inbox test `a run folder of an odd shape hides no other card…` changed: a live run with a mangled `state.json` and an open question used to be hidden because reading it threw, and now shows its question (the card is real). `pnpm test:packages` and `pnpm test:app` pass; `pnpm typecheck:packages` clean.
+- Task 11: new tests `parseDecimal takes plain decimals only` (`packages/core/test/question.test.ts`), `answerAsk: blank answers are refused when required, stored as null when not; numbers need to be finite` and `answerAsk and pauseRun answer a run whose step log cannot be read` (`packages/cli/test/flow-logs.test.ts`), plus new lines in `what counts as an answer` (`app/inbox/model.test.ts`), `parseTyped: numbers, empties and text`, `a submitted modal becomes answers…` and `set changes only what it names…`; all failed before the change and pass after. `0`, `2.5`, a blank optional answer and an empty optional pick-many are pinned as still valid. `pnpm test:packages` 1296 tests, 1288 pass, 0 fail, 8 skipped; `pnpm test:app` 96 pass; `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` clean.
 
 ## Left for later
 

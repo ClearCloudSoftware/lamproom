@@ -383,14 +383,16 @@ export function listArtifacts(runsDir: string, owned: (folder: string) => boolea
  * answer before the host reads the first is `'already answered'`.
  */
 export function answerAsk(runsDir: string, name: string, id: string, answers: Record<string, unknown>): string | undefined {
-  const run = readRun(runsDir, name);
+  const run = readBrief(runsDir, name);
   if (!run) return `no run ${name}`;
   if (!run.page) return 'this run does not take answers from the page; start it with --page';
   const ask = run.asks.find((a) => a.id === id);
   if (!ask) return 'that question is no longer open';
+  // Blank: nothing given, text that is empty once trimmed, or no picks.
+  const blank = (v: unknown) => v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
   for (const q of ask.questions) {
     const v = answers[q.id];
-    if (v == null || v === '') {
+    if (blank(v)) {
       if (q.required !== false) return `${q.prompt}: needs an answer`;
       continue;
     }
@@ -398,10 +400,10 @@ export function answerAsk(runsDir: string, name: string, id: string, answers: Re
     if (q.kind === 'single_select' && !values?.includes(v as string)) return `${q.prompt}: not one of its options`;
     if (q.kind === 'multi_select' && !(Array.isArray(v) && v.every((x) => values?.includes(x)))) return `${q.prompt}: not among its options`;
     if (q.kind === 'yes_no' && typeof v !== 'boolean') return `${q.prompt}: yes or no`;
-    if (q.kind === 'number' && typeof v !== 'number') return `${q.prompt}: a number`;
+    if (q.kind === 'number' && !(typeof v === 'number' && Number.isFinite(v))) return `${q.prompt}: a number`;
     if (q.kind === 'text' && typeof v !== 'string') return `${q.prompt}: text`;
   }
-  const picked = Object.fromEntries(ask.questions.map((q) => [q.id, answers[q.id] === '' ? null : (answers[q.id] ?? null)]));
+  const picked = Object.fromEntries(ask.questions.map((q) => [q.id, blank(answers[q.id]) ? null : answers[q.id]]));
   try {
     // Exclusive: the first answer wins, whether from the page or from Slack, until the host takes it away.
     writeFileSync(join(runsDir, name, 'answers', `${id}.json`), JSON.stringify(picked), { flag: 'wx' });
@@ -414,11 +416,12 @@ export function answerAsk(runsDir: string, name: string, id: string, answers: Re
 
 /** Asks the host of run `name` to stop, as one Ctrl+C would, or just its run number `stepRun`; why not, or undefined when asked. */
 export function stopRun(runsDir: string, name: string, stepRun?: number): string | undefined {
-  const run = readRun(runsDir, name);
-  if (!run) return `no run ${name}`;
-  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting' && run.status !== 'queued') return `the run is ${run.status}; nothing to stop`;
+  const head = headOf(runsDir, name);
+  if (!head) return `no run ${name}`;
+  const { status } = head.brief;
+  if (status !== 'running' && status !== 'waiting' && status !== 'starting' && status !== 'queued') return `the run is ${status}; nothing to stop`;
   if (stepRun !== undefined) {
-    if (!run.runs.some((r) => r.id === stepRun && r.live)) return `run ${stepRun} is not going; nothing to stop`;
+    if (!head.state?.runs.some((r) => r.id === stepRun && r.live)) return `run ${stepRun} is not going; nothing to stop`;
     mkdirSync(join(runsDir, name, 'stops'), { recursive: true });
     writeFileSync(join(runsDir, name, 'stops', String(stepRun)), '');
     return undefined;
@@ -429,7 +432,7 @@ export function stopRun(runsDir: string, name: string, stepRun?: number): string
 
 /** Asks the host of run `name` to pause: the runs going finish, nothing new starts, and `--resume` continues it. Why not, or undefined when asked. */
 export function pauseRun(runsDir: string, name: string): string | undefined {
-  const run = readRun(runsDir, name);
+  const run = readBrief(runsDir, name);
   if (!run) return `no run ${name}`;
   if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting' && run.status !== 'queued') return `the run is ${run.status}; nothing to pause`;
   writeFileSync(join(runsDir, name, 'pause'), '');

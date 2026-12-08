@@ -60,6 +60,7 @@ test('set changes only what it names: the other overrides stay, and inherit drop
   assert.equal(cli(['set', p.slug, '--check-command', ''], d).code, 0);
   assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
   assert.equal(cli(['set', p.slug, '--budget-usd', '0'], d).code, 2);
+  assert.equal(cli(['set', p.slug, '--budget-usd', '0x10'], d).code, 2);
   assert.equal(cli(['set', p.slug], d).code, 2); // nothing to set
   assert.match(cli(['set', 'nope', '--trust', 'trusted'], d).err, /^lr-project: no project nope; pnpm lr-project list names them$/m);
 });

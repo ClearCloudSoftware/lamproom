@@ -4,7 +4,7 @@
  * as `plain_text`, which Slack never parses for mentions or links, cut to Block Kit's limits. Options are sent as
  * their index, never their value. Only the notification's fallback `text` is mrkdwn, and it is escaped. Pure: no I/O.
  */
-import type { Answers, AnswerValue, Question } from '../../core/src/hitl/question.ts';
+import { parseDecimal, type Answers, type AnswerValue, type Question } from '../../core/src/hitl/question.ts';
 import { CHOICES, type PageAsk } from './ask/page.ts';
 import { looksSecret } from './secrets.ts';
 
@@ -145,8 +145,6 @@ export function askModal(a: { run: string; ask: PageAsk }): View {
   };
 }
 
-const NUMBER = /^-?\d+(\.\d+)?$/;
-
 /** A submitted modal's `view.state.values` as the ask's answers, or the errors to show on its blocks. */
 export function answersFromView(ask: PageAsk, values: ModalValues): { answers: Answers } | { errors: Record<string, string> } {
   const answers: Answers = {};
@@ -173,7 +171,7 @@ export function answersFromView(ask: PageAsk, values: ModalValues): { answers: A
       const text = typeof v?.value === 'string' ? v.value : '';
       if (q.kind === 'text') answers[q.id] = text === '' ? null : text;
       else if (text.trim() === '') answers[q.id] = null;
-      else if (NUMBER.test(text.trim())) answers[q.id] = Number(text.trim());
+      else if (parseDecimal(text) !== undefined) answers[q.id] = parseDecimal(text)!;
       else errors[`q${i}`] = 'a number, like 3 or 2.5';
     }
   });

@@ -4,6 +4,7 @@
  */
 import { checkbox, input, select } from '@inquirer/prompts';
 import type { AnswerValue, Answers, Question } from '@lamproom/core';
+import { parseDecimal } from '../../../core/src/hitl/question.ts';
 import type { Answerer } from './broker.ts';
 
 export interface Prompts {
@@ -30,8 +31,8 @@ export function parseTyped(q: Question, raw: string): { ok: true; value: AnswerV
   const t = raw.trim();
   if (!t) return q.required === false ? { ok: true, value: null } : { ok: false, message: 'answer required' };
   if (q.kind !== 'number') return { ok: true, value: t };
-  const n = Number(t);
-  return Number.isFinite(n) ? { ok: true, value: n } : { ok: false, message: 'enter a number' };
+  const n = parseDecimal(t);
+  return n !== undefined ? { ok: true, value: n } : { ok: false, message: 'enter a number' };
 }
 
 async function askOne(p: Prompts, q: Question, signal: AbortSignal): Promise<AnswerValue> {

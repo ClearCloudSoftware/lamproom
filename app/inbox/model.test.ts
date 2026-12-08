@@ -13,7 +13,7 @@ const must: Question = { id: 'must', kind: 'text', prompt: 'Why?' };
 
 test('what counts as an answer', () => {
   assert.deepEqual([isAnswered(yn, false), isAnswered(yn, 'no'), isAnswered(one, 's3'), isAnswered(one, 'gcs'), isAnswered(many, []), isAnswered(many, ['tsv'])], [true, false, true, false, false, true]);
-  assert.deepEqual([isAnswered(num, '1e3'), isAnswered(num, '12abc'), isAnswered(num, ''), isAnswered(num, 7)], [true, false, false, true]);
+  assert.deepEqual([isAnswered(num, '1e3'), isAnswered(num, '0x10'), isAnswered(num, '12abc'), isAnswered(num, ''), isAnswered(num, 7), isAnswered(num, '2.5'), isAnswered(num, 0)], [false, false, false, false, true, true, true]);
   assert.deepEqual([isAnswered(must, '  '), isAnswered(must, 'because'), isAnswered(text, undefined)], [false, true, true]);
   assert.equal(ready([yn, text], { yn: true }), true);
   assert.equal(ready([yn, must], { yn: true }), false);

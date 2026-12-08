@@ -36,6 +36,8 @@ test('parseTyped: numbers, empties and text', () => {
   const text: Question = { id: 't', prompt: 'T?', kind: 'text' };
   assert.deepEqual(parseTyped(num, '42'), { ok: true, value: 42 });
   assert.deepEqual(parseTyped(num, 'abc'), { ok: false, message: 'enter a number' });
+  assert.deepEqual(parseTyped(num, '0x10'), { ok: false, message: 'enter a number' });
+  assert.deepEqual(parseTyped(num, '2.5'), { ok: true, value: 2.5 });
   assert.deepEqual(parseTyped(text, ''), { ok: false, message: 'answer required' });
   assert.deepEqual(parseTyped({ ...text, required: false }, ' '), { ok: true, value: null });
   assert.deepEqual(parseTyped(text, ' hi '), { ok: true, value: 'hi' });

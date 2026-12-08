@@ -329,6 +329,50 @@ test('a paused run dismissed from the inbox counts no cards, until its state cha
   assert.equal(dismissRun(runs, 'nope'), false);
 });
 
+test('answerAsk: blank answers are refused when required, stored as null when not; numbers need to be finite', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r1');
+  mkdirSync(join(dir, 'asks'), { recursive: true });
+  mkdirSync(join(dir, 'answers'));
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'a', requires: [], produces: [], approval: false, maxAttempts: 3 }], edges: [] }, steps: { a: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true }));
+  const opts = [{ value: 'x', label: 'X' }];
+  const ask = (id: string, questions: object[]) => writeFileSync(join(dir, 'asks', `${id}.json`), JSON.stringify({ id, heading: '', questions, at: '' }));
+  const stored = (id: string) => JSON.parse(readFileSync(join(dir, 'answers', `${id}.json`), 'utf8'));
+  ask('req', [{ id: 'm', kind: 'multi_select', prompt: 'Many', options: opts }, { id: 't', kind: 'text', prompt: 'Text' }]);
+  assert.equal(answerAsk(runs, 'r1', 'req', { m: [], t: 'hi' }), 'Many: needs an answer');
+  assert.equal(answerAsk(runs, 'r1', 'req', { m: ['x'], t: '   ' }), 'Text: needs an answer');
+  ask('nums', [{ id: 'n', kind: 'number', prompt: 'N' }]);
+  for (const bad of [Infinity, NaN, '2.5']) assert.equal(answerAsk(runs, 'r1', 'nums', { n: bad }), 'N: a number', String(bad));
+  assert.equal(answerAsk(runs, 'r1', 'nums', { n: 0 }), undefined);
+  assert.deepEqual(stored('nums'), { n: 0 });
+  ask('nums2', [{ id: 'n', kind: 'number', prompt: 'N' }]);
+  assert.equal(answerAsk(runs, 'r1', 'nums2', { n: 2.5 }), undefined);
+  ask('opt', [{ id: 'm', kind: 'multi_select', prompt: 'Many', options: opts, required: false }, { id: 't', kind: 'text', prompt: 'Text', required: false }]);
+  assert.equal(answerAsk(runs, 'r1', 'opt', { m: [], t: '  ' }), undefined);
+  assert.deepEqual(stored('opt'), { m: null, t: null });
+});
+
+test('answerAsk and pauseRun answer a run whose step log cannot be read', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r1');
+  mkdirSync(join(dir, 'asks'), { recursive: true });
+  mkdirSync(join(dir, 'answers'));
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'a', requires: [], produces: [], approval: false, maxAttempts: 3 }], edges: [] }, steps: { a: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: { a: { state: 'running', attempts: 1, inputs: [] } }, runs: [{ id: 3, step: 'a', attempt: 1, live: true, costUsd: 0, wasted: false }] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true }));
+  writeFileSync(join(dir, 'asks', 'q.json'), JSON.stringify({ id: 'q', heading: '', questions: [{ id: 't', kind: 'text', prompt: 'Text' }], at: '' }));
+  mkdirSync(join(dir, '001-a.jsonl')); // a log that can't be read: readRun throws on it
+  assert.equal(answerAsk(runs, 'r1', 'q', { t: 'hi' }), undefined);
+  assert.equal(pauseRun(runs, 'r1'), undefined);
+  assert.equal(stopRun(runs, 'r1', 3), undefined);
+  assert.equal(stopRun(runs, 'r1', 4), 'run 4 is not going; nothing to stop');
+  assert.equal(stopRun(runs, 'r1'), undefined);
+});
+
 test('readBrief reads a run without opening its logs', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const dir = join(runs, 'r1');

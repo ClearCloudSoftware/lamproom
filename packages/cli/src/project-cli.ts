@@ -4,6 +4,7 @@
  */
 import { basename, resolve } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import { parseDecimal } from '../../core/src/hitl/question.ts';
 import { readAppSettings } from './app-settings.ts';
 import { printable, printableLine } from './ask/terminal.ts';
 import { listRuns } from './flow-logs.ts';
@@ -52,8 +53,8 @@ export function projectCli(args: string[], io: { out: (line: string) => void; er
   if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
   const [trust, budget, check] = [v.trust, v['budget-usd'], v['check-command']] as (string | undefined)[];
   if (trust !== undefined && !(Object.hasOwn(TRUST, trust) || (cmd === 'set' && trust === 'inherit'))) return usage(`--trust: trusted, normal, untrusted${cmd === 'set' ? ' or inherit' : ''}`);
-  const cap = budget === undefined || budget === 'inherit' ? undefined : Number(budget);
-  if (cap !== undefined && !(Number.isFinite(cap) && cap > 0)) return usage('--budget-usd: a dollar amount above 0, or inherit');
+  const cap = budget === undefined || budget === 'inherit' ? undefined : (parseDecimal(budget) ?? NaN);
+  if (cap !== undefined && !(cap > 0)) return usage('--budget-usd: a dollar amount above 0, or inherit');
   if (cmd === 'set' && trust === undefined && budget === undefined && check === undefined) return usage('nothing to set');
 
   try {

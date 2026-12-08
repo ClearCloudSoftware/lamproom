@@ -1,8 +1,8 @@
 /** The inbox's rules, with no Node or DOM in them: what counts as an answer, what keys mean, which card opens. */
-import type { AnswerValue, Question } from '../../packages/core/src/hitl/question.ts';
+import { parseDecimal, type AnswerValue, type Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
 
-const asNumber = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.trim()) : NaN);
+const asNumber = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' ? (parseDecimal(v) ?? NaN) : NaN);
 const values = (q: Question) => q.options?.map((o) => o.value) ?? [];
 
 /** `v` answers `q` as asked, required or not. */

@@ -35,6 +35,12 @@ export interface AskRequest {
 /** The broker's reply. The park reply comes from the worker broker; the shim relays any non-error reply verbatim. */
 export type AskReply = { answers: Answers } | { error: string } | { status: 'no_answer_yet'; instruction: string };
 
+/** A number typed as plain decimal text (`16`, `-2.5`, `.5`), or undefined: `0x10`, `1e3`, `Infinity` and blank are not numbers here. */
+export function parseDecimal(text: string): number | undefined {
+  const t = text.trim();
+  return /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(t) ? Number(t) : undefined;
+}
+
 /** First problem found, or undefined when the batch is askable. */
 export function checkQuestions(questions: Question[]): string | undefined {
   if (!questions.length) return 'no questions';
