@@ -229,6 +229,7 @@ test("a box's env and routes name the proxy and the fakes; an unset credential i
   assert.match(rp.env.CLAUDE_CODE_OAUTH_TOKEN, /^sk-ant-oat01-0{86}$/);
   assert.match(rp.env.OPENROUTER_API_KEY, /^sk-or-v1-0{64}$/);
   assert.equal(rp.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, '1');
+  assert.equal(rp.env.NODE_USE_ENV_PROXY, '1');
   assert.ok(!JSON.stringify(rp).includes('real-probe-value'));
   assert.ok(!docker(['inspect', '--format', '{{json .Args}}', h]).includes('real-probe-value'), 'the value is not in argv');
   await rp.close();

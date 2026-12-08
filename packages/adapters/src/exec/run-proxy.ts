@@ -44,7 +44,7 @@ export interface RunProxy {
   network: string;
   hostName: string;
   boxPrefix: string;
-  /** A box's env: HTTPS_PROXY, HTTP_PROXY and NO_PROXY in both cases, ANTHROPIC_BASE_URL, the fakes, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1. */
+  /** A box's env: HTTPS_PROXY, HTTP_PROXY and NO_PROXY in both cases, ANTHROPIC_BASE_URL, the fakes, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1, NODE_USE_ENV_PROXY=1. */
   env: Record<string, string>;
   /** By API host, for the credentials given: { 'api.anthropic.com': 'http://lr-proxy-<id>:8081', 'openrouter.ai': 'http://lr-proxy-<id>:8082' }. */
   routes: Record<string, string>;
@@ -221,6 +221,8 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
       ...(routes['api.anthropic.com'] ? { ANTHROPIC_BASE_URL: routes['api.anthropic.com'] } : {}),
       ...Object.fromEntries(o.credentials.map((c) => [c, CREDENTIALS[c].fake])),
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      // Node's fetch and http ignore HTTPS_PROXY without it, so a host allowed at a gate stayed out of reach.
+      NODE_USE_ENV_PROXY: '1',
     },
     routes,
     inbound: { url: inboundUrl, token },
