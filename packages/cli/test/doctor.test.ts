@@ -143,6 +143,7 @@ test('a class flow with an empty or stale cell is counted', () => {
   const s = readSetup(dir, flows);
   assert.deepEqual(s.unreadableFlows, []);
   assert.deepEqual(s.flows.find((f) => f.name === 'k')?.needs, ['claude']);
+  assert.equal(s.flows.find((f) => f.name === 'k')?.hasAi, true);
 });
 
 test('a draft project needs OpenCode and OpenRouter', () => {
@@ -150,6 +151,28 @@ test('a draft project needs OpenCode and OpenRouter', () => {
   assert.equal(n.openrouter, 'yes');
   assert.equal(n.opencode, 'yes');
   assert.equal(doctorNeeds(setup({ projects: [proj('s', 'trusted')], flows: [flow('a', ['claude'])] })).openrouter, 'no');
+});
+
+test("a draft project's flow with an OpenCode step and no model cell still needs OpenRouter", () => {
+  const n = doctorNeeds(setup({ projects: [{ ...proj('s', 'trusted'), draft: true }], flows: [{ ...flow('a', []), hasAi: true }] }), 'lamproom:cli');
+  assert.equal(n.openrouter, 'yes');
+  assert.equal(n.opencode, 'yes');
+  assert.equal(doctorNeeds(setup({ projects: [{ ...proj('s', 'trusted'), draft: true }], flows: [{ ...flow('a', []), hasAi: false }] })).openrouter, 'no');
+});
+
+test('with every project in draft, claude steps need neither claude nor its token', () => {
+  const draft = (name: string, trust: Trust) => ({ ...proj(name, trust), draft: true });
+  const n = doctorNeeds(setup({ projects: [draft('s', 'trusted'), draft('b', 'normal')], flows: [flow('a', ['claude'])] }), 'lamproom:cli');
+  assert.equal(n.claude, 'no');
+  assert.equal(n.tokenClaude, 'no');
+  assert.equal(n.openrouter, 'yes');
+});
+
+test("a draft Trusted project beside a Normal boxed one doesn't need OpenRouter in a box", () => {
+  const n = doctorNeeds(setup({ projects: [{ ...proj('s', 'trusted'), draft: true }, proj('b', 'normal')], flows: [flow('a', ['claude'])] }), 'lamproom:cli');
+  assert.equal(n.openrouter, 'yes');
+  assert.equal(n.openrouterInBox, false);
+  assert.equal(n.tokenClaude, 'yes'); // the Normal project's claude step
 });
 
 // --- checks and the report ----------------------------------------------------------------------------------------

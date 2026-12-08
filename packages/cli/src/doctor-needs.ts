@@ -19,7 +19,8 @@ export type FlowNeed = keyof typeof NEEDS;
 export interface Setup {
   projects: { id: string; name: string; trust: Trust; knowledge: Knowledge; draft: boolean }[];
   newProject: { trust: Trust; knowledge: Knowledge };
-  flows: { name: string; needs: FlowNeed[]; sandbox?: Sandbox }[];
+  /** `hasAi`: the flow has an AI step, whatever model it reaches; missing counts as `needs.length > 0`. */
+  flows: { name: string; needs: FlowNeed[]; hasAi?: boolean; sandbox?: Sandbox }[];
   unreadableFlows: string[];
   localModelApproved: boolean;
   agents: AppSettings['agents'];
@@ -84,13 +85,13 @@ export function readSetup(dataDir: string, flowsDir: string): Setup {
     }
     const used = agentNeeds(r.config.steps);
     const needs = FLOW_NEEDS.filter(([, n]) => used.includes(n)).map(([k]) => k);
-    flows.push({ name, needs, ...(r.config.sandbox && { sandbox: r.config.sandbox }) });
+    flows.push({ name, needs, hasAi: Object.values(r.config.steps).some((st) => st.kind === 'ai'), ...(r.config.sandbox && { sandbox: r.config.sandbox }) });
   }
   // The steps Lamproom runs itself (repo analyst after every clone, backlog importer) run on the project's tier like any flow, whether or not a flows folder exists.
   for (const [id, cfg] of Object.entries(app.internal)) {
     const cell = cfg.adapter === 'opencode' ? rules.resolveClass!(cfg.class, 'opencode') : undefined;
     const need = cfg.adapter === 'claude-code' ? 'claude' : cell && 'model' in cell ? (cell.model.startsWith('openrouter/') ? 'openrouter' : isLocal(cell.model) ? 'ollama' : undefined) : undefined;
-    flows.push({ name: id, needs: need ? [need] : [] });
+    flows.push({ name: id, needs: need ? [need] : [], hasAi: false }); // false: draft mode doesn't reach these steps
   }
   return {
     projects,
@@ -117,10 +118,12 @@ export function doctorNeeds(s: Setup, image = boxImage()): Needs {
   const untrusted = s.projects.filter((p) => p.trust === 'untrusted');
   const dockerFlows = s.flows.filter((f) => f.sandbox?.runtime === 'docker');
   const osbFlows = s.flows.filter((f) => f.sandbox?.runtime === 'opensandbox');
-  // Draft mode runs every AI step on OpenCode and OpenRouter's free router, so with a draft project each flow that has an agent step needs both.
-  // ponytail: not told per project, and an OpenCode step with no resolvable cell lists no need, so it is missed; claude steps still count token.claude and claude under draft; per-project needs if a draft project and a boxed one are told apart
-  const draft = s.projects.some((p) => p.draft);
-  const needing = (n: FlowNeed) => s.flows.filter((f) => f.needs.includes(n) || (draft && n === 'openrouter' && f.needs.length));
+  // Draft mode runs every AI step on OpenCode and OpenRouter's free router, so a draft project's flow with an AI step needs OpenRouter and nothing else, whatever its steps say.
+  // Needs are told per project and flow; with no project yet, each flow stands alone.
+  const pairs = (s.projects.length ? s.projects : [undefined]).flatMap((p) =>
+    s.flows.map((f) => ({ p, f, needs: p?.draft && (f.hasAi ?? f.needs.length > 0) ? ['openrouter' as FlowNeed] : f.needs })),
+  );
+  const needing = (n: FlowNeed) => [...new Set(pairs.filter((x) => x.needs.includes(n)).map((x) => x.f))];
   const uses = (n: FlowNeed) => needing(n).length > 0;
   const by = (n: FlowNeed) => needing(n).map((f) => f.name).join(', ');
   const why: Record<string, string> = {};
@@ -136,7 +139,7 @@ export function doctorNeeds(s: Setup, image = boxImage()): Needs {
   why['docker.gvisor'] = untrusted.length ? `${are(untrusted, 'Untrusted')}: their containers run under gVisor` : gvisor === 'new' ? forNew : 'no Untrusted project';
 
   // As `isolate` (flow-run.ts) asks: a credential is needed in a container when a step that uses it runs in one.
-  const inBox = (n: FlowNeed) => (boxed.length > 0 && uses(n)) || dockerFlows.some((f) => f.needs.includes(n));
+  const inBox = (n: FlowNeed) => pairs.some((x) => ((x.p && x.p.trust !== 'trusted') || x.f.sandbox?.runtime === 'docker') && x.needs.includes(n));
   const tokenClaude: Need = inBox('claude') ? 'yes' : uses('claude') && newT !== 'trusted' ? 'new' : 'no';
   why['token.claude'] = tokenClaude === 'no' ? (uses('claude') ? 'no claude step runs in a container' : 'no flow uses claude') : `containers can't use this machine's claude login (flows: ${by('claude')})`;
 

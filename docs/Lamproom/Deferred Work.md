@@ -359,8 +359,6 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 4. **Not everywhere, by design.** `lr-run-agent`, `lr-run-flow --check` and the flow designer ignore draft mode (a test pins `--check` and `--mermaid`).
 5. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
 6. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked is under *Real runs*.
-7. **Small gaps.**
-   - **Limits left in `doctor-needs.ts`** (a `ponytail:` comment there): draft needs are not told per project (they also feed `openrouterInBox`); an OpenCode step with no resolvable cell lists no need; claude steps still count `token.claude` and `claude` under draft.
 
 ## Artifacts page
 

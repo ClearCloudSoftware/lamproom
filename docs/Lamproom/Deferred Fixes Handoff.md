@@ -59,6 +59,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 ### Settings
 
 - The tabs on the model source page and the Jira sign-in page now work with the arrow keys and screen readers.
+- System status no longer asks for Claude when every project runs in draft mode, and asks for OpenRouter for any draft project's flow with an AI step.
 
 ### Terminal
 
@@ -110,6 +111,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - Task 14: new tests `a ## with nothing of its own is a group: its ### headings are the tasks` (replaces *### sections under a ## are still not tasks*), `a ## with text keeps an unknown ### section in its text`, `a file mixing a ## task and a ## group reads both` and `#### Acceptance criteria under a group's task is a section` (`packages/adapters/test/markdown-normalize.test.ts`); all four failed before the change and pass after. The test *body stops at acceptance criteria heading* is now `body keeps the prose before the acceptance criteria; the criteria are not part of it`, as its old claim (prose after a section is dropped) no longer holds. `pnpm test:packages`, `pnpm typecheck:packages` and eslint on the touched files pass.
 - Task 15: new tests `the last seven days are the same seven calendar days as the Cost page's` (`packages/cli/test/projects.test.ts`), `a wasted row carries the infra retry it was; a first try has none` and `costView: sends the 50 costliest wasted rows and how many it left out` (`packages/cli/test/costs.test.ts`) and `60 wasted runs answer the 50 costliest rows and wastedMore: 10` (`app/api/costs/route.test.ts`); all four failed before the change and pass after. `pnpm view react-is@19.3.0 version` printed `19.3.0`; after `pnpm install` `pnpm-lock.yaml` names `react-is@19.3.0` for recharts. `pnpm test:packages`, `pnpm test:app`, `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` pass. The page was not opened in a browser.
 - Task 16: new tests `an artifact over 4 MB is read to 4 MB and says it is cut` (`packages/cli/test/flow-logs.test.ts`), `an artifact answers its text and whether it was cut` (`app/api/runs/[run]/artifact/route.test.ts`) and `a run names the slug of the project that owns it…` (`app/api/runs/[run]/route.test.ts`); the three failed before the change and pass after. The page was not opened in a browser: the notice and the link are checked by reading only.
+- Task 18: new tests `a draft project's flow with an OpenCode step and no model cell still needs OpenRouter`, `with every project in draft, claude steps need neither claude nor its token` and `a draft Trusted project beside a Normal boxed one doesn't need OpenRouter in a box` (`packages/cli/test/doctor.test.ts`), plus a `hasAi` line in the `readSetup` test; the three failed before the change and pass after. `pnpm test:packages`, `pnpm test:app`, `pnpm typecheck:packages` and `pnpm lint` pass.
 
 ## Left for later
 
