@@ -274,7 +274,7 @@ const ownerGone = (row: ImportRow, now = Date.now()): boolean =>
   row.pid === null || !alive(row.pid) || now - Date.parse(row.startedAt) > IMPORT_MAX_AGE_MS;
 
 /** Ends the running imports `ids` as failed. Only a row still `running` changes: an owner that finished a moment ago keeps its `done`. */
-function failRunning(db: LamproomDb, ids: string[], error: string): number {
+export function failRunning(db: LamproomDb, ids: string[], error: string): number {
   if (ids.length === 0) return 0;
   return db
     .update(importsTable)

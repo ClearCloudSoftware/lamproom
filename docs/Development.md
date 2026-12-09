@@ -16,6 +16,7 @@ pnpm lr-project add ~/code/app --trust trusted   # register a repo; lr-run-flow 
 pnpm lr-project list | set <project> … | remove <project> --yes
 pnpm lr-inbox                                    # what waits on you, each with the command that answers it
 pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>]
+pnpm lr-import markdown <file> --project <p>     # import a backlog file; --json prints the import row
 pnpm lr-workspace list | diff <id> | update <id> | land <id> --strategy merge|squash|ff | clean <id>   # task workspaces
 ```
 
