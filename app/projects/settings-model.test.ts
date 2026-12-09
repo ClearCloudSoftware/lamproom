@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { describe, draftFrom, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { describe, draftFrom, newProjectDraft, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -82,4 +82,10 @@ test('warnings: on Windows a project that is not Trusted is refused, so it says 
   trusted.v.trust = 'trusted';
   assert.ok(!texts(trusted, win).includes(text));
   assert.ok(!texts(fresh(), ctx()).includes(text)); // a Mac is not told
+});
+
+test('the wizard’s first draft: a new project starts Trusted on Windows, and it is sent as an override', () => {
+  assert.deepEqual(toOverrides(newProjectDraft(APP_DEFAULTS, 'software', 'win32')), { trust: 'trusted' });
+  assert.deepEqual(toOverrides(newProjectDraft(APP_DEFAULTS, 'software', 'darwin')), {});
+  assert.equal(newProjectDraft(APP_DEFAULTS, 'software', 'win32').v.trust, 'trusted');
 });

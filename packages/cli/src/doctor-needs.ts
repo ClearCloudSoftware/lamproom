@@ -51,7 +51,7 @@ export interface Needs {
 
 const FLOW_NEEDS = Object.entries(NEEDS) as [FlowNeed, (typeof NEEDS)[FlowNeed]][];
 
-export function readSetup(dataDir: string, flowsDir: string): Setup {
+export function readSetup(dataDir: string, flowsDir: string, os: string = process.platform): Setup {
   let dataError: string | undefined;
   const read = <T>(file: string, fn: () => T, fallback: T): T => {
     try {
@@ -67,7 +67,7 @@ export function readSetup(dataDir: string, flowsDir: string): Setup {
     const r = resolveSettings(app, p.type, p.overrides);
     return { id: p.id, name: p.name, trust: r.trust.value, knowledge: r.knowledge.value, draft: r.draft.value };
   });
-  const fresh = resolveSettings(app, 'software', platformOverrides(process.platform)); // the New Project wizard's default type, with what a new project sets on this OS
+  const fresh = resolveSettings(app, 'software', platformOverrides(os)); // the New Project wizard's default type, with what a new project sets on this OS
   const flows: Setup['flows'] = [];
   const unreadableFlows: string[] = [];
   const names = isDir(flowsDir) ? readdirSync(flowsDir).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -'.yaml'.length)).sort() : [];

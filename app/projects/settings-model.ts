@@ -4,7 +4,7 @@
  * checks the same rules again (`packages/cli/src/settings.ts`, `project.ts`).
  */
 import type { Limits } from '../../packages/cli/src/project.ts';
-import { type From, type Knowledge, type Overrides, type Resolved, type SettingKey, type Settings, type Trust, TRUST, trustText } from '../../packages/cli/src/settings.ts';
+import { type AppSettings, type From, type Knowledge, type Overrides, platformOverrides, type ProjectTypeId, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustText } from '../../packages/cli/src/settings.ts';
 
 export type PageId = 'overview' | 'sandbox' | 'network' | 'budget' | 'escalation' | 'memory' | 'knowledge' | 'draft';
 /** `key`: the setting the page's override switch sets; `errs`: the fields whose errors belong to it. */
@@ -73,6 +73,9 @@ export function draftFrom(resolved: Resolved, limits: Limits): Draft {
   for (const k of KEYS) fill(v, k, resolved[k].value);
   return { ov: Object.fromEntries(KEYS.map((k) => [k, resolved[k].from === 'project'])) as Draft['ov'], v };
 }
+
+/** The wizard's first draft: the project's type over the app's settings, plus what a new project sets on this OS (Windows: Trusted). */
+export const newProjectDraft = (app: AppSettings, type: ProjectTypeId, os: string): Draft => draftFrom(resolveSettings(app, type, platformOverrides(os)), {});
 
 /** Turning an override on starts it from the inherited value, so nothing changes until you change it. */
 export function toggle(d: Draft, k: SettingKey, on: boolean, base: Resolved): Draft {

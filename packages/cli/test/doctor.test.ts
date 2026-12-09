@@ -83,7 +83,8 @@ test('readSetup: missing data and flows folders are empty, not errors', () => {
   assert.deepEqual(s.projects, []);
   assert.deepEqual(s.flows.map((f) => f.name), ['repo-analyst', 'backlog-importer']); // the internal steps, with no flows folder
   assert.deepEqual(s.unreadableFlows, []);
-  assert.equal(s.newProject.trust, 'normal');
+  assert.equal(readSetup('/no/such/data', '/no/such/flows', 'darwin').newProject.trust, 'normal');
+  assert.equal(readSetup('/no/such/data', '/no/such/flows', 'win32').newProject.trust, 'trusted'); // a new project starts Trusted there
 });
 
 test('readSetup: a flow that does not load is listed, others still count', () => {

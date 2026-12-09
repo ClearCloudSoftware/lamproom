@@ -9,10 +9,10 @@ import { BookOpen, Check, CircleAlert, Code, Database, Folder, GitBranch, PenLin
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { PROJECT_TYPES, platformOverrides, type ProjectTypeId, resolveSettings } from '../../../packages/cli/src/settings.ts';
+import { PROJECT_TYPES, type ProjectTypeId, resolveSettings } from '../../../packages/cli/src/settings.ts';
 import { projectSlug } from '../../../packages/cli/src/slug.ts';
 import { appSettingsQuery, type GhRepo, githubQuery, projectsQuery } from '../api.ts';
-import { type Ctx, type Draft, draftFrom, note, problems, SETTING_PAGES } from '../settings-model.ts';
+import { type Ctx, type Draft, newProjectDraft, note, problems, SETTING_PAGES } from '../settings-model.ts';
 import { MARK, pageState, SettingPage } from '../settings-pages.tsx';
 import { Finish } from './finish.tsx';
 import { ConnectBox, RepoStep } from './repo-step.tsx';
@@ -69,7 +69,7 @@ export function Wizard({ onClose }: { onClose: () => void }) {
     app.data && type
       ? { base: resolveSettings(app.data.app, type.id, {}), os: app.data.machine.os, typeName: type.name, flows: type.flows, repo: st.repo && { name: st.repo.name, branch: st.repo.defaultBranch } }
       : undefined;
-  const draft = st.draft ?? (ctx && type && app.data ? draftFrom(resolveSettings(app.data.app, type.id, platformOverrides(app.data.machine.os)), {}) : undefined); // a new project's own start on this OS (Windows: Trusted); ctx.base stays the inherited value
+  const draft = st.draft ?? (ctx && type && app.data ? newProjectDraft(app.data.app, type.id, app.data.machine.os) : undefined); // a new project's own start on this OS (Windows: Trusted); ctx.base stays the inherited value
   const pr = draft && ctx ? problems(draft, ctx) : undefined;
   const slug = st.repo ? projectSlug(projects.data ?? [], st.repo.name, st.repo.owner) : '';
   const parent = st.dest === 'default' ? (app.data?.app.projectsFolder ?? app.data?.defaultFolder ?? '') : st.custom.trim().replace(/\/+$/, '');
