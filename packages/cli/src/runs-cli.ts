@@ -9,7 +9,7 @@ import { askStep } from '../../core/src/hitl/question.ts';
 import { printable, type Prompts, terminalAnswerer } from './ask/terminal.ts';
 import { cliKit, type Io, parse } from './cli-kit.ts';
 import { answerInLamproom } from './escalation.ts';
-import { listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
+import { dismissRun, listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
 import { readInbox } from './inbox.ts';
 import { q } from './knowledge.ts';
 
@@ -21,6 +21,7 @@ const USAGE = `usage: pnpm lr-runs list [--json]
        pnpm lr-runs stop <run> [--step <run number>]
        pnpm lr-runs pause <run>
        pnpm lr-runs answer <run> [<ask id>] [--answers <json>]
+       pnpm lr-runs dismiss <run>
 <run>: a run folder's name in the runs folder, or its path.`;
 const INBOX_USAGE = 'usage: pnpm lr-inbox [--json]';
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
@@ -28,6 +29,7 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   show: { json: { type: 'boolean' } },
   stop: { step: { type: 'string' } },
   pause: {},
+  dismiss: {},
   answer: { answers: { type: 'string' } },
 };
 
@@ -41,6 +43,8 @@ export function runAt(arg: string, cwd: string, runsDir: string): { runsDir: str
 const usd = (n: number) => `$${n.toFixed(2)}`;
 /** A path as lr-run-flow's hints show it: quoted when the shell would split it. */
 const shown = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
+/** What continues the paused run `name`: the same command `lr-runs` and the inbox both print. */
+const resumeHint = (runsDir: string, name: string) => `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
 /** The asks a person can answer now, oldest first: as the inbox counts them, only while the run waits on the page. */
 const openAsks = (r: RunBrief) => (r.status === 'waiting' && r.page ? r.asks.filter((a) => a.questions.length).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) : []);
 
@@ -65,7 +69,7 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
     const { runsDir, name } = runAt(arg, deps.cwd, deps.runsDir);
     const brief = readBrief(runsDir, name);
     if (!brief) return refused(`no run ${name} in ${runsDir}`);
-    const resume = `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
+    const resume = resumeHint(runsDir, name);
     if (cmd === 'answer') {
       const open = openAsks(brief);
       const stuck = brief.status === 'paused' ? `; continue it with: ${resume}, which asks its gates and questions again` : !brief.page && brief.status !== 'done' && brief.status !== 'failed' ? '; it takes answers only in the terminal it runs in' : '';
@@ -137,6 +141,12 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
       out(step === undefined ? `-- asked ${name} to stop; continue it with: ${resume}` : `-- asked ${name} to stop run ${step}; its step waits for Retry or Fail`);
       return 0;
     }
+    if (cmd === 'dismiss') {
+      if (brief.status !== 'paused') return refused(`${name} is ${brief.status}, not paused; only a paused run can be dismissed`);
+      if (!dismissRun(runsDir, name)) return refused(`${name} is not a paused run`); // changed since
+      out(`-- dismissed ${name}: its gates leave the inbox; continue it with: ${resume}, and a gate it stops at again comes back`);
+      return 0;
+    }
     const why = pauseRun(runsDir, name);
     if (why) return refused(why);
     out(`-- asked ${name} to pause: the runs going finish and nothing new starts; continue it with: ${resume}`);
@@ -162,7 +172,8 @@ export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' 
     out(cards.length ? `${cards.length} waiting on you` : `nothing waiting on you in ${deps.runsDir}`); // a run started elsewhere is in another runs folder
     for (const c of cards) {
       out(`${c.kind}  ${c.run}  ${c.step}  ${c.summary}`);
-      out(c.ask ? `  → pnpm lr-runs answer ${c.run} ${c.ask.id}` : `  → pnpm lr-run-flow --resume ${shown(join(deps.runsDir, c.run))}`);
+      out(c.ask ? `  → pnpm lr-runs answer ${c.run} ${c.ask.id}` : `  → ${resumeHint(deps.runsDir, c.run)}`);
+      if (c.kind === 'paused') out(`  → or pnpm lr-runs dismiss ${c.run}`);
     }
     if (running.length) out('running now');
     for (const s of running) out(`  ${s.run}  ${s.step}  ${s.model}`);

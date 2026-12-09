@@ -101,3 +101,7 @@ A Docker run now counts what its agents' model calls cost as they are spent, and
 ## E1
 
 `lr-project`, `lr-runs`, `lr-inbox`, `lr-doctor`, `lr-run-flow` and `lr-run-agent` answer `--help` (or `-h`) with their usage lines on screen and exit 0, wherever you type it in the command, even next to a mistake. Before, `--help` was an error. `lr-clean-workspace` does not; `lr-workspace` replaces it.
+
+## E2
+
+`pnpm lr-runs dismiss <run>` takes a paused run's gates out of the inbox, the same as Dismiss on the inbox page; it refuses a run that is not paused, and a gate the run stops at again after you continue it comes back. The inbox shows `→ or pnpm lr-runs dismiss <run>` under each paused run. Usage line: `pnpm lr-runs dismiss <run>`.

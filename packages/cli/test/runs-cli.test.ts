@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PageAsk } from '../src/ask/page.ts';
@@ -180,6 +180,32 @@ test('the inbox lists what waits on you with the command that answers it, then w
   const empty = temp(); // a run started elsewhere is in another runs folder: the empty inbox says which one it read
   assert.match(inbox([], { dataDir: temp(), runsDir: empty }).out, new RegExp(`^nothing waiting on you in ${empty}$`, 'm'));
   assert.equal(inbox(['--nope'], d).code, 2);
+});
+
+test('dismiss takes a paused run out of the inbox right away, and a gate it stops at again comes back; a run not paused or not there is refused', async () => {
+  const runs = temp();
+  const gate = { kind: 'verdict', reason: 'approval needed', evidence: [], decisions: ['approve'] };
+  const dir = makeRun(runs, 'r1', { pid: 999999, state: { status: 'running', steps: { review: { state: 'awaiting_approval', attempts: 1, inputs: [], gate } }, runs: [] } });
+  makeRun(runs, 'r2'); // its host is this process: running
+  const d = deps(runs);
+  assert.match(inbox([], d).out, /^paused  r1  /m);
+  assert.match(inbox([], d).out, /^  → or pnpm lr-runs dismiss r1$/m);
+  const r = await cli(['dismiss', 'r1'], d); // straight after state.json was written: the same second must still dismiss
+  assert.deepEqual([r.code, r.err], [0, '']);
+  assert.equal(r.out.trim(), `-- dismissed r1: its gates leave the inbox; continue it with: pnpm lr-run-flow --resume ${join(runs, 'r1')}, and a gate it stops at again comes back`);
+  assert.ok(existsSync(join(dir, 'dismissed')));
+  assert.doesNotMatch(inbox([], d).out, /r1/);
+  const earlier = new Date(Date.now() - 5000); // the run resumed and stopped again: state.json is newer than the dismissal
+  utimesSync(join(dir, 'dismissed'), earlier, earlier);
+  assert.match(inbox([], d).out, /^paused  r1  /m);
+  assert.equal((await cli(['dismiss', 'r1'], d)).code, 0); // dismissed again: the file already there is rewritten, so it is newer
+  assert.doesNotMatch(inbox([], d).out, /r1/);
+  const running = await cli(['dismiss', 'r2'], d);
+  assert.deepEqual([running.code, running.err.trim()], [1, 'lr-runs: r2 is running, not paused; only a paused run can be dismissed']);
+  assert.ok(!existsSync(join(runs, 'r2', 'dismissed')));
+  const none = await cli(['dismiss', 'nope'], d);
+  assert.deepEqual([none.code, none.err.trim()], [1, `lr-runs: no run nope in ${runs}`]);
+  assert.equal((await cli(['dismiss'], d)).code, 2);
 });
 
 test('a newline in run-folder text cannot start a line that looks like one of ours', async () => {
