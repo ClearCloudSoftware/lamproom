@@ -43,3 +43,18 @@ export const badName = (name: string) =>
 
 /** The JSON body, or undefined when it is not JSON. */
 export const body = (request: Request): Promise<unknown> => request.json().catch(() => undefined);
+
+/**
+ * `handler`, with an error it throws answered as `{ error: <its message> }` and 500, where Next would send a 500 with
+ * no body and the page could only guess why. The stack still goes to the server's log.
+ */
+export const withReason =
+  <A extends unknown[]>(handler: (...args: A) => Promise<Response>) =>
+  async (...args: A): Promise<Response> => {
+    try {
+      return await handler(...args);
+    } catch (e) {
+      console.error(e);
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+    }
+  };

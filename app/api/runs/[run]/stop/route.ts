@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { stopRun } from '../../../../../packages/cli/src/flow-logs.ts';
-import { refused, runsDir } from '../../../flows/local.ts';
+import { refused, runsDir, withReason } from '../../../flows/local.ts';
 
 const Stop = z.object({ run: z.number().int().positive().optional() });
 
@@ -8,7 +8,7 @@ const Stop = z.object({ run: z.number().int().positive().optional() });
  * Asks the run's host to stop, as one Ctrl+C would; `--resume` continues it. A body `{ run }` stops that one step
  * run instead, and its step waits for Retry or Fail. No body stops the whole flow.
  */
-export async function POST(request: Request, { params }: { params: Promise<{ run: string }> }) {
+export const POST = withReason(async (request: Request, { params }: { params: Promise<{ run: string }> }) => {
   const no = refused(request);
   if (no) return no;
   const text = await request.text();
@@ -27,4 +27,4 @@ export async function POST(request: Request, { params }: { params: Promise<{ run
   const { run } = await params;
   const why = stopRun(runsDir(), run, one);
   return why ? Response.json({ error: why }, { status: 409 }) : Response.json({ ok: true });
-}
+});

@@ -29,8 +29,9 @@ export class ApiError extends Error {
 export async function call<T>(url: string, init?: { method: string; body: string }): Promise<T> {
   const res = await fetch(url, init && { ...init, headers: { 'content-type': 'application/json' } });
   const body = await res.json().catch(() => ({}));
-  // A body without `error` is not our API: e.g. another app answering on this port.
-  if (!res.ok) throw new ApiError(res.status, { error: `${init?.method ?? 'GET'} ${url} answered HTTP ${res.status} with no reason: is another app on this port?`, ...body });
+  // No `error` in the body: a 404 then is most likely another app answering on this port; a 500, a failure our server didn't explain.
+  const guess = res.status === 404 ? ': is another app on this port?' : '';
+  if (!res.ok) throw new ApiError(res.status, { error: `${init?.method ?? 'GET'} ${url} answered HTTP ${res.status} with no reason${guess}`, ...body });
   return body as T;
 }
 
