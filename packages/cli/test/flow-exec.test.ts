@@ -324,6 +324,16 @@ test('an OpenCode model with no price is said aloud: budget_usd cannot stop it',
   assert.ok(shown.includes('-- plan: no price for sonnet: its cost shows as $0, and limits.budget_usd cannot stop it'), JSON.stringify(shown));
 });
 
+test('an OpenCode step behind the docker proxy gets no "no price" line: the proxy counts its calls', async () => {
+  const { provider } = agent({ write: ['plan'] });
+  const launch = provider.launch.bind(provider);
+  provider.launch = (spec) => ({ ...launch(spec), result: Promise.resolve({ usage: { ...ZERO_USAGE, input: 900, costUsd: 0 }, exitCode: 0 }) });
+  const shown: string[] = [];
+  const s = stepSetup({ makeProvider: () => provider, show: (l) => shown.push(l), sandbox: () => ({ ...hostExecHost, routes: {} }) });
+  await execAi({ ...aiConfig(s.folder), adapter: 'opencode' }, PLAN, ['plan'], s.ctx).ended;
+  assert.deepEqual(shown.filter((l) => l.includes('no price for')), []);
+});
+
 /** An OpenCode config of the plan step, on `model`. */
 const opencodeOn = (folder: string, model: string): RunConfig => {
   const c = aiConfig(folder);

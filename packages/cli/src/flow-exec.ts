@@ -580,10 +580,15 @@ export function execAi(
       const costUsd = usage.costUsd ?? (tokens ? null : 0);
       // OpenCode reports 0 for a model it has no price for, so limits.budget_usd can never stop it. A local or :free model is really free; the free router is draft mode's, and the launch line says so.
       const model = config.spec.model;
-      if (config.adapter === 'opencode' && costUsd === 0 && tokens && model !== DRAFT_MODEL)
-        ctx.show(isLocal(model) ? `-- ${run.step}: ${model} runs locally at $0, so only limits.max_turns or a timeout stops it`
+      // Behind a docker run's proxy (its routes) a model with no price was refused, and the proxy counts what each call cost: nothing to warn of.
+      const metered = !!spec.exec?.routes;
+      if (config.adapter === 'opencode' && costUsd === 0 && tokens && model !== DRAFT_MODEL) {
+        const line = isLocal(model) ? `-- ${run.step}: ${model} runs locally at $0, so only limits.max_turns or a timeout stops it`
           : model.endsWith(':free') ? `-- ${run.step}: ${model} is free, $0, so only limits.max_turns or a timeout stops it`
-          : `-- ${run.step}: no price for ${model}: its cost shows as $0, and limits.budget_usd cannot stop it`);
+          : metered ? undefined
+          : `-- ${run.step}: no price for ${model}: its cost shows as $0, and limits.budget_usd cannot stop it`;
+        if (line) ctx.show(line);
+      }
       // Parked: no outcome and no missing outputs, since the attempt is not over. Only the grace's own stop is forgiven.
       if (parkedQs && !stopReason && (graceStopped || (!result.error && result.exitCode === 0))) {
         return { costUsd, parked: { questions: parkedQs, notes, ...(sessionId && { sessionId }) } };

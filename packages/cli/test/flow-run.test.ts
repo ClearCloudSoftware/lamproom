@@ -38,7 +38,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'choose' | 'choose-slow' | 'park-choose';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const DATABASE: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -88,7 +88,7 @@ function scripted(plays: Record<string, Play[]>) {
       let halted = false;
       const stopped = new Promise<void>((r) => (stop = r)).then(() => (halted = true));
       const result = (async (): Promise<RunResult> => {
-        const usage = { ...ZERO_USAGE, costUsd: 0.1 };
+        const usage = { ...ZERO_USAGE, costUsd: play === 'dear' ? 0.3 : 0.1 };
         await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : 20); // long enough for parallel runs to overlap
         if (play === 'hang') await stopped;
         if (play === 'ask' && !halted) await askColour(env);
@@ -1642,7 +1642,7 @@ function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[]; exit?: string
         env: {},
         routes: {},
         routesFor: () => ({}),
-        envFor: () => ({}),
+        envFor: (run) => ({ TAG: String(run) }),
         spent: async () => void calls.push('spent'),
         end: async (run) => void calls.push(`end:${run}`),
         flush: async () => void calls.push('flush'),
@@ -1676,10 +1676,52 @@ test("a docker flow with an agent opens one proxy with the run's lists, prints i
   assert.deepEqual([o.egress, o.credentials, o.forwards], [[], ['CLAUDE_CODE_OAUTH_TOKEN'], []]);
   assert.equal(o.image, 'lamproom:cli');
   assert.ok(s.out.includes('-- sandbox: proxy lr-proxy-test; egress model APIs only'), s.out.join('\n'));
-  assert.deepEqual(s.proxy.calls.filter((c) => c !== 'forward' && c !== 'unforward'), ['prune', 'open', 'close']);
+  assert.deepEqual(s.proxy.calls.filter((c) => c !== 'forward' && c !== 'unforward'), ['prune', 'open', 'end:1', 'flush', 'close']);
   // the agent's box reached the proxy: its ask broker was forwarded for that run only
   assert.deepEqual(s.proxy.calls.filter((c) => c === 'forward' || c === 'unforward'), ['forward', 'unforward']);
   assert.equal(s.script.specs[0].exec?.hostName, 'lr-proxy-test');
+});
+
+/** One priced model call of step run `run`, as the proxy reports it. */
+const spendOf = (run: number, usd: number): ProxyEvent => ({ kind: 'spend', run, host: 'api.anthropic.com', path: '/v1/messages', 'gen_ai.request.model': 'claude-sonnet-5', 'gen_ai.usage.input_tokens': 1, 'gen_ai.usage.output_tokens': 1, cacheRead: 0, cacheWrite: 0, usd });
+/** Sends `events` into the run's proxy sink once its step has started. */
+const meterWhenStarted = (s: ReturnType<typeof normalSetup>, step: string, ...events: ProxyEvent[]) =>
+  when(() => s.proxy.opened.length > 0 && s.script.timeline.includes(`start:${step}`), () => events.forEach((e) => s.proxy.opened[0].onEvent(e)));
+
+test("a docker step that reports $0.10 with $0.30 metered records $0.30; one that reports $0.30 with $0.10 metered records $0.30 too: never the sum", async (t) => {
+  const low = normalSetup(t, ONE_BUILD, { build: ['slow'] });
+  meterWhenStarted(low, 'build', spendOf(1, 0.2), spendOf(1, 0.1));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], low.deps), 0, low.out.join('\n'));
+  assert.ok(Math.abs(low.state().runs[0].costUsd! - 0.3) < 1e-9, JSON.stringify(low.state().runs));
+  const high = normalSetup(t, ONE_BUILD, { build: ['dear'] });
+  meterWhenStarted(high, 'build', spendOf(1, 0.1));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], high.deps), 0, high.out.join('\n'));
+  assert.ok(Math.abs(high.state().runs[0].costUsd! - 0.3) < 1e-9, JSON.stringify(high.state().runs));
+  assert.equal(high.out.at(-1), '-- flow done: 1 run, $0.30 spent, $0.00 wasted');
+});
+
+test('a finished docker step ends its tag at the proxy, then flushes, before its cost is folded', async (t) => {
+  const s = normalSetup(t, ONE_BUILD);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.deepEqual(s.proxy.calls.filter((c) => c.startsWith('end:') || c === 'flush' || c === 'close'), ['end:1', 'flush', 'close']);
+});
+
+test("a spend line mid-step that crosses --budget-usd tells the proxy it is spent, then stops the run and pauses it", { timeout: 10_000 }, async (t) => {
+  const s = normalSetup(t, ONE_BUILD.replace('budget_usd: 0', 'budget_usd: 0.15'), { build: ['long'] });
+  meterWhenStarted(s, 'build', spendOf(1, 0.2));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  const calls = s.proxy.calls.filter((c) => c === 'spent' || c.startsWith('end:') || c === 'flush');
+  assert.deepEqual(calls, ['spent', 'end:1', 'flush']);
+  assert.ok(Math.abs(s.state().runs[0].costUsd! - 0.2) < 1e-9, JSON.stringify(s.state().runs));
+  assert.ok(s.out.includes('-- the budget is spent: $0.20 of $0.15'), s.out.join('\n'));
+});
+
+test("the box made for step run 2 gets the proxy's env for run 2", async (t) => {
+  const s = normalSetup(t, `${HEAD}steps:\n  plan: { prompt: prompts/plan.md }\n  build: { prompt: prompts/build.md }\nedges:\n  - { from: plan, to: build }\n`);
+  const tags: (string | undefined)[] = [];
+  s.deps.dockerExecHost = (profile, o) => (tags.push(o?.proxy?.env.TAG), { ...hostExecHost, id: 'container' });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.deepEqual([...new Set(tags.filter((x) => x !== undefined))], ['1', '2']); // each step's box is made twice: for its broker's name and for its process
 });
 
 test("a docker flow in its own image with an agent needs Lamproom's image too: the egress proxy runs in it", async (t) => {
@@ -2503,6 +2545,16 @@ test("each step run's record carries the time its cost was spent, from the run's
   const runs = (JSON.parse(readFileSync(join(s.runDir, 'state.json'), 'utf8')) as FlowState).runs;
   assert.ok(runs.length > 0);
   for (const r of runs) assert.equal(r.costAt, new Date(2026, 9, 18, 9, 5, 7).toISOString());
+});
+
+test("a docker step's metered spend counts against the project's cap in the month it is spent in, and pauses the run", { timeout: 10_000 }, async (t) => {
+  const s = normalSetup(t, ONE_BUILD, { build: ['long'] });
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  meterWhenStarted(s, 'build', spendOf(1, 0.2));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.deepEqual(s.proxy.calls.filter((c) => c === 'spent'), ['spent']);
+  assert.ok(s.out.includes("-- the project's budget for October 2026 is spent: $1.05 of $1.00"), s.out.join('\n'));
 });
 
 test('a project over its monthly cap refuses a new run (pause), and makes no run folder', async () => {

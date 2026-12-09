@@ -25,6 +25,7 @@ export interface Usage {
 
 > [!warning] The shipped code differs
 > - `core/src/ports/events.ts` has the same fields. `numTurns` is the main agent's turns: subagents' tokens and cost count, their turns do not (2026-10-22, [[Agent Providers Open Questions]] #32).
+> - In a Docker run the step run's recorded cost is the higher of `costUsd` and what the egress proxy priced for its calls, never the sum ([[Docker Egress Proxy Handoff]]); the rest of this note holds outside Docker.
 > - The `costUsd` rule changed on 2026-10-22: *"USD as the provider reports it"*. Claude reports it only on the result, so its live `usage` events and a run stopped before the result have none. OpenCode reports it on every event, 0 for a model it has no price for. Absent means "price it from tokens"; no PricingService is built. See [[Normalized Event Envelope]].
 
 In the reference port it travels on one event only: `{ type: 'result'; usage: Usage; outcome?: 'pass' | 'fail' }`. As built (2026-10-18), an eighth kind, `{ type: 'usage'; usage: Usage }`, also carries the running totals mid-run ([[Agent Providers Open Questions]] #9). `RunResult` carries the same `usage` (`agent-provider.ts`): the result's totals, or, for a run stopped or failed before its result, the last running totals ([[Agent Run Handle And Result]]). The PRD's `runs` columns mirror it: `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `num_turns` (PRD §5).

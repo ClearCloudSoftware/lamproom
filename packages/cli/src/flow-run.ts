@@ -250,6 +250,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     return 2;
   }
   let proxy: RunProxy | undefined;
+  let meter: Meter | undefined;
   try {
     await cleanUpAfter(taken.stale, deps.cwd, print);
     // A .git a box could have written, --allow-dirty or not: Lamproom's own git calls in the folder would run its config.
@@ -363,13 +364,14 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     try {
       const opened = await proxyFor(config, runDir, dataDir, print, deps);
       proxy = opened?.proxy;
+      meter = opened?.meter;
       opened?.lines.forEach((l) => print(l));
     } catch (e) {
       printErr(`${yaml}: sandbox: cannot start the egress proxy: ${(e as Error).message}`);
       rmSync(hostFile, { force: true }); // ponytail: only this process has written it so far, so no pid check
       return 2;
     }
-    return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(maps.mount && { mapsDir: maps.mount }), ...(capped!.cap && { project: capped!.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
+    return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(maps.mount && { mapsDir: maps.mount }), ...(capped!.cap && { project: capped!.cap }), ...(box && { box }), ...(proxy && { proxy }), ...(meter && { meter }) }, deps);
   } finally {
     releaseLock(lockPath);
     await proxy?.close();
@@ -381,10 +383,11 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
  * are pruned, and the lines that say so; none for another sandbox or a flow of checks only, whose boxes stay offline.
  * Its events go to the run's `egress.jsonl`; a refusal is also shown.
  */
-async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, print: (line: string) => void, deps: RunDeps): Promise<{ proxy: RunProxy; lines: string[] } | undefined> {
+async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, print: (line: string) => void, deps: RunDeps): Promise<{ proxy: RunProxy; lines: string[]; meter: Meter } | undefined> {
   const sb = config.sandbox;
   const agents = Object.values(config.steps).flatMap((s) => (s.kind === 'ai' ? [s] : []));
   if (sb?.runtime !== 'docker' || !agents.length) return undefined;
+  const meter: Meter = { usd: new Map() };
   const onEvent = (e: ProxyEvent) => {
     // Called from the proxy's line handler, where a throw would end lr-run-flow: a full disk or a closed terminal must not.
     // ponytail: printed, not shown, so a refusal can land inside an open prompt; route it through drive's show if that bites
@@ -392,6 +395,11 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
       appendFileSync(join(runDir, 'egress.jsonl'), JSON.stringify(e) + '\n');
       // the host, path and reason can hold what a box sent (a model name, say): one clean line
       if (e.kind === 'denied') print(printableLine(`-- sandbox: refused ${e.host}${e.method ? ` ${e.method} ${e.path}` : ''}: ${e.reason}`));
+      // What a step run's calls cost, as the proxy priced them; a call with no tag belongs to no run.
+      if (e.kind === 'spend' && e.run !== undefined && Number.isFinite(e.usd) && e.usd > 0) {
+        meter.usd.set(e.run, (meter.usd.get(e.run) ?? 0) + e.usd);
+        meter.onSpend?.();
+      }
     } catch {
       // nothing to do: the run goes on without this line
     }
@@ -428,7 +436,14 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
       `-- sandbox: proxy ${proxy.hostName}; egress ${sb.egress.join(', ') || 'model APIs only'}`,
       ...proxy.missing.map((name) => `-- warning: sandbox: ${name} is not set; steps that need it will fail`),
     ],
+    meter,
   };
+}
+
+/** What a docker run's proxy has priced, by step run, and who to tell when a call is added (the loop, to check the budget). */
+interface Meter {
+  usd: Map<number, number>;
+  onSpend?: () => void;
 }
 
 /**
@@ -891,6 +906,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const taken = takeLock(lockPath);
   if ('refused' in taken) return refuse(taken.refused);
   let proxy: RunProxy | undefined;
+  let meter: Meter | undefined;
   try {
     publish(lockPath, JSON.stringify({ pid: process.pid, runDir }), true);
     await cleanUpAfter(taken.stale, deps.cwd, print);
@@ -913,6 +929,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     try {
       const opened = await proxyFor(config, runDir, dataDir, print, deps);
       proxy = opened?.proxy;
+      meter = opened?.meter;
       proxyLines = opened?.lines ?? [];
     } catch (e) {
       return refuse(`sandbox: cannot start the egress proxy: ${(e as Error).message}`);
@@ -928,7 +945,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     if (pin !== text) writePin(dataDir, runDir, pin);
     // The maps a worktree's box reads are the base repo's, as they are now: the pin holds the agents' line, not the mount.
     const mapsDir = config.sandbox?.runtime === 'docker' ? knowledgeFor(now, config, dataDir).mount : undefined;
-    return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, choices: ChoicesSchema.parse((parsed as { choices?: unknown }).choices), maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(mapsDir && { mapsDir }),...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
+    return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, choices: ChoicesSchema.parse((parsed as { choices?: unknown }).choices), maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(mapsDir && { mapsDir }),...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }), ...(meter && { meter }) }, deps);
   } finally {
     releaseLock(lockPath);
     await proxy?.close();
@@ -1025,6 +1042,8 @@ interface Drive {
   box?: Box;
   /** runtime: docker with an agent step: the run's egress proxy, its agent boxes' only way out. */
   proxy?: RunProxy;
+  /** With the proxy: what it has priced of each step run so far. */
+  meter?: Meter;
   /** `--page`: the runs page may also answer and decide (ask/page.ts); its Stop works on any run. */
   page: boolean;
   /** Lamproom's data folder, where the run's project and its saved approvals are. */
@@ -1059,12 +1078,19 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   // checked against that month's spend, not the old one's.
   const month = () => monthOf(now().getTime());
   const runStart = startOf(basename(d.runDir)) || now().getTime();
+  /** What the proxy has priced of the runs going now: they are spending it now, so it counts in this month and in the flow's. Their folded cost replaces it once they end. */
+  const meteredNow = () => {
+    let n = 0;
+    for (const [id, usd] of d.meter?.usd ?? []) if (state.runs.find((r) => r.id === id)?.live) n += usd;
+    return n;
+  };
+  const spentNow = () => sumCost(state.runs) + meteredNow();
   // One check is one month: `m` is read once and used for the others' spend and this run's own.
   const projectLeft = (m?: string) => {
     const cap = projectCapUsd();
     if (!cap) return Infinity;
     const at = m ?? month();
-    return cap - d.project!.others(basename(d.runDir), at) - spentIn(state.runs, at, runStart);
+    return cap - d.project!.others(basename(d.runDir), at) - spentIn(state.runs, at, runStart) - meteredNow();
   };
   let overFlow = false;
   let overProject = false;
@@ -1072,7 +1098,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   let spentMonth = '';
   const spentOut = () => {
     if (ended) return false;
-    overFlow = budget > 0 && sumCost(state.runs) >= budget;
+    overFlow = budget > 0 && spentNow() >= budget;
     const m = d.project ? month() : ''; // no cap: the clock is not read
     overProject = projectLeft(m) <= 0;
     if (overProject) spentMonth = m;
@@ -1095,6 +1121,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   let pausing = false;
   let crashed: { error: unknown } | undefined;
   let wake = () => {};
+  // A priced call wakes the loop to check the budget; `wake` is reassigned for each wait, so it is called by name.
+  if (d.meter) d.meter.onSpend = () => wake();
   const post = (event: FlowEvent) => {
     inbox.push(event);
     wake();
@@ -1309,10 +1337,14 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   };
   const feed = (event: FlowEvent) => {
     const at = now().toISOString();
-    const r = advance(config.flow, state, event.type === 'run_ended' ? { ...event, at } : event); // the host's clock: the engine stays pure; this is the day the cost counts on
+    // A step run behind the proxy costs what the proxy priced or what its CLI reported, whichever is more: the proxy sees every call the CLI reports, so the two are never added.
+    const metered = event.type === 'run_ended' ? d.meter?.usd.get(event.run) : undefined;
+    const folded = event.type === 'run_ended' && metered !== undefined ? { ...event, costUsd: Math.max(event.costUsd ?? 0, metered) } : event;
+    const r = advance(config.flow, state, folded.type === 'run_ended' ? { ...folded, at } : folded); // the host's clock: the engine stays pure; this is the day the cost counts on
     mkdirSync(d.runDir, { recursive: true });
-    appendFileSync(join(d.runDir, 'flow.jsonl'), JSON.stringify({ at, event, commands: r.commands }) + '\n');
+    appendFileSync(join(d.runDir, 'flow.jsonl'), JSON.stringify({ at, event: folded, commands: r.commands }) + '\n');
     state = r.state; // after the log line, so a crash never saves a transition flow.jsonl lacks
+    if (event.type === 'run_ended') d.meter?.usd.delete(event.run); // its folded cost counts now: not again from the meter
     save();
     for (const c of r.commands) act(c);
     // A gate the engine has moved past (a rework replaced its step, the flow ended) needs no answer.
@@ -1404,8 +1436,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const iso = config.isolation;
     const approve = iso?.approvals && step.kind === 'ai' ? approver({ dataDir: d.dataDir, projectId: iso.projectId, folder: config.folder, ask: answer, show, step: cmd.step }) : undefined;
     const runCtx: ExecContext = { ...ctx, answer, ...(approve && { approve }), ...(ctx.sandbox && { sandbox: (o) => ctx.sandbox!({ ...o, run: cmd.run }) }) };
-    // ponytail: parallel runs may each spend all that is left; the ceiling is checked again as each one ends.
-    const mayStill = Math.min(budget > 0 ? budget - sumCost(state.runs) : Infinity, projectLeft());
+    // ponytail: outside Docker, parallel runs may each spend all that is left; the ceiling is checked again as each one ends. A Docker run's proxy counts spend as it happens.
+    const mayStill = Math.min(budget > 0 ? budget - spentNow() : Infinity, projectLeft());
     const capUsd = mayStill === Infinity ? undefined : mayStill;
     // A run that picks a parked one up: a fork of its session on the first pick-up, except in a Docker box, which took the session with it.
     // Any later pick-up (a Retry after the resume failed, a restart after it was cut off) replays: a fork that failed once may fail the same way.
@@ -1429,11 +1461,17 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     post({ type: 'launched', run: cmd.run });
     startClock();
     run.ended
-      .then((end) => {
+      .then(async (end) => {
         over = true;
         stopClock();
         slots.release(place(cmd)); // its slot, however it ended
         if (stopping) return; // stopAll feeds it
+        if (d.proxy && step.kind === 'ai') {
+          // Its tag dies with its box, so no later box can spend under it; the last spend line is in before the cost is folded. It stays live meanwhile: a stop now ends it too.
+          await d.proxy.end(cmd.run).catch(() => {});
+          await d.proxy.flush().catch(() => {});
+          if (stopping) return;
+        }
         live.delete(cmd.run);
         if (pausedManual.has(cmd.run)) return post({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }); // paused, not failed: --resume asks it again
         show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.parked ? 'parked' : end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
@@ -1494,6 +1532,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     if (parking.size) show(`-- stopping: ${parking.size} agent(s) waiting on a question save their place first`);
     runs.forEach((x) => parking.has(x) || x.run.stop());
     const ends = await Promise.all(runs.map((x) => x.run.ended));
+    if (d.proxy && runs.some((x) => config.steps[x.cmd.step].kind === 'ai')) {
+      for (const x of runs) if (config.steps[x.cmd.step].kind === 'ai') await d.proxy.end(x.cmd.run).catch(() => {});
+      await d.proxy.flush().catch(() => {}); // each one's last spend line is in before its end is fed
+    }
     runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], ...(!ends[i].parked && { interrupted: true }) }));
     unlaunched.forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
   };
@@ -1566,6 +1608,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         abortAsks(); // --resume asks them again
       }
       if (stopAsked || overBudget) {
+        if (overBudget) await d.proxy?.spent().catch(() => {}); // the box's next calls are refused while it is stopped
         await stopAll();
         break;
       }

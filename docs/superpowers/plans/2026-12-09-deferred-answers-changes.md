@@ -93,3 +93,7 @@ A boxed run now refuses a model call whose model has no price, with a message th
 ## D6
 
 In a boxed run, each step's model calls now carry that step's tag in the address they go to, and the proxy counts their spend per step in `egress.jsonl`. A call with no valid tag is refused. A step run in a box fails at its first call if Claude Code does not accept the tagged address; that check needs one live Docker run, which has not been done.
+
+## D7
+
+A Docker run's agents can't spend past the budget: what the proxy counts for each model call goes into the run's budget as it is spent, and once the flow's budget or the project's cap is spent, the proxy refuses their model calls and the run stops and pauses. A step's cost is the higher of what the proxy counted and what its agent reported. This does not cover Trusted runs, OpenSandbox runs or Ollama, and an OpenCode step in Docker no longer warns that its model has no price (the proxy refuses such a model).
