@@ -52,4 +52,4 @@ When a run ends (a pause too), Lamproom copies its artifacts into the run's own 
 
 ## C4
 
-When a run that picked up your answers fails and you press **Retry**, it carries on with the answers you already gave instead of asking again, and takes the note you type with it. If the agent's earlier session is gone, the step starts over with your answers as notes.
+When a run that picked up your answers fails and you press **Retry**, it carries on with the answers you already gave instead of asking again, and takes the note you type with it. The agent starts that retry afresh, with your answers as notes, rather than continuing the session that failed. If its earlier session is gone, the step starts over with your answers in the same way.

@@ -52,7 +52,8 @@ function askColour(env: Record<string, string>) {
 }
 
 /**
- * A provider whose n-th run of step S plays plays[S][n] (default `pass`); S is the step's prompt text. Every run
+ * A provider whose n-th run of step S plays plays[S][n] (default `pass`); S is the step's prompt text, or for a forked
+ * session, which has none, the step launched last (right only while forks happen in one-step flows). Every run
  * costs $0.10; one stopped ends early with tokens and no price, as a Claude run does. `timeline` records start:S and end:S.
  * `approve` asks the owner to run `pnpm test` first, `write-own` to write its first output; `approvals` records each
  * answer (a rejected ask is a no). `park-hang` takes its park reply and never saves its place: only a stop ends it.
@@ -846,15 +847,30 @@ function parkThenRetry() {
     : asked++ ? Promise.resolve({ colour: 'red' }) : new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
 }
 
-test("Retry at the run failed gate keeps a resumed run's answers: it forks the session again, with the note", async () => {
+test("Retry at the run failed gate keeps a resumed run's answers: it replays them with the note, not a fork that failed once", async () => {
   const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'error', 'pass'] });
   deps.parkAfterMs = 50;
   deps.answer = parkThenRetry();
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
-  assert.deepEqual(script.specs[2].resume, { sessionId: 's-1', fork: true });
-  assert.ok(script.specs[2].prompt.preamble.startsWith('Your questions have been answered:\n- Colour?: red'));
-  assert.ok(script.specs[2].prompt.preamble.endsWith("A person's note for this attempt: use the cache"));
+  assert.deepEqual(script.specs[1].resume, { sessionId: 's-1', fork: true }, 'the first pick-up forks');
+  assert.equal(script.specs[2].resume, undefined);
+  const preamble = script.specs[2].prompt.preamble;
+  assert.ok(preamble.includes('Read your notes in') && preamble.includes('Colour?: red'), preamble);
+  assert.ok(preamble.includes("A person's note for this attempt: use the cache"), preamble);
   assert.deepEqual(state().runs.map((r) => r.resumes), [undefined, 1, 1]);
+});
+
+test('a resume cut off and picked up again on restart replays, not forks', { timeout: 20_000 }, async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'hang', 'pass'] });
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => existsSync(join(runDir, 'state.json')) && !!state().runs[0]?.parked && open().length > 0, () => writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ colour: 'red' })));
+  deps.parkAfterMs = 50;
+  when(() => script.specs.length >= 2, () => writeFileSync(join(runDir, 'stop'), '')); // the resumed run is under way
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
+  assert.deepEqual(script.specs[1].resume, { sessionId: 's-1', fork: true });
+  assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
+  assert.equal(script.specs[2].resume, undefined);
+  assert.ok(script.specs[2].prompt.preamble.includes('Colour?: red'), script.specs[2].prompt.preamble);
 });
 
 test('a resumed run whose session is gone starts over with the answers, in the same run and without a gate', async () => {
@@ -870,6 +886,7 @@ test('a resumed run whose session is gone starts over with the answers, in the s
   assert.ok(script.specs[2].prompt.preamble.includes('Colour?: red'));
   assert.equal(state().status, 'done');
   assert.equal(state().runs.length, 2, 'no new run, no gate');
+  assert.equal(state().runs[1].costUsd, 0.1, "the cost is the relaunch's");
 });
 
 test('Stop while an agent waits on its question parks it; --resume asks again and resumes the session', { timeout: 20_000 }, async () => {

@@ -546,7 +546,8 @@ export function execAi(
       let { result, failedTools, last } = await streamRun(launch(spec), log, ctx.show);
       // A fork whose session is gone ends before its CLI starts one, so every Retry would end the same way: start over, with the answers.
       const firstError = result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
-      if (opts.resume && spec.resume?.fork && !sessionId && !stopReason && firstError && !isTransient(firstError)) {
+      const spentNothing = !result.usage.costUsd && !(result.usage.input + result.usage.output + result.usage.cacheRead + result.usage.cacheWrite);
+      if (opts.resume && spec.resume?.fork && !sessionId && !stopReason && firstError && !isTransient(firstError) && spentNothing) {
         ctx.show(`-- ${run.step}: its earlier session is gone; it starts over with your answers`);
         log('replay', { error: firstError });
         const again: RunSpec = { ...spec, prompt: resumePrompt(fresh, opts.resume.parked, opts.resume.answers, false, run.note) };

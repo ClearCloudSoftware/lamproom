@@ -1343,9 +1343,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     // ponytail: parallel runs may each spend all that is left; the ceiling is checked again as each one ends.
     const mayStill = Math.min(budget > 0 ? budget - sumCost(state.runs) : Infinity, projectLeft());
     const capUsd = mayStill === Infinity ? undefined : mayStill;
-    // A run that picks a parked one up: a fork of its session, except in a Docker box, which took the session with it.
+    // A run that picks a parked one up: a fork of its session on the first pick-up, except in a Docker box, which took the session with it.
+    // Any later pick-up (a Retry after the resume failed, a restart after it was cut off) replays: a fork that failed once may fail the same way.
     const was = cmd.resumes ? state.runs.find((r) => r.id === cmd.resumes) : undefined;
-    const resume = was?.parked && { parked: was.parked, answers: was.answers ?? {}, replay: config.sandbox?.runtime === 'docker' };
+    const pickedUpBefore = state.runs.some((r) => r.id < cmd.run && r.step === cmd.step && r.resumes === cmd.resumes);
+    const resume = was?.parked && { parked: was.parked, answers: was.answers ?? {}, replay: config.sandbox?.runtime === 'docker' || pickedUpBefore };
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
       : step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx)
       : execAi(step.run, cmd, produces, runCtx, {
