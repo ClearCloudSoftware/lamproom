@@ -10,6 +10,7 @@ import { apiKey } from '../flows/key.ts';
 const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-runs-start-')));
 process.env.LAMPROOM_DATA_DIR = data;
 process.env.LAMPROOM_RUNS_DIR = join(data, 'runs');
+process.env.LAMPROOM_FLOWS_DIR = join(data, 'no-flows'); // an empty folder: a start that got past a guard would find no recipe, not the repo's real ones
 const { POST } = await import('./route.ts');
 const { startLinked } = await import('./linked.ts');
 
@@ -25,6 +26,16 @@ const add = (key: string, type: 'task' | 'bug' | 'story', source = 's') =>
 add('a-task', 'task');
 moveTask(db, 'p1', 's', 'a-task', 'ready-for-agent');
 add('a-story', 'story');
+// a run that is going: this process is its host
+const live = (name: string) => {
+  mkdirSync(join(data, 'runs', name), { recursive: true });
+  writeFileSync(join(data, 'runs', name, 'flow.json'), '{}');
+  writeFileSync(join(data, 'runs', name, 'host.json'), JSON.stringify({ pid: process.pid }));
+  writeFileSync(join(data, 'runs', name, 'state.json'), JSON.stringify({ status: 'running', runs: [], steps: {} }));
+};
+live('busy-run'); // Start settles a card first, so a card stays in progress only while its run is going
+live('run-1');
+live('run-a');
 add('busy', 'task');
 linkTaskRun(db, 'p1', 's', 'busy', { workspace: 'ws-busy', run: 'busy-run' });
 add('a-bug', 'bug');
@@ -60,7 +71,7 @@ test('the card’s own type and status decide, not what the request says; a fold
   const out = await start('a-task', { folder: elsewhere });
   assert.equal(out.status, 409);
   assert.match(((await out.json()) as { error: string }).error, /isn't this project's/);
-  const dotdot = await start('a-task', { folder: join(repo, '..', 'elsewhere') });
+  const dotdot = await start('a-task', { folder: `${repo}/../elsewhere` });
   assert.equal(dotdot.status, 409);
   startedNothing();
   assert.equal(getTask(db, 'p1', 's', 'a-task')?.status, 'ready-for-agent');
@@ -96,4 +107,30 @@ test('a card deleted while its run starts: the run is still answered, with linke
   });
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), { name: 'run-3', linked: false });
+});
+
+test('two Starts for one card at once: the second is refused while the first is still starting, and the card can start again once it has', async () => {
+  add('twice', 'task');
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const input = { flow: 'delivery', folder: repo, task: 't', workspace: 'ws-a' };
+  const first = startLinked(link('twice'), input, async () => (await gate, { ok: true, name: 'run-a' }));
+  const second = await startLinked(link('twice'), { ...input, workspace: 'ws-b' }, async () => ({ ok: true, name: 'run-b' }));
+  assert.equal(second.status, 409);
+  assert.deepEqual(await second.json(), { error: 'This card is starting already.' });
+  release();
+  assert.deepEqual(await (await first).json(), { name: 'run-a', linked: true });
+  assert.equal(getTask(db, 'p1', 's', 'twice')?.run, 'run-a');
+  // a refused start frees the card for the next try
+  add('retry', 'task');
+  await startLinked(link('retry'), input, async () => ({ ok: false, error: 'no' }));
+  assert.equal((await startLinked(link('retry'), input, async () => ({ ok: true, name: 'run-r' }))).status, 200);
+});
+
+test('a card whose run has ended can be started again: Start settles first', async () => {
+  add('again', 'task');
+  linkTaskRun(db, 'p1', 's', 'again', { workspace: 'ws-again', run: 'dead-run' }); // no such run folder: gone
+  const r = await startLinked(link('again'), { flow: 'delivery', folder: repo, task: 't', workspace: 'ws-again' }, async () => ({ ok: true, name: 'run-again' }));
+  assert.equal(r.status, 200);
+  assert.equal(getTask(db, 'p1', 's', 'again')?.run, 'run-again');
 });

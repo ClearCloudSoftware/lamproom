@@ -556,6 +556,8 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 5. **The review is read-only.** It reads the diff and the check's output; nothing runs the app or its UI. On a repo without tests, such as the demo app, the check is only lint and a typecheck.
 6. **The review's base branch is `main` unless the agent works out another.** The flow doesn't know the project's base branch, so the prompt names `main` and asks for the branch the task's branch started from otherwise.
 7. **OpenSandbox runs' work is not committed per step.** Lamproom commits an agent step's work in a task workspace on the host, but an OpenSandbox run's work comes back as `changes.patch` when the run ends, so nothing is committed for it (`packages/cli/src/flow-run.ts`, `drive`).
+8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
+9. **A run started by hand isn't linked to its card.** A run started from **New run** in a task's workspace is not linked to the task, so the card doesn't follow it. Only Start on the card links.
 
 ## Command line
 

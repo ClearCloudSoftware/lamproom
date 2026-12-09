@@ -3,7 +3,7 @@
  * DELETE /api/projects/<id>/tasks?source=<id>
  *
  * GET returns the stored ParsedTask rows for a project, newest-updated first, after settling cards whose run ended;
- * a row with a run also carries `runStatus`.
+ * a row with a run, still open, also carries `runStatus`.
  * Optional `source` filter; optional pagination via limit + offset (defaults
  * 100 / 0, hard cap 500).
  *
@@ -13,6 +13,7 @@
  */
 
 import { join } from 'node:path';
+import { isClosed } from '../../../../../packages/core/src/board.ts';
 import { runStatus } from '../../../../../packages/cli/src/flow-logs.ts';
 import { deleteTasks, listTasks, openDb, settleTaskRuns } from '../../../../../packages/cli/src/storage.ts';
 import { readProjects } from '../../../../../packages/cli/src/projects.ts';
@@ -42,7 +43,7 @@ export async function GET(request: Request, { params }: Params) {
   settleTaskRuns(db, id, (run) => runStatus(runsDir(), run));
   const tasks = listTasks(db, id, { ...(sourceId !== undefined ? { sourceId } : {}), limit, offset }).map((t) => ({
     ...t,
-    ...(t.run && { runStatus: runStatus(runsDir(), t.run) }),
+    ...(t.run && !isClosed(t.status) && { runStatus: runStatus(runsDir(), t.run) }),
   }));
 
   return Response.json({ tasks, offset, limit });

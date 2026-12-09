@@ -616,8 +616,11 @@ test('runStatus: the run as statusOf reads it, dismissed once dismissed, undefin
   assert.equal(runStatus(runs, 'nope'), undefined);
   assert.equal(runStatus(runs, '../x'), undefined);
   writeFileSync(join(dir, 'flow.json'), '{}');
+  assert.equal(runStatus(runs, 'r1'), 'failed'); // died before its first state.json: no host.json at all
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));
+  assert.equal(runStatus(runs, 'r1'), 'failed'); // a host.json whose process is gone
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid }));
-  assert.equal(runStatus(runs, 'r1'), 'starting');
+  assert.equal(runStatus(runs, 'r1'), 'starting'); // a live host and no state yet is still starting
   writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
   assert.equal(runStatus(runs, 'r1'), 'running');
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));

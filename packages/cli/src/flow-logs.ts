@@ -94,7 +94,10 @@ export function dismissRun(runsDir: string, name: string): boolean {
 export function runStatus(runsDir: string, name: string): RunStatus | 'dismissed' | undefined {
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
-  return isDismissed(dir) ? 'dismissed' : statusOf(dir);
+  if (isDismissed(dir)) return 'dismissed';
+  // No state and no live host: it died before its first state.json, and `--resume` refuses it. Ended, for a card; the runs page still reads it as paused.
+  if (!isFile(join(dir, 'state.json')) && !alive(hostOf(dir)?.pid)) return 'failed';
+  return statusOf(dir);
 }
 
 /** Every step log of the run `name`, in run order; undefined when there is no such run. */

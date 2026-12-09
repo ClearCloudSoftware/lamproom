@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getTask, linkTaskRun, openDb, upsertTask } from '../../../../../packages/cli/src/storage.ts';
+import { finishWorkspaceTask, getTask, linkTaskRun, openDb, upsertTask } from '../../../../../packages/cli/src/storage.ts';
 
 const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-tasks-settle-')));
 process.env.LAMPROOM_DATA_DIR = data;
@@ -28,6 +28,9 @@ for (const [key, runName] of [['live', 'live-run'], ['fresh', 'fresh-run'], ['en
   linkTaskRun(db, 'p1', 's', key, { workspace: `ws-${key}`, run: runName });
 }
 add('plain');
+add('closed');
+linkTaskRun(db, 'p1', 's', 'closed', { workspace: 'ws-closed', run: 'ended-run' });
+finishWorkspaceTask(db, 'p1', 'ws-closed'); // landed: done, and its run folder is no longer read
 
 test('the tasks list settles a card whose run ended, keeps one whose run is live, and says each run’s status', async () => {
   const res = await GET(new Request('http://localhost:3000/api/projects/p1/tasks', { headers: { host: 'localhost:3000' } }), { params: Promise.resolve({ id: 'p1' }) });
@@ -39,5 +42,6 @@ test('the tasks list settles a card whose run ended, keeps one whose run is live
   assert.equal(by.gone.status, 'ready-for-human');
   assert.equal(by.plain.status, 'backlog');
   assert.equal('runStatus' in by.plain, false);
+  assert.deepEqual([by.closed.status, 'runStatus' in by.closed], ['done', false]);
   assert.equal(getTask(db, 'p1', 's', 'ended')?.run, 'ended-run'); // the link stays
 });

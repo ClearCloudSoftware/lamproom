@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { join } from 'node:path';
+import { expandHome } from '../../../../packages/cli/src/config.ts';
 import { findProject } from '../../../../packages/cli/src/isolation.ts';
 import { finishWorkspaceTask, openDb } from '../../../../packages/cli/src/storage.ts';
 import { dryRun, land, openRepo, removeWorkspace, review, updateFromBase } from '../../../../packages/cli/src/workspace-git.ts';
@@ -44,7 +45,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 /** A landed workspace finishes its card or cards. A folder that is no project's, or a workspace no card is linked to, changes nothing; the land stands either way. */
 function finishCard(folder: string, workspace: string) {
   try {
-    const project = findProject(dataDir(), folder);
+    const project = findProject(dataDir(), expandHome(folder)) // openRepo expands `~/` for the land, so the card's project is found the same way;
     if (project) finishWorkspaceTask(openDb(join(dataDir(), 'lamproom.db')), project.id, workspace);
   } catch (e) {
     console.error(e);

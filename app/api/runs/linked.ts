@@ -5,8 +5,12 @@ import { expandHome } from '../../../packages/cli/src/config.ts';
 import { findProject } from '../../../packages/cli/src/isolation.ts';
 import { readProjects } from '../../../packages/cli/src/projects.ts';
 import type { Started, StartInput } from '../../../packages/cli/src/flow-start.ts';
-import { getTask, linkTaskRun, openDb } from '../../../packages/cli/src/storage.ts';
-import { dataDir } from '../flows/local.ts';
+import { runStatus } from '../../../packages/cli/src/flow-logs.ts';
+import { getTask, linkTaskRun, openDb, settleTaskRuns } from '../../../packages/cli/src/storage.ts';
+import { dataDir, runsDir } from '../flows/local.ts';
+
+// ponytail: one app process serves every start, so a set of cards being started is enough; a database claim if that changes.
+const STARTING = new Set<string>();
 
 export interface TaskLink { project: string; source: string; key: string }
 
@@ -21,6 +25,7 @@ export async function startLinked(link: TaskLink, input: StartInput, start: (inp
   if (!readProjects(data).some((p) => p.id === link.project)) return Response.json({ error: `project not found: ${link.project}` }, { status: 404 });
   if (!input.workspace) return Response.json({ error: 'a run for a card needs a workspace' }, { status: 400 });
   const db = openDb(join(data, 'lamproom.db'));
+  settleTaskRuns(db, link.project, (run) => runStatus(runsDir(), run)); // a card whose run just ended can be started again without waiting for the board's next read
   const row = getTask(db, link.project, link.source, link.key);
   if (!row) return Response.json({ error: `The board has no card ${link.key}. Refresh the board.` }, { status: 409 });
   if (!canStart(row.type, row.status)) {
@@ -29,7 +34,16 @@ export async function startLinked(link: TaskLink, input: StartInput, start: (inp
   if (findProject(data, expandHome(input.folder))?.id !== link.project) {
     return Response.json({ error: "That folder isn't this project's. A run for a card starts in the project's own repo." }, { status: 409 });
   }
-  const r = await start(input);
+  // Checked and taken in the same step as canStart: the link comes only once the run folder is named, which can take a while.
+  const going = `${link.project}/${link.source}/${link.key}`;
+  if (STARTING.has(going)) return Response.json({ error: 'This card is starting already.' }, { status: 409 });
+  STARTING.add(going);
+  let r: Started;
+  try {
+    r = await start(input);
+  } finally {
+    STARTING.delete(going);
+  }
   if (!r.ok) return Response.json({ error: r.error, ...(r.askOver && { askOver: true }) }, { status: 422 });
   const linked = linkTaskRun(db, link.project, link.source, link.key, { workspace: input.workspace, run: r.name }) > 0;
   return Response.json({ name: r.name, linked });
