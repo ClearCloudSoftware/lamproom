@@ -4,30 +4,33 @@
  */
 import { basename, resolve } from 'node:path';
 import type { ParseArgsOptionsConfig } from 'node:util';
-import { parseDecimal } from '../../core/src/hitl/question.ts';
 import { readAppSettings } from './app-settings.ts';
 import { printable } from './ask/terminal.ts';
 import { cliKit, type Io, parse } from './cli-kit.ts';
 import { listRuns } from './flow-logs.ts';
 import { projectSettings } from './project.ts';
 import { createProject, readProjects, removeProject, repoRoot, updateProject } from './projects.ts';
-import { type From, type Overrides, type Resolved, resolveSettings, TRUST, type Trust } from './settings.ts';
+import { budgetText, buildEdit, FROM, SET_FLAGS, trustLine } from './project-set.ts';
+import { resolveSettings, TRUST, type Trust } from './settings.ts';
 
 export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string }
 
 const USAGE = `usage: pnpm lr-project list [--json]
        pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
-       pnpm lr-project set <project> [--trust trusted|normal|untrusted|inherit] [--budget-usd <dollars>|inherit] [--check-command <command>]
+       pnpm lr-project set <project> [--trust trusted|normal|untrusted|inherit] [--check-command <command>]
+            [--budget-usd <dollars>|inherit] [--budget-alert-at <1-100>] [--budget-on-limit pause|ask]
+            [--memory on|off|inherit] [--draft on|off|inherit]
+            [--escalation-channel <#channel>] [--escalation-nudge-min <1-120>] [--escalation inherit]
+            [--knowledge-serena on|off] [--knowledge-graphify on|off] [--knowledge-rebuild push|daily|manual] [--knowledge inherit]
        pnpm lr-project remove <project> --yes
-<project>: its slug or id. An empty --check-command removes it.`;
+<project>: its slug or id. An empty --check-command removes it. inherit drops the project's own value; a setting of
+several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.`;
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   list: { json: { type: 'boolean' } },
   add: { name: { type: 'string' }, trust: { type: 'string' }, 'check-command': { type: 'string' } },
-  set: { trust: { type: 'string' }, 'budget-usd': { type: 'string' }, 'check-command': { type: 'string' } },
+  set: Object.fromEntries(SET_FLAGS.map((f) => [f, { type: 'string' }])),
   remove: { yes: { type: 'boolean' } },
 };
-const FROM: Record<From, string> = { project: 'this project', type: 'its type', app: 'Lamproom settings' };
-const trustLine = ({ value, from }: Resolved['trust']) => `-- trust: ${TRUST[value].label}, ${TRUST[value].tier} (${FROM[from]})`;
 
 export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
   const { out, usage, refused, help } = cliKit('lr-project', USAGE, io);
@@ -35,11 +38,9 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
   if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
-  const [trust, budget, check] = [v.trust, v['budget-usd'], v['check-command']] as (string | undefined)[];
+  const trust = v.trust as string | undefined;
   if (trust !== undefined && !(Object.hasOwn(TRUST, trust) || (cmd === 'set' && trust === 'inherit'))) return usage(`--trust: trusted, normal, untrusted${cmd === 'set' ? ' or inherit' : ''}`);
-  const cap = budget === undefined || budget === 'inherit' ? undefined : (parseDecimal(budget) ?? NaN);
-  if (cap !== undefined && !(cap > 0)) return usage('--budget-usd: a dollar amount above 0, or inherit');
-  if (cmd === 'set' && trust === undefined && budget === undefined && check === undefined) return usage('nothing to set');
+  if (cmd === 'set' && SET_FLAGS.every((f) => v[f] === undefined)) return usage('nothing to set');
 
   try {
     const app = readAppSettings(deps.dataDir);
@@ -58,7 +59,7 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
         name: (v.name as string | undefined) ?? basename(top.value),
         repoPath: top.value,
         ...(trust !== undefined && { overrides: { trust: trust as Trust } }),
-        ...(check !== undefined && { checkCommand: check }),
+        ...(v['check-command'] !== undefined && { checkCommand: v['check-command'] as string }),
       });
       if (!r.ok) return refused(r.error);
       out(`-- added ${r.value.name} (${r.value.slug}): ${r.value.repoPath}`);
@@ -75,21 +76,16 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       out(`-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
       return 0;
     }
-    // set: updateProject replaces the whole set of overrides, so the project's others go back in unchanged.
-    const ov: Overrides = { ...p.overrides };
-    if (trust === 'inherit') delete ov.trust;
-    else if (trust !== undefined) ov.trust = trust as Trust;
-    if (budget === 'inherit') delete ov.budget;
-    else if (cap !== undefined) ov.budget = { ...resolveSettings(app, p.type, p.overrides).budget.value, capUsd: cap };
-    const r = updateProject(deps.dataDir, deps.flowsDir, p.id, {
-      ...((trust ?? budget) !== undefined && { overrides: ov }),
-      ...(check !== undefined && { checkCommand: check }),
-    });
+    // set: one updateProject call; it replaces the whole set of overrides, so buildEdit puts the project's others back in.
+    const built = buildEdit(p, app, v);
+    if ('error' in built) return usage(built.error);
+    const r = updateProject(deps.dataDir, deps.flowsDir, p.id, built.edit);
     if (!r.ok) return refused(r.error);
     const s = resolveSettings(app, r.value.type, r.value.overrides);
     const file = projectSettings(r.value.repoPath);
     out(trustLine(s.trust));
-    out(`-- budget: ${s.budget.value.capUsd === null ? 'no cap' : `$${s.budget.value.capUsd} a month`} (${FROM[s.budget.from]})`);
+    out(`-- budget: ${budgetText(s.budget.value)} (${FROM[s.budget.from]})`);
+    built.lines.forEach(out);
     out(`-- check command: ${file.ok ? (file.settings.checkCommand ?? 'none') : `unknown, ${file.errors.join('; ')}`}`);
     if (r.value.notCommitted) out(`-- .lamproom.yaml is not committed: ${r.value.notCommitted}`);
     return 0;

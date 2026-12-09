@@ -65,6 +65,88 @@ test('set changes only what it names: the other overrides stay, and inherit drop
   assert.match(cli(['set', 'nope', '--trust', 'trusted'], d).err, /^lr-project: no project nope; pnpm lr-project list names them$/m);
 });
 
+/** A registered project, for the `set` tests: its slug and the overrides it has now. */
+function project(overrides?: Parameters<typeof updateProject>[3]['overrides']) {
+  const d = setup();
+  cli(['add', repo()], d);
+  const [p] = readProjects(d.dataDir);
+  if (overrides) assert.ok(updateProject(d.dataDir, d.flowsDir, p.id, { overrides }).ok);
+  return { d, slug: p.slug, ov: () => readProjects(d.dataDir)[0].overrides };
+}
+
+test('set escalation: a field not given keeps the value it resolves to, and inherit drops the group', () => {
+  const { d, slug, ov } = project({ memory: true });
+  const a = cli(['set', slug, '--escalation-channel', ' #web '], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(ov(), { memory: true, escalation: { channel: '#web', nudgeMin: 5 } });
+  assert.match(a.out, /^-- escalation: #web, after 5 min \(this project\)$/m);
+  assert.equal(cli(['set', slug, '--escalation-nudge-min', '10'], d).code, 0);
+  assert.deepEqual(ov().escalation, { channel: '#web', nudgeMin: 10 });
+  const back = cli(['set', slug, '--escalation', 'inherit'], d);
+  assert.match(back.out, /^-- escalation: #lamproom, after 5 min \(Lamproom settings\)$/m);
+  assert.deepEqual(ov(), { memory: true });
+  // a schema refusal is exit 1 and says the schema's words; a bad number or a mix is a usage error
+  const bad = cli(['set', slug, '--escalation-channel', 'web'], d);
+  assert.deepEqual([bad.code, bad.err.trim()], [1, 'lr-project: a Slack channel, like #billing-alerts']);
+  for (const args of [['--escalation-nudge-min', 'soon'], ['--escalation-nudge-min', '0'], ['--escalation-nudge-min', '121'], ['--escalation-nudge-min', '1.5'], ['--escalation', 'on'], ['--escalation', 'inherit', '--escalation-channel', '#x']])
+    assert.equal(cli(['set', slug, ...args], d).code, 2, args.join(' '));
+  assert.deepEqual(ov(), { memory: true });
+});
+
+test('set knowledge keeps the other two fields at their resolved values', () => {
+  const { d, slug, ov } = project();
+  const a = cli(['set', slug, '--knowledge-serena', 'off'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(ov().knowledge, { serena: false, graphify: true, rebuild: 'push' }); // the software type's defaults
+  assert.match(a.out, /^-- knowledge: graphify, rebuilt when the base branch moves \(this project\)$/m);
+  const both = cli(['set', slug, '--knowledge-graphify', 'off', '--knowledge-rebuild', 'daily'], d);
+  assert.deepEqual(ov().knowledge, { serena: false, graphify: false, rebuild: 'daily' });
+  assert.match(both.out, /^-- warning: with no maps, agents read files instead, which costs more tokens on a large repo$/m);
+  assert.equal(cli(['set', slug, '--knowledge', 'inherit'], d).code, 0);
+  assert.deepEqual(ov(), {});
+  for (const args of [['--knowledge-serena', 'maybe'], ['--knowledge-rebuild', 'hourly'], ['--knowledge', 'inherit', '--knowledge-rebuild', 'push'], ['--knowledge', 'off']])
+    assert.equal(cli(['set', slug, ...args], d).code, 2, args.join(' '));
+});
+
+test('set memory and draft take on, off or inherit; the other overrides stay', () => {
+  const { d, slug, ov } = project({ escalation: { channel: '#web', nudgeMin: 10 } });
+  const a = cli(['set', slug, '--memory', 'on', '--draft', 'off'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(ov(), { escalation: { channel: '#web', nudgeMin: 10 }, memory: true, draft: false });
+  assert.match(a.out, /^-- memory: on \(this project\)$/m);
+  assert.match(a.out, /^-- draft: off \(this project\)$/m);
+  const back = cli(['set', slug, '--memory', 'inherit'], d);
+  assert.match(back.out, /^-- memory: off \(Lamproom settings\)$/m);
+  assert.deepEqual(ov(), { escalation: { channel: '#web', nudgeMin: 10 }, draft: false });
+  for (const bad of ['yes', 'ON', '']) assert.equal(cli(['set', slug, '--memory', bad], d).code, 2, bad);
+});
+
+test('set the budget alert and what happens at the limit; they need a cap', () => {
+  const { d, slug, ov } = project();
+  const none = cli(['set', slug, '--budget-alert-at', '50'], d);
+  assert.deepEqual([none.code, none.err.split('\n')[0]], [2, 'lr-project: --budget-alert-at and --budget-on-limit: this project has no monthly cap; give --budget-usd too']);
+  assert.equal(cli(['set', slug, '--budget-usd', '20', '--budget-alert-at', '50', '--budget-on-limit', 'ask'], d).code, 0);
+  assert.deepEqual(ov().budget, { capUsd: 20, alertAt: 50, onLimit: 'ask' });
+  assert.equal(cli(['set', slug, '--budget-alert-at', '90'], d).code, 0);
+  assert.deepEqual(ov().budget, { capUsd: 20, alertAt: 90, onLimit: 'ask' });
+  for (const args of [['--budget-alert-at', '0'], ['--budget-alert-at', '101'], ['--budget-alert-at', '2.5'], ['--budget-alert-at', 'x'], ['--budget-on-limit', 'stop'], ['--budget-usd', 'inherit', '--budget-on-limit', 'pause']])
+    assert.equal(cli(['set', slug, ...args], d).code, 2, args.join(' '));
+  assert.equal(cli(['set', slug, '--budget-usd', 'inherit'], d).code, 0);
+  assert.deepEqual(ov(), {});
+});
+
+test('set with none of its flags is "nothing to set"; each new flag alone is enough to set something', () => {
+  const { d, slug, ov } = project();
+  assert.equal(cli(['set', slug], d).err.split('\n')[0], 'lr-project: nothing to set');
+  for (const args of [['--memory', 'on'], ['--draft', 'on'], ['--escalation', 'inherit'], ['--knowledge', 'inherit'], ['--knowledge-serena', 'on'], ['--knowledge-graphify', 'on'], ['--knowledge-rebuild', 'daily'], ['--escalation-channel', '#a'], ['--escalation-nudge-min', '3']]) {
+    const r = cli(['set', slug, ...args], d);
+    assert.equal(r.code, 0, `${args.join(' ')}: ${r.err}`);
+  }
+  assert.equal(cli(['set', slug, '--budget-usd', '9'], d).code, 0);
+  for (const args of [['--budget-alert-at', '70'], ['--budget-on-limit', 'ask']]) assert.equal(cli(['set', slug, ...args], d).code, 0, args.join(' '));
+  assert.deepEqual(ov().budget, { capUsd: 9, alertAt: 70, onLimit: 'ask' });
+});
+
 test('remove asks for --yes, and never removes a project with a run still going', () => {
   const d = setup();
   const r = repo();
