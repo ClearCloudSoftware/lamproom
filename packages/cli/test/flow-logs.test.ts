@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, keepArtifacts, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -288,6 +288,60 @@ test("a project's artifacts: newest run first, in step order within a run, with 
   assert.ok(listArtifacts(runs, owned).artifacts[1].modifiedAt > artifacts[1].modifiedAt);
   // The run page lists a run's artifacts in the same order.
   assert.deepEqual(readRun(runs, '2026-12-01T10-00-00-delivery')!.artifacts.map((a) => a.type), ['plan', 'check_output', 'aa_notes']);
+});
+
+test("a run whose artifacts folder was cleaned up reads the copy in its run folder; with neither folder it is counted as gone", () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-arts-kept-'));
+  const runs = join(root, 'runs');
+  const repo = join(root, 'repo');
+  const flow = { steps: [{ id: 'plan', requires: [], produces: ['plan'], approval: false, maxAttempts: 1 }], edges: [] };
+  const steps = { plan: { kind: 'ai', verdict: false, run: { adapter: 'claude-code', spec: { model: 'opus' } } } };
+  const run = (name: string) => {
+    mkdirSync(join(runs, name), { recursive: true });
+    writeFileSync(join(runs, name, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: repo, budgetUsd: 0, warnings: [], flow, steps }, artifactsDir: join(repo, '.lamproom', name) }));
+    writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
+    return join(runs, name);
+  };
+  const kept = run('2026-12-01T10-00-00-delivery');
+  mkdirSync(join(kept, 'artifacts'));
+  writeFileSync(join(kept, 'artifacts', 'plan.md'), '# Kept plan');
+  run('2026-12-02T10-00-00-delivery'); // neither folder
+  assert.equal(readRun(runs, '2026-12-01T10-00-00-delivery')!.artifacts[0].type, 'plan');
+  assert.equal(readArtifact(runs, '2026-12-01T10-00-00-delivery', 'plan')!.text, '# Kept plan');
+  const { artifacts, gone } = listArtifacts(runs, () => true);
+  assert.deepEqual(artifacts.map((a) => [a.run.slice(0, 10), a.type]), [['2026-12-01', 'plan']]);
+  assert.equal(gone, 1);
+
+  // The live folder, while it exists, is read first.
+  mkdirSync(join(repo, '.lamproom', '2026-12-01T10-00-00-delivery'), { recursive: true });
+  writeFileSync(join(repo, '.lamproom', '2026-12-01T10-00-00-delivery', 'plan.md'), '# Live plan');
+  assert.equal(readArtifact(runs, '2026-12-01T10-00-00-delivery', 'plan')!.text, '# Live plan');
+});
+
+test('keepArtifacts copies the top-level markdown files, overwriting, and never a link or a folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  const secret = join(root, 'secret');
+  mkdirSync(live);
+  mkdirSync(runDir);
+  mkdirSync(secret);
+  writeFileSync(join(secret, 'key.md'), 'private');
+  writeFileSync(join(root, 'outside.md'), 'private');
+  writeFileSync(join(live, 'plan.md'), '# Plan');
+  writeFileSync(join(live, 'notes.txt'), 'not markdown');
+  symlinkSync(join(root, 'outside.md'), join(live, 'linked.md'));
+  symlinkSync(secret, join(live, 'dir.md'));
+  mkdirSync(join(live, 'sub'));
+  writeFileSync(join(live, 'sub', 'deep.md'), 'nested');
+  keepArtifacts(live, runDir);
+  assert.deepEqual(readdirSync(join(runDir, 'artifacts')), ['plan.md']);
+  writeFileSync(join(live, 'plan.md'), '# Plan 2');
+  keepArtifacts(live, runDir);
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'plan.md'), 'utf8'), '# Plan 2');
+  rmSync(live, { recursive: true });
+  keepArtifacts(live, runDir); // nothing to copy is not an error, and the copy stays
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'plan.md'), 'utf8'), '# Plan 2');
 });
 
 test("a run whose flow.json is a bare pin is skipped, not counted as gone, and doesn't break the project's artifacts", () => {

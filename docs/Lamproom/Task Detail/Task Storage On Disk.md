@@ -54,8 +54,8 @@ Paths from PRD §3 (`data/lamproom.db`), §6, §7, §9 and §11, the drawio *Har
 | DB rows | the task row is deleted (`ON DELETE CASCADE`) | PRD §5 |
 | Pinned capability commit dir | no non-terminal task pins it and it is not the installed commit | [[Capability Library Decisions]] D11 |
 
-> [!question] Cleanup loses the artifacts
-> Artifacts live inside the worktree, and **Clean up workspace** *"Removes the branch and the folder"* (guide). After cleanup, `artifacts.path` points at nothing and plan vs built cannot be shown. Unless the branch is merged first, the only record left is the DB. No source says what task detail shows for a cleaned-up task. See [[Task Detail Open Questions]].
+> [!check] Cleanup keeps a copy (decided 2026-12-09)
+> Artifacts live inside the worktree, and **Clean up workspace** removes the folder. When a run ends, Lamproom copies its artifacts into the run's own folder in `runs/` (`<run folder>/artifacts/`), and the run page and the Artifacts page read that copy once the worktree is gone. Runs that ended before the copy existed show as lost. See [[Task Detail Open Questions]].
 
 ## Related
 

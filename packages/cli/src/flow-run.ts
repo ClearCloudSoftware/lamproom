@@ -25,7 +25,7 @@ import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } f
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
 import { budgetState, monthName, monthOf, nextMonthName, usd } from './budget.ts';
-import { listRuns } from './flow-logs.ts';
+import { keepArtifacts, listRuns } from './flow-logs.ts';
 import { addMemories, readMemories, recall, runNotes } from './memory.ts';
 import { recordVersion } from './flow-versions.ts';
 import type { FlowVersion } from './flow-versions.ts';
@@ -1547,6 +1547,13 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   }
 
   const status = ended ?? (stopAsked ? 'stopped' : 'paused');
+  // Every end, pause included: a paused run's workspace can be cleaned. A failed copy never changes the run's result.
+  // ponytail: a crash never gets here and makes no copy; the next end of a `--resume` makes it. No copy back on --resume.
+  try {
+    keepArtifacts(d.artifactsDir, d.runDir);
+  } catch (e) {
+    print(`-- warning: the artifacts were not kept in the run folder: ${why(e)}`);
+  }
   // Only a run that ended done commits, on the host: from its declared artifacts and the answers it collected.
   if (status === 'done') {
     try {

@@ -470,7 +470,7 @@ function CleanStage({ r, folder, landed }: { r: Review; folder: string; landed?:
           <div>
             <span className="lbl">goes</span>
             <p>
-              <b>{r.row.path}</b> the folder, with the artifacts in its .lamproom/ (brief, plan, review); they were never committed
+              <b>{r.row.path}</b> the folder, with the artifacts in its .lamproom/ (brief, plan, review); they were never committed; the run keeps a copy of its artifacts in runs/
             </p>
             <p>
               <b>{r.row.branch}</b>{' '}

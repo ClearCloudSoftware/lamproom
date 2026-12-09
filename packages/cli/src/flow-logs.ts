@@ -2,7 +2,7 @@
  * The flow designer's view of lr-run-flow's run folders: `runs/<stamp>-<flow>/`, each with its pinned `flow.json`,
  * its `state.json`, and one `<NNN>-<step>.jsonl` log per step run, a line per event as the adapter emitted it.
  */
-import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
 import type { Question } from '../../core/src/hitl/question.ts';
@@ -249,25 +249,47 @@ function pinOf(runsDir: string, name: string): Pin | undefined {
   return ok ? pin : undefined;
 }
 
-/** A run's artifacts in step order (those no step makes last, then by type); undefined when its folder is gone. */
-function artifactsOf(pin: Pin): ArtifactView[] | undefined {
-  let files: string[];
+/** The top-level regular `*.md` files of `dir`, never a link (the page would show its target); undefined when `dir` is missing. */
+function artifactFiles(dir: string): { name: string; file: string; at: Stats }[] | undefined {
+  let names: string[];
   try {
-    files = readdirSync(pin.artifactsDir);
+    names = readdirSync(dir);
   } catch {
     return undefined; // missing, or deleted while we read
   }
+  return names
+    .filter((f) => f.endsWith('.md'))
+    .flatMap((name) => {
+      const file = join(dir, name);
+      const at = lstatSync(file, { throwIfNoEntry: false });
+      return at?.isFile() ? [{ name, file, at }] : [];
+    });
+}
+
+/**
+ * Copies a run's artifacts into `<runDir>/artifacts/`, overwriting, so cleaning up its workspace doesn't delete the only
+ * copy. The same files the page lists: an agent wrote them, so a link is skipped, never followed.
+ */
+export function keepArtifacts(artifactsDir: string, runDir: string): void {
+  const files = artifactFiles(artifactsDir);
+  if (!files?.length) return;
+  const kept = join(runDir, 'artifacts');
+  mkdirSync(kept, { recursive: true });
+  // ponytail: no size limit, so a big artifacts folder is copied whole; cap it here if one ever is.
+  for (const f of files) copyFileSync(f.file, join(kept, f.name));
+}
+
+/** A run's artifacts in step order (those no step makes last, then by type): its live folder, else the copy in its run folder; undefined when both are gone. */
+function artifactsOf(pin: Pin, runDir: string): ArtifactView[] | undefined {
+  const files = artifactFiles(pin.artifactsDir) ?? artifactFiles(join(runDir, 'artifacts'));
+  if (!files) return undefined;
   const { flow, steps } = pin.config;
   const order = (a: ArtifactView) => (a.by ? flow.steps.findIndex((s) => s.id === a.by) : flow.steps.length);
   return files
-    .filter((f) => f.endsWith('.md'))
-    .flatMap((f) => {
-      const file = join(pin.artifactsDir, f);
-      const at = lstatSync(file, { throwIfNoEntry: false });
-      if (!at?.isFile()) return []; // never a link: the page would show its target
-      const type = f.slice(0, -3);
+    .map(({ name, file, at }): ArtifactView => {
+      const type = name.slice(0, -3);
       const by = flow.steps.find((s) => s.produces?.includes(type))?.id;
-      return [{ type, file, bytes: at.size, by, kind: by ? steps[by]?.kind : undefined, modifiedAt: at.mtimeMs }];
+      return { type, file, bytes: at.size, by, kind: by ? steps[by]?.kind : undefined, modifiedAt: at.mtimeMs };
     })
     .sort((a, b) => order(a) - order(b) || a.type.localeCompare(b.type));
 }
@@ -367,7 +389,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     runs,
     spentUsd: cost(runs),
     wastedUsd: cost(runs.filter((r) => r.wasted)),
-    artifacts: artifactsOf(pin) ?? [],
+    artifacts: artifactsOf(pin, dir) ?? [],
     ...(patch && { patch }),
     waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl')) as FlowLine[]),
   };
@@ -376,7 +398,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
 /** The artifact `type` of run `name`, read for the page, `cut` when the file is over `ARTIFACT_MAX_BYTES`; undefined unless the run pinned an artifact of that type. */
 export function readArtifact(runsDir: string, name: string, type: string): { text: string; cut: boolean } | undefined {
   const pin = pinOf(runsDir, name);
-  const a = pin && artifactsOf(pin)?.find((x) => x.type === type);
+  const a = pin && artifactsOf(pin, join(runsDir, name))?.find((x) => x.type === type);
   if (!a) return undefined;
   const text = readPlain(a.file, ARTIFACT_MAX_BYTES);
   // The size on disk, not the text's: a byte that isn't UTF-8 reads as a 3-byte U+FFFD.
@@ -394,7 +416,7 @@ export function listArtifacts(runsDir: string, owned: (folder: string) => boolea
     if (!owned(r.folder)) continue;
     const pin = pinOf(runsDir, r.name);
     if (!pin) continue; // not a pin the page can read: skipped, not "gone"
-    const found = artifactsOf(pin);
+    const found = artifactsOf(pin, join(runsDir, r.name));
     if (!found) {
       if (!LIVE.has(r.status)) gone++; // a live run's folder can be missing for a moment (not made yet, or reset): not lost
     }

@@ -326,6 +326,33 @@ test('a manual step asks Done or Not done; Done passes, and the note is its outp
   assert.equal(state().runs.find((r) => r.step === 'sign-off')?.costUsd, 0);
 });
 
+test('a run that ends keeps a copy of its artifacts in its run folder, and never copies a link', async () => {
+  const { out, deps, runDir, base } = setup(MANUAL);
+  writeFileSync(join(base, 'outside.md'), 'private');
+  deps.answer = async () => {
+    const { artifactsDir } = JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8'));
+    symlinkSync(join(base, 'outside.md'), join(artifactsDir, 'linked.md')); // an agent can write the artifacts folder
+    return { done: 'pass', note: 'signed' };
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const { artifactsDir } = JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8'));
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'sign_off.md'), 'utf8'), readFileSync(join(artifactsDir, 'sign_off.md'), 'utf8'));
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'notes.md'), 'utf8'), readFileSync(join(artifactsDir, 'notes.md'), 'utf8'));
+  assert.ok(!existsSync(join(runDir, 'artifacts', 'linked.md')), 'a link is not copied');
+  assert.ok(!out.some((l) => l.includes('were not kept')), out.join('\n'));
+});
+
+test('a run whose copy fails still ends with its own result, and says so', async () => {
+  const { out, deps, runDir } = setup(MANUAL);
+  deps.answer = async () => {
+    writeFileSync(join(runDir, 'artifacts'), 'a file where the folder goes');
+    return { done: 'pass', note: 'signed' };
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.some((l) => l.startsWith('-- warning: the artifacts were not kept in the run folder: ')), out.join('\n'));
+  assert.ok(out.some((l) => l.startsWith('-- flow done:')), out.join('\n'));
+});
+
 test('Not done reworks the target, which reads the note', async () => {
   const { out, deps, script, state } = setup(MANUAL);
   const says = [{ done: 'fail', note: 'the notes are thin' }, { done: 'pass', note: 'better' }];
@@ -875,6 +902,7 @@ test('a Pause while a manual step waits ends paused, and --resume asks it again'
   assert.equal(state().steps['sign-off'].state, 'running');
   assert.ok(!out.some((l) => l.includes('run failed') || l.includes('sign-off attempt 1: failed')), out.join('\n'));
   assert.equal(state().steps['sign-off'].gate, undefined);
+  assert.ok(existsSync(join(runDir, 'artifacts', 'notes.md')), 'a paused run keeps its artifacts too');
   when(() => open().length > 0, () => writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ done: 'pass', note: 'signed' })));
   assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
   assert.equal(state().status, 'done');

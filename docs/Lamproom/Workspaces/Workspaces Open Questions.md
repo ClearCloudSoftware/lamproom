@@ -61,6 +61,9 @@ Guide: *"Removes the branch and the folder."* `07` `destroy` runs only `git work
 `destroy` takes `force`. Git refuses to remove a worktree with uncommitted or untracked files *(git behaviour)*. No source says whether Lamproom forces, warns, or refuses. → [[Cleaning Up A Workspace]]
 
 ### 14. Artifacts after cleanup
+
+**Decided 2026-12-09:** the run keeps a copy in its run folder when it ends. The question below is the earlier one.
+
 Artifacts live in the worktree; `artifacts.path` dangles afterwards. → [[Task Detail Open Questions]] #14, [[Task Storage On Disk]]
 
 ### 15. No record of cleanup

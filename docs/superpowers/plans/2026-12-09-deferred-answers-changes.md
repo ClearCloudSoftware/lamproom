@@ -45,3 +45,7 @@ In draft mode, an AI step that sets no `timeout_minutes` stops after 30 minutes 
 ## C2
 
 If the database cannot record a version, Save and a new flow still write the file, and the notice says "saved, but no version was recorded". The next save that works puts that text in History.
+
+## C3
+
+When a run ends (a pause too), Lamproom copies its artifacts into the run's own folder, so cleaning up a workspace no longer deletes them. Runs that ended before this still show as lost.

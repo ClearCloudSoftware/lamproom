@@ -122,16 +122,6 @@ More a reminder than a question. Before a packaged app or a published Docker ima
 
 My Pick: let's talk about this in more detail as later i want to also monetize this app somehow
 
-### 14. Cleaning up a workspace deletes the run's artifacts
-
-Artifacts, the reports and files a run produces, live in the task's workspace. Clean up the workspace and they're deleted with it.
-
-- **a.** Copy them into the run's own folder when the run ends, so they stay.
-- **b.** Read them back from the task's git branch.
-- **c.** Leave it.
-
-**Claude's pick: a.** It's cheap, and the run's record stays whole. More: [[#Artifacts page]] item 1.
-My Pick: a
 ### 15. When a resumed run fails, should Retry remember your answers?
 
 A run asked you something, you answered, it carried on, and then it failed. Today **Retry** starts that step from scratch, and you answer everything again.
@@ -530,12 +520,12 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 
 Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-artifacts-design.md`. Left open:
 
-1. **Artifacts go with their workspace.** Cleaning up a workspace deletes `.lamproom/<run>/` with it, and the page only counts such runs. Open question: keep a copy, read them from the branch, or leave it?
 2. **Compare has no diff.** Two runs' plans are read side by side, not diffed.
 3. **No type filter.**
 4. **Mermaid blocks show as code.** The docs page draws them; artifacts don't.
 6. **Nested projects on the project page.** Its run list and the rail's counts use `inProject`, a prefix test, so they include a nested project's runs; the Artifacts page uses `ownerOf` and doesn't.
 7. **The renderer leans on marked's internals.** `renderArtifact` resets marked 16.4.2's `escaped` flag on text tokens (`walkTokens`), because text after an inline `<pre>`, `<code>`, `<kbd>` or `<script>` comes out raw otherwise. A `marked` upgrade needs the spike again.
+8. **The kept copy is the run's last end, and only the artifacts.** A resume after a cleanup writes into a new, empty artifacts folder and doesn't copy the kept files back, so its earlier inputs show as missing. `.parked/` notes aren't copied, so a replay after a cleanup can't read them. While the live folder exists it wins, even if someone edited it by hand later. The copy has no size limit (`keepArtifacts`, `packages/cli/src/flow-logs.ts`).
 
 ## Skills library
 
