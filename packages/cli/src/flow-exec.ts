@@ -15,6 +15,8 @@ import { inside } from './flow-config.ts';
 import type { ManualStep } from './flow-config.ts';
 import type { Answerer } from './ask/broker.ts';
 import type { Adapter, RunConfig } from './config.ts';
+import { choicesOf } from './memory.ts';
+import type { Choice } from './memory.ts';
 import { SECRET_NAME } from './secrets.ts';
 import { openLog, streamRun, summaryLines, withAsking, WITHDRAWN, WITHDRAWN_QUEUED } from './run.ts';
 import type { Log } from './run.ts';
@@ -86,6 +88,8 @@ export interface ExecContext {
   onInterrupt(): void;
   /** Live agent runs' temp folders, for a host that must exit before their runs end. */
   temps?: Set<string>;
+  /** The choices a person made, and a manual step's note: Lamproom's own record of them, which memory is written from. Absent: none kept. */
+  keep?(choices: Choice[]): void;
   /** The project's recalled memory for an attempt of `step` (prompt part 7), from its task and prompt; absent when memory is off. */
   recall?(step: string, query: string): string | undefined;
   /** OpenCode config a step's model needs beyond the step's own (`models.ts`), for where the step runs and its proxy's routes; absent: none. */
@@ -328,6 +332,7 @@ export function execManual(step: ManualStep, run: RunCommand, produces: string[]
         }
       }
       if (unsaved) return finish({ costUsd: 0, error: unsaved });
+      if (note.trim()) ctx.keep?.([{ step: run.step, ask: 'note', text: note.trim() }]);
       finish({ costUsd: 0, outcome: a.done === 'pass' ? 'pass' : 'fail', ...(note.trim() && { reason: note.trim() }) }, note);
     },
     (e: unknown) => {
@@ -384,6 +389,8 @@ export function execAi(
   let broker: Awaited<ReturnType<typeof startBroker>> | undefined;
   /** The agent's batches still waiting for an answer, on screen or queued, each with its park timer. */
   const open = new Map<number, NodeJS.Timeout>();
+  /** Those batches' questions, which an answer's choices are read against; dropped when the batch is answered, withdrawn, parked or failed. */
+  const asked = new Map<number, Question[]>();
   const notes = join(ctx.artifactsDir, '.parked', `${runName(run)}.md`);
   /** Set once parked: the questions the run waits on. `graceStopped`: the agent took too long to save its place. */
   let parkedQs: Question[] | undefined;
@@ -409,6 +416,7 @@ export function execAi(
   const closed = (batch: number) => {
     clearTimeout(open.get(batch));
     open.delete(batch);
+    asked.delete(batch);
   };
   /** Withdraws the owner's open approval questions once the run is stopped or over. */
   const approving = new AbortController();
@@ -450,10 +458,17 @@ export function execAi(
         broker = await startBroker(token ? { token } : askAddress(hostDir ?? tmp), ctx.answer, {
           onQuestion: (questions, batch) => {
             quietly('question', { batch, questions });
+            asked.set(batch, questions);
             open.set(batch, setTimeout(park, opts.parkAfterMs ?? PARK_AFTER_MS));
           },
           onAnswer: (answers, batch) => {
+            const qs = asked.get(batch) ?? [];
             closed(batch);
+            try {
+              ctx.keep?.(choicesOf(run.step, qs, answers));
+            } catch {
+              // the broker's reply to the agent must not wait on the record
+            }
             quietly('answer', { batch, answers });
           },
           onWithdrawn: (batch, shown) => {

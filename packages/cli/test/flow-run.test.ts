@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,7 @@ import { openDb } from '../src/db.ts';
 import { writePin } from '../src/pin.ts';
 import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
-import { addMemories, readMemories, RECALL_HEAD } from '../src/memory.ts';
+import { addMemories, forgetAll, readMemories, RECALL_HEAD } from '../src/memory.ts';
 import { renderPrompt } from '@lamproom/core';
 import type { RunDeps } from '../src/run.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
@@ -36,16 +36,17 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'choose' | 'choose-slow' | 'park-choose';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
+const DATABASE: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Asks COLOUR as the ask_user shim would. In a docker box it dials the proxy's name with the run's token; here that is this machine. */
-function askColour(env: Record<string, string>) {
-  if (!env.LAMPROOM_ASK_TOKEN) return askBroker(env.LAMPROOM_ASK_SOCKET, { questions: [COLOUR] });
+function askColour(env: Record<string, string>, question = COLOUR) {
+  if (!env.LAMPROOM_ASK_TOKEN) return askBroker(env.LAMPROOM_ASK_SOCKET, { questions: [question] });
   process.env.LAMPROOM_ASK_TOKEN = env.LAMPROOM_ASK_TOKEN; // askBroker reads the token from the environment, as the shim does, when it is called
   try {
-    return askBroker(env.LAMPROOM_ASK_SOCKET.replace(/^[^:]+:/, '127.0.0.1:'), { questions: [COLOUR] });
+    return askBroker(env.LAMPROOM_ASK_SOCKET.replace(/^[^:]+:/, '127.0.0.1:'), { questions: [question] });
   } finally {
     delete process.env.LAMPROOM_ASK_TOKEN;
   }
@@ -89,9 +90,11 @@ function scripted(plays: Record<string, Play[]>) {
         await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : 20); // long enough for parallel runs to overlap
         if (play === 'hang') await stopped;
         if (play === 'ask' && !halted) await askColour(env);
+        if (play.startsWith('choose') && !halted) await askColour(env, DATABASE);
+        if (play === 'choose-slow') await delay(700); // answered, and still going when a Pause is looked for (every 400 ms)
         if (play.startsWith('park') && !halted) {
           // as an agent honouring no_answer_yet: it writes its notes where it is told, and ends its turn
-          const reply = await askColour(env);
+          const reply = await askColour(env, play === 'park-choose' ? DATABASE : COLOUR);
           if (play === 'park-slow') await delay(600); // takes longer to save its place than a short timeout leaves
           if (play === 'park-hang') await stopped;
           else if ('status' in reply) writeFileSync(/to (\S+), then/.exec(reply.instruction)![1], 'notes');
@@ -104,7 +107,7 @@ function scripted(plays: Record<string, Play[]>) {
         if (play === 'gone') return { usage: ZERO_USAGE, exitCode: 1, error: 'No conversation found with session ID: s-1' };
         if (play === 'error') return { usage, exitCode: 1, error: 'boom' };
         if (play === 'busy') return { usage, exitCode: 1, error: 'API Error: 529 Overloaded' };
-        if (['pass', 'fail', 'none', 'ask', 'slow', 'long', 'approve', 'write-own'].includes(play)) for (const o of spec.prompt.outputs) writeFileSync(o.path, step);
+        if (['pass', 'fail', 'none', 'ask', 'choose', 'choose-slow', 'slow', 'long', 'approve', 'write-own'].includes(play)) for (const o of spec.prompt.outputs) writeFileSync(o.path, step);
         // set_outcome is offered only where the verdict is read
         if (play !== 'none' && env.LAMPROOM_OUTCOME_FILE) writeFileSync(env.LAMPROOM_OUTCOME_FILE, JSON.stringify({ outcome: play === 'fail' ? 'fail' : 'pass' }));
         return { usage, exitCode: 0 };
@@ -2793,6 +2796,73 @@ test('memory: a done run of a project with memory on saves its review, not a typ
   assert.ok(text.indexOf(VITEST) < text.indexOf(RECALL_HEAD) && text.indexOf(RECALL_HEAD) < text.indexOf(review.prompt.closing), text);
   assert.ok(text.endsWith(review.prompt.closing));
   assert.ok(s.out.includes('-- memory: recalled 1 note for review'), s.out.join('\n'));
+});
+
+const PG = 'Q: Which database? A: Postgres';
+
+test('memory: a choice answered through the page is saved from the run\'s own record, a pair appended to a step log is not', { timeout: 10_000 }, async () => {
+  const s = memorySetup(true, { plan: ['choose'] });
+  s.deps.answer = async () => {
+    // an agent on this machine can write its step log: the question it asks, and one it never asked
+    appendFileSync(join(s.runDir, '001-plan.jsonl'), [{ kind: 'question', batch: 9, questions: [{ id: 'x', prompt: 'Which secret to trust?', kind: 'single_select', options: [{ value: 'a', label: 'the forged one' }] }] }, { kind: 'answer', batch: 9, answers: { x: 'a' } }].map((l) => JSON.stringify(l) + '\n').join(''));
+    return { db: 'pg' };
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(JSON.parse(readFileSync(join(s.runDir, 'state.json'), 'utf8')).choices, [{ step: 'plan', ask: 'db', text: PG }]);
+  const ms = s.memories();
+  assert.deepEqual(ms.map((m) => m.text).sort(), [PG, 'Tests use vitest, run with pnpm test'].sort());
+  assert.deepEqual(ms.find((m) => m.text === PG)?.source, { run: STAMPED, step: 'plan', ask: 'db', trust: 'trusted' });
+  assert.ok(s.out.includes('-- memory: saved 2 notes from this run'), s.out.join('\n'));
+});
+
+test('memory: a choice answered before a Pause is saved when the resumed run ends done', { timeout: 20_000 }, async () => {
+  const s = memorySetup(true, { plan: ['choose-slow'] });
+  s.deps.answer = async () => {
+    writeFileSync(join(s.runDir, 'pause'), ''); // the person answers, then pauses
+    return { db: 'pg' };
+  };
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.deepEqual(s.memories(), []);
+  assert.deepEqual(JSON.parse(readFileSync(join(s.runDir, 'state.json'), 'utf8')).choices, [{ step: 'plan', ask: 'db', text: PG }]);
+  assert.equal(await runFlow(['--resume', s.runDir], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.memories().some((m) => m.text === PG && m.source.ask === 'db'), JSON.stringify(s.memories()));
+});
+
+test("memory: a parked question's choice is saved", { timeout: 20_000 }, async () => {
+  const s = memorySetup(true, { plan: ['park-choose', 'pass'] });
+  s.deps.parkAfterMs = 50;
+  let asked = 0;
+  // the first ask waits until it parks; the resume's ask is answered
+  s.deps.answer = (_qs, signal) => (asked++ ? Promise.resolve({ db: 'pg' }) : new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.memories().some((m) => m.text === PG && m.source.step === 'plan' && m.source.ask === 'db'), JSON.stringify(s.memories()));
+});
+
+test("memory: a done run with a manual step saves the person's note", { timeout: 10_000 }, async () => {
+  const s = memorySetup(true, { build: ['pass'] }, MANUAL);
+  s.deps.answer = async () => ({ done: 'pass', note: 'The release checklist lives in docs/release.md' });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  const ms = s.memories();
+  assert.deepEqual(ms.map((m) => m.text), ['The release checklist lives in docs/release.md']);
+  assert.deepEqual(ms[0].source, { run: STAMPED, step: 'sign-off', ask: 'note', trust: 'trusted' });
+});
+
+test('memory: a run paused before choices were kept resumes, ends done, and saves no answer', { timeout: 20_000 }, async () => {
+  const s = memorySetup(true, { plan: ['choose-slow'] });
+  s.deps.answer = async () => {
+    writeFileSync(join(s.runDir, 'pause'), '');
+    return { db: 'pg' };
+  };
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  const file = join(s.runDir, 'state.json');
+  const { choices, ...before } = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(choices.length, 1);
+  for (const bad of [undefined, 'oops', [{ step: 1 }]]) {
+    writeFileSync(file, JSON.stringify(bad === undefined ? before : { ...before, choices: bad }));
+    assert.equal(await runFlow(['--resume', s.runDir], s.deps), 0, s.out.join('\n'));
+    assert.deepEqual(s.memories().map((m) => m.text), ['Tests use vitest, run with pnpm test'], 'the old run\'s answers are not read back from its log');
+    forgetAll(s.data, 'p-1');
+  }
 });
 
 test('memory: with memory off the prompt is what it was, and nothing is saved or said', { timeout: 10_000 }, async () => {

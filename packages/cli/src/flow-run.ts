@@ -26,7 +26,8 @@ import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
 import { budgetState, monthName, monthOf, nextMonthName, usd } from './budget.ts';
 import { keepArtifacts, listRuns } from './flow-logs.ts';
-import { addMemories, readMemories, recall, runNotes } from './memory.ts';
+import { addMemories, choicesOf, readMemories, recall, RUN_MAX, runNotes } from './memory.ts';
+import type { Choice } from './memory.ts';
 import { recordVersion } from './flow-versions.ts';
 import type { FlowVersion } from './flow-versions.ts';
 import { openRunQueue, type RunQueue } from './run-queue.ts';
@@ -919,7 +920,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     if (pin !== text) writePin(dataDir, runDir, pin);
     // The maps a worktree's box reads are the base repo's, as they are now: the pin holds the agents' line, not the mount.
     const mapsDir = config.sandbox?.runtime === 'docker' ? knowledgeFor(now, config, dataDir).mount : undefined;
-    return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(mapsDir && { mapsDir }),...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
+    return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, choices: ChoicesSchema.parse((parsed as { choices?: unknown }).choices), maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(mapsDir && { mapsDir }),...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
   } finally {
     releaseLock(lockPath);
     await proxy?.close();
@@ -935,6 +936,9 @@ const StateSchema = z.object({
   steps: z.record(z.string(), z.unknown()),
   runs: z.array(z.object({ id: z.number(), step: z.string(), live: z.boolean(), costUsd: z.number().min(0).nullable() })),
 });
+
+/** The choices a paused run kept (see `drive`). Missing or not this shape (a run paused before they were kept; a file edited) is none: it never refuses a resume. */
+const ChoicesSchema = z.array(z.object({ step: z.string(), ask: z.string(), text: z.string() })).catch([]);
 
 /** What the runs cost, as far as their providers reported it. */
 const sumCost = (runs: FlowState['runs']) => runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
@@ -1019,6 +1023,8 @@ interface Drive {
   mapsDir?: string;
   /** Its project's monthly cap; none when the project has none, or the run goes past it (`--over-project-budget`). */
   project?: ProjectCap;
+  /** The choices and manual notes the run kept before it was paused, from its state.json; none for a run paused before they were kept. */
+  choices?: Choice[];
 }
 
 /** Feeds the engine from `first` until the flow ends or waits on a person, and resolves with the exit code. */
@@ -1124,7 +1130,17 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       return undefined;
     }
   };
+  /**
+   * What a person chose in this run and wrote at its manual steps: Lamproom's own record, saved in state.json, and the
+   * only source of the run's answers in memory (never a step log). The first RUN_MAX; a later one is left out, as the
+   * notes of a run are.
+   */
+  const choices: Choice[] = (d.choices ?? []).slice(0, RUN_MAX);
+  const keep = (more: Choice[]) => {
+    for (const c of more) if (choices.length < RUN_MAX) choices.push(c);
+  };
   const ctx: ExecContext = {
+    keep,
     recall: recallFor,
     artifactsDir: d.artifactsDir,
     logDir: d.runDir,
@@ -1175,7 +1191,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const abort = new AbortController();
     parkAsks.set(c.run, abort);
     ask(c.questions, abort.signal, `-- ${c.step} asks:`)
-      .then((answers) => post({ type: 'answered', run: c.run, answers }))
+      .then((answers) => {
+        keep(choicesOf(c.step, c.questions, answers)); // before the post, whose save writes it
+        post({ type: 'answered', run: c.run, answers });
+      })
       .catch((e) => {
         if (abort.signal.aborted) return;
         if ((e as Error).name === 'ExitPromptError') interrupt();
@@ -1246,7 +1265,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     if (!existsSync(pin)) writePin(d.dataDir, d.runDir, d.pinned);
     const file = join(d.runDir, 'state.json');
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n');
+    writeFileSync(tmp, JSON.stringify({ ...state, choices }, null, 2) + '\n');
     renameSync(tmp, file);
     const held = readLock(d.lockPath);
     if (held === undefined) {
@@ -1588,7 +1607,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       const m = memoryOf();
       if (m) {
         const steps = config.flow.steps.map((s) => ({ id: s.id, ai: config.steps[s.id].kind === 'ai', produces: s.produces }));
-        const { notes, refused } = runNotes({ run: basename(d.runDir), runDir: d.runDir, artifactsDir: d.artifactsDir, trust: m.trust, steps });
+        const { notes, refused } = runNotes({ run: basename(d.runDir), artifactsDir: d.artifactsDir, trust: m.trust, choices, steps });
         const n = addMemories(d.dataDir, m.id, notes, now());
         print(`-- memory: saved ${plural(n, 'note')} from this run${refused ? ` (${refused} left out: invisible characters, or what looks like a secret)` : ''}`);
       }

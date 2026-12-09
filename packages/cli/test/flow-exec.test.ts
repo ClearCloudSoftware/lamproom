@@ -8,7 +8,8 @@ import { askBroker, SHIM_ENTRY } from '@lamproom/ask-user';
 import { startBroker } from '../src/ask/broker.ts';
 import { dockerExecHost, hostExecHost, openRunProxy } from '@lamproom/adapters';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
-import type { AgentProvider, AskReply, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
+import type { AgentProvider, AskReply, ExecHost, NormalizedEvent, Question, RunCommand, RunResult, RunSpec } from '@lamproom/core';
+import type { Choice } from '../src/memory.ts';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
 import { artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
@@ -653,6 +654,51 @@ test('a question no one could answer leaves no park time running: a later questi
   const end = await execAi(aiConfig(s.folder), PLAN, [], s.ctx, { parkAfterMs: 50 }).ended;
   assert.deepEqual(replies, [{ error: nobody }, { error: nobody }]);
   assert.equal(end.parked, undefined);
+});
+
+test('execAi keeps the choices of each answered batch, and nothing of a withdrawn one', async () => {
+  const DB: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
+  const TYPED: Question = { id: 'name', prompt: 'Name it?', kind: 'text' };
+  const provider: AgentProvider = {
+    id: 'fake',
+    capabilities: new Set(),
+    resolveModel: (m) => m,
+    listModels: async () => [],
+    launch: (spec) => {
+      const socket = spec.tools?.find((x) => x.name === 'lamproom')?.env?.LAMPROOM_ASK_SOCKET ?? '';
+      const result = (async (): Promise<RunResult> => {
+        await askBroker(socket, { questions: [DB, TYPED] });
+        await askBroker(socket, { questions: [TYPED] });
+        askBroker(socket, { questions: [DB] }).catch(() => {}); // never waited for: the agent ends, and the batch is withdrawn
+        await new Promise((r) => setTimeout(r, 50));
+        return { usage: { ...ZERO_USAGE, costUsd: 0.1 }, exitCode: 0 };
+      })();
+      async function* events(): AsyncGenerator<NormalizedEvent> {
+        await result;
+      }
+      return { sessionId: Promise.resolve('s'), pid: Promise.resolve(-1), events: events(), result, stop: () => {} };
+    },
+  };
+  const kept: Choice[][] = [];
+  let calls = 0;
+  const s = stepSetup({
+    makeProvider: () => provider,
+    keep: (c) => kept.push(c),
+    // the third batch is on screen when the agent ends: its answer comes after the withdrawal
+    answer: (_qs, signal) => (++calls < 3 ? Promise.resolve({ db: 'pg', name: 'x' }) : new Promise((resolve) => signal.addEventListener('abort', () => resolve({ db: 'pg' })))),
+  });
+  await execAi(aiConfig(s.folder), PLAN, [], s.ctx).ended;
+  assert.deepEqual(kept, [[{ step: 'plan', ask: 'db', text: 'Q: Which database? A: Postgres' }], []]); // a typed answer is no choice; a withdrawn batch is not kept
+});
+
+test('execManual keeps its note as a choice with ask note, and nothing for an empty note', async () => {
+  const kept: Choice[][] = [];
+  const noted = stepSetup({ keep: (c) => kept.push(c), answer: async () => ({ done: 'pass', note: '  The release checklist lives in docs/release.md  ' }) });
+  await execManual({ kind: 'manual', instructions: 'Sign it off' }, RUN, [], noted.ctx).ended;
+  assert.deepEqual(kept, [[{ step: 'check', ask: 'note', text: 'The release checklist lives in docs/release.md' }]]);
+  const empty = stepSetup({ keep: (c) => kept.push(c), answer: async () => ({ done: 'fail', note: ' ' }) });
+  await execManual({ kind: 'manual', instructions: 'Sign it off' }, RUN, [], empty.ctx).ended;
+  assert.equal(kept.length, 1);
 });
 
 test('processStart reads a start time with PowerShell on Windows, and ps elsewhere', () => {

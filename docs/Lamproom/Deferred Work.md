@@ -247,7 +247,7 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 
 ### Run folder trust
 
-- **`state.json` is unsigned.** It holds each gate's decision and each step's attempts, so whoever can write a run folder can mark a gate passed. Today only host processes can: a box never sees `runs/`. Sign it as `flow.json` is, if a box ever gets near the runs folder.
+- **`state.json` is unsigned.** It holds each gate's decision, each step's attempts and the run's `choices` (what project memory is written from), so whoever can write a run folder can mark a gate passed. Today only host processes can: a box never sees `runs/`. Sign it as `flow.json` is, if a box ever gets near the runs folder.
 - **The `flow.json` signature covers its text only, not the run it belongs to.** A signed `flow.json` and `flow.json.sig` copied in from another run are accepted. Sign the run's name together with the text.
 - **Two readers trust an unsigned `flow.json`.** `runFolders` in `packages/cli/src/workspace-git.ts` reads `config.folder` to decide whether a workspace counts as in use, and `packages/cli/src/flow-logs.ts` reads `pin.artifactsDir`, which decides which folder's `.md` files the artifact route serves. Check the signature there too, or take the values from somewhere a box cannot write.
 - **A box can forge the project lock.** It can write `<folder>/.lamproom/lock` with any `runDir`, and a later run's stale-lock cleanup (`stopLeftovers`) reads pid logs from that folder and can signal a process group. This was true before the signed runs; the lock lives in a folder the box writes.
@@ -315,7 +315,6 @@ Minor problems the review found and that were left unfixed.
 From [[Project Memory Handoff]]. m-numbers refer to its *Review*.
 
 - **Keyword stuffing wins recall** (m3): ranking is a raw count of shared words, so a hostile note listing many common words still ranks first. A recall takes at most three notes from one run, so one run can no longer crowd the rest out; bm25 ranking waits for FTS5.
-- **Forged answers** (m5): a Trusted agent's shell can write its step logs, so a forged question and choice is saved as *your answer*.
 - **Keyword recall is crude.** No stemming (`test` and `tests` are different words), no synonyms, and a long preamble matches broadly. Fine for 500 short notes; Mem0 or FTS5 is the upgrade, and FTS5 is now one table away: the notes are rows of `memories` in `lamproom.db`.
 - **There's no measure of whether memory pays** (Measuring Memory Payoff): no inbox-repeats meter, and part 7's tokens are billed inside the run.
 ## Slack escalation
@@ -549,7 +548,7 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
 16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
-18. **A manual step's note is saved to project memory** as a non-agent step's output (`ai: false`) with an artifact; whether it should be is not decided. A failed manual run has no fingerprint, so the same **Not done** twice never escalates as *failed the same way twice*.
+18. **A failed manual run has no fingerprint**, so the same **Not done** twice never escalates as *failed the same way twice*.
 19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
 21. **A retry prints "waits its turn" again for each of its runs**.
