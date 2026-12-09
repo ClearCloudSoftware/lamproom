@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -255,6 +255,23 @@ test('a save whose version cannot be recorded still writes the file, with a warn
   assert.ok(second.ok, JSON.stringify(second));
   assert.equal(second.file.warning, undefined);
   assert.deepEqual(listVersions(data, path).map((v) => [v.version, v.by]), [[2, 'designer'], [1, 'disk']]);
+});
+
+test('a save whose file write fails is an error, never a warning', (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) return t.skip('chmod does not stop this writer here');
+  const dir = flowProject(DELIVERY);
+  const path = join(dir, 'a.yaml');
+  writeFileSync(path, DELIVERY);
+  const file = readFlow(dir, 'a')!;
+  const d = parse(file.text) as Draft;
+  d.budget_usd = 3;
+  chmodSync(path, 0o444);
+  try {
+    assert.throws(() => saveFlow(dir, 'a', d, file.version, undefined, mkdtempSync(join(tmpdir(), 'lr-data-'))), /EACCES/);
+  } finally {
+    chmodSync(path, 0o644);
+  }
+  assert.equal(readFileSync(path, 'utf8'), DELIVERY);
 });
 
 test('without a data folder nothing is recorded, and saved is null', () => {

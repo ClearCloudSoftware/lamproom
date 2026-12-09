@@ -64,7 +64,7 @@ Taken while building, in the order they were made. Each is Claude's call, open t
 | 17 | Picking a **Class** empties **Model**, and typing a model empties **Class** | A step names one or the other | Clearing a typed model does not bring the class back |
 | 18 | A manual step shows its instructions and a `manual` chip on the canvas (3 lines beyond the plan) | The node otherwise read "nothing to do yet" with a model chip | None |
 
-Rulings 12 and 14 wait on your decision, with the alternatives: [[Deferred Work#Run engine open questions]].
+Ruling 12 waits on your decision, with the alternatives: [[Deferred Work#Run engine open questions]].
 
 ## Tests and what was not checked
 
