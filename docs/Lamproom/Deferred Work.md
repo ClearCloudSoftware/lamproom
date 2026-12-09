@@ -45,27 +45,6 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 
 Everything Claude can't settle alone, in plain words, sorted on 2026-12-08. Answer by number and letter, like "1a 3b 13c", or say "all picks" to take every pick below. Each question links to its entry, which has the details. An answered question goes, and so does its entry once the answer is built.
 
-### 3. A run that pauses over the end of a month: which month pays?
-
-Today a run's whole bill goes to the month it started in. A run that paused on October 31 and resumes on November 2 is refused if October's budget is used up, even though it's November now. The Cost page also puts the whole bill on the run's first day.
-
-- **a.** Keep it.
-- **b.** Count money when it's spent. The resume checks November's budget, and the Cost page spreads the run over the days it ran.
-
-**Claude's pick: b.** That's what anyone expects from a monthly budget. More: [[#Budget open questions]] item 1, [[#Cost page]] item 1 (D-4).
-
-My Pick: b
-
-### 4. After *Start anyway*, should the budget stay out of the way?
-
-When a run hits the monthly budget, you can press *Start anyway*. Today that waves the run through until it next pauses. Only the flow's own budget still limits it.
-
-- **a.** Keep it.
-- **b.** Let it start, but stop and ask again at the next AI call.
-
-**Claude's pick: a.** Asking at every AI call would nag you to death. More: [[#Budget open questions]] item 2 (D-5).
-
-My Pick: a
 ### 5. Runs started from the terminal in another folder go missing
 
 `lr-run-flow` started from another folder keeps the run's records there. The app never sees that run: it's not on the runs page or in the inbox, and its money doesn't count toward the budget.
@@ -267,8 +246,6 @@ From [[Project Budget Handoff]]. Decision numbers refer to its *Decisions open t
 
 The final review set these aside as yours to decide.
 
-1. **Which month does a resumed run spend against?** Waiting on D-4. Today, its start month (decision 1). A run that paused on Oct 31 and resumes in November is refused against October's cap until that cap is raised. The alternative is to check a resume against the current month, counting the run's earlier spend in October and its new spend in November.
-2. **Should *Start anyway* lift the cap for the rest of that run?** Waiting on D-5. Today it does: after *anyway*, only the flow's own budget limits that run until it next pauses. The alternative is to let it through and then pause again at the next agent call.
 3. **Should runs outside the app's `runs/` folder count?** Waiting on D-6. A run started from the command line in another folder, without `LAMPROOM_RUNS_DIR`, writes its run folder elsewhere. The app's runs never see it, so they leave its spend out of the cap, and its own cap check misses the app's runs the same way. The runs page never lists it either. The runs folder layout predates this branch.
 
 ### Budget deferred findings
@@ -583,7 +560,6 @@ From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 
 Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/specs/2026-12-06-costs-page-design.md`. Left open:
 
-1. **A run's whole cost counts on the day it started.** A run that paused for days books its later spend on its first day, as the budget books it in its first month (Budget open question 1, D-4).
 3. **Claude's live price is a list price by family.** A Claude model outside `haiku`, `sonnet` and `opus` shows as without a live price, and the burn rate leaves it out. The Pricing Service design is the fix.
 4. **Each poll reads every run folder**, plus the whole log of each live agent run, every 10 s. This is fine at hundreds of runs and logs of a few MB (Budget deferred findings). `/costs` also reads every run's `state.json` for its per-step days, as the cap does. If that gets slow, skip a run that started before the window and whose `state.json` was last written before it: every cost write rewrites that file, and `isDismissed` already relies on its mtime.
 5. **OpenCode's $0 for a model it can't price counts as free**, in spend and in the burn rate. The run warns about it as it ends (`flow-exec.ts`). A rate table, or OpenRouter's own price list, would fix it.

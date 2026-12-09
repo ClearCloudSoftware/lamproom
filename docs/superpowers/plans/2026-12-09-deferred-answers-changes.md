@@ -77,3 +77,7 @@ The Trusted choice on a project's settings page now says that agents run as you 
 ## D1
 
 A step's cost now counts on the day it was spent, not on the day its run started. The Costs page spreads a run that ran over several days across those days, and a project's week figure and month spend use the same days. A run from before this update, or a step with no recorded time, still counts on the day its run started.
+
+## D2
+
+A run you resume in a new month is checked against that month's project budget, not the month it started in, and a refusal there tells you to raise the monthly cap or wait for the next month. What the run spent in an earlier month does not count against the new one. *Start anyway* still lasts until the run next pauses, even if the run crosses into a new month.

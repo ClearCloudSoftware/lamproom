@@ -764,7 +764,7 @@ The **Cost** page (`/costs`, in the rail's All projects scope) shows what your r
 
 ### How it works
 
-- **A run's whole cost counts on the day it started**, in local time, read from its folder name. The project budget counts its month and the project page its last seven days the same way, so the figures agree. A run that pauses for days books its later spend on its first day.
+- **A step run's cost counts on the day it was spent**, in local time. The project budget counts its month and the project page its last seven days the same way, so the figures agree. A run that pauses for days books its later spend on the days it was spent. A step that runs over midnight counts on the day it ended.
 - **Why a step run was wasted** comes from its record:
 
   | Shown as | Record | Cause |

@@ -2484,6 +2484,21 @@ test("another run's spend counts while this one runs", { timeout: 10_000 }, asyn
   assert.ok(s.out.includes("-- the project's budget for October 2026 is spent: $5.10 of $1.00"), s.out.join('\n'));
 });
 
+test("a run that crosses into a new month is checked against that month's spend", { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'), { plan: ['slow'] });
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.5);
+  let clock = new Date(2026, 9, 31, 23, 59);
+  s.deps.now = () => clock;
+  when(() => s.script.timeline.includes('start:plan'), () => {
+    clock = new Date(2026, 10, 1, 0, 1); // the month turns while plan runs; November has its own spend
+    spentRun(s, '2026-11-01T00-00-30-other', 5);
+  });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.deepEqual(s.script.timeline.filter((x) => x.startsWith('start:')), ['start:plan']);
+  assert.ok(s.out.some((l) => l.startsWith("-- the project's budget for November 2026 is spent: $5.")), s.out.join('\n'));
+});
+
 test('no cap: no project budget lines, whatever other runs spent', async () => {
   const s = setup(CHAIN('0'));
   spentRun(s, '2026-10-01T08-00-00-other', 500);
@@ -2491,14 +2506,25 @@ test('no cap: no project budget lines, whatever other runs spent', async () => {
   assert.equal(s.out.filter((l) => l.includes('project budget') || l.includes("project's budget")).length, 0, s.out.join('\n'));
 });
 
-test('a run the cap paused in one month, resumed in the next, is told its month and not to wait', { timeout: 10_000 }, async () => {
+test("a run the cap paused in October, resumed in November, is checked against November's spend", { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'));
+  capProject(s, 1, 'pause');
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n')); // $1.05 in October
+  s.deps.now = () => new Date(2026, 10, 2, 9);
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes('-- project budget: $0.00 of $1.00 spent in November 2026'), s.out.join('\n'));
+});
+
+test("a run resumed in a month whose cap is spent is refused, told to wait for the next month", { timeout: 10_000 }, async () => {
   const s = setup(CHAIN('0'));
   capProject(s, 1, 'pause');
   spentRun(s, '2026-10-01T08-00-00-other', 0.85);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  spentRun(s, '2026-11-01T08-00-00-other', 1.05);
   s.deps.now = () => new Date(2026, 10, 2, 9);
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
-  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: project proj has spent $1.05 of its $1.00 for October 2026, the month this run started; raise its monthly cap in the project settings`]);
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: project proj has spent $1.05 of its $1.00 for November 2026; raise its monthly cap in the project settings, or wait for December 2026`]);
 });
 
 test('a cap raised in the project settings while a run goes applies at once', { timeout: 10_000 }, async () => {
