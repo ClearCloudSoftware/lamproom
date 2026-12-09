@@ -111,7 +111,7 @@ after(() => {
 });
 
 async function open(extra: Partial<RunProxyOptions> = {}): Promise<RunProxy> {
-  const rp = await openRunProxy({ image: IMAGE, packagesDir: PACKAGES, egress: [], credentials: [], models: [], forwards: [], onEvent: () => {}, ...extra });
+  const rp = await openRunProxy({ image: IMAGE, packagesDir: PACKAGES, egress: [], credentials: [], models: {}, claudePrices: [], forwards: [], onEvent: () => {}, ...extra });
   ids.add(rp.id);
   return rp;
 }
@@ -280,7 +280,7 @@ test('onExit hears a proxy that stops on its own, and not the stop close() makes
 
 test('a killed lr-run-flow takes its proxy with it, and the next start prunes the network', { skip: noDocker }, async () => {
   const code = `import { openRunProxy } from ${JSON.stringify(RUN_PROXY)};
-const rp = await openRunProxy({ image: ${JSON.stringify(IMAGE)}, packagesDir: ${JSON.stringify(PACKAGES)}, egress: [], credentials: [], models: [], forwards: [], onEvent() {} });
+const rp = await openRunProxy({ image: ${JSON.stringify(IMAGE)}, packagesDir: ${JSON.stringify(PACKAGES)}, egress: [], credentials: [], models: {}, claudePrices: [], forwards: [], onEvent() {} });
 console.log(rp.id);
 setInterval(() => {}, 1e6);`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });

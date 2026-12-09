@@ -11,9 +11,18 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import type { Socket } from 'node:net';
+import { priceOf, usageOf, usdOf } from './meter.ts';
+import type { Prices } from './meter.ts';
 
 export interface Route {
-  port: number; upstream: string; credential: string; allow: string[]; models?: string[];
+  port: number; upstream: string; credential: string; allow: string[];
+  /** The model ids a body may name; a route with it speaks OpenAI's chat completions (OpenRouter). */
+  models?: string[];
+  /**
+   * A priced route meters: its body must name a model with a price here (else 403), and each 2xx answer's usage becomes
+   * a `spend` event. It also sends the body on as parsed and re-serialized, so the check and the call see the same fields.
+   */
+  prices?: Prices;
   /** What a body may not hold: these top-level `keys`, or a `tools[]` entry whose `type` starts with one of `tools`. */
   forbid?: { keys: string[]; tools: string[] };
 }
@@ -25,7 +34,9 @@ export interface ProxyConfig {
 export type ProxyEvent =
   | { kind: 'ready' }
   | { kind: 'denied'; host: string; port?: number; method?: string; path?: string; reason: string }
-  | { kind: 'call'; host: string; method: string; path: string; status: number; 'gen_ai.request.model'?: string };
+  | { kind: 'call'; host: string; method: string; path: string; status: number; 'gen_ai.request.model'?: string }
+  /** One model call's usage, priced; `cut`: the box left before the answer ended, so only what was seen is counted. `run` is the step run, from the tagged key. */
+  | { kind: 'spend'; run?: number; host: string; path: string; 'gen_ai.request.model': string; 'gen_ai.usage.input_tokens': number; 'gen_ai.usage.output_tokens': number; cacheRead: number; cacheWrite: number; usd: number; cut?: true };
 export interface ProxyDeps {
   /** One address for the host; the tunnel dials that address, so a second lookup can't move it. */
   lookup: (host: string) => Promise<string>;
@@ -118,9 +129,9 @@ function refuse(socket: Socket, reason: string) {
 }
 
 /** A route's or inbound's own answer, in the shape the agent CLIs print as an API error. */
-function answer(res: http.ServerResponse, status: number, message: string) {
+function answer(res: http.ServerResponse, status: number, message: string, headers: http.OutgoingHttpHeaders = {}) {
   if (res.headersSent) return void res.destroy();
-  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { type: 'lamproom_proxy', message: `lamproom: ${message}` } }));
+  res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify({ error: { type: 'lamproom_proxy', message: `lamproom: ${message}` } }));
 }
 
 /** Headers for one hop only, never sent on, plus the names the Connection header lists. */
@@ -145,8 +156,12 @@ function routeAllows(allow: string[], method: string, path: string): boolean {
   return allow.some((a) => (a.endsWith('*') ? line.startsWith(a.slice(0, -1)) : line === a));
 }
 
-/** The most of a body a route that checks bodies (`models` or `forbid`) reads. */
+/** The most of a body a route that checks bodies (`models`, `forbid` or `prices`) reads. */
 const BODY_MAX = 32 * 1024 * 1024;
+/** How many metered calls a proxy holds at once; the next gets 429, which the agent CLIs retry. Each holds a body and a usage buffer. */
+const METERED_MAX = 16;
+/** A model name comes from the box (or upstream): keep what is logged or sent back short. */
+const shown = (name: string) => (name.length > 200 ? `${name.slice(0, 200)}...` : name);
 
 /** Pipes `out`'s response into `res` once `head` has written its head; either side failing or leaving tears down the other. */
 function relay(out: http.ClientRequest, res: http.ServerResponse, head: (up: http.IncomingMessage) => void, failed: () => void) {
@@ -257,6 +272,8 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     if (head.length) onData(Buffer.alloc(0));
   }
 
+  let metered = 0;
+
   // A route: a listed request goes on to its upstream with the real credential and none of the box's.
   async function onRoute(route: Route, upstream: URL, req: http.IncomingMessage, res: http.ServerResponse) {
     const host = upstream.host;
@@ -265,6 +282,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     const q = target.indexOf('?');
     const path = q < 0 ? target : target.slice(0, q);
     let model: string | undefined;
+    let priced: string | undefined; // the model the body names, whole, when this route prices it
     const called = (status: number) => emit({ kind: 'call', host, method, path, status, ...(model === undefined ? {} : { 'gen_ai.request.model': model }) });
     const deny = (reason: string) => {
       emit({ kind: 'denied', host, method, path, reason });
@@ -275,8 +293,15 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     if (!routeAllows(route.allow, method, path)) return deny(`${method} ${path} is not on this route's list`);
     const secret = env[route.credential];
     if (!secret) return answer(res, 502, `${route.credential} is not set on this machine`), called(502);
+    const prices = route.prices;
+    if (prices) {
+      if (metered >= METERED_MAX) return answer(res, 429, 'too many model calls at once', { 'retry-after': '1' }), called(429);
+      metered++;
+      // 'close' ends every call: it finished, the box hung up, upstream failed, or the handler threw.
+      res.once('close', () => void metered--);
+    }
     let body: Buffer | undefined;
-    if (route.models || route.forbid) {
+    if (route.models || route.forbid || prices) {
       if (Number(req.headers['content-length']) > BODY_MAX) return deny('the body is over 32 MiB');
       const chunks: Buffer[] = [];
       let size = 0;
@@ -297,15 +322,15 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       if (route.models) {
         const named = fields.model;
         if (typeof named !== 'string') return deny('the body names no model');
-        model = named;
-        if (!route.models.includes(named)) return deny(`model ${named} is not approved`);
+        model = shown(named);
+        if (!route.models.includes(named)) return deny(`model ${shown(named)} is not approved`);
         // OpenRouter also takes fallback models; each must be approved too.
         const approved = route.models;
         const fallbacks = fields.models;
         if (fallbacks !== undefined) {
           if (!Array.isArray(fallbacks) || !fallbacks.every((m) => typeof m === 'string')) return deny('the body\'s models is not a list of names');
           const off = fallbacks.find((m: string) => !approved.includes(m));
-          if (off !== undefined) return deny(`model ${off} is not approved`);
+          if (off !== undefined) return deny(`model ${shown(off)} is not approved`);
         }
       }
       if (route.forbid) {
@@ -317,12 +342,26 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
         const type = tools.map((t) => (t as { type?: unknown } | null)?.type).find((t) => typeof t === 'string' && prefixes.some((p) => t.startsWith(p)));
         if (type !== undefined) return deny(`tool ${type} is not allowed through this proxy`);
       }
+      if (prices) {
+        const named = fields.model;
+        if (typeof named !== 'string') return deny('the body names no model');
+        model = shown(named);
+        if (!priceOf(prices, named)) return deny(`model ${shown(named)} has no price`);
+        priced = named;
+        if (route.models && fields.stream === true) {
+          // OpenRouter sends a stream's usage only when asked; without it the call is not counted.
+          const so = fields.stream_options;
+          fields.stream_options = { ...(typeof so === 'object' && so !== null && !Array.isArray(so) ? so : {}), include_usage: true };
+        }
+        body = Buffer.from(JSON.stringify(fields));
+      }
     }
 
     const headers = without(req.headers, [...HOP, ...BOX_KEYS, 'host']);
     headers.host = host;
     headers.authorization = `Bearer ${secret}`;
     if (body) headers['content-length'] = body.length;
+    if (prices) headers['accept-encoding'] = 'identity'; // the tap reads plain bytes
     const out = d.request({ hostname: upstream.hostname, port: Number(upstream.port) || 443, method, path: target, headers });
     relay(
       out,
@@ -330,6 +369,28 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       (up) => {
         res.writeHead(up.statusCode ?? 502, without(up.headers, HOP));
         called(up.statusCode ?? 502);
+        if (prices && priced !== undefined && up.statusCode! >= 200 && up.statusCode! < 300) {
+          // A second reader beside the pipe: it counts the usage the answer carries and never changes a byte.
+          const reader = usageOf();
+          const sent = priced;
+          let booked = false;
+          const book = () => {
+            if (booked) return;
+            booked = true;
+            const u = reader.result();
+            const price = (u?.model ? priceOf(prices, u.model) : undefined) ?? priceOf(prices, sent);
+            emit({
+              kind: 'spend', host, path, 'gen_ai.request.model': model!,
+              'gen_ai.usage.input_tokens': u?.input ?? 0, 'gen_ai.usage.output_tokens': u?.output ?? 0, cacheRead: u?.cacheRead ?? 0, cacheWrite: u?.cacheWrite ?? 0,
+              usd: u && price ? usdOf(u, price) : 0,
+              ...(up.complete ? {} : { cut: true as const }),
+            });
+          };
+          up.on('data', (c: Buffer) => reader.push(c));
+          up.on('end', book);
+          up.on('close', book);
+          res.on('close', book);
+        }
       },
       () => (answer(res, 502, `${host} did not answer`), called(502)),
     );

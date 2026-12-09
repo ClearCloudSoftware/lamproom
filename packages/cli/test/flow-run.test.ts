@@ -20,6 +20,7 @@ import { loadFlow } from '../src/flow-config.ts';
 import { versionOf } from '../src/flow-files.ts';
 import { listVersions, recordVersion } from '../src/flow-versions.ts';
 import { openDb } from '../src/db.ts';
+import { CLAUDE_PRICES } from '../src/live-cost.ts';
 import { writePin } from '../src/pin.ts';
 import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
@@ -1793,12 +1794,13 @@ test('a proxy that stops on its own says so with what it said; a run whose proxy
   assert.ok(!quiet.out.some((l) => l.includes('egress proxy stopped')), quiet.out.join('\n'));
 });
 
-test("the proxy's models are the approved OpenRouter ids without openrouter/, plus the router in draft mode, once each; Ollama is forwarded for a local step only", async (t) => {
+test("the proxy's models are the approved OpenRouter ids without openrouter/ at their prices, plus the router in draft mode at 0, once each; Claude is priced from the one family table; Ollama is forwarded for a local step only", async (t) => {
   const approve = (s: { base: string }, ids: string[]) => {
     const data = join(s.base, 'data');
-    const listed = ids.filter((id) => id.startsWith('openrouter/')).map((id) => ({ id, name: id, free: true, price: { in: 0, out: 0 }, context: 200_000 }));
+    const priced = (id: string) => (id === 'openrouter/a/x' ? { in: 1.5, out: 3 } : { in: 0, out: 0 });
+    const listed = ids.filter((id) => id.startsWith('openrouter/')).map((id) => ({ id, name: id, free: priced(id).in === 0, price: priced(id), context: 200_000 }));
     writeFileSync(join(data, 'openrouter-models.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), models: listed })); // fresh: nothing is fetched
-    assert.ok(updateAppSettings(data, { opencodeModels: ids.map((id) => ({ id, free: true, price: { in: 0, out: 0 }, approvedAt: '2026-12-06T00:00:00.000Z', ...(id.startsWith('ollama/') && { local: true as const }) })) }).ok);
+    assert.ok(updateAppSettings(data, { opencodeModels: ids.map((id) => ({ id, free: priced(id).in === 0, price: priced(id), approvedAt: '2026-12-06T00:00:00.000Z', ...(id.startsWith('ollama/') && { local: true as const }) })) }).ok);
   };
   // The proxy is the last thing a run opens before its steps: stop there, with what it was given.
   const stopAtProxy = (s: { deps: RunDeps }) => {
@@ -1814,7 +1816,8 @@ test("the proxy's models are the approved OpenRouter ids without openrouter/, pl
   const d = stopAtProxy(drafted);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], drafted.deps), 2, drafted.err.join('\n'));
   assert.ok(d[0], drafted.err.join('\n'));
-  assert.deepEqual([d[0].models, d[0].forwards], [['a/x', 'openrouter/free', 'a/x2'], []]);
+  assert.deepEqual([Object.entries(d[0].models), d[0].forwards], [[['a/x', { in: 1.5, out: 3 }], ['openrouter/free', { in: 0, out: 0 }], ['a/x2', { in: 0, out: 0 }]], []]);
+  assert.deepEqual(d[0].claudePrices, CLAUDE_PRICES);
 
   // A fake Ollama on this machine, with one tool-capable model.
   const ollama = http.createServer((req, res) => {
@@ -1830,7 +1833,7 @@ test("the proxy's models are the approved OpenRouter ids without openrouter/, pl
   const l = stopAtProxy(local);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], local.deps), 2, local.err.join('\n'));
   assert.ok(l[0], local.err.join('\n'));
-  assert.deepEqual([l[0].models, l[0].forwards], [['a/x'], [port]]);
+  assert.deepEqual([l[0].models, l[0].forwards], [{ 'a/x': { in: 1.5, out: 3 } }, [port]]);
 });
 
 test('a proxy that cannot start stops the run before any step', async (t) => {

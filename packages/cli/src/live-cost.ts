@@ -33,17 +33,18 @@ export function totalsOf(lines: Record<string, unknown>[]) {
 
 /**
  * USD per million tokens, input and output, by model family: Claude reports cost only on its result, so the
- * footer estimates it from tokens until then. Cache reads cost a tenth of input, cache writes a quarter more.
+ * footer estimates it from tokens until then. The egress proxy prices Claude calls from this same table.
+ * Cache reads cost a tenth of input, cache writes a quarter more.
  * ponytail: list prices by family name; a model outside these gets no estimate.
  */
-const PRICES: [RegExp, number, number][] = [
-  [/haiku/, 1, 5],
-  [/sonnet/, 3, 15],
-  [/opus/, 5, 25],
+export const CLAUDE_PRICES: [string, number, number][] = [
+  ['haiku', 1, 5],
+  ['sonnet', 3, 15],
+  ['opus', 5, 25],
 ];
 
 export function estimateUsd(model: string | undefined, u: { input: number; output: number; cacheRead?: number; cacheWrite?: number }): number | undefined {
-  const price = PRICES.find(([re]) => re.test(model ?? ''));
+  const price = CLAUDE_PRICES.find(([family]) => (model ?? '').includes(family));
   if (!price) return undefined;
   const [, inp, out] = price;
   return ((u.input + (u.cacheRead ?? 0) * 0.1 + (u.cacheWrite ?? 0) * 1.25) * inp + u.output * out) / 1e6;

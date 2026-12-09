@@ -8,7 +8,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
 import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
-import type { Box, BoxProxy, ProxyEvent, RunProxy } from '@lamproom/adapters';
+import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapters';
 import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
@@ -33,6 +33,7 @@ import type { FlowVersion } from './flow-versions.ts';
 import { openRunQueue, type RunQueue } from './run-queue.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
+import { CLAUDE_PRICES } from './live-cost.ts';
 import { DRAFT_MODEL, isLocal, resolveSettings, TRUST } from './settings.ts';
 import { ollamaAddress } from './ollama.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
@@ -389,14 +390,17 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
     // ponytail: printed, not shown, so a refusal can land inside an open prompt; route it through drive's show if that bites
     try {
       appendFileSync(join(runDir, 'egress.jsonl'), JSON.stringify(e) + '\n');
-      if (e.kind === 'denied') print(`-- sandbox: refused ${e.host}${e.method ? ` ${e.method} ${e.path}` : ''}: ${e.reason}`);
+      // the host, path and reason can hold what a box sent (a model name, say): one clean line
+      if (e.kind === 'denied') print(printableLine(`-- sandbox: refused ${e.host}${e.method ? ` ${e.method} ${e.path}` : ''}: ${e.reason}`));
     } catch {
       // nothing to do: the run goes on without this line
     }
   };
   const openrouter = 'openrouter/';
-  const approved = readAppSettings(dataDir).opencodeModels.map((m) => m.id);
-  const models = [...approved, ...(agents.some((s) => s.draft) ? [DRAFT_MODEL] : [])].filter((id) => id.startsWith(openrouter)).map((id) => id.slice(openrouter.length));
+  // Each OpenRouter model the route allows, at the price its source listed when it was approved; draft mode's free router costs nothing.
+  const models: Record<string, Price> = {};
+  for (const m of [...readAppSettings(dataDir).opencodeModels, ...(agents.some((s) => s.draft) ? [{ id: DRAFT_MODEL, price: { in: 0, out: 0 } }] : [])])
+    if (m.id.startsWith(openrouter)) models[m.id.slice(openrouter.length)] ??= { in: m.price.in, out: m.price.out };
   const ollama = ollamaAddress(process.env);
   await (deps.pruneProxyNetworks ?? pruneProxyNetworks)();
   const proxy = await (deps.openRunProxy ?? openRunProxy)({
@@ -404,7 +408,8 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
     packagesDir: LAMPROOM_CODE[0],
     egress: sb.egress,
     credentials: sb.env.filter((k) => Object.hasOwn(CREDENTIALS, k)),
-    models: [...new Set(models)],
+    models,
+    claudePrices: CLAUDE_PRICES,
     // An Ollama elsewhere is refused when the step sets up; nothing to forward to then.
     forwards: agents.some((s) => isLocal(s.run.spec.model)) && !('error' in ollama) ? [ollama.port] : [],
     onEvent,

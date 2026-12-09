@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { CREDENTIALS } from './credentials.ts';
 import { COMPOSE_PROJECT_LABEL, DOCKER_HOST_NAME, SANDBOX_USER } from './docker.ts';
 import type { ProxyConfig, ProxyEvent, Route } from './egress-proxy.ts';
+import type { Price } from './meter.ts';
 
 export const PROXY_PORTS = { connect: 3128, anthropic: 8081, openrouter: 8082, inbound: 9000 } as const;
 
@@ -17,9 +18,9 @@ export const PROXY_PORTS = { connect: 3128, anthropic: 8081, openrouter: 8082, i
  * What each credential's route lets a box call; its upstream is `https://` + the credential's host.
  * ponytail: the plan's defaults; patch the lists here once the spike has recorded what the CLIs really call.
  */
-const ROUTES: Record<string, { port: number; allow: string[]; checksModels?: boolean; forbid?: Route['forbid'] }> = {
+const ROUTES: Record<string, { port: number; allow: string[]; checksModels?: boolean; claude?: boolean; forbid?: Route['forbid'] }> = {
   // MCP servers and web_fetch tools make Anthropic's servers fetch URLs a box chose; web_search stays (Anthropic searches).
-  CLAUDE_CODE_OAUTH_TOKEN: { port: PROXY_PORTS.anthropic, allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] } },
+  CLAUDE_CODE_OAUTH_TOKEN: { port: PROXY_PORTS.anthropic, allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], claude: true, forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] } },
   OPENROUTER_API_KEY: { port: PROXY_PORTS.openrouter, allow: ['POST /api/v1/chat/completions'], checksModels: true },
 };
 
@@ -29,8 +30,10 @@ export interface RunProxyOptions {
   egress: string[];
   /** Names from CREDENTIALS. */
   credentials: string[];
-  /** OpenRouter ids the OpenRouter route allows, without "openrouter/". */
-  models: string[];
+  /** The OpenRouter ids the OpenRouter route allows, without "openrouter/", each with its price. */
+  models: Record<string, Price>;
+  /** What the Anthropic route prices a Claude model by: `[family, input, output]`, a family matching a model id that includes it. Claude is priced by family, so a route refuses a family not listed. */
+  claudePrices: [string, number, number][];
   /** This machine's ports, open from the start (Ollama's). */
   forwards: number[];
   onEvent(e: ProxyEvent): void;
@@ -73,7 +76,8 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
     upstream: `https://${CREDENTIALS[c].host}`,
     credential: c,
     allow: ROUTES[c].allow,
-    ...(ROUTES[c].checksModels ? { models: o.models } : {}),
+    ...(ROUTES[c].checksModels ? { models: Object.keys(o.models), prices: { ids: o.models } } : {}),
+    ...(ROUTES[c].claude ? { prices: { families: o.claudePrices } } : {}),
     ...(ROUTES[c].forbid && { forbid: ROUTES[c].forbid }),
   }));
   const config: ProxyConfig = {

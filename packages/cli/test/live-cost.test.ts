@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { liveCostUsd, totalsOf } from '../src/live-cost.ts';
+import { priceOf, usdOf } from '@lamproom/adapters';
+import { CLAUDE_PRICES, estimateUsd, liveCostUsd, totalsOf } from '../src/live-cost.ts';
 
 const at = (s: number) => new Date(Date.UTC(2026, 11, 6, 12, 0, s)).toISOString();
 const use = (s: number, usage: object) => ({ kind: 'event', at: at(s), event: { type: 'usage', usage } });
@@ -19,4 +20,14 @@ test('totalsOf counts only numbers', () => {
   const bad = totalsOf([use(1, { input: '5', output: 'x', cacheRead: null, numTurns: '2', cacheWrite: Infinity, costUsd: '0.5' })]);
   assert.deepEqual([bad.input, bad.output, bad.cacheRead, bad.cacheWrite, bad.turns, bad.costUsd], [0, 0, 0, 0, 0, undefined]);
   assert.equal(totalsOf([use(1, { input: 5, costUsd: 0.5 })]).costUsd, 0.5);
+});
+
+test('the run page and the proxy meter price Claude from one table: the same family gives the same dollars', () => {
+  const usage = { input: 123_456, output: 7_890, cacheRead: 40_000, cacheWrite: 5_000 };
+  for (const [family] of CLAUDE_PRICES) {
+    const model = `claude-${family}-4-5-20260101`;
+    assert.equal(usdOf(usage, priceOf({ families: CLAUDE_PRICES }, model)!), estimateUsd(model, usage), family);
+  }
+  assert.equal(estimateUsd('gpt-9', usage), undefined);
+  assert.equal(priceOf({ families: CLAUDE_PRICES }, 'gpt-9'), undefined);
 });

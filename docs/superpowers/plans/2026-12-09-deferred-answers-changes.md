@@ -85,3 +85,7 @@ A run you resume in a new month is checked against that month's project budget, 
 ## D3
 
 `pnpm lr-run-flow` now puts its runs in the app's runs folder, from whatever folder you start it, so the app lists them and counts their spend toward the project budget. When the run folder is outside the folder you started in, the command prints its whole path, and `--resume` takes that path from anywhere. To keep a run elsewhere, set `LAMPROOM_RUNS_DIR`; the command then warns that the app counts that run only if it reads that folder too.
+
+## D5
+
+A boxed run now refuses a model call whose model has no price, with a message that names the model, instead of letting it through uncounted. Claude models are priced by family (haiku, sonnet, opus), and OpenRouter models by the price saved when you approved them. A box can have at most 16 model calls going at once; a 17th waits and retries. The box's calls are now counted per model call in the run's `egress.jsonl`; they don't yet count toward a run's budget.
