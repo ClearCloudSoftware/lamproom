@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RunSummary } from '../src/flow-logs.ts';
+import { listRuns, type RunSummary } from '../src/flow-logs.ts';
 import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
@@ -143,6 +143,37 @@ test("removing a project removes its imported tasks and import history, not anot
   assert.equal(removeProject(data, a.id, []).ok, true);
   assert.deepEqual([listTasks(db, a.id, {}).length, getImport(db, importA)], [0, undefined]);
   assert.deepEqual([listTasks(db, b.id, {}).length, getImport(db, importB)?.id], [1, importB]);
+});
+
+test("purging a project deletes its run folders and knowledge assets, not a nested project's or another repo's", () => {
+  const data = temp();
+  const lib = flows();
+  const outer = repo();
+  const inner = join(outer, 'inner');
+  mkdirSync(inner);
+  git(inner, 'init', '-q', '-b', 'main');
+  git(inner, 'commit', '-q', '--allow-empty', '-m', 'init');
+  value(createProject(data, lib, { type: 'software', name: 'B', repoPath: inner })); // inner first: an outer project refuses a new nested repo
+  const a = value(createProject(data, lib, { type: 'software', name: 'A', repoPath: outer }));
+  const runs = temp();
+  const run = (name: string, folder: string) => {
+    mkdirSync(join(runs, name));
+    writeFileSync(join(runs, name, 'flow.json'), JSON.stringify({ config: { name: 'delivery', folder } }));
+    writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', runs: [{ costUsd: 1 }] }));
+  };
+  run('2026-12-08T10-00-00-a', outer);
+  run('2026-12-08T10-00-01-a', join(outer, 'src'));
+  run('2026-12-08T10-00-02-b', inner);
+  run('2026-12-08T10-00-03-c', repo());
+  mkdirSync(join(data, 'internal', 'knowledge', a.id), { recursive: true });
+  const listed = listRuns(runs);
+  assert.equal(removeProject(data, a.id, listed).ok, true); // without purge: every run stays
+  assert.equal(listRuns(runs).length, 4);
+  const again = value(createProject(data, lib, { type: 'software', name: 'A', repoPath: outer }));
+  mkdirSync(join(data, 'internal', 'knowledge', again.id), { recursive: true });
+  assert.equal(removeProject(data, again.id, listed, { runsDir: runs }).ok, true);
+  assert.deepEqual(listRuns(runs).map((r) => r.name), ['2026-12-08T10-00-03-c', '2026-12-08T10-00-02-b']);
+  assert.equal(existsSync(join(data, 'internal', 'knowledge', again.id)), false);
 });
 
 test('a project whose tasks cannot be deleted stays, with its memories and tasks', () => {

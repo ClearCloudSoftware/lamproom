@@ -32,13 +32,15 @@ export async function PATCH(request: Request, { params }: Params) {
   return r.ok ? Response.json(r.value) : Response.json({ error: r.error }, { status: r.status });
 }
 
-/** Forgets the project, never while one of its runs is going; the repo and the runs stay. */
+/** `{ purge? }`: forgets the project, never while one of its runs is going; the repo stays, and its runs too unless `purge`. */
 export async function DELETE(request: Request, { params }: Params) {
   const { id } = await params;
   const no = refused(request);
   if (no) return no;
+  const input = z.object({ purge: z.boolean().optional() }).safeParse((await body(request)) ?? {});
+  if (!input.success) return Response.json({ error: 'send { purge? }' }, { status: 400 });
   try {
-    const r = removeProject(dataDir(), id, listRuns(runsDir()));
+    const r = removeProject(dataDir(), id, listRuns(runsDir()), input.data.purge ? { runsDir: runsDir() } : undefined);
     return r.ok ? Response.json({ ok: true }) : Response.json({ error: r.error }, { status: r.status });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 500 }); // its memory, tasks or imports could not be forgotten: the project stays

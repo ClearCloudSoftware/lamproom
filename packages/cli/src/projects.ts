@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { excludeLamproom, hostGit } from '@lamproom/adapters';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
@@ -314,13 +314,21 @@ const LIVE = new Set<RunStatus>(['starting', 'running', 'queued', 'waiting']);
  * has a live run in its repo; its repo, runs and `.lamproom.yaml` stay where they are. The rows go first, in one
  * transaction: a store that cannot be written throws and leaves the project in place with all of them, not its notes
  * or tasks orphaned. The caller lists the runs (listRuns), as for projectSpendUsd.
+ *
+ * With `purge`, its run folders in `purge.runsDir` (logs, artifacts and the costs the cost page reads) and its knowledge
+ * assets go too, before the rows: a folder that cannot be deleted throws with the project still there, and removing it
+ * again finishes the job. A run in a repo nested inside this one belongs to that project and stays.
  */
-export function removeProject(dataDir: string, id: string, runs: RunSummary[]): Result<Project> {
+export function removeProject(dataDir: string, id: string, runs: RunSummary[], purge?: { runsDir: string }): Result<Project> {
   const projects = readProjects(dataDir);
   const p = projects.find((x) => x.id === id);
   if (!p) return fail(404, 'no such project');
   const live = runs.filter((r) => LIVE.has(r.status) && owns(p, r.folder)).length;
   if (live) return fail(409, `${live} of its runs ${live === 1 ? 'is' : 'are'} still going; stop ${live === 1 ? 'it' : 'them'} first`);
+  if (purge) {
+    for (const r of runs) if (ownerOf(projects, r.folder) === p) rmSync(join(purge.runsDir, r.name), { recursive: true, force: true });
+    rmSync(join(dataDir, 'internal', 'knowledge', id), { recursive: true, force: true });
+  }
   forgetAll(dataDir, id, (db) => forgetProjectRows(db, id));
   writeProjects(dataDir, projects.filter((x) => x !== p));
   return { ok: true, value: p };
