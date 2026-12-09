@@ -141,15 +141,6 @@ A run asked you something, you answered, it carried on, and then it failed. Toda
 
 **Claude's pick: b.** Answering the same questions twice is annoying. More: [[#Run engine open questions]] item 1.
 My Pick: b
-### 16. If the database breaks, should Save still save?
-
-Saving a flow writes the file and records a version in Lamproom's database. Today, if the database is broken, Save (and making a new flow) refuses and writes nothing, though opening and running flows still work.
-
-- **a.** Keep it: no save without a version in the history.
-- **b.** Save the file anyway and warn that no version was recorded. The next save that works puts it in the history.
-
-**Claude's pick: b.** Losing your edit is worse than a gap in the history. More: [[#Run engine open questions]] item 2.
-My Pick:  b
 ### 17. Two small things about manual steps
 
 A manual step is one a person does by hand, then marks **Done** or **Not done**. This one takes two yes-or-no answers, like "17 yes yes".
@@ -594,7 +585,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
 21. **A retry prints "waits its turn" again for each of its runs**.
-22. **Saving can fail after the file is written.** If the second `recordVersion` fails after the write, Save answers 500 though the file is saved, and the next Save gets 409 (`saveFlow` in `cli/src/flow-files.ts`). A broken database blocks every Save, by design.
 23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
 24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
 25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
@@ -603,13 +593,13 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 28. **A Stop and a Pause in the same 400 ms poll turn a stopped manual step into an interrupted one.** `watchStop` (`cli/src/ask/page.ts`) handles `stops/<id>` then `pause` in one tick; the pause loop still finds the stopped manual run live and records it interrupted, so `--resume` asks it again instead of opening the *run failed* gate. Skip runs that have already ended in the pause loop.
 29. **`host.json` is now written by rename** (`publish` in `cli/src/pin.ts`). On Windows a rename refused by a handle opened without share-delete (an antivirus scan) throws inside `watchStop`'s unguarded interval and crashes the host; `save()` has the same exposure for `state.json`. Catch and retry the write, or guard the interval (see item 16).
 30. **The new screens have not been seen in a browser:** **Stop this run**, **Pause** and **Resume**, the queued banner, a manual step's **Done** and **Not done** on the runs page, **History** with **View** and **Restore**, the inspector's new groups and the **Runs at once** field. They pass typecheck, lint and unit tests only. Check them against a copy of the data folder until the branch is merged ([[Run Engine Gaps Handoff#Merging]]).
+31. **A recipe that uses a library skill still fails its check when the database cannot open.** The check reads the skill from the database (`installedDir` in `cli/src/library.ts`) and nothing catches the error, so Save answers 500 for such a recipe, though one without a library skill saves with a warning. It needs a broken database and a library skill at once, and the draft stays in the editor.
 
 ### Run engine open questions
 
-Two rulings from the build, set aside on 2026-12-07 as yours to decide. Both are in [[Run Engine Gaps Handoff#Rulings made on your behalf]].
+A ruling from the build, set aside on 2026-12-07 as yours to decide. It is in [[Run Engine Gaps Handoff#Rulings made on your behalf]].
 
 1. **Should Retry keep the answers after a resumed run fails?** Ruling 12; the answer settles item 13. Today, when a resumed run fails and is not retried automatically, the *run failed* gate opens, and **Retry** starts the step fresh without the answers, so the person answers again. That includes a resumed run the person ended with **Stop this run**. The alternative is for **Retry** to resume the parked run again with the answers it already has (the Retry decision's `run_failed` branch in `advance`, `core/src/flow/engine.ts`, would pass on the failed run's `resumes`). Claude would keep the answers. Where resuming is what broke, as when the forked session has gone (item 8), the retry could replay with the notes instead of forking.
-2. **Should a database error block Save?** Ruling 14; the answer settles item 22. Today Save answers 500 and writes nothing when `lamproom.db` cannot record the version, and since 2026-12-07 creating a recipe does the same: it removes the file it wrote. That keeps the history complete, but a broken database then blocks every Save and every new recipe, while opening a recipe and starting a run carry on without it (`readFlow`, and ruling 3 for the run queue). The alternative is to write the file anyway and warn that no version was recorded. The next Save with a working database records the file as a `disk` version first, so the text still reaches the history, marked as a hand edit. Claude leans toward the alternative, so that Save matches the rest.
 
 ## Real runs
 

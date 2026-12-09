@@ -62,6 +62,7 @@ export function Designer() {
     onSuccess: (f) => {
       seed(f);
       editor.actions.reread(f);
+      setNotice(f.warning);
       void queryClient.invalidateQueries({ queryKey: libraryQuery.queryKey });
     },
     // Refused because the file changed on disk: read it again, so the notice can offer to load it.
@@ -135,7 +136,7 @@ export function Designer() {
     onSuccess: (f) => {
       void queryClient.invalidateQueries({ queryKey: libraryQuery.queryKey });
       load(f);
-      setNotice(undefined);
+      setNotice(f.warning);
     },
   });
 

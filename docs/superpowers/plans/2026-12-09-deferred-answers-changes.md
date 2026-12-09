@@ -41,3 +41,7 @@ A run in a task's worktree now gets the main repo's maps, read only. On this mac
 ## C1
 
 In draft mode, an AI step that sets no `timeout_minutes` stops after 30 minutes and waits at the *run failed* gate, so a step stuck on the free models' rate limits no longer retries all night. A step's own `timeout_minutes` always wins, and outside draft mode nothing changes.
+
+## C2
+
+If the database cannot record a version, Save and a new flow still write the file, and the notice says "saved, but no version was recorded". The next save that works puts that text in History.

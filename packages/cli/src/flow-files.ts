@@ -2,7 +2,7 @@
  * The flow designer's files: a folder of recipes, each `<name>.yaml`, checked the way `lr-run-flow --check` checks
  * one. A save writes the edit into the file's own YAML, so the lines it leaves alone stay as they were written.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isCollection, isMap, isScalar, isSeq, Pair, parse, parseDocument } from 'yaml';
 import type { Document } from 'yaml';
@@ -23,8 +23,9 @@ export interface FlowCheck { errors: string[]; warnings: string[] }
  * A recipe as read; `version` names its text, so a save can tell that the file changed under it. `saved` is the
  * recorded version the file is, or null when it is not one: it was edited by hand since, it has no version yet
  * (`versioned` false: the designer says so, rather than "edited"), or no data folder was given or it could not be read.
+ * `warning`: set when a save or a create wrote the file but the history could not record it.
  */
-export interface FlowFile { name: string; text: string; version: string; raw: unknown; check: FlowCheck; saved: FlowVersion | null; versioned: boolean }
+export interface FlowFile { name: string; text: string; version: string; raw: unknown; check: FlowCheck; saved: FlowVersion | null; versioned: boolean; warning?: string }
 /** A library entry; `description` is the file's first line, when that is a comment. */
 export interface FlowSummary {
   name: string;
@@ -37,6 +38,7 @@ export interface FlowSummary {
 }
 export type SaveResult = { ok: true; file: FlowFile } | { ok: false; conflict: string } | { ok: false; check: FlowCheck };
 
+const unrecorded = (e: unknown) => `saved, but no version was recorded: ${e instanceof Error ? e.message : String(e)}; the next save puts this text in History`;
 const pathOf = (dir: string, name: string) => join(dir, `${name}.yaml`);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const parsed = (text: string): unknown => {
@@ -112,13 +114,15 @@ export function createFlow(dir: string, name: string, text = NEW_FLOW, models?: 
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') return undefined;
     throw e;
   }
+  // A history that cannot record the text costs a warning, not the file: the write above stands.
+  let warning: string | undefined;
   try {
     if (dataDir !== undefined) recordVersion(dataDir, pathOf(dir, name), text, 'designer');
   } catch (e) {
-    rmSync(pathOf(dir, name), { force: true }); // as a save that cannot record its version: refused, and nothing written
-    throw e;
+    warning = unrecorded(e);
   }
-  return readFlow(dir, name, models, dataDir);
+  const file = readFlow(dir, name, models, dataDir)!;
+  return warning ? { ...file, warning } : file;
 }
 
 /** What saving `draft` over the recipe would write, and what `--check` says of it. */
@@ -139,11 +143,24 @@ export function saveFlow(dir: string, name: string, draft: unknown, version: str
   const check = checkFlow(dir, name, text, models);
   if (check.errors.length) return { ok: false, check };
   // A hand edit since the last save stays in the history: record the file as it is before it is written over.
+  // If the history cannot record it, the file is still written, with a warning; the designer version is tried only
+  // if the disk one worked, so a busy database is waited on once.
   let saved: FlowVersion | null = null;
-  if (dataDir !== undefined) recordVersion(dataDir, path, now, 'disk');
-  writeFileSync(path, text);
-  if (dataDir !== undefined) saved = recordVersion(dataDir, path, text, 'designer');
-  return { ok: true, file: { name, text, version: versionOf(text), raw: parsed(text), check, saved, versioned: saved !== null } };
+  let warning: string | undefined;
+  try {
+    if (dataDir !== undefined) recordVersion(dataDir, path, now, 'disk');
+  } catch (e) {
+    warning = unrecorded(e);
+  }
+  writeFileSync(path, text); // a failed write is an error, never a warning
+  if (dataDir !== undefined && warning === undefined) {
+    try {
+      saved = recordVersion(dataDir, path, text, 'designer');
+    } catch (e) {
+      warning = unrecorded(e);
+    }
+  }
+  return { ok: true, file: { name, text, version: versionOf(text), raw: parsed(text), check, saved, versioned: saved !== null, ...(warning && { warning }) } };
 }
 
 /**

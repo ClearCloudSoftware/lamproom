@@ -58,7 +58,7 @@ Taken while building, in the order they were made. Each is Claude's call, open t
 | 11 | A transient failure of a resumed run retries as a resume of the same parked run | Otherwise a rate limit during a resume reruns from scratch and loses the answers | None |
 | 12 | A resumed run that fails for another reason goes to the *run failed* gate, and a person's Retry starts fresh, without the answers | The answers belong to the resume, not to the attempt | The person answers again |
 | 13 | A forked resume's prompt carries the answers, the outputs and the closing line, not the inputs or recalled memory | The session already had them | None if the session kept them |
-| 14 | Save refuses with 500, and writes nothing, when the version cannot be recorded | It keeps the history complete, and the draft stays in the editor | A broken database blocks Save |
+| 14 | Save writes the file even when the version cannot be recorded, and warns | A broken database costs a gap in the history, never your edit. Alex chose this on 2026-12-09, over refusing the save | The text the warning names reaches the history on the next save that works, marked `disk` |
 | 15 | Restore goes through the editor's discard question when there is an unsaved edit | It avoids dropping an edit without asking | One more click |
 | 16 | A restored text is loaded as a draft, so Save merges it into the file's current YAML | The plan says Restore loads the draft as an edit | Comments and layout in the old text may come back different |
 | 17 | Picking a **Class** empties **Model**, and typing a model empties **Class** | A step names one or the other | Clearing a typed model does not bring the class back |
@@ -91,7 +91,7 @@ A review on 2026-12-07 found six bugs. Each fix came with a test that failed fir
 3. **A timeout during the park grace failed the parked run.** Parking ends the question, and that started the step's clock again. The clock now stops for good once the run parks.
 4. **Ctrl+C at an agent's question in the terminal stopped the run instead of parking it**, against D4. The broker answered `stopped` before the host could park the batch; the interrupt now parks it first, as **Stop** does.
 5. **Parking dropped the questions queued behind the one on screen** and printed them as withdrawn. They now park with it, as one batch, and an id that repeats an earlier one is numbered.
-6. **Creating a recipe whose version could not be recorded left the file behind**, so trying again said the name was taken. The file is now removed and the error stands, as Save's does (ruling 14).
+6. **Creating a recipe whose version could not be recorded left the file behind**, so trying again said the name was taken. Since 2026-12-09 the file stays and the answer carries a warning, as Save's does (ruling 14).
 
 The run viewer's `retry <n> of 3` now reads `INFRA_RETRIES`.
 
