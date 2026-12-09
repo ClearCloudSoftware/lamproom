@@ -225,7 +225,7 @@ export function settleTaskRuns(
   }
 }
 
-/** A workspace landed or got its pull request: its task or tasks are done, with the pull request's address when given. Returns how many rows changed. */
+/** A workspace landed or got its pull request: its task or tasks are done, with the pull request's address when given. Returns how many rows changed. It finishes every card linked to that workspace, whatever its status. */
 export function finishWorkspaceTask(db: LamproomDb, projectId: string, workspace: string, pr?: string): number {
   return db
     .update(tasksTable)

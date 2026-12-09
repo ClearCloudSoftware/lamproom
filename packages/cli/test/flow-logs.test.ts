@@ -622,12 +622,22 @@ test('runStatus: the run as statusOf reads it, dismissed once dismissed, undefin
   assert.equal(runStatus(runs, 'r1'), 'running');
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));
   assert.equal(runStatus(runs, 'r1'), 'paused');
+  const at = (file: string, ms: number) => utimesSync(join(dir, file), new Date(ms), new Date(ms));
+  const t0 = Date.now();
+  at('state.json', t0 - 60_000);
   writeFileSync(join(dir, 'dismissed'), '');
+  at('dismissed', t0);
   assert.equal(runStatus(runs, 'r1'), 'dismissed'); // its status stays paused; dismissing is what ends it for a card
+  // resumed: state.json is written again after the dismiss, so the run counts as live again
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid }));
+  at('state.json', t0 + 60_000);
+  assert.equal(runStatus(runs, 'r1'), 'running');
   writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
+  at('state.json', t0 + 120_000);
+  assert.equal(runStatus(runs, 'r1'), 'done');
+  at('state.json', t0 - 60_000); // an ended run dismissed afterwards still reads dismissed
   assert.equal(runStatus(runs, 'r1'), 'dismissed');
   rmSync(join(dir, 'dismissed'));
-  assert.equal(runStatus(runs, 'r1'), 'done');
   writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'failed', steps: {}, runs: [] }));
   assert.equal(runStatus(runs, 'r1'), 'failed');
   rmSync(dir, { recursive: true });
