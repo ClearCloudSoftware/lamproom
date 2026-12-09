@@ -1,0 +1,103 @@
+/**
+ * What happens to a task's cards once its workspace is landed or has a pull request: the cards are done, and the box
+ * of each card that came from a markdown backlog is ticked in the backlog file, so the file says what the board says.
+ * The route (`app/api/workspaces/[id]/route.ts`) and `lr-workspace land` both call `afterLand`; a notes list comes
+ * back for each to show. A skipped tick is a note, never a failure: the land and the pull request stand.
+ */
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { hostGit, tickBoxOrWhy } from '@lamproom/adapters';
+import { printableLine } from './ask/terminal.ts';
+import { expandHome } from './config.ts';
+import { findProject } from './isolation.ts';
+import { commitRepoFile } from './projects.ts';
+import type { TaskRow } from './schema.ts';
+import { finishWorkspaceTask, openDb, tasksOfWorkspace } from './storage.ts';
+import type { Repo } from './workspace-git.ts';
+
+/** The backlog file when a card has no `extras.path`. */
+export const BACKLOG_FILE = 'BACKLOG.md';
+
+/** Commits `file` (relative to the checkout) after its box was ticked; returns why it could not. */
+export type Commit = (file: string, message: string) => string | undefined;
+
+/**
+ * Ticks the box of each markdown card in `cards`, in the checkout `dir` (the repo's own folder, or a task worktree) of
+ * the repo at `root`, and commits each with `commit`. The file is the card's `extras.path`, or `BACKLOG.md` at the top
+ * of `dir`; its real path must lie inside `dir`, and be a file git tracks. Cards from another source (Jira) are left
+ * alone. A tick that is skipped says why in `notes`; one that cannot be committed is put back.
+ */
+export function tickBacklog(cards: TaskRow[], root: string, dir: string, commit: Commit): string[] {
+  const notes: string[] = [];
+  for (const card of cards) {
+    if (card.sourceId !== 'markdown') continue;
+    const skip = (why: string) => notes.push(printableLine(`the backlog box for ${card.importKey} was not ticked: ${why}`));
+    const from = typeof card.extras.path === 'string' && card.extras.path !== '' ? card.extras.path : BACKLOG_FILE;
+    let file: string;
+    let top: string;
+    try {
+      top = realpathSync.native(dir);
+      file = realpathSync.native(isAbsolute(from) ? from : join(dir, from));
+    } catch {
+      skip(`${from} is not there`);
+      continue;
+    }
+    if (!file.startsWith(top + sep)) {
+      skip(`${from} is not inside ${dir}`);
+      continue;
+    }
+    const rel = relative(top, file);
+    const tracked = hostGit(root, dir, ['ls-files', '--error-unmatch', '--', rel]);
+    if ('refused' in tracked || tracked.status !== 0) {
+      skip(`${rel} is not tracked by git`);
+      continue;
+    }
+    const before = readFileSync(file, 'utf8');
+    const ticked = tickBoxOrWhy(before, card.importKey, card.title);
+    if ('why' in ticked) {
+      skip(ticked.why);
+      continue;
+    }
+    writeFileSync(file, ticked.text);
+    const why = commit(rel, `backlog: tick ${card.importKey}`);
+    if (why !== undefined) {
+      writeFileSync(file, before);
+      skip(`${rel} could not be committed: ${why}`);
+    }
+  }
+  return notes;
+}
+
+/** `folder`'s project, and the cards linked to workspace `id`; nothing when the folder is no project's. */
+export function workspaceCards(dataDir: string, folder: string, id: string) {
+  const project = findProject(dataDir, expandHome(folder)); // the same way openRepo finds it
+  if (!project) return undefined;
+  const db = openDb(join(dataDir, 'lamproom.db'));
+  return { db, project, cards: tasksOfWorkspace(db, project.id, id) };
+}
+
+/** The workspace's cards are done, with the pull request's address when given. A database error is logged: the land or the pull request stands. */
+export function finishCards(dataDir: string, folder: string, id: string, pr?: string): void {
+  try {
+    const found = workspaceCards(dataDir, folder, id);
+    if (found) finishWorkspaceTask(found.db, found.project.id, id, pr);
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+/**
+ * After a land: the workspace's cards are done, then the box of each markdown card is ticked on the base, in the
+ * repo's own checkout, one commit per card holding that file alone. Returns the notes of the ticks skipped.
+ */
+export function afterLand(dataDir: string, folder: string, id: string, repo: Repo): string[] {
+  finishCards(dataDir, folder, id);
+  try {
+    const found = workspaceCards(dataDir, folder, id);
+    if (!found) return [];
+    return tickBacklog(found.cards, repo.root, repo.root, (file, message) => commitRepoFile(repo.root, repo.base, file, message));
+  } catch (e) {
+    console.error(e);
+    return [printableLine(`the backlog boxes were not ticked: ${(e as Error).message}`)];
+  }
+}

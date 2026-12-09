@@ -6,6 +6,7 @@
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { printable } from './ask/terminal.ts';
 import { TASK_ID } from '@lamproom/adapters';
+import { afterLand } from './backlog-tick.ts';
 import { cliKit, type Io, parse } from './cli-kit.ts';
 import { toAbs } from './config.ts';
 import { readProjects } from './projects.ts';
@@ -17,7 +18,7 @@ export interface WorkspaceDeps { cwd: string; dataDir: string; runsDir: string }
 const USAGE = `usage: pnpm lr-workspace list [--folder <dir>] [--project <p>] [--json]
        pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
        pnpm lr-workspace update <task id>
-       pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run]
+       pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run] [--json]
        pnpm lr-workspace clean <task id> [--force]
 Every command takes --folder <dir> (default: where you ran pnpm) or --project <slug|id>.`;
 const SCOPE = { folder: { type: 'string' }, project: { type: 'string' } } as const;
@@ -25,7 +26,7 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   list: { ...SCOPE, json: { type: 'boolean' } },
   diff: { ...SCOPE, commit: { type: 'string' }, patch: { type: 'boolean' } },
   update: SCOPE,
-  land: { ...SCOPE, strategy: { type: 'string' }, message: { type: 'string' }, 'dry-run': { type: 'boolean' } },
+  land: { ...SCOPE, strategy: { type: 'string' }, message: { type: 'string' }, 'dry-run': { type: 'boolean' }, json: { type: 'boolean' } },
   clean: { ...SCOPE, force: { type: 'boolean' } },
 };
 const STRATEGIES: readonly string[] = ['merge', 'squash', 'ff'];
@@ -125,8 +126,14 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   }
   const r = land(input, id, strategy as Strategy, message, deps.runsDir, deps.dataDir);
   if (!r.ok) return fail(r.error, r.conflicts);
+  const notes = afterLand(deps.dataDir, input, id, repo); // the cards are done, their backlog boxes ticked
+  if (v.json) {
+    io.out(printable(JSON.stringify({ ok: true, base: repo.base, head: r.head, ...(r.note && { note: r.note }), notes }, null, 2)));
+    return 0;
+  }
   out(`-- landed: ${repo.base} is now at ${r.head}`);
   if (r.note) out(`-- ${r.note}`);
+  for (const n of notes) out(`-- ${n}`);
   out(`→ pnpm lr-workspace clean ${shown(id)}${scope}`);
   return 0;
 }

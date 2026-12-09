@@ -151,16 +151,15 @@ const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', 
 const REASON_MAX = 2000; // characters of git's reason a save answers with
 
 /**
- * Commits `.lamproom.yaml` alone, as Lamproom just wrote it, when the base branch is checked out: a task worktree is
- * cut from that branch's last commit, so its runs see the check command and limits only once they are committed. On
- * another branch the file stays uncommitted and `repoProblems` says so. Returns git's reason when git refuses
- * (signing, no user name), cut to its last `REASON_MAX` characters: the file stays uncommitted then too.
+ * Commits `file` (relative to `repo`) alone, with `message`, when `base` is the branch checked out. It is a pathspec
+ * commit, so whatever else is staged stays staged and out of it. A task worktree is cut from the base's last commit, so
+ * what its runs should see has to be committed there. Hooks never run (`hostGit`). Returns why it did not commit: the
+ * checkout is on another branch, or git refuses (signing, no user name), its words cut to the last `REASON_MAX`
+ * characters. The file stays as it is then.
  */
-function commitProjectFile(repo: string, base: string | null): string | undefined {
-  const st = base && currentBranch(repo) === base ? gitOut(repo, 'status', '--porcelain=v1', '--untracked-files=normal', '--', PROJECT_FILE) : undefined;
-  if (!st) return; // another branch, nothing changed, or git cannot read the repo, which repoProblems reports
-  const xy = st.slice(0, 2);
-  const verb = xy === '??' || xy.includes('A') ? 'Add' : xy.includes('D') ? 'Remove' : 'Update';
+export function commitRepoFile(repo: string, base: string | null, file: string, message: string): string | undefined {
+  const on = currentBranch(repo);
+  if (!base || on !== base) return `${repo} is on ${on ?? 'no branch'}, not ${base ?? 'a base branch'}, so ${file} was not committed`;
   const run = (...args: string[]) => {
     const r = hostGit(repo, repo, args);
     if ('refused' in r) return r.refused;
@@ -168,7 +167,20 @@ function commitProjectFile(repo: string, base: string | null): string | undefine
     const why = r.stderr?.trim() || r.stdout?.trim() || r.error?.message || `git ${args[0]} failed`;
     return why.length > REASON_MAX ? `…${why.slice(-REASON_MAX)}` : why; // a chatty signing program's last words say why it refused
   };
-  return run('add', '--', PROJECT_FILE) ?? run('commit', '-q', '-m', `${verb} ${PROJECT_FILE}, Lamproom's project settings`, '--', PROJECT_FILE);
+  return run('add', '--', file) ?? run('commit', '-q', '-m', message, '--', file);
+}
+
+/**
+ * Commits `.lamproom.yaml` alone, as Lamproom just wrote it, when the base branch is checked out: a task worktree is
+ * cut from that branch's last commit, so its runs see the check command and limits only once they are committed. On
+ * another branch the file stays uncommitted and `repoProblems` says so. Returns git's reason when git refuses.
+ */
+function commitProjectFile(repo: string, base: string | null): string | undefined {
+  const st = base && currentBranch(repo) === base ? gitOut(repo, 'status', '--porcelain=v1', '--untracked-files=normal', '--', PROJECT_FILE) : undefined;
+  if (!st) return; // another branch, nothing changed, or git cannot read the repo, which repoProblems reports
+  const xy = st.slice(0, 2);
+  const verb = xy === '??' || xy.includes('A') ? 'Add' : xy.includes('D') ? 'Remove' : 'Update';
+  return commitRepoFile(repo, base, PROJECT_FILE, `${verb} ${PROJECT_FILE}, Lamproom's project settings`);
 }
 
 /** What a save answers: the project, and git's reason when the `.lamproom.yaml` it wrote could not be committed. */

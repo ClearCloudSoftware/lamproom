@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { agentTasks, startBacklogImport, type RunLook } from '../src/backlog-import.ts';
+import { agentTasks, startBacklogImport, type ImportInput, type RunLook } from '../src/backlog-import.ts';
 import type { Project } from '../src/projects.ts';
 import { eq } from 'drizzle-orm';
 import { importsTable } from '../src/schema.ts';
-import { getImport, listImports, listTasks, openDb, recordImport } from '../src/storage.ts';
+import { getImport, linkTaskRun, listImports, listTasks, openDb, recordImport } from '../src/storage.ts';
 
 const BACKLOG = '## Backlog\n\n- **Filter list by status** — add a dropdown\n- **Export CSV**: from the table\n';
 
@@ -137,4 +138,49 @@ test('a reused import ends when the other import’s process dies, instead of wa
   await r.finished;
   assert.equal(getImport(db, other.id)?.state, 'failed');
   assert.equal(getImport(db, other.id)?.error, 'its process is gone');
+});
+
+const TICKS = '## MVP\n\n- [x] **Filter list by status** — add a dropdown\n- [ ] **Export CSV**: from the table\n';
+
+test('a ticked box imports as done, by the parser and for the importer agent; an unticked one stays in the backlog', async () => {
+  const agent = lookDone(JSON.stringify([{ title: 'Filter list by status' }, { title: 'Export CSV' }]));
+  for (const look of [(() => ({ status: 'failed' })) as RunLook, agent]) {
+    const { db, dataDir, runsDir, project } = await setup();
+    const r = await startBacklogImport(db, dataDir, runsDir, project, { content: TICKS }, { start: started, look, pollMs: 1 });
+    assert.ok(r.ok);
+    await r.finished;
+    assert.deepEqual(listTasks(db, 'p1', {}).map((t) => [t.importKey, t.status]).sort(), [['export-csv', 'backlog'], ['filter-list-by-status', 'done']]);
+  }
+});
+
+test('a re-import never moves a card a person put somewhere else, whether its box is ticked or not', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const imp = async (content: string) => {
+    const r = await startBacklogImport(db, dataDir, runsDir, project, { content }, { start: started, look: () => ({ status: 'failed' }), pollMs: 1 });
+    assert.ok(r.ok);
+    await r.finished;
+  };
+  await imp(TICKS);
+  linkTaskRun(db, 'p1', 'markdown', 'filter-list-by-status', { workspace: 'w1', run: 'r1' }); // started again: in progress
+  await imp(TICKS);
+  await imp(TICKS.replace('[ ] **Export', '[x] **Export'));
+  assert.deepEqual(listTasks(db, 'p1', {}).map((t) => [t.importKey, t.status]).sort(), [['export-csv', 'backlog'], ['filter-list-by-status', 'in progress']]);
+});
+
+test('the file an import came from is stored on each task, relative to the repo when it is inside, absolute when it is not', async () => {
+  const { db, dataDir, runsDir, project: made, dir } = await setup();
+  const project = { ...made, repoPath: realpathSync.native(made.repoPath) }; // a project's repoPath is a real path
+  await writeFile(join(project.repoPath, 'BACKLOG.md'), BACKLOG);
+  await writeFile(join(dir, 'desktop.md'), BACKLOG);
+  const imp = async (input: ImportInput) => {
+    const r = await startBacklogImport(db, dataDir, runsDir, project, input, { start: started, look: () => ({ status: 'failed' }), pollMs: 1 });
+    assert.ok(r.ok);
+    await r.finished;
+    return listTasks(db, 'p1', {}).map((t) => t.extras.path);
+  };
+  assert.deepEqual(await imp({ path: 'BACKLOG.md' }), ['BACKLOG.md', 'BACKLOG.md']);
+  assert.deepEqual(await imp({ content: BACKLOG, from: join(project.repoPath, 'BACKLOG.md') }), ['BACKLOG.md', 'BACKLOG.md']);
+  const desktop = realpathSync.native(join(dir, 'desktop.md'));
+  assert.deepEqual(await imp({ content: BACKLOG, from: join(dir, 'desktop.md') }), [desktop, desktop]);
+  assert.deepEqual(await imp({ content: BACKLOG }), [undefined, undefined]); // pasted: ticking looks for BACKLOG.md
 });

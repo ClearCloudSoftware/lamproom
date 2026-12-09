@@ -355,11 +355,11 @@ To work with a task's workspace from a terminal, run `pnpm lr-workspace`. Every 
 pnpm lr-workspace list [--json]
 pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
 pnpm lr-workspace update <task id>
-pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run]
+pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run] [--json]
 pnpm lr-workspace clean <task id> [--force]
 ```
 
-`list` shows each workspace's state, as the `/workspaces` page does. `diff` shows the files a branch changes, and with `--patch` the patch. `update` replays the branch on the base. `land` merges the branch into the base branch of your checkout: `--strategy` is required, and `--message` defaults to the page's message. `land --dry-run` prints the checks and any conflicts and changes nothing. `clean` removes the workspace and keeps an unmerged branch. These commands refuse what the page refuses: a checkout with uncommitted changes, a run still working in the workspace (even one working in a subfolder of it), a broken workspace, uncommitted work in the workspace, a conflict (undone in full), and nothing to land. Neither `land` nor `clean` asks for `--yes`; a landed branch is a git commit you can undo with git.
+`list` shows each workspace's state, as the `/workspaces` page does. `diff` shows the files a branch changes, and with `--patch` the patch. `update` replays the branch on the base. `land` merges the branch into the base branch of your checkout: `--strategy` is required, and `--message` defaults to the page's message. A land also marks the task's card done and ticks its box in the backlog file (see [[Backlog File Shapes#Ticking the box when a task lands]]); a tick it skips is a `-- the backlog box for <key> was not ticked: <why>` line, or in the `--json` output. `land --dry-run` prints the checks and any conflicts and changes nothing. `clean` removes the workspace and keeps an unmerged branch. These commands refuse what the page refuses: a checkout with uncommitted changes, a run still working in the workspace (even one working in a subfolder of it), a broken workspace, uncommitted work in the workspace, a conflict (undone in full), and nothing to land. Neither `land` nor `clean` asks for `--yes`; a landed branch is a git commit you can undo with git.
 
 To continue a run that was stopped, paused, or cut off by a crash, run the following command. After a spent budget, add `--budget-usd` with a higher ceiling, or `0` for none:
 
@@ -1001,7 +1001,7 @@ Lists, compares, updates, lands and cleans up the workspaces of tasks: one git w
 usage: pnpm lr-workspace list [--folder <dir>] [--project <p>] [--json]
        pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
        pnpm lr-workspace update <task id>
-       pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run]
+       pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run] [--json]
        pnpm lr-workspace clean <task id> [--force]
 Every command takes --folder <dir> (default: where you ran pnpm) or --project <slug|id>.
 ```

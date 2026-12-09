@@ -1,8 +1,5 @@
 import { z } from 'zod';
-import { join } from 'node:path';
-import { expandHome } from '../../../../packages/cli/src/config.ts';
-import { findProject } from '../../../../packages/cli/src/isolation.ts';
-import { finishWorkspaceTask, openDb } from '../../../../packages/cli/src/storage.ts';
+import { afterLand, finishCards } from '../../../../packages/cli/src/backlog-tick.ts';
 import { dryRun, land, openPullRequest, openRepo, removeWorkspace, review, updateFromBase } from '../../../../packages/cli/src/workspace-git.ts';
 import { body, dataDir, refused, runsDir } from '../../flows/local.ts';
 
@@ -40,25 +37,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { title, body: text, draft, allowGithubChanges } = a;
     const opened = await openPullRequest(a.folder, id, { title, body: text, draft, allowGithubChanges }, runsDir(), dataDir());
     if (!opened.ok) return Response.json(opened, { status: 422 });
-    finishCard(a.folder, id, opened.url); // a database error is logged; the pull request stands
-    return Response.json({ ok: true, url: opened.url, updated: opened.updated });
+    finishCards(dataDir(), a.folder, id, opened.url); // a database error is logged; the pull request stands
+    return Response.json({ ok: true, url: opened.url, updated: opened.updated, notes: opened.notes ?? [] });
   }
   const r =
     a.action === 'update' ? updateFromBase(a.folder, id, runsDir(), dataDir())
     : a.action === 'land' ? land(a.folder, id, a.strategy, a.message, runsDir(), dataDir())
     : await clean(a.folder, id, !!a.force);
-  if (a.action === 'land' && r.ok) finishCard(a.folder, id);
-  return Response.json(r, { status: r.ok ? 200 : 422 });
-}
-
-/** A landed workspace, or one with a pull request (`pr`: its address), finishes its card or cards. A folder that is no project's, or a workspace no card is linked to, changes nothing; the land or the pull request stands either way. */
-function finishCard(folder: string, workspace: string, pr?: string) {
-  try {
-    const project = findProject(dataDir(), expandHome(folder)) // openRepo expands `~/` for the land, so the card's project is found the same way;
-    if (project) finishWorkspaceTask(openDb(join(dataDir(), 'lamproom.db')), project.id, workspace, pr);
-  } catch (e) {
-    console.error(e);
+  if (a.action === 'land' && r.ok) {
+    // The cards are done and their backlog boxes ticked on the base; a skipped tick is a note, the land stands.
+    const repo = openRepo(a.folder, dataDir());
+    const notes = 'error' in repo ? [] : afterLand(dataDir(), a.folder, id, repo);
+    return Response.json({ ...r, notes });
   }
+  return Response.json(r, { status: r.ok ? 200 : 422 });
 }
 
 async function clean(folder: string, id: string, force: boolean) {

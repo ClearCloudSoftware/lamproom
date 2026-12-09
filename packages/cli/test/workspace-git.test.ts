@@ -6,6 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeWorkspace } from '@lamproom/adapters';
 import { createServer } from 'node:http';
+import { parseMarkdown } from '@lamproom/adapters';
+import { afterLand } from '../src/backlog-tick.ts';
+import { commitRepoFile } from '../src/projects.ts';
+import { getTask, linkTaskRun, openDb, upsertTasks } from '../src/storage.ts';
 import { fakeGh } from './fake-gh.ts';
 import { commitStep, diffOf, dryRun, githubSlug, land, listWorkspaces, openPullRequest, openRepo, preview, removeWorkspace, review, snapshot, updateFromBase } from '../src/workspace-git.ts';
 import type { Repo } from '../src/workspace-git.ts';
@@ -783,4 +787,160 @@ test("the push never recurses into a submodule, so a repo a box planted in the c
     assert.deepEqual(r, { ok: true, url: PR, updated: false });
   }
   assert.equal(s.remoteRef(), s.tip());
+});
+
+// Backlog boxes: a land ticks the card's box on the base, a pull request ticks it on the branch before the push.
+// Every case runs with no global or system git config.
+const BACKLOG = '## MVP\n\n- [ ] **Add b.** Make b.\n- [ ] **Add c.** Make c.\n';
+const TICKED_B = BACKLOG.replace('- [ ] **Add b.**', '- [x] **Add b.**');
+
+/** Cards for the markdown backlog, the first linked to workspace t1; `extras` goes on each card (a path). */
+function cards(s: { data: string }, extras: Record<string, unknown> = {}) {
+  const db = openDb(join(s.data, 'lamproom.db'));
+  upsertTasks(db, 'p', 'markdown', parseMarkdown(BACKLOG, 'markdown').map((t) => ({ ...t, extras })), new Date());
+  linkTaskRun(db, 'p', 'markdown', 'add-b', { workspace: 't1', run: 'r1' });
+  return db;
+}
+/** A repo with BACKLOG.md committed on main, workspace t1 with one commit, and its card. */
+async function landSetup(extras: Record<string, unknown> = {}) {
+  const s = setup();
+  s.commit(s.root, 'BACKLOG.md', BACKLOG, 'backlog');
+  const wt = (await worktreeWorkspace(s.root).create({ id: 't1' })).path;
+  s.commit(wt, 'b.txt', 'b\n', 'add b');
+  const db = cards(s, extras);
+  const after = () => withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo()));
+  const landIt = () => withEnv(NO_GLOBAL_GIT, async () => land(s.root, 't1', 'merge', 'land t1', s.runs, s.data));
+  return { ...s, wt, db, after, landIt, backlog: () => readFileSync(join(s.root, 'BACKLOG.md'), 'utf8') };
+}
+
+test("a land ticks the card's box on the base, in one commit of that file alone, and the card is done", async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  assert.equal((await s.landIt()).ok, true);
+  const before = git(s.root, 'rev-parse', 'HEAD');
+  assert.deepEqual(await s.after(), []);
+  assert.equal(s.backlog(), TICKED_B);
+  assert.equal(git(s.root, 'rev-parse', 'HEAD~1'), before, 'one commit');
+  assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'backlog: tick add-b');
+  assert.equal(git(s.root, 'show', '--format=', '--name-only', 'HEAD'), 'BACKLOG.md');
+  assert.equal(git(s.root, 'status', '--porcelain', '--untracked-files=no'), '');
+  assert.equal(getTask(s.db, 'p', 'markdown', 'add-b')?.status, 'done');
+  assert.equal(getTask(s.db, 'p', 'markdown', 'add-c')?.status, 'backlog', 'another card is left alone');
+});
+
+test("a land with another change staged leaves that change staged and out of the tick's commit", async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  assert.equal((await s.landIt()).ok, true);
+  writeFileSync(join(s.root, 'x.txt'), 'staged\n');
+  git(s.root, 'add', 'x.txt');
+  assert.deepEqual(await s.after(), []);
+  assert.equal(git(s.root, 'show', '--format=', '--name-only', 'HEAD'), 'BACKLOG.md');
+  assert.equal(git(s.root, 'status', '--porcelain'), 'A  x.txt');
+});
+
+test('commitRepoFile refuses unless the checkout is on the base, and commits only the pathspec', async (t) => {
+  const s = setup();
+  t.after(() => cleanup(s));
+  writeFileSync(join(s.root, 'a.txt'), 'edited\n');
+  writeFileSync(join(s.root, 'n.txt'), 'new\n');
+  git(s.root, 'add', 'n.txt');
+  git(s.root, 'checkout', '-q', '-b', 'other');
+  const head = git(s.root, 'rev-parse', 'HEAD');
+  await withEnv(NO_GLOBAL_GIT, async () => {
+    assert.match(commitRepoFile(s.root, 'main', 'a.txt', 'm') ?? '', /is on other, not main, so a\.txt was not committed/);
+    assert.equal(git(s.root, 'rev-parse', 'HEAD'), head);
+    git(s.root, 'checkout', '-q', 'main');
+    assert.equal(commitRepoFile(s.root, 'main', 'a.txt', 'only a'), undefined);
+  });
+  assert.equal(git(s.root, 'show', '--format=', '--name-only', 'HEAD'), 'a.txt');
+  assert.equal(git(s.root, 'status', '--porcelain'), 'A  n.txt');
+});
+
+test('a land with the checkout no longer on the base ticks nothing, puts the file back, and says why', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  assert.equal((await s.landIt()).ok, true);
+  const head = git(s.root, 'rev-parse', 'HEAD');
+  const repo = s.repo();
+  git(s.root, 'checkout', '-q', '-b', 'other');
+  const notes = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', repo));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /^the backlog box for add-b was not ticked: BACKLOG\.md could not be committed: .* is on other, not main/);
+  assert.equal(s.backlog(), BACKLOG);
+  assert.equal(git(s.root, 'rev-parse', 'HEAD'), head);
+});
+
+test('a backlog outside the repo (a path, or a symlink out) is not ticked, and the note says why', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  const file = join(s.base, 'elsewhere.md');
+  writeFileSync(file, BACKLOG);
+  cards(s, { path: file });
+  assert.equal((await s.landIt()).ok, true);
+  const notes = await s.after();
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /^the backlog box for add-b was not ticked: .*elsewhere\.md is not inside /);
+  assert.equal(readFileSync(file, 'utf8'), BACKLOG);
+  assert.equal(getTask(s.db, 'p', 'markdown', 'add-b')?.status, 'done', 'the land still finishes the card');
+  // a symlink in the repo that leads out
+  const target = join(s.base, 'target.md');
+  writeFileSync(target, BACKLOG);
+  execFileSync('ln', ['-s', target, join(s.root, 'link.md')]);
+  git(s.root, 'add', 'link.md');
+  git(s.root, 'commit', '-qm', 'link');
+  cards(s, { path: 'link.md' });
+  assert.match((await s.after())[0], /link\.md is not inside/);
+  assert.equal(readFileSync(target, 'utf8'), BACKLOG);
+});
+
+test('an unknown key, a box already ticked, a missing file, an untracked file and a Jira card give a note or nothing, never a failure', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  upsertTasks(s.db, 'p', 'markdown', [{ importKey: 'ghost', title: 'Ghost', _hint: { titleSlug: 'ghost' } }], new Date());
+  linkTaskRun(s.db, 'p', 'markdown', 'ghost', { workspace: 't1', run: 'r2' });
+  upsertTasks(s.db, 'p', 'jira', [{ importKey: 'ABC-1', title: 'Add b', _hint: { titleSlug: 'add-b' } }], new Date());
+  linkTaskRun(s.db, 'p', 'jira', 'ABC-1', { workspace: 't1', run: 'r3' });
+  assert.equal((await s.landIt()).ok, true);
+  const ghost = 'the backlog box for ghost was not ticked: no task with that key or title is in the file';
+  assert.deepEqual(await s.after(), [ghost]);
+  assert.equal(s.backlog(), TICKED_B, 'only add-b was ticked; the Jira card was left alone');
+  // again: the box is already ticked
+  assert.deepEqual(await s.after(), ['the backlog box for add-b was not ticked: the box is already ticked', ghost]);
+  // the file is gone from the checkout
+  git(s.root, 'rm', '-q', 'BACKLOG.md');
+  git(s.root, 'commit', '-qm', 'drop');
+  assert.match((await s.after())[0], /BACKLOG\.md is not there/);
+  // an untracked BACKLOG.md is never added by a tick
+  writeFileSync(join(s.root, 'BACKLOG.md'), BACKLOG);
+  assert.match((await s.after())[0], /BACKLOG\.md is not tracked by git/);
+  assert.equal(git(s.root, 'status', '--porcelain'), '?? BACKLOG.md');
+});
+
+test('open PR ticks the box on the branch before the push, and a re-push changes nothing more', unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  s.commit(s.wt, 'BACKLOG.md', BACKLOG, 'backlog');
+  cards(s);
+  assert.deepEqual(await s.open(), { ok: true, url: PR, updated: false });
+  assert.equal(readFileSync(join(s.wt, 'BACKLOG.md'), 'utf8'), TICKED_B);
+  assert.equal(git(s.wt, 'log', '-1', '--format=%s'), 'backlog: tick add-b');
+  assert.equal(s.remoteRef(), s.tip(), 'the tick went up with the push');
+  assert.equal(git(s.bare, 'show', 'refs/heads/lr/task-t1:BACKLOG.md'), TICKED_B.trim());
+  const tip = s.tip();
+  const again = await s.open({}, gh({ 'pr list *': OWN(PR) }));
+  assert.deepEqual(again, { ok: true, url: PR, updated: true, notes: ['the backlog box for add-b was not ticked: the box is already ticked'] });
+  assert.equal(s.tip(), tip, 'no new commit');
+});
+
+test('open PR that refuses (gh missing) ticks nothing', unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  s.commit(s.wt, 'BACKLOG.md', BACKLOG, 'backlog');
+  cards(s);
+  const tip = s.tip();
+  const r = await s.open({}, join(s.base, 'no-gh'));
+  assert.equal(r.ok, false);
+  assert.equal(readFileSync(join(s.wt, 'BACKLOG.md'), 'utf8'), BACKLOG);
+  assert.equal(s.tip(), tip);
 });

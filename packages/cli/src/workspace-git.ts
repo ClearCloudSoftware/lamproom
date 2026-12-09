@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync } fro
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { hostGit, hostGitAsync, repoGitDirs, TASK_ID, worktreeWorkspace } from '@lamproom/adapters';
 import { printableLine } from './ask/terminal.ts';
+import { tickBacklog, workspaceCards } from './backlog-tick.ts';
 import { readAppSettings } from './app-settings.ts';
 import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
@@ -414,7 +415,7 @@ function sshCommand(root: string): string | undefined {
 const SSH_OPTIONS = '-o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15';
 
 /** `githubFiles`: with the refusal for a branch that changes `.github/`, those files (cleaned, at most 20), so a page can ask for the person's say-so. */
-type Opened = { ok: true; url: string; updated: boolean } | { ok: false; error: string; githubFiles?: string[] };
+type Opened = { ok: true; url: string; updated: boolean; notes?: string[] } | { ok: false; error: string; githubFiles?: string[] };
 
 /**
  * Pushes the task branch to the repo's GitHub origin and opens a pull request for it with gh, on the person's own git
@@ -480,6 +481,9 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   if (login.state === 'rejected') return fail(`GitHub refused gh's login (${login.message}); run: gh auth login`);
   if (login.state === 'error') return fail(login.message);
 
+  // The backlog box is ticked on the branch, before the push, so the pull request carries the tick. Every check passed.
+  const notes = tickOnBranch(dataDir, input, id, repo);
+
   const ssh = sshCommand(repo.root);
   const ref = `refs/heads/${branch}`;
   // The lease stops a push over commits someone else pushed since this machine last looked; `--force-if-includes` also
@@ -512,9 +516,25 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
 
   const found = await ghPrFind(slug, branch, gh);
   if (!found.ok) return fail(found.error);
-  if (found.url) return { ok: true, url: found.url, updated: true };
+  const done = notes.length ? { notes } : {};
+  if (found.url) return { ok: true, url: found.url, updated: true, ...done };
   const made = await ghPrCreate({ slug, base: repo.base, head: branch, title, body: opts.body, draft: opts.draft ?? true }, gh);
-  return made.ok ? { ok: true, url: made.url, updated: false } : fail(made.error);
+  return made.ok ? { ok: true, url: made.url, updated: false, ...done } : fail(made.error);
+}
+
+/** Ticks the markdown cards' boxes in the task worktree and commits each, through `commitStep`; a box already ticked (a re-push) changes nothing. Notes for the ticks skipped. */
+function tickOnBranch(dataDir: string, folder: string, id: string, repo: Repo): string[] {
+  try {
+    const found = workspaceCards(dataDir, folder, id);
+    if (!found) return [];
+    const wt = wtPath(repo, id);
+    return tickBacklog(found.cards, repo.root, wt, (_file, message) => {
+      const r = commitStep(repo.root, wt, message);
+      return 'error' in r ? r.error : undefined;
+    });
+  } catch (e) {
+    return [printableLine(`the backlog boxes were not ticked: ${(e as Error).message}`)];
+  }
 }
 
 /**

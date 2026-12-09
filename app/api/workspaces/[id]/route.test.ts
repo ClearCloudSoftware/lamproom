@@ -132,7 +132,7 @@ test('the pr action is refused for an Untrusted project: nothing is pushed and t
   const o = await prRepo('w2', { trust: 'trusted' });
   const ok = await post('w2', { ...ask, folder: o.repo });
   assert.equal(ok.status, 200, JSON.stringify(await ok.clone().json()));
-  assert.deepEqual(await ok.json(), { ok: true, url: PR, updated: false });
+  assert.deepEqual(await ok.json(), { ok: true, url: PR, updated: false, notes: [] });
   assert.equal(o.pushed(), 'refs/heads/lr/task-w2');
   const card = getTask(o.db, 'q', 's', o.key);
   assert.equal(card?.status, 'done');
@@ -171,4 +171,25 @@ test('a branch that changes .github/ is refused with the files listed, and pushe
   assert.equal(gh.body(), 'why: the ci file');
   const card = getTask(o.db, 'q', 's', o.key);
   assert.deepEqual([card?.status, card?.pr], ['done', PR]);
+});
+
+test('landing ticks the markdown card\'s box on the base and the answer carries the notes of the ticks skipped', unix, async (t) => {
+  withGh(t); // only for its environment: no global git config
+  const o = await prRepo('l1', { trust: 'trusted' });
+  const backlog = '## MVP\n\n- [ ] **Card l1.** Do it.\n- [ ] **Other.** Later.\n';
+  writeFileSync(join(o.repo, 'BACKLOG.md'), backlog);
+  git(o.repo, 'add', 'BACKLOG.md');
+  git(o.repo, 'commit', '-qm', 'backlog');
+  upsertTask(o.db, 'q', 'markdown', { importKey: 'card-l1', title: 'Card l1', _hint: { titleSlug: 'card-l1' } }, new Date('2020-01-01T00:00:00Z'));
+  upsertTask(o.db, 'q', 'markdown', { importKey: 'lost', title: 'Lost', _hint: { titleSlug: 'lost' } }, new Date('2020-01-01T00:00:00Z'));
+  linkTaskRun(o.db, 'q', 'markdown', 'card-l1', { workspace: 'l1', run: 'r2' });
+  linkTaskRun(o.db, 'q', 'markdown', 'lost', { workspace: 'l1', run: 'r3' });
+
+  const res = await post('l1', { action: 'land', folder: o.repo, strategy: 'merge', message: 'Land l1' });
+  const answer = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(answer));
+  assert.deepEqual(answer.notes, ['the backlog box for lost was not ticked: no task with that key or title is in the file']);
+  assert.equal(readFileSync(join(o.repo, 'BACKLOG.md'), 'utf8'), backlog.replace('- [ ] **Card l1.**', '- [x] **Card l1.**'));
+  assert.equal(git(o.repo, 'log', '-1', '--format=%s'), 'backlog: tick card-l1');
+  assert.equal(getTask(o.db, 'q', 'markdown', 'card-l1')?.status, 'done');
 });

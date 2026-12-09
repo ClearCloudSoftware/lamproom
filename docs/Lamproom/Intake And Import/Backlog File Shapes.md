@@ -62,7 +62,27 @@ As built (2026-12-08), a GitHub task-list box before the bold title is allowed, 
 - [x] **Delete a todo:** Each todo has a delete button.
 ```
 
-→ `add-a-todo` (*Add a todo*, body *"Type in a text input and press Enter."*), `delete-a-todo`. A ticked box imports like an empty one. A `##` heading named *Out of scope* or *Non-goals* is never a task, and neither are its bullets: it says what no task does.
+→ `add-a-todo` (*Add a todo*, body *"Type in a text input and press Enter."*), `delete-a-todo`. A ticked box imports as done: the card starts in the *done* column, where an unticked one starts in the backlog. A re-import never moves a card you have put somewhere else, ticked or not. The box also goes the other way: when a task lands, or its pull request opens, Lamproom ticks its box (see below). A `##` heading named *Out of scope* or *Non-goals* is never a task, and neither are its bullets: it says what no task does.
+
+## Ticking the box when a task lands
+
+When a task started from a backlog card lands, or opens a pull request, Lamproom ticks that card's box in the backlog file. Only cards imported from a markdown backlog are ticked. A card from Jira is left alone.
+
+- **When a task lands**, Lamproom ticks the box on the base branch, in your repo's own checkout, and commits that one file with the message `backlog: tick <key>`. Anything else you have staged stays staged and stays out of that commit. The checkout must still be on the base branch.
+- **When a task opens a pull request**, Lamproom ticks the box on the task branch before it pushes, in a commit of its own, so the tick goes into the pull request. Opening the pull request again finds the box ticked and changes nothing.
+- **Which file.** The file you imported from, when the import had a path: a path in the repo from the app, or the file you gave `pnpm lr-import markdown`. Pasted text has no path, so Lamproom uses `BACKLOG.md` at the top of the repo.
+- **Which box.** The task's key first, then its title. A title that two tasks share is not guessed at. Only a bold bullet with a box is ticked: a task written as a `##` heading has no box.
+
+Nothing is ever ticked when the file:
+
+- lies outside the repo (a file imported from your Desktop, or a link that leads out of the repo);
+- is not there, or git does not track it;
+- has no task with that key or title;
+- has that box ticked already.
+
+A tick that is skipped never stops the land or the pull request. The land answer, and `pnpm lr-workspace land` (as a `--` line, or in the `--json` output), say `the backlog box for <key> was not ticked: <why>`. Landing from the terminal with `pnpm lr-workspace land` finishes the card and ticks the box, as the Land page does.
+
+When a pull request's tick is a commit on the branch, two tasks whose boxes sit on neighbouring lines can conflict when their pull requests merge. Ticks made on the base after a land never conflict.
 
 ## Sub-sections: acceptance criteria and non-goals
 

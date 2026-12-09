@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { worktreeWorkspace } from '@lamproom/adapters';
+import { parseMarkdown, worktreeWorkspace } from '@lamproom/adapters';
+import { getTask, linkTaskRun, openDb, upsertTasks } from '../src/storage.ts';
 import { landMessage, listWorkspaces, openRepo, type Repo, review } from '../src/workspace-git.ts';
 import { workspaceCli } from '../src/workspace-cli.ts';
 
@@ -311,4 +312,41 @@ test('land refuses a broken workspace, and --dry-run shows the failed check', as
   const d = await s.run('land', 'b1', '--strategy', 'merge', '--dry-run');
   assert.equal(d.code, 1);
   assert.ok(d.out.some((l) => l.startsWith('no  ') && l.includes('the worktree is on other')), d.out.join('\n'));
+});
+
+test('a terminal land finishes the card and ticks its backlog box, and prints or returns the notes of the ticks it skipped', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  const backlog = '## MVP\n\n- [ ] **Add b.** Make b.\n- [ ] **Lost.** Not in the file under this key.\n';
+  s.commit(s.root, 'BACKLOG.md', backlog, 'backlog');
+  await s.make('t1');
+  await s.make('t2');
+  await s.make('t3');
+  s.commit(s.at('t1'), 'b.txt', 'b\n', 'add b');
+  s.commit(s.at('t2'), 'c.txt', 'c\n', 'add c');
+  s.commit(s.at('t3'), 'd.txt', 'd\n', 'add d');
+  const db = openDb(join(s.data, 'lamproom.db'));
+  upsertTasks(db, 'p1', 'markdown', parseMarkdown(backlog, 'markdown'), new Date());
+  upsertTasks(db, 'p1', 'markdown', [{ importKey: 'ghost', title: 'Ghost', _hint: { titleSlug: 'ghost' } }, { importKey: 'spook', title: 'Spook', _hint: { titleSlug: 'spook' } }], new Date());
+  linkTaskRun(db, 'p1', 'markdown', 'add-b', { workspace: 't1', run: 'r1' });
+  linkTaskRun(db, 'p1', 'markdown', 'ghost', { workspace: 't2', run: 'r2' });
+  linkTaskRun(db, 'p1', 'markdown', 'spook', { workspace: 't3', run: 'r3' });
+
+  const ok = await s.run('land', 't1', '--strategy', 'merge');
+  assert.equal(ok.code, 0, ok.err.join('\n'));
+  assert.equal(getTask(db, 'p1', 'markdown', 'add-b')?.status, 'done');
+  assert.equal(readFileSync(join(s.root, 'BACKLOG.md'), 'utf8'), backlog.replace('- [ ] **Add b.**', '- [x] **Add b.**'));
+  assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'backlog: tick add-b');
+  assert.equal(ok.out.length, 2, ok.out.join('\n')); // landed, and the clean hint: nothing to say about the tick
+
+  // a skipped tick is a `--` line, or in the JSON; the land stands
+  const line = await s.run('land', 't2', '--strategy', 'ff');
+  assert.equal(line.code, 0, line.err.join('\n'));
+  assert.ok(line.out.includes('-- the backlog box for ghost was not ticked: no task with that key or title is in the file'), line.out.join('\n'));
+  const json = await s.run('land', 't3', '--strategy', 'ff', '--json');
+  assert.equal(json.code, 0, json.err.join('\n'));
+  const answer = JSON.parse(json.out.join('\n'));
+  assert.deepEqual(answer.notes, ['the backlog box for spook was not ticked: no task with that key or title is in the file']);
+  assert.equal(answer.base, 'main');
+  assert.equal(getTask(db, 'p1', 'markdown', 'spook')?.status, 'done');
 });

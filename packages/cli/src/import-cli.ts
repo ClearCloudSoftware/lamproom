@@ -164,7 +164,7 @@ export async function importCli(args: string[], io: Io, deps: ImportCliDeps): Pr
     return refused(`${path}: ${(e as Error).message}`);
   }
 
-  const r = await startBacklogImport(db, deps.dataDir, deps.runsDir, project, { content }, deps.import);
+  const r = await startBacklogImport(db, deps.dataDir, deps.runsDir, project, { content, from: path }, deps.import);
   // The file is the whole input, so a refusal here (empty, or too big once decoded) is about it: name it.
   if (!r.ok) return refused(`${path}: ${r.error}`);
   // Another process owns that import: refuse rather than wait on it.

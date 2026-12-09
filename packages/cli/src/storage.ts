@@ -226,6 +226,11 @@ export function settleTaskRuns(
   }
 }
 
+/** The cards linked to a task workspace, whatever their status or source. */
+export function tasksOfWorkspace(db: LamproomDb, projectId: string, workspace: string): TaskRow[] {
+  return db.select().from(tasksTable).where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.workspace, workspace))).all();
+}
+
 /** A workspace landed or got its pull request: its task or tasks are done, with the pull request's address when given. Returns how many rows changed. It finishes every card linked to that workspace, whatever its status. */
 export function finishWorkspaceTask(db: LamproomDb, projectId: string, workspace: string, pr?: string): number {
   return db

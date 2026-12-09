@@ -9,10 +9,10 @@
  * Jira, and the tasks go through the same upsert on (project, source, import key).
  */
 import { readFileSync, realpathSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { TASK_TYPES, type ParsedTask, type TaskType } from '@lamproom/core';
-import { keyMarkdownTasks, parseMarkdown } from '@lamproom/adapters';
+import { keyMarkdownTasks, parseMarkdown, tickedKeys } from '@lamproom/adapters';
 import { readAppSettings } from './app-settings.ts';
 import { isFile } from './config.ts';
 import type { LamproomDb } from './db.ts';
@@ -26,8 +26,11 @@ import { claimImport, finishImport, importEnded, updateImportProgress, upsertTas
 export const MAX_BACKLOG_BYTES = 256 * 1024;
 const SOURCE = 'markdown';
 
-/** Pasted or uploaded text, or a file in the project's repo: exactly one. */
-export interface ImportInput { content?: string; path?: string }
+/**
+ * Pasted or uploaded text, or a file in the project's repo: exactly one. `from`: the file the text was read from, when a
+ * terminal sent it as `content`; it only tells ticking where the backlog lives.
+ */
+export interface ImportInput { content?: string; path?: string; from?: string }
 
 /** What `startBacklogImport` needs of a run: its status, and once done, its `tasks` output. */
 export type RunLook = (run: string) => { status: RunStatus; output?: string } | undefined;
@@ -50,18 +53,31 @@ export type BacklogImportStarted =
 
 const bad = (error: string) => ({ ok: false as const, status: 400 as const, error });
 
-/** The backlog's text: `content`, or the file at `path`, which must be in the project's repo (the API has no login). */
-function textOf(project: Project, input: ImportInput): { ok: true; text: string } | ReturnType<typeof bad> {
+/** Where a backlog file sits, as a task stores it in `extras.path`: relative to the repo when it is inside, else its absolute real path (ticking skips that). Nothing for a file that is not there. */
+function storedPath(project: Project, file: string): string | undefined {
+  try {
+    const real = realpathSync.native(file);
+    const root = realpathSync.native(project.repoPath);
+    return real.startsWith(root + sep) ? relative(root, real) : real;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The backlog's text: `content`, or the file at `path`, which must be in the project's repo (the API has no login). `path`: where the text lives, for ticking. */
+function textOf(project: Project, input: ImportInput): { ok: true; text: string; path?: string } | ReturnType<typeof bad> {
   if ((input.content === undefined) === (input.path === undefined)) return bad('send the backlog as content or as a path in the repo, one of them');
   if (input.content !== undefined) {
-    return Buffer.byteLength(input.content) > MAX_BACKLOG_BYTES ? bad(`the backlog is larger than ${MAX_BACKLOG_BYTES / 1024} KB`) : { ok: true, text: input.content };
+    if (Buffer.byteLength(input.content) > MAX_BACKLOG_BYTES) return bad(`the backlog is larger than ${MAX_BACKLOG_BYTES / 1024} KB`);
+    const path = input.from === undefined ? undefined : storedPath(project, input.from);
+    return { ok: true, text: input.content, ...(path && { path }) };
   }
   const path = isAbsolute(input.path!) ? input.path! : join(project.repoPath, input.path!);
   if (!isFile(path)) return bad(`${input.path}: no such file`);
   // The real path, so a symlink in the repo cannot reach a file outside it.
   if (!owns(project, realpathSync.native(path))) return bad(`${input.path}: not a file in ${project.repoPath}`);
   if (statSync(path).size > MAX_BACKLOG_BYTES) return bad(`${input.path} is larger than ${MAX_BACKLOG_BYTES / 1024} KB`);
-  return { ok: true, text: readFileSync(path, 'utf8') };
+  return { ok: true, text: readFileSync(path, 'utf8'), path: storedPath(project, path)! };
 }
 
 const AgentTasks = z.array(
@@ -107,7 +123,9 @@ export function agentTasks(output: string, text: string): { ok: true; tasks: Par
     }));
   if (!raw.length) return { ok: false, error: 'the importer agent found no task' };
   try {
-    return { ok: true, tasks: keyMarkdownTasks(raw, SOURCE) };
+    const ticked = tickedKeys(text); // the agent sees no boxes; a task the parser reads as ticked is done
+    const tasks = keyMarkdownTasks(raw, SOURCE).map((t) => (ticked.has(t.importKey) ? { ...t, extras: { ...t.extras, statusCategory: 'done' } } : t));
+    return { ok: true, tasks };
   } catch (e) {
     return { ok: false, error: `the importer agent's tasks: ${(e as Error).message}` };
   }
@@ -131,6 +149,7 @@ export async function startBacklogImport(
   const read = textOf(project, input);
   if (!read.ok) return read;
   const text = read.text;
+  const at = read.path;
   if (!text.trim()) return bad('the backlog is empty');
 
   const claim = claimImport(db, project.id, SOURCE, new Date());
@@ -138,7 +157,9 @@ export async function startBacklogImport(
   // Another process (the app or a terminal) is importing this project's backlog: this is that import.
   if (claim.reused) return { ok: true, importId, finished: importEnded(db, importId, pollMs).then(() => undefined), reused: true };
 
-  const save = (tasks: ParsedTask[], note?: string) => {
+  const save = (parsed: ParsedTask[], note?: string) => {
+    // Where the backlog lives, so landing a task knows which file to tick; a re-import says it afresh.
+    const tasks = at === undefined ? parsed : parsed.map((t) => ({ ...t, extras: { ...t.extras, path: at } }));
     const { created, updated } = upsertTasks(db, project.id, SOURCE, tasks, new Date());
     updateImportProgress(db, importId, { created, updated, pages: 1 });
     finishImport(db, importId, 'done', note === undefined ? {} : { note });
