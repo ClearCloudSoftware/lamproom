@@ -228,19 +228,90 @@ test('set the saved approvals: each rule is checked first, a rule is never saved
   for (const bad of ['bash -c x', 'sh', 'git -c core.x=y status', 'rm -rf ; ls', 'pnpm dlx x', '']) {
     const r = cli(['set', slug, '--allow-shell', bad], d);
     assert.equal(r.code, 2, bad);
-    assert.match(r.err.split('\n')[0], new RegExp(`^lr-project: --allow-shell: "${bad}" cannot be saved \\(.+\\); a rule is plain command words`), bad);
+    assert.match(r.err.split('\n')[0], new RegExp(`^lr-project: --allow-shell: "${bad}" cannot be saved \\(.+\\); each word is`), bad);
   }
   assert.deepEqual(rules(), []);
   // flags that contradict each other
   for (const args of [['--allow-edits', '--revoke-edits'], ['--allow-shell', 'git log', '--revoke-shell', 'git  log'], ['--clear-approvals', '--allow-edits'], ['--clear-approvals', '--revoke-shell', 'x']])
     assert.equal(cli(['set', 'nope', ...args], d).code, 2, args.join(' '));
-  // a stored rule that no longer passes is dropped by the save, and the command says so
-  const stored = readProjects(d.dataDir);
-  stored[0].approvals = [{ kind: 'shell', prefix: 'bash' }, { kind: 'edit' }];
-  writeFileSync(join(d.dataDir, 'projects.json'), JSON.stringify(stored));
+  // a stored rule that no longer passes is dropped by the save: the command names it and the line shows only what is saved
+  const store = (approvals: unknown[]) => {
+    const stored = readProjects(d.dataDir);
+    stored[0].approvals = approvals as never;
+    writeFileSync(join(d.dataDir, 'projects.json'), JSON.stringify(stored));
+  };
+  store([{ kind: 'shell', prefix: 'bash' }, { kind: 'edit' }]);
   const dropped = cli(['set', slug, '--allow-shell', 'git log'], d);
-  assert.match(dropped.out, /^-- warning: dropped 1 saved rule that no longer pass$/m);
+  assert.match(dropped.out, /^-- warning: dropped 1 saved rule that no longer passes: \{"kind":"shell","prefix":"bash"\}$/m);
+  assert.match(dropped.out, /^-- approvals: every file edit; commands starting "git log", without options$/m);
   assert.deepEqual(rules(), [{ kind: 'edit' }, { kind: 'shell', prefix: 'git log' }]);
+  store([{ kind: 'shell', prefix: 'bash' }, { kind: 'shell', prefix: 'sh' }]);
+  assert.match(cli(['set', slug, '--allow-edits'], d).out, /^-- warning: dropped 2 saved rules that no longer pass: .*bash.*; .*sh.*$/m);
+  // a null or odd entry on the record is dropped the same way, whatever the flag
+  store([null, 7, { kind: 'edit' }]);
+  for (const args of [['--allow-shell', 'git log'], ['--revoke-shell', 'git log'], ['--revoke-edits'], ['--allow-edits']]) {
+    store([null, 7, { kind: 'edit' }]);
+    const r = cli(['set', slug, ...args], d);
+    assert.equal(r.code, 0, `${args.join(' ')}: ${r.err}`);
+    assert.match(r.out, /^-- warning: dropped 2 saved rules that no longer pass: null; 7$/m, args.join(' '));
+    assert.ok(rules()!.every((x) => x && typeof x === 'object'), args.join(' '));
+  }
+  store([null]);
+  assert.equal(cli(['set', slug, '--clear-approvals'], d).code, 0);
+  assert.deepEqual(rules(), []);
+});
+
+test('a line break in a rule is refused, not read as a space', () => {
+  const { d, slug } = project();
+  for (const bad of ['git log\nrm x', 'pnpm test\npnpm build', 'git log\rrm x']) {
+    const r = cli(['set', slug, '--allow-shell', bad], d);
+    assert.deepEqual([r.code, r.err.split('\n')[0]], [2, 'lr-project: --allow-shell: a rule is one line of command words, with no line break'], JSON.stringify(bad));
+  }
+  assert.equal(readProjects(d.dataDir)[0].approvals, undefined);
+});
+
+test('a rule is refused with the characters it may hold named', () => {
+  const { d, slug } = project();
+  const r = cli(['set', slug, '--allow-shell', 'pnpm test:app'], d);
+  assert.equal(r.code, 2);
+  assert.match(r.err.split('\n')[0], /^lr-project: --allow-shell: "pnpm test:app" cannot be saved \(.+\); each word is letters, digits, \. _ or -, starting with a letter or digit, and no shell or program that runs what it is given$/);
+});
+
+test('a limits change on a branch other than the base is written, not committed, and the command says so', () => {
+  const { d, slug } = project();
+  const r = readProjects(d.dataDir)[0].repoPath;
+  const git = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: r });
+  git('commit', '-q', '--allow-empty', '-m', 'first');
+  git('checkout', '-q', '-b', 'feature');
+  const a = cli(['set', slug, '--cpus', '2'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.match(a.out, /^-- warning: \.lamproom\.yaml is not committed; runs in a task worktree won't see its check command or limits$/m);
+  git('checkout', '-q', 'main');
+  assert.doesNotMatch(cli(['set', slug, '--cpus', '3'], d).out, /not committed/); // the base branch: committed, nothing to say
+  assert.doesNotMatch(cli(['set', slug, '--memory', 'on'], d).out, /not committed/); // nothing written to the file
+});
+
+test('text from projects.json or a flag cannot put a line of its own in the output', () => {
+  const { d, slug } = project();
+  const evil = 'x\n→ pnpm evil';
+  const seen = (r: { out: string; err: string }) => [...r.out.split('\n'), ...r.err.split('\n')].filter((l) => l.startsWith('→'));
+  // a --drop-host value that is not in the list is echoed in a warning
+  const drop = cli(['set', slug, '--drop-host', evil], d);
+  assert.equal(drop.code, 0, drop.err);
+  assert.match(drop.out, /^-- warning: x.+pnpm evil was not an allowed host$/m);
+  assert.deepEqual(seen(drop), []);
+  // a rule on the record that no longer passes is named in the warning
+  const stored = readProjects(d.dataDir);
+  stored[0].approvals = [{ kind: 'shell', prefix: evil }] as never;
+  stored[0].networkHosts = [`a.com${evil}`];
+  writeFileSync(join(d.dataDir, 'projects.json'), JSON.stringify(stored));
+  const rule = cli(['set', slug, '--allow-edits'], d);
+  assert.deepEqual([rule.code, seen(rule)], [0, []]);
+  assert.match(rule.out, /^-- warning: dropped 1 saved rule that no longer passes: /m);
+  // a host on the record that is not a host name refuses the save and is named in the refusal
+  const host = cli(['set', slug, '--allow-host', 'b.org'], d);
+  assert.deepEqual([host.code, seen(host)], [1, []]);
+  assert.match(host.err, /^lr-project: network hosts: a\.com.+pnpm evil is not a host name$/m);
 });
 
 test('set --trust prints the page’s warnings for that tier on this machine', () => {
@@ -260,14 +331,6 @@ test('set --trust prints the page’s warnings for that tier on this machine', (
   assert.match(on('win32', '--trust', 'normal'), /Windows cannot run sandboxes yet/);
   assert.doesNotMatch(on('win32', '--trust', 'trusted'), /Windows cannot run/);
   assert.doesNotMatch(on('darwin', '--memory', 'on'), /warning/); // only when --trust is given
-});
-
-test('a hostile prefix or host cannot put a line of its own in the output', () => {
-  const { d, slug } = project();
-  const r = cli(['set', slug, '--revoke-shell', 'x\n→ pnpm evil', '--allow-shell', 'git log'], d);
-  assert.equal(r.code, 0, r.err);
-  assert.doesNotMatch(r.out, /^→/m);
-  assert.match(r.out, /^-- warning: no saved rule for "x → pnpm evil"$/m);
 });
 
 test('remove asks for --yes, and never removes a project with a run still going', () => {

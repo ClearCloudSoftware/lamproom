@@ -161,11 +161,13 @@ export function parseFlags(v: Record<string, unknown>): Flags | { error: string 
   if (both) return { error: `--allow-host and --drop-host both name ${both}` };
   if (allow.length || drop.length) f.hosts = { allow, drop };
 
+  const lineBreak = many('allow-shell').find((x) => /[\r\n]/.test(x)); // the page's rules refuse a newline; \r would pass as a space
+  if (lineBreak !== undefined) return { error: '--allow-shell: a rule is one line of command words, with no line break' };
   const prefix = (x: string) => x.trim().split(/\s+/).join(' '); // a rule's words are matched one space apart
   const a = { clear: !!v['clear-approvals'], allowEdits: !!v['allow-edits'], revokeEdits: !!v['revoke-edits'], allowShell: many('allow-shell').map(prefix), revokeShell: many('revoke-shell').map(prefix) };
   for (const p of a.allowShell) {
     const r = ApprovalRuleSchema.safeParse({ kind: 'shell', prefix: p });
-    if (!r.success) return { error: `--allow-shell: "${p}" cannot be saved (${r.error.issues[0].message}); a rule is plain command words, with no options, paths, chaining, shells or programs that run what they are given` };
+    if (!r.success) return { error: `--allow-shell: "${p}" cannot be saved (${r.error.issues[0].message}); each word is letters, digits, . _ or -, starting with a letter or digit, and no shell or program that runs what it is given` };
   }
   if (a.allowEdits && a.revokeEdits) return { error: '--allow-edits and --revoke-edits cannot go together' };
   const same = a.allowShell.find((p) => a.revokeShell.includes(p));
@@ -240,15 +242,16 @@ export function buildEdit(p: Project, app: AppSettings, f: Flags, os: string): B
 
   if (f.approvals) {
     const a = f.approvals;
-    const kept = a.clear ? [] : (p.approvals ?? []).filter((r) => !(r.kind === 'edit' ? a.revokeEdits : a.revokeShell.includes(r.prefix)));
-    // updateProject drops a saved rule that no longer passes the schema: say so.
-    const dead = kept.filter((r) => !ApprovalRuleSchema.safeParse(r).success).length;
-    if (dead) extra.push(`-- warning: dropped ${dead} saved rule${dead === 1 ? '' : 's'} that no longer pass`);
-    const next: ApprovalRule[] = [...kept];
+    // Only the rules that pass the schema are kept and sent: updateProject drops the others, so they are named, not shown as saved.
+    const stored: unknown[] = p.approvals ?? [];
+    const live = stored.filter((r): r is ApprovalRule => ApprovalRuleSchema.safeParse(r).success);
+    const dead = stored.filter((r) => !live.includes(r as ApprovalRule));
+    if (dead.length && !a.clear) extra.push(`-- warning: dropped ${dead.length} saved rule${dead.length === 1 ? '' : 's'} that no longer pass${dead.length === 1 ? 'es' : ''}: ${dead.map((r) => JSON.stringify(r)).join('; ')}`);
+    const next = a.clear ? [] : live.filter((r) => !(r.kind === 'edit' ? a.revokeEdits : a.revokeShell.includes(r.prefix)));
     if (a.allowEdits && !next.some((r) => r.kind === 'edit')) next.push({ kind: 'edit' });
     for (const prefix of a.allowShell) if (!next.some((r) => r.kind === 'shell' && r.prefix === prefix)) next.push({ kind: 'shell', prefix });
-    for (const prefix of a.revokeShell) if (!(p.approvals ?? []).some((r) => r.kind === 'shell' && r.prefix === prefix)) extra.push(`-- warning: no saved rule for "${prefix}"`);
-    if (a.revokeEdits && !(p.approvals ?? []).some((r) => r.kind === 'edit')) extra.push('-- warning: no saved rule for file edits');
+    for (const prefix of a.revokeShell) if (!live.some((r) => r.kind === 'shell' && r.prefix === prefix)) extra.push(`-- warning: no saved rule for "${prefix}"`);
+    if (a.revokeEdits && !live.some((r) => r.kind === 'edit')) extra.push('-- warning: no saved rule for file edits');
     edit.approvals = next;
     extra.push(`-- approvals: ${next.map(ruleText).join('; ') || 'none'}`);
   }

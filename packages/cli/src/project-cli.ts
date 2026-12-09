@@ -10,7 +10,7 @@ import { printable } from './ask/terminal.ts';
 import { cliKit, type Io, parse } from './cli-kit.ts';
 import { listRuns } from './flow-logs.ts';
 import { projectSettings } from './project.ts';
-import { createProject, readProjects, removeProject, repoRoot, updateProject } from './projects.ts';
+import { createProject, readProjects, removeProject, repoProblems, repoRoot, updateProject } from './projects.ts';
 import { buildEdit, FROM, parseFlags, SET_FLAGS, SET_OPTIONS, trustLine } from './project-set.ts';
 import { budgetText, resolveSettings, TRUST, type Trust } from './settings.ts';
 
@@ -100,6 +100,11 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
     built.lines.forEach(out);
     out(`-- check command: ${file.ok ? (file.settings.checkCommand ?? 'none') : `unknown, ${file.errors.join('; ')}`}`);
     if (r.value.notCommitted) out(`-- .lamproom.yaml is not committed: ${r.value.notCommitted}`);
+    else if (built.edit.limits || built.edit.checkCommand !== undefined) {
+      // On a branch other than the base the file is written and left uncommitted, with no reason from git: the page's problems line says it.
+      const left = repoProblems(r.value).find((l) => l.startsWith('.lamproom.yaml is not committed'));
+      if (left) out(`-- warning: ${left}`);
+    }
     return 0;
   } catch (e) {
     return refused((e as Error).message);
