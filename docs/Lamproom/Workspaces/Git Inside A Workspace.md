@@ -16,7 +16,7 @@ What may happen in git inside a task's worktree, who does it, and what the sourc
 The drawio draws a dashed edge from the project repo to GitHub, labelled *"host-side push / fetch"*. Dashed means *"optional or later"* (drawio legend).
 
 > [!note] As built (2026-12-10)
-> The push is a host action you trigger: **Pull request** on the Land page runs `git push` for that one task branch on your machine, with your own ssh key or saved https login, then opens a draft pull request with `gh`. An agent still never pushes: the guard denies `git push`, and a box has no network and no token. Lamproom's step commits are unsigned, so the pushed commits are too. A branch that changes `.github/` needs your tick first, and an Untrusted project can't do it. See [[Workspaces In The UI]].
+> The push is a host action you trigger: **Pull request** on the Land page runs `git push` for that one task branch on your machine, with your own ssh key or saved https login, then opens a draft pull request with `gh`. Lamproom never gives an agent a token or a push: the guard denies `git push` in an agent, and the push runs only on your machine, on your click. Lamproom's step commits are unsigned, so the pushed commits are too. A branch that changes `.github/` needs your tick first, and an Untrusted project can't do it. See [[Workspaces In The UI]].
 
 ## What the agent may not do
 

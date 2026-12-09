@@ -10,8 +10,7 @@ import { artifactQuery } from '../../runs/api.ts';
 import { prMessage } from '../../../packages/cli/src/land-message.ts';
 import { openPr } from '../api.ts';
 import type { PrResult, Review } from '../api.ts';
-
-const TITLE_MAX = 256; // the route's limit, and GitHub's
+import { BODY_MAX, TITLE_MAX, consented } from './pr-consent.ts';
 
 /** The two commands `openPullRequest` runs, as a person would type them. `<owner/repo>` is the project's GitHub repo. */
 export const prCommands = (r: Review) => [
@@ -24,11 +23,13 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
   const run = r.row.lastRun?.name ?? '';
   const review = useQuery({ ...artifactQuery(run, 'review'), enabled: run !== '', retry: false });
   const [edited, setEdited] = useState<string | undefined>();
-  const [allow, setAllow] = useState(false);
+  // The `.github/` tick belongs to the answer it was given on (see `consented`): the next answer takes it away.
+  const [ticked, setTicked] = useState<PrResult | undefined>();
   const text = edited ?? prMessage(r, review.data);
   const [title = '', ...rest] = text.split('\n');
+  const body = rest.join('\n').trim();
   const open = useMutation({
-    mutationFn: (): Promise<PrResult> => openPr(folder, r.row.id, { title: title.trim(), body: rest.join('\n').trim(), ...(allow && { allowGithubChanges: true }) }),
+    mutationFn: (allow: boolean): Promise<PrResult> => openPr(folder, r.row.id, { title: title.trim(), body, ...(allow && { allowGithubChanges: true }) }),
     onSuccess: (res) => {
       if (res.ok) onOpened(res.url, res.updated);
     },
@@ -36,6 +37,8 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
   const res = open.data;
   const refusal = res && !res.ok ? res : undefined;
   const files = refusal?.githubFiles;
+  const allow = consented(res, ticked);
+  const bodyTooLong = body.length > BODY_MAX;
   const tooLong = title.trim().length > TITLE_MAX;
   const noTitle = title.trim() === '';
   return (
@@ -44,8 +47,18 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
         <h2>
           Title and description <span className="lbl plain">the first line is the title; plain text, GitHub shows the rest as Markdown</span>
         </h2>
-        <textarea className="ln-msg sans" rows={12} maxLength={60_000} value={text} onChange={(e) => setEdited(e.target.value)} />
-        {(noTitle || tooLong) && <p className="ws-problem"><b>{noTitle ? 'The first line is the title: write one.' : `The title is over ${TITLE_MAX} characters: shorten the first line.`}</b></p>}
+        <textarea className="ln-msg sans" rows={12} value={text} onChange={(e) => setEdited(e.target.value)} />
+        {(noTitle || tooLong || bodyTooLong) && (
+          <p className="ws-problem">
+            <b>
+              {noTitle
+                ? 'The first line is the title: write one.'
+                : tooLong
+                  ? `The title is over ${TITLE_MAX} characters: shorten the first line.`
+                  : `The description is too long (${body.length.toLocaleString('en-US')} of ${BODY_MAX.toLocaleString('en-US')} characters): shorten it.`}
+            </b>
+          </p>
+        )}
         {run && review.isPending && <p className="lbl plain">reading the run&apos;s review…</p>}
         {run && review.isSuccess && <p className="lbl plain">the run&apos;s review is in the description</p>}
       </section>
@@ -70,7 +83,7 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
                     ))}
                   </ul>
                   <label className="sans">
-                    <input type="checkbox" checked={allow} onChange={(e) => setAllow(e.target.checked)} /> Push these workflow changes too. GitHub runs them with this repo&apos;s secrets.
+                    <input type="checkbox" checked={allow} onChange={(e) => setTicked(e.target.checked ? res : undefined)} /> Push these workflow changes too. GitHub runs them with this repo&apos;s secrets.
                   </label>
                 </>
               ) : null}
@@ -85,7 +98,7 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
             </p>
           )}
           <div className="ws-acts">
-            <button type="button" className="act primary" disabled={open.isPending || noTitle || tooLong || (!!files?.length && !allow)} onClick={() => open.mutate()}>
+            <button type="button" className="act primary" disabled={open.isPending || noTitle || tooLong || bodyTooLong || (!!files?.length && !allow)} onClick={() => open.mutate(allow)}>
               <GitPullRequest size={13} aria-hidden />
               {open.isPending ? 'Pushing…' : res?.ok ? 'Push again' : 'Push and open a pull request'}
             </button>

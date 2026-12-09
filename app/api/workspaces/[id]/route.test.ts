@@ -1,7 +1,7 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fakeGh } from '../../../../packages/cli/test/fake-gh.ts';
@@ -13,6 +13,7 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-land-')));
+after(() => rmSync(base, { recursive: true, force: true }));
 const data = join(base, 'data');
 mkdirSync(data);
 process.env.LAMPROOM_DATA_DIR = data;
@@ -84,30 +85,50 @@ async function prRepo(id: string, overrides: object) {
   const key = `card-${id}`;
   upsertTask(db, 'q', 's', { importKey: key, title: key, _hint: { titleSlug: key } }, new Date('2020-01-01T00:00:00Z'));
   linkTaskRun(db, 'q', 's', key, { workspace: id, run: 'r1' });
-  return { repo, bare, db, key, pushed: () => git(bare, 'for-each-ref', '--format=%(refname)') };
+  return { repo, wt, bare, db, key, pushed: () => git(bare, 'for-each-ref', '--format=%(refname)') };
 }
 
 const post = (id: string, payload: unknown) =>
   POST(new Request(`http://localhost:3000/api/workspaces/${id}`, { method: 'POST', body: JSON.stringify(payload), headers: { host: 'localhost:3000', cookie: `lamproom_key=${apiKey()}` } }), { params: Promise.resolve({ id }) });
 const ask = { action: 'pr', title: 'Add b', body: 'the body', draft: true };
 
-test('the pr action is refused for an Untrusted project: nothing is pushed and the card stays', async (t) => {
-  const ghDir = dirname(fakeGh({ 'auth status --json hosts': signedIn, 'pr list *': "echo '[]'", 'pr create *': `echo ${PR}` }));
-  const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
-  process.env.PATH = `${ghDir}:${process.env.PATH}`;
+const unix = { skip: process.platform === 'win32' && 'needs a POSIX shell (fakeGh)' };
+
+const ORIGINAL = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
+
+/** A signed-in `gh` on PATH for the test, and the person's own config left out; `args` and `body` are what `pr create` was given. */
+function withGh(t: { after: (fn: () => void) => void }) {
+  const log = join(base, `gh-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(log);
+  const ghDir = dirname(
+    fakeGh({
+      'auth status --json hosts': signedIn,
+      'pr list *': "echo '[]'",
+      // the arguments one per line, and a copy of the body file gh was given
+      'pr create *': `printf '%s\n' "$@" > '${log}/args'; prev=; for a in "$@"; do [ "$prev" = --body-file ] && cat "$a" > '${log}/body'; prev=$a; done; echo ${PR}`,
+    }),
+  );
+  process.env.PATH = `${ghDir}:${ORIGINAL.PATH}`;
   process.env.GIT_CONFIG_GLOBAL = '/dev/null';
   process.env.GIT_CONFIG_NOSYSTEM = '1';
   t.after(() => {
-    for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    for (const [k, v] of Object.entries(ORIGINAL)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   });
+  return { args: () => readFileSync(join(log, 'args'), 'utf8').trim().split('\n'), body: () => readFileSync(join(log, 'body'), 'utf8') };
+}
+
+test('the pr action is refused for an Untrusted project: nothing is pushed and the card stays', unix, async (t) => {
+  const none = withGh(t);
   const u = await prRepo('w1', { trust: 'untrusted' });
   const res = await post('w1', { ...ask, folder: u.repo });
   assert.equal(res.status, 422);
   assert.match((await res.json()).error, /Untrusted/);
   assert.equal(u.pushed(), '', 'nothing was pushed');
   assert.notEqual(getTask(u.db, 'q', 's', u.key)?.status, 'done');
+  assert.throws(() => none.args(), 'gh was never asked to create a pull request');
 
   // a project that is Trusted: pushes, opens the draft with gh, and marks the card done with the address
+  const gh = withGh(t);
   const o = await prRepo('w2', { trust: 'trusted' });
   const ok = await post('w2', { ...ask, folder: o.repo });
   assert.equal(ok.status, 200, JSON.stringify(await ok.clone().json()));
@@ -116,9 +137,38 @@ test('the pr action is refused for an Untrusted project: nothing is pushed and t
   const card = getTask(o.db, 'q', 's', o.key);
   assert.equal(card?.status, 'done');
   assert.equal(card?.pr, PR);
+  assert.deepEqual(gh.args().slice(0, 3), ['pr', 'create', '--repo']);
+  assert.ok(gh.args().includes('--draft') && gh.args().join('\n').includes('--title\nAdd b\n'), gh.args().join(' '));
+  assert.equal(gh.body(), 'the body');
 
   // the request's own shape: allowGithubChanges only as a boolean, a title and a body within limits
   for (const bad of [{ allowGithubChanges: 'true' }, { title: '' }, { title: 'x'.repeat(257) }, { body: 'x'.repeat(60_001) }, { draft: 'yes' }]) {
     assert.equal((await post('w2', { ...ask, folder: o.repo, ...bad })).status, 400, JSON.stringify(bad).slice(0, 40));
   }
+});
+
+test('a branch that changes .github/ is refused with the files listed, and pushes only when the request says allowGithubChanges: true', unix, async (t) => {
+  const gh = withGh(t);
+  const o = await prRepo('w3', { trust: 'trusted' });
+  mkdirSync(join(o.wt, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(o.wt, '.github', 'workflows', 'ci.yml'), 'on: push\n');
+  git(o.wt, 'add', '.');
+  git(o.wt, 'commit', '-qm', 'ci');
+
+  const refused = await post('w3', { ...ask, folder: o.repo });
+  assert.equal(refused.status, 422);
+  const body = await refused.json();
+  assert.deepEqual(body.githubFiles, ['.github/workflows/ci.yml']);
+  assert.match(body.error, /\.github\//);
+  assert.equal(o.pushed(), '', 'nothing was pushed');
+  assert.notEqual(getTask(o.db, 'q', 's', o.key)?.status, 'done');
+
+  const ok = await post('w3', { ...ask, title: 'Add ci', body: 'why: the ci file', draft: false, folder: o.repo, allowGithubChanges: true });
+  assert.equal(ok.status, 200, JSON.stringify(await ok.clone().json()));
+  assert.equal(o.pushed(), 'refs/heads/lr/task-w3');
+  const args = gh.args();
+  assert.ok(args.includes('Add ci') && !args.includes('--draft'), `draft: false reaches gh: ${args.join(' ')}`);
+  assert.equal(gh.body(), 'why: the ci file');
+  const card = getTask(o.db, 'q', 's', o.key);
+  assert.deepEqual([card?.status, card?.pr], ['done', PR]);
 });

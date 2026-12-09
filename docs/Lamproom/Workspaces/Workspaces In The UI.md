@@ -24,7 +24,7 @@ The sections below come from the sources, which gave workspaces no screen of the
 >   - the pushed commits are **unsigned**, so a repo that requires signed commits won't merge them;
 >   - a branch that changes anything under `.github/` is refused until you tick *Push these workflow changes too*. GitHub runs workflows from the pushed branch's own files, with this repo's secrets, so read those files first. Without the tick nothing is pushed;
 >   - an **Untrusted** project can't open a pull request yet;
->   - if the branch already has an open pull request, Lamproom pushes the new commits and says it **updated** that one;
+>   - if the branch already has an open pull request, Lamproom pushes the new commits and says it **updated** that one. Only the commits go: the title and description you edited are not applied to it, so change those on GitHub;
 >   - when it works, the page links the pull request (it opens in a new tab), and the task's card on the board is marked **done** with that link. The workspace stays until the pull request merges: the Clean up step offers no Clean up button for it.
 >
 > `pnpm lr-workspace list | diff | update | land | clean` does the same from a terminal, over the same functions and checks. All the commands are in [[Running Agent Work#Command line]]. The host-side code is `packages/cli/src/workspace-git.ts`. Every action shows the git or CLI command that does the same thing. This answers [[Git Inside A Workspace]]'s open question of who merges: you do, from the Land page.
