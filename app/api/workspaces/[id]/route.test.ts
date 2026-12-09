@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fakeGh } from '../../../../packages/cli/test/fake-gh.ts';
 import { worktreeWorkspace } from '../../../../packages/adapters/src/workspace/worktree.ts';
 import { getTask, linkTaskRun, openDb, upsertTask } from '../../../../packages/cli/src/storage.ts';
 import { apiKey } from '../../flows/key.ts';
@@ -55,4 +56,69 @@ test('landing a workspace from a ~/ folder marks the card linked to it done', as
   );
   assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
   assert.equal(getTask(db, 'p', 's', 'k1')?.status, 'done');
+});
+
+const PR = 'https://github.com/o/r/pull/7';
+const signedIn = `echo '${JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, host: 'github.com', login: 'me' }] } })}'`;
+
+/** A second repo, a GitHub project with a bare `origin`, a workspace `id` with one commit, and a card linked to it. */
+async function prRepo(id: string, overrides: object) {
+  const repo = join(base, `pr-${id}`);
+  const bare = `${repo}.git`;
+  mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'config', 'user.name', 't');
+  git(repo, 'config', 'user.email', 't@t');
+  git(repo, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(join(repo, 'a.txt'), 'one\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'start');
+  git(base, 'init', '-q', '--bare', '-b', 'main', bare);
+  git(repo, 'remote', 'add', 'origin', bare);
+  writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'q', name: 'pr', slug: 'pr', repoPath: repo, defaultFlow: null, baseBranch: 'main', createdAt: '', type: 'software', source: { kind: 'github', repo: 'o/r' }, overrides }]));
+  const wt = (await worktreeWorkspace(repo).create({ id })).path;
+  writeFileSync(join(wt, 'b.txt'), 'two\n');
+  git(wt, 'add', 'b.txt');
+  git(wt, 'commit', '-qm', 'branch edit');
+  const db = openDb(join(data, 'lamproom.db'));
+  const key = `card-${id}`;
+  upsertTask(db, 'q', 's', { importKey: key, title: key, _hint: { titleSlug: key } }, new Date('2020-01-01T00:00:00Z'));
+  linkTaskRun(db, 'q', 's', key, { workspace: id, run: 'r1' });
+  return { repo, bare, db, key, pushed: () => git(bare, 'for-each-ref', '--format=%(refname)') };
+}
+
+const post = (id: string, payload: unknown) =>
+  POST(new Request(`http://localhost:3000/api/workspaces/${id}`, { method: 'POST', body: JSON.stringify(payload), headers: { host: 'localhost:3000', cookie: `lamproom_key=${apiKey()}` } }), { params: Promise.resolve({ id }) });
+const ask = { action: 'pr', title: 'Add b', body: 'the body', draft: true };
+
+test('the pr action is refused for an Untrusted project: nothing is pushed and the card stays', async (t) => {
+  const ghDir = dirname(fakeGh({ 'auth status --json hosts': signedIn, 'pr list *': "echo '[]'", 'pr create *': `echo ${PR}` }));
+  const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
+  process.env.PATH = `${ghDir}:${process.env.PATH}`;
+  process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  t.after(() => {
+    for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+  const u = await prRepo('w1', { trust: 'untrusted' });
+  const res = await post('w1', { ...ask, folder: u.repo });
+  assert.equal(res.status, 422);
+  assert.match((await res.json()).error, /Untrusted/);
+  assert.equal(u.pushed(), '', 'nothing was pushed');
+  assert.notEqual(getTask(u.db, 'q', 's', u.key)?.status, 'done');
+
+  // a project that is Trusted: pushes, opens the draft with gh, and marks the card done with the address
+  const o = await prRepo('w2', { trust: 'trusted' });
+  const ok = await post('w2', { ...ask, folder: o.repo });
+  assert.equal(ok.status, 200, JSON.stringify(await ok.clone().json()));
+  assert.deepEqual(await ok.json(), { ok: true, url: PR, updated: false });
+  assert.equal(o.pushed(), 'refs/heads/lr/task-w2');
+  const card = getTask(o.db, 'q', 's', o.key);
+  assert.equal(card?.status, 'done');
+  assert.equal(card?.pr, PR);
+
+  // the request's own shape: allowGithubChanges only as a boolean, a title and a body within limits
+  for (const bad of [{ allowGithubChanges: 'true' }, { title: '' }, { title: 'x'.repeat(257) }, { body: 'x'.repeat(60_001) }, { draft: 'yes' }]) {
+    assert.equal((await post('w2', { ...ask, folder: o.repo, ...bad })).status, 400, JSON.stringify(bad).slice(0, 40));
+  }
 });

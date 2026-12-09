@@ -1,0 +1,102 @@
+'use client';
+/**
+ * The "Pull request" way on the Land page: push the task branch with the person's own git login and open a draft pull
+ * request with their gh login, instead of landing here. The host does it (`openPullRequest`); a refusal comes back as text.
+ */
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { AlertTriangle, ExternalLink, GitPullRequest } from 'lucide-react';
+import { useState } from 'react';
+import { artifactQuery } from '../../runs/api.ts';
+import { prMessage } from '../../../packages/cli/src/land-message.ts';
+import { openPr } from '../api.ts';
+import type { PrResult, Review } from '../api.ts';
+
+const TITLE_MAX = 256; // the route's limit, and GitHub's
+
+/** The two commands `openPullRequest` runs, as a person would type them. `<owner/repo>` is the project's GitHub repo. */
+export const prCommands = (r: Review) => [
+  `git -C ${r.repo.root} push --no-verify --no-recurse-submodules --force-with-lease --force-if-includes origin refs/heads/${r.row.branch}:refs/heads/${r.row.branch}`,
+  `gh pr create --repo <owner/repo> --base ${r.repo.base} --head ${r.row.branch} --title <title> --body-file <body> --draft`,
+];
+
+export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder: string; onOpened: (url: string, updated: boolean) => void; onNext: () => void }) {
+  // The run's review, when it wrote one: asked for once, and its absence is no error (the page just leaves it out).
+  const run = r.row.lastRun?.name ?? '';
+  const review = useQuery({ ...artifactQuery(run, 'review'), enabled: run !== '', retry: false });
+  const [edited, setEdited] = useState<string | undefined>();
+  const [allow, setAllow] = useState(false);
+  const text = edited ?? prMessage(r, review.data);
+  const [title = '', ...rest] = text.split('\n');
+  const open = useMutation({
+    mutationFn: (): Promise<PrResult> => openPr(folder, r.row.id, { title: title.trim(), body: rest.join('\n').trim(), ...(allow && { allowGithubChanges: true }) }),
+    onSuccess: (res) => {
+      if (res.ok) onOpened(res.url, res.updated);
+    },
+  });
+  const res = open.data;
+  const refusal = res && !res.ok ? res : undefined;
+  const files = refusal?.githubFiles;
+  const tooLong = title.trim().length > TITLE_MAX;
+  const noTitle = title.trim() === '';
+  return (
+    <>
+      <section className="ln-sec">
+        <h2>
+          Title and description <span className="lbl plain">the first line is the title; plain text, GitHub shows the rest as Markdown</span>
+        </h2>
+        <textarea className="ln-msg sans" rows={12} maxLength={60_000} value={text} onChange={(e) => setEdited(e.target.value)} />
+        {(noTitle || tooLong) && <p className="ws-problem"><b>{noTitle ? 'The first line is the title: write one.' : `The title is over ${TITLE_MAX} characters: shorten the first line.`}</b></p>}
+        {run && review.isPending && <p className="lbl plain">reading the run&apos;s review…</p>}
+        {run && review.isSuccess && <p className="lbl plain">the run&apos;s review is in the description</p>}
+      </section>
+      <div className="ln-ask">
+        <div className="ln-ask-h">
+          <AlertTriangle size={13} aria-hidden /> wants you · Push {r.row.branch} and open a draft pull request against {r.repo.base}?
+        </div>
+        <div className="ln-ask-b">
+          <p className="sans">
+            It pushes this branch only, with your own git login, and opens a draft with your gh login. The commits are unsigned. {r.repo.base} is not touched.
+          </p>
+          {refusal && (
+            <div className="ws-problem">
+              <b>{refusal.error}</b>
+              {files?.length ? (
+                <>
+                  <ul className="ln-checks">
+                    {files.map((f) => (
+                      <li key={f}>
+                        <code>{f}</code>
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="sans">
+                    <input type="checkbox" checked={allow} onChange={(e) => setAllow(e.target.checked)} /> Push these workflow changes too. GitHub runs them with this repo&apos;s secrets.
+                  </label>
+                </>
+              ) : null}
+            </div>
+          )}
+          {res?.ok && (
+            <p className="ln-ok">
+              <GitPullRequest size={13} aria-hidden /> {res.updated ? 'Updated the pull request that was already open: ' : 'Opened a draft pull request: '}
+              <a href={res.url} target="_blank" rel="noreferrer">
+                {res.url} <ExternalLink size={11} aria-hidden />
+              </a>
+            </p>
+          )}
+          <div className="ws-acts">
+            <button type="button" className="act primary" disabled={open.isPending || noTitle || tooLong || (!!files?.length && !allow)} onClick={() => open.mutate()}>
+              <GitPullRequest size={13} aria-hidden />
+              {open.isPending ? 'Pushing…' : res?.ok ? 'Push again' : 'Push and open a pull request'}
+            </button>
+            {res?.ok && (
+              <button type="button" className="act" onClick={onNext}>
+                Next: the workspace
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

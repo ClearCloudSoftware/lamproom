@@ -14,6 +14,19 @@ The sections below come from the sources, which gave workspaces no screen of the
 > - **The New run sheet** (`new-run-workspace.html`): *Work in* the repo folder, or a task workspace named by id, suggested from the task text. A live preview says whether the workspace is new, picked up again, picked up with uncommitted files (Start waits for *run even with uncommitted changes*), checked out again from a kept branch, or refused (bad id, a run holding it, broken, or the repo folder's own lock).
 > - **`/workspaces/land?folder=&id=`** (`land-workspace.html`): **Review** the branch against the base, commit by commit, with numbered diffs; **Land** it by merge commit, squash, or rebase then fast-forward, after a dry run (`git merge-tree`, in memory) that names conflicting files and offers *update the branch from the base* or *send back to the flow*; then **Clean up**. Landing runs in the repo's own checkout and needs it clean and on the base branch. A failed merge or rebase is undone in full.
 >
+> - **Pull request, on the same Land page:** a fourth way besides merge, squash and rebase. Nothing lands in your checkout. Lamproom pushes the task's branch (`lr/task-<id>`, that branch only) to your GitHub origin and opens a **draft** pull request with `gh`. Choose it in **How it lands**; the page shows the two commands it runs. The first line of the text box is the title. The rest is the description, filled with the commit list, the run's review if it wrote one, and the `Lamproom-Task` line; edit any of it. It needs:
+>   - a GitHub origin (or a project made from a GitHub repo);
+>   - `gh` installed and signed in (`gh auth login`);
+>   - your own git login for the push: your ssh key, or for https a saved login (`gh auth setup-git` sets one up). Lamproom never asks for a password and never gives an agent a token.
+>
+>   Things to know:
+>   - the pull request is a **draft**; you mark it ready on GitHub;
+>   - the pushed commits are **unsigned**, so a repo that requires signed commits won't merge them;
+>   - a branch that changes anything under `.github/` is refused until you tick *Push these workflow changes too*. GitHub runs workflows from the pushed branch's own files, with this repo's secrets, so read those files first. Without the tick nothing is pushed;
+>   - an **Untrusted** project can't open a pull request yet;
+>   - if the branch already has an open pull request, Lamproom pushes the new commits and says it **updated** that one;
+>   - when it works, the page links the pull request (it opens in a new tab), and the task's card on the board is marked **done** with that link. The workspace stays until the pull request merges: the Clean up step offers no Clean up button for it.
+>
 > `pnpm lr-workspace list | diff | update | land | clean` does the same from a terminal, over the same functions and checks. All the commands are in [[Running Agent Work#Command line]]. The host-side code is `packages/cli/src/workspace-git.ts`. Every action shows the git or CLI command that does the same thing. This answers [[Git Inside A Workspace]]'s open question of who merges: you do, from the Land page.
 
 ## Task detail

@@ -27,7 +27,7 @@ Oz runs each phase as its own cloud run and passes the issue between phases by c
 |---|---|
 | Triage skill: one of Implementation, Spec, Needs Info or On Hold, as JSON | `triage` step, read-only, at a gate. It reports `pass` for Implement and `fail` for Spec or On hold. **Approve** sends the task to implement, **Reject** to a spec, and **Fail the flow** puts it on hold. Instead of Needs Info, it asks you with `ask_user` |
 | Spec skill: `PRODUCT.md` and `TECH.md` in a specs PR, then *Spec Review* | `spec` step at a gate: `specs/<slug>/PRODUCT.md` and `TECH.md`, committed with the code. **Reject** with a note gets the spec written again |
-| Implementation skill: validate, check against the spec, open a PR | `implement` step: installs dependencies, runs the check, compares its change with the spec. Lamproom commits its work on the task's branch when the step ends. No PR: you land the branch on `/workspaces/land` |
+| Implementation skill: validate, check against the spec, open a PR | `implement` step: installs dependencies, runs the check, compares its change with the spec. Lamproom commits its work on the task's branch when the step ends. No PR from the flow: when the run is done, you choose on `/workspaces/land`: land the branch, or **Pull request**, which pushes it with your own git login and opens a draft PR with `gh` (see [[Workspaces In The UI]]). The card is marked done with the PR's link |
 | Validation in CI | `check` shell step: the project's `check_command` |
 | Review skill and its security supplement: `review.json` | `review` step on the `deep` class, another model from implement's. It reads the branch's diff, never the implementer's notes, and writes labelled findings. Any 🚨 or ⚠️ finding fails it and sends the work back to implement |
 | Merge by a person | Landing by a person |
@@ -39,7 +39,7 @@ Left out of the port: the weekly loop that learns from people's reactions to rev
 1. Create the project and accept the repo analyst's check command and network hosts. Lamproom writes the check command to `.lamproom.yaml` and commits it on the base branch, where each task workspace starts. If another branch is checked out, or git refuses the commit, the project page says the file is not committed (and the save shows git's reason): commit it on the base branch yourself.
 2. Import the backlog: **Import** on the project page, or `POST /api/import/markdown?project=<id>` with `{ "path": "BACKLOG.md" }`.
 3. Start one item at a time with **New run**: flow `sdlc`, a task workspace named after the item, and the item's text as the task. Decide its gates on `/runs`.
-4. Land the reviewed branch on `/workspaces/land`, then start the next item. Items started before the previous one lands don't see its code, and they collide at landing when they touch the same files.
+4. Land the reviewed branch on `/workspaces/land`, or choose **Pull request** there to push it and open a draft PR on GitHub (needs a GitHub origin and `gh` signed in). Then start the next item. Items started before the previous one lands don't see its code, and they collide at landing when they touch the same files.
 
 ## Calls made while building
 
@@ -47,7 +47,7 @@ Claude's calls, 2026-12-08, open to Alex's review:
 
 - **One flow, not four.** The engine passes the work from step to step, with routes, gates and rework, rather than status labels passing it between runs.
 - **A gate on triage.** With a small, clear backlog, Oz's rubric sends every item straight to implement, so the spec path would never run. The gate shows triage's call and lets you send any item to a spec. A person also screens every task before an agent works on it unattended.
-- **Lamproom commits, not the implementer.** Landing refuses uncommitted work, and a Normal or Untrusted box mounts the repo's git folder read-only, so an agent in a box can't commit. In every tier Lamproom commits on your machine when an agent step ends (see [[Git Inside A Workspace]]). The implementer may run `pnpm` and the read-only `git` commands, and is told not to commit. `git push` stays refused by the guard.
+- **Lamproom commits, not the implementer.** Landing refuses uncommitted work, and a Normal or Untrusted box mounts the repo's git folder read-only, so an agent in a box can't commit. In every tier Lamproom commits on your machine when an agent step ends (see [[Git Inside A Workspace]]). The implementer may run `pnpm` and the read-only `git` commands, and is told not to commit. `git push` stays refused by the guard: you push from the Land page.
 - **Step prompts, not skills.** The Oz skills become `flows/prompts/sdlc-*.md`, as `delivery` does, without their tracker and PR steps.
 
 ## Related

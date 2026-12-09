@@ -519,6 +519,7 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   git(s.wt, 'commit', '-qm', 'ci');
   const refused = await s.open();
   assert.ok(!refused.ok && refused.error.includes('.github/workflows/ci.yml') && /1 file\(s\) under \.github\//.test(refused.error), JSON.stringify(refused));
+  assert.deepEqual(!refused.ok && refused.githubFiles, ['.github/workflows/ci.yml'], 'the files, as a list a page can show');
   assert.equal(s.remoteRef(), '', 'nothing was pushed');
   assert.deepEqual(await s.open({ allowGithubChanges: true }), { ok: true, url: PR, updated: false });
   assert.equal(s.remoteRef(), s.tip());
@@ -537,6 +538,8 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   assert.ok(!/[\x00-\x1f]/.test(many.error), 'printable');
   assert.ok(many.error.includes('f19.yml') && !many.error.includes('f20.yml'), 'the first 20');
   assert.ok(many.error.endsWith(', and 6 more'));
+  assert.equal(many.githubFiles?.length, 20);
+  assert.ok(many.githubFiles?.every((f) => !/[\x00-\x1f]/.test(f)), 'the list is clean too');
 });
 
 test('open PR counts a deleted workflow, a file moved out of .github/ and a submodule under .github/ as changes there', unix, async (t) => {

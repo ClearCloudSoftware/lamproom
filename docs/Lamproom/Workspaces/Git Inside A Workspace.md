@@ -15,6 +15,9 @@ What may happen in git inside a task's worktree, who does it, and what the sourc
 
 The drawio draws a dashed edge from the project repo to GitHub, labelled *"host-side push / fetch"*. Dashed means *"optional or later"* (drawio legend).
 
+> [!note] As built (2026-12-10)
+> The push is a host action you trigger: **Pull request** on the Land page runs `git push` for that one task branch on your machine, with your own ssh key or saved https login, then opens a draft pull request with `gh`. An agent still never pushes: the guard denies `git push`, and a box has no network and no token. Lamproom's step commits are unsigned, so the pushed commits are too. A branch that changes `.github/` needs your tick first, and an Untrusted project can't do it. See [[Workspaces In The UI]].
+
 ## What the agent may not do
 
 The per-run `PreToolUse` hooks deny (PRD §7):
@@ -63,7 +66,7 @@ No source describes how a task's branch reaches the project's main line.
 - The feature map's *Software developer* starter flow ends in a step: `D -->|approved| E[Merge and integrate]`.
 - The flow-designer mockup's `sdlc` step names include *"Merge and integrate"*, and a forked flow is described as *"No approval gate — it merges itself."*
 
-So merging is imagined as a **flow step**, not a workspace action. But the hooks deny `git push` and `git checkout` of the base branch, and egress blocks the git remote. A merge step would have to run on the host. *(Inference.)* As built on `dev` (2026-10-22), the in-agent guard denies `git push` but not the base-branch checkout, which needs a runner that knows the branch, and there is no egress control yet: see [[Run Spec]]. Who pushes, when and where is also [[Projects Open Questions]] #15.
+So merging is imagined as a **flow step**, not a workspace action. But the hooks deny `git push` and `git checkout` of the base branch, and egress blocks the git remote. A merge step would have to run on the host. *(Inference.)* As built on `dev` (2026-10-22), the in-agent guard denies `git push` but not the base-branch checkout, which needs a runner that knows the branch, and there is no egress control yet: see [[Run Spec]]. Who pushes, when and where is also [[Projects Open Questions]] #15. Answered on 2026-12-10: you push, from the Land page's **Pull request** option, on the host.
 
 ## The base branch
 

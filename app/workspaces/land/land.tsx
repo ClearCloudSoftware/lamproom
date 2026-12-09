@@ -4,13 +4,14 @@
  * the repo's own checkout after a dry run; then clean up. The host does all of it; agents never touch the base.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Check, GitBranch, GitCommitHorizontal, GitMerge, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ExternalLink, GitBranch, GitCommitHorizontal, GitMerge, GitPullRequest, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { cleanUp, cli, diffQuery, dryRun, landBranch, reviewQuery, updateFromBase } from '../api.ts';
 import type { ActResult, Commit, DryRun, Review, Strategy } from '../api.ts';
 import { Diff } from '../diff.tsx';
+import { PullRequest, prCommands } from './pull-request.tsx';
 import { Loader } from '@/components/loader';
 import { landMessage } from '../../../packages/cli/src/land-message.ts';
 
@@ -43,12 +44,13 @@ export function Land() {
   const [stage, setStage] = useState<Stage>(1);
   const [skipped, setSkipped] = useState(false);
   const [landed, setLanded] = useState<{ head: string; strategy: Strategy; note?: string } | undefined>();
+  const [opened, setOpened] = useState<{ url: string; updated: boolean } | undefined>();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['workspace', folder, id] }).then(() => queryClient.invalidateQueries({ queryKey: ['workspace-diff', folder, id] }));
 
   // An effect event reads the latest state, so the listener is added once rather than on every render.
   const keys = useEffectEvent((e: KeyboardEvent) => {
     if ((e.target as HTMLElement).closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === '1' || (e.key === '2' && !skipped) || (e.key === '3' && (landed || skipped))) setStage(Number(e.key) as Stage);
+    if (e.key === '1' || (e.key === '2' && !skipped) || (e.key === '3' && (landed || opened || skipped))) setStage(Number(e.key) as Stage);
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keys(e);
@@ -60,7 +62,7 @@ export function Land() {
   const stages: Array<[Stage, string, boolean]> = [
     [1, 'Review', true],
     [2, 'Land', !skipped],
-    [3, 'Clean up', !!landed || skipped],
+    [3, 'Clean up', !!landed || !!opened || skipped],
   ];
   return (
     <div className="fd">
@@ -112,9 +114,11 @@ export function Land() {
               setStage(3);
             }}
             onUpdated={() => void refresh()}
+            onOpened={(url, updated) => setOpened({ url, updated })}
+            onNext={() => setStage(3)}
           />
         )}
-        {r && stage === 3 && <CleanStage r={r} folder={folder} landed={landed} />}
+        {r && stage === 3 && <CleanStage r={r} folder={folder} landed={landed} opened={opened} />}
       </main>
       <footer className="ws-keys lbl plain">1 2 3 stages · [ ] commits · e expand all · every command below runs on this machine, never in an agent</footer>
     </div>
@@ -312,13 +316,12 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
 
 /* ── 2 Land ──────────────────────────────────────────────── */
 
-function LandStage({ r, folder, onLanded, onUpdated }: { r: Review; folder: string; onLanded: (head: string, s: Strategy, note?: string) => void; onUpdated: () => void }) {
-  const [strategy, setStrategy] = useState<Strategy>('merge');
+function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Review; folder: string; onLanded: (head: string, s: Strategy, note?: string) => void; onUpdated: () => void; onOpened: (url: string, updated: boolean) => void; onNext: () => void }) {
+  const [way, setWay] = useState<Strategy | 'pr'>('merge');
   const [message, setMessage] = useState(() => landMessage(r));
   const [dry, setDry] = useState<DryRun | undefined>();
   const [busy, setBusy] = useState<'' | 'dry' | 'update' | 'land'>('');
   const [result, setResult] = useState<ActResult | undefined>();
-  const s = STRATS[strategy];
   const run = async () => {
     setBusy('dry');
     setResult(undefined);
@@ -336,10 +339,11 @@ function LandStage({ r, folder, onLanded, onUpdated }: { r: Review; folder: stri
     }
   };
   const land = async () => {
+    if (way === 'pr') return;
     setBusy('land');
-    const res = await landBranch(folder, r.row.id, strategy, message);
+    const res = await landBranch(folder, r.row.id, way, message);
     setBusy('');
-    if (res.ok) onLanded(res.head ?? '', strategy, res.note);
+    if (res.ok) onLanded(res.head ?? '', way, res.note);
     else setResult(res);
   };
   const blocked = dry?.checks?.filter((c) => !c.ok) ?? [];
@@ -350,16 +354,24 @@ function LandStage({ r, folder, onLanded, onUpdated }: { r: Review; folder: stri
         <h2>How it lands</h2>
         <div className="ln-strats" role="radiogroup">
           {(Object.keys(STRATS) as Strategy[]).map((k) => (
-            <label key={k} className="ln-strat" aria-checked={strategy === k}>
-              <input type="radio" name="strategy" checked={strategy === k} onChange={() => setStrategy(k)} />
+            <label key={k} className="ln-strat" aria-checked={way === k}>
+              <input type="radio" name="strategy" checked={way === k} onChange={() => setWay(k)} />
               <b>{STRATS[k].name}</b>
               <span className="sans">{STRATS[k].says(r.repo.base)}</span>
             </label>
           ))}
+          <label className="ln-strat" aria-checked={way === 'pr'}>
+            <input type="radio" name="strategy" checked={way === 'pr'} onChange={() => setWay('pr')} />
+            <b>Pull request</b>
+            <span className="sans">
+              Nothing lands here. The branch is pushed to GitHub with your own login and a draft pull request opens, so others review it there. Needs a GitHub origin and gh signed in.
+            </span>
+          </label>
         </div>
-        <code className="ws-cmd">$ {s.cmd(r.repo.root, r.repo.base, r.row.branch, r.row.path)}</code>
+        {way === 'pr' ? prCommands(r).map((c) => <code key={c} className="ws-cmd">$ {c}</code>) : <code className="ws-cmd">$ {STRATS[way].cmd(r.repo.root, r.repo.base, r.row.branch, r.row.path)}</code>}
       </section>
-      {strategy !== 'ff' && (
+      {way === 'pr' && <PullRequest r={r} folder={folder} onOpened={onOpened} onNext={onNext} />}
+      {way !== 'pr' && way !== 'ff' && (
         <section className="ln-sec">
           <h2>
             Commit message <span className="lbl plain">for the commit on {r.repo.base}</span>
@@ -367,83 +379,87 @@ function LandStage({ r, folder, onLanded, onUpdated }: { r: Review; folder: stri
           <textarea className="ln-msg sans" rows={8} value={message} onChange={(e) => setMessage(e.target.value)} />
         </section>
       )}
-      <section className="ln-sec">
-        <h2>
-          Dry run <span className="lbl plain">a merge in memory: no checkout is touched</span>
-        </h2>
-        <div className="ws-acts">
-          <button type="button" className="act" disabled={!!busy} onClick={() => void run()}>
-            {busy === 'dry' ? 'Merging in memory…' : dry ? 'Run it again' : 'Dry run'}
-          </button>
-        </div>
-        <code className="ws-cmd">
-          $ git -C {r.repo.root} merge-tree --write-tree --name-only {r.repo.base} {r.row.branch}
-        </code>
-        {dry?.checks && (
-          <ul className="ln-checks">
-            {dry.checks.map((c) => (
-              <li key={c.text} className={c.ok ? '' : 'bad'}>
-                {c.ok ? <Check size={12} aria-hidden /> : <AlertTriangle size={12} aria-hidden />} {c.text}
-              </li>
-            ))}
-          </ul>
-        )}
-        {dry && !dry.ok && (
-          <div className="ws-problem">
-            <b>
-              {dry.error}
-              {dry.conflicts?.length ? ` in ${dry.conflicts.join(', ')}` : ''}
-            </b>
-            {dry.conflicts?.length ? (
-              <div className="ws-acts">
-                <button type="button" className="act" disabled={!!busy} onClick={() => void update()}>
-                  {busy === 'update' ? 'Replaying…' : `Update the branch from ${r.repo.base}`}
-                </button>
-                <Link className="act" href={`/runs?${new URLSearchParams({ new: r.row.lastRun?.flow ?? '1', workspace: r.row.id, folder })}`}>
-                  Send back to the flow
-                </Link>
-                <code className="ws-cmd">$ git -C {r.row.path} rebase {r.repo.base}</code>
+      {way !== 'pr' && (
+        <>
+          <section className="ln-sec">
+            <h2>
+              Dry run <span className="lbl plain">a merge in memory: no checkout is touched</span>
+            </h2>
+            <div className="ws-acts">
+              <button type="button" className="act" disabled={!!busy} onClick={() => void run()}>
+                {busy === 'dry' ? 'Merging in memory…' : dry ? 'Run it again' : 'Dry run'}
+              </button>
+            </div>
+            <code className="ws-cmd">
+              $ git -C {r.repo.root} merge-tree --write-tree --name-only {r.repo.base} {r.row.branch}
+            </code>
+            {dry?.checks && (
+              <ul className="ln-checks">
+                {dry.checks.map((c) => (
+                  <li key={c.text} className={c.ok ? '' : 'bad'}>
+                    {c.ok ? <Check size={12} aria-hidden /> : <AlertTriangle size={12} aria-hidden />} {c.text}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {dry && !dry.ok && (
+              <div className="ws-problem">
+                <b>
+                  {dry.error}
+                  {dry.conflicts?.length ? ` in ${dry.conflicts.join(', ')}` : ''}
+                </b>
+                {dry.conflicts?.length ? (
+                  <div className="ws-acts">
+                    <button type="button" className="act" disabled={!!busy} onClick={() => void update()}>
+                      {busy === 'update' ? 'Replaying…' : `Update the branch from ${r.repo.base}`}
+                    </button>
+                    <Link className="act" href={`/runs?${new URLSearchParams({ new: r.row.lastRun?.flow ?? '1', workspace: r.row.id, folder })}`}>
+                      Send back to the flow
+                    </Link>
+                    <code className="ws-cmd">$ git -C {r.row.path} rebase {r.repo.base}</code>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
+            )}
+            {result && !result.ok && (
+              <div className="ws-problem">
+                <b>{result.error}</b>
+                {result.conflicts?.length ? <span>conflicts in {result.conflicts.join(', ')}; resolve them in the workspace, or send the task back to the flow</span> : null}
+              </div>
+            )}
+            {result?.ok && <p className="ln-ok">The branch now sits on {r.repo.base}&apos;s tip ({result.head}).</p>}
+          </section>
+          <div className="ln-ask">
+            <div className="ln-ask-h">
+              <AlertTriangle size={13} aria-hidden /> wants you · Land {r.commits.length} commit{r.commits.length === 1 ? '' : 's'} into {r.repo.base}?
+            </div>
+            <div className="ln-ask-b">
+              <p className="sans">
+                {clean
+                  ? 'The dry run is clean and every check holds.'
+                  : !dry
+                    ? 'Run the dry run first; Land waits until it is clean.'
+                    : blocked.length
+                      ? 'A check above does not hold; Land waits until every one does.'
+                      : 'The dry run found a conflict. Update the branch, or send the task back to the flow, then run it again.'}
+              </p>
+              <div className="ws-acts">
+                <button type="button" className="act primary" disabled={!clean || !!busy} onClick={() => void land()}>
+                  <GitMerge size={13} aria-hidden />
+                  {busy === 'land' ? 'Landing…' : `Land into ${r.repo.base}`}
+                </button>
+              </div>
+            </div>
           </div>
-        )}
-        {result && !result.ok && (
-          <div className="ws-problem">
-            <b>{result.error}</b>
-            {result.conflicts?.length ? <span>conflicts in {result.conflicts.join(', ')}; resolve them in the workspace, or send the task back to the flow</span> : null}
-          </div>
-        )}
-        {result?.ok && <p className="ln-ok">The branch now sits on {r.repo.base}&apos;s tip ({result.head}).</p>}
-      </section>
-      <div className="ln-ask">
-        <div className="ln-ask-h">
-          <AlertTriangle size={13} aria-hidden /> wants you · Land {r.commits.length} commit{r.commits.length === 1 ? '' : 's'} into {r.repo.base}?
-        </div>
-        <div className="ln-ask-b">
-          <p className="sans">
-            {clean
-              ? 'The dry run is clean and every check holds.'
-              : !dry
-                ? 'Run the dry run first; Land waits until it is clean.'
-                : blocked.length
-                  ? 'A check above does not hold; Land waits until every one does.'
-                  : 'The dry run found a conflict. Update the branch, or send the task back to the flow, then run it again.'}
-          </p>
-          <div className="ws-acts">
-            <button type="button" className="act primary" disabled={!clean || !!busy} onClick={() => void land()}>
-              <GitMerge size={13} aria-hidden />
-              {busy === 'land' ? 'Landing…' : `Land into ${r.repo.base}`}
-            </button>
-          </div>
-        </div>
-      </div>
+        </>
+      )}
     </>
   );
 }
 
 /* ── 3 Clean up ──────────────────────────────────────────── */
 
-function CleanStage({ r, folder, landed }: { r: Review; folder: string; landed?: { head: string; strategy: Strategy; note?: string } }) {
+function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; landed?: { head: string; strategy: Strategy; note?: string }; opened?: { url: string; updated: boolean } }) {
   const [res, setRes] = useState<ActResult | undefined>();
   const [busy, setBusy] = useState(false);
   // landed here, or already in the base before this page opened (nothing left to land)
@@ -454,8 +470,32 @@ function CleanStage({ r, folder, landed }: { r: Review; folder: string; landed?:
     setBusy(false);
   };
   const refusedDirty = res && !res.ok && /uncommitted|modified or untracked/.test(res.error);
+  // A pull request is still open for review: its branch must stay, and the workspace with it, until GitHub merges it.
+  const keep = !!opened && !landed;
   return (
     <>
+      {opened && (
+        <section className="ln-sec">
+          <p className="ln-ok">
+            <GitPullRequest size={13} aria-hidden /> {opened.updated ? 'Updated the pull request: ' : 'Opened a draft pull request: '}
+            <a href={opened.url} target="_blank" rel="noreferrer">
+              {opened.url} <ExternalLink size={11} aria-hidden />
+            </a>
+          </p>
+          {keep && (
+            <>
+              <p className="sans">
+                Keep this workspace until the pull request merges. If reviewers ask for changes, make them in this workspace and push again from the Land page: the same pull request updates. After it merges, bring {r.repo.base} up to date, then clean up from the Workspaces page.
+              </p>
+              <div className="ws-acts">
+                <Link className="act" href={`/workspaces?folder=${encodeURIComponent(folder)}`}>
+                  Back to workspaces
+                </Link>
+              </div>
+            </>
+          )}
+        </section>
+      )}
       {landed && (
         <section className="ln-sec">
           <p className="ln-ok">
@@ -463,72 +503,76 @@ function CleanStage({ r, folder, landed }: { r: Review; folder: string; landed?:
           </p>
         </section>
       )}
-      <section className="ln-sec">
-        <h2>What clean up does</h2>
-        <div className="ln-ledger">
-          <div>
-            <span className="lbl">goes</span>
-            <p>
-              <b>{r.row.path}</b> the folder, with the artifacts in its .lamproom/ (brief, plan, review); they were never committed; the run keeps a copy of its artifacts in runs/
-            </p>
-            <p>
-              <b>{r.row.branch}</b>{' '}
-              {merged ? 'the branch: it is merged now' : `only if merged; ${landed ? 'a squash is not a merge to git, so it stays' : `its ${r.commits.length} commit(s) are not, so it stays`}`}
-            </p>
-          </div>
-          <div>
-            <span className="lbl">stays</span>
-            <p>the run logs in runs/</p>
-            {landed && <p>the commits on {r.repo.base}</p>}
-          </div>
-        </div>
-      </section>
-      {!res?.ok && (
-        <div className="ln-ask">
-          <div className="ln-ask-h">
-            <AlertTriangle size={13} aria-hidden /> wants you · Remove the workspace of {r.row.id}?
-          </div>
-          <div className="ln-ask-b">
-            {res && !res.ok && <div className="ws-problem"><b>{res.error}</b></div>}
-            <div className="ws-acts">
-              {refusedDirty ? (
-                <button type="button" className="act danger" disabled={busy} onClick={() => void go(true)}>
-                  <Trash2 size={13} aria-hidden />
-                  Throw the uncommitted files away and clean up
-                </button>
-              ) : (
-                <button type="button" className="act primary" disabled={busy} onClick={() => void go(false)}>
-                  <Trash2 size={13} aria-hidden />
-                  Clean up
-                </button>
-              )}
-              <Link className="act" href={`/workspaces?folder=${encodeURIComponent(folder)}`}>
-                Keep the workspace
-              </Link>
+      {!keep && (
+        <>
+          <section className="ln-sec">
+            <h2>What clean up does</h2>
+            <div className="ln-ledger">
+              <div>
+                <span className="lbl">goes</span>
+                <p>
+                  <b>{r.row.path}</b> the folder, with the artifacts in its .lamproom/ (brief, plan, review); they were never committed; the run keeps a copy of its artifacts in runs/
+                </p>
+                <p>
+                  <b>{r.row.branch}</b>{' '}
+                  {merged ? 'the branch: it is merged now' : `only if merged; ${landed ? 'a squash is not a merge to git, so it stays' : `its ${r.commits.length} commit(s) are not, so it stays`}`}
+                </p>
+              </div>
+              <div>
+                <span className="lbl">stays</span>
+                <p>the run logs in runs/</p>
+                {landed && <p>the commits on {r.repo.base}</p>}
+              </div>
             </div>
-            <code className="ws-cmd">$ {cli.clean(folder, r.row.id, !!refusedDirty)}</code>
-          </div>
-        </div>
-      )}
-      {res?.ok && (
-        <section className="ln-sec">
-          <p className="ln-ok">
-            <Check size={13} aria-hidden /> Removed the workspace of {r.row.id}.
-          </p>
-          {res.branchKept && (
-            <p className="ws-problem">
-              <b>
-                Kept branch {res.branchKept}: it has commits not merged into {r.repo.base}. The work survives there; a run with task id {r.row.id} picks it up again. Delete it
-                with git branch -D {res.branchKept}
-              </b>
-            </p>
+          </section>
+          {!res?.ok && (
+            <div className="ln-ask">
+              <div className="ln-ask-h">
+                <AlertTriangle size={13} aria-hidden /> wants you · Remove the workspace of {r.row.id}?
+              </div>
+              <div className="ln-ask-b">
+                {res && !res.ok && <div className="ws-problem"><b>{res.error}</b></div>}
+                <div className="ws-acts">
+                  {refusedDirty ? (
+                    <button type="button" className="act danger" disabled={busy} onClick={() => void go(true)}>
+                      <Trash2 size={13} aria-hidden />
+                      Throw the uncommitted files away and clean up
+                    </button>
+                  ) : (
+                    <button type="button" className="act primary" disabled={busy} onClick={() => void go(false)}>
+                      <Trash2 size={13} aria-hidden />
+                      Clean up
+                    </button>
+                  )}
+                  <Link className="act" href={`/workspaces?folder=${encodeURIComponent(folder)}`}>
+                    Keep the workspace
+                  </Link>
+                </div>
+                <code className="ws-cmd">$ {cli.clean(folder, r.row.id, !!refusedDirty)}</code>
+              </div>
+            </div>
           )}
-          <div className="ws-acts">
-            <Link className="act" href={`/workspaces?folder=${encodeURIComponent(folder)}`}>
-              Back to workspaces
-            </Link>
-          </div>
-        </section>
+          {res?.ok && (
+            <section className="ln-sec">
+              <p className="ln-ok">
+                <Check size={13} aria-hidden /> Removed the workspace of {r.row.id}.
+              </p>
+              {res.branchKept && (
+                <p className="ws-problem">
+                  <b>
+                    Kept branch {res.branchKept}: it has commits not merged into {r.repo.base}. The work survives there; a run with task id {r.row.id} picks it up again. Delete it
+                    with git branch -D {res.branchKept}
+                  </b>
+                </p>
+              )}
+              <div className="ws-acts">
+                <Link className="act" href={`/workspaces?folder=${encodeURIComponent(folder)}`}>
+                  Back to workspaces
+                </Link>
+              </div>
+            </section>
+          )}
+        </>
       )}
     </>
   );

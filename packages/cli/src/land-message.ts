@@ -4,3 +4,22 @@ import type { Review } from './workspace-git.ts';
 export function landMessage(r: Pick<Review, 'commits'> & { row: Pick<Review['row'], 'id'> }): string {
   return [`Land ${r.row.id}`, '', ...[...r.commits].reverse().map((c) => `- ${c.subject}`), '', `Lamproom-Task: ${r.row.id}`].join('\n');
 }
+
+/** The most of the review a pull request body takes: the route allows 60,000 characters in all. */
+const REVIEW_MAX = 50_000;
+
+/**
+ * The default text for a pull request: its first line is the title (the first commit's subject), the rest is the body:
+ * the commits, the run's `review` artifact if it has one (plain text, as the agent wrote it), then the task trailer.
+ */
+export function prMessage(r: Pick<Review, 'commits'> & { row: Pick<Review['row'], 'id'> }, review?: { text: string; cut: boolean }): string {
+  const text = review?.text.trim();
+  return [
+    r.commits.at(-1)?.subject ?? r.row.id,
+    '',
+    ...[...r.commits].reverse().map((c) => `- ${c.subject}`),
+    ...(text ? ['', text.slice(0, REVIEW_MAX), ...(review?.cut || text.length > REVIEW_MAX ? ['(the review is cut here)'] : [])] : []),
+    '',
+    `Lamproom-Task: ${r.row.id}`,
+  ].join('\n');
+}

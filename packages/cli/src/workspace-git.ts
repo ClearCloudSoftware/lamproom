@@ -413,7 +413,8 @@ function sshCommand(root: string): string | undefined {
 }
 const SSH_OPTIONS = '-o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15';
 
-type Opened = { ok: true; url: string; updated: boolean } | { ok: false; error: string };
+/** `githubFiles`: with the refusal for a branch that changes `.github/`, those files (cleaned, at most 20), so a page can ask for the person's say-so. */
+type Opened = { ok: true; url: string; updated: boolean } | { ok: false; error: string; githubFiles?: string[] };
 
 /**
  * Pushes the task branch to the repo's GitHub origin and opens a pull request for it with gh, on the person's own git
@@ -431,7 +432,7 @@ export async function openPullRequest(input: string, id: string, opts: { title: 
 }
 
 async function openPr(input: string, id: string, opts: { title: string; body: string; draft?: boolean; allowGithubChanges?: boolean }, runsDir: string, dataDir: string, gh: string): Promise<Opened> {
-  const fail = (error: string): Opened => ({ ok: false, error: scrub(error) });
+  const fail = (error: string) => ({ ok: false as const, error: scrub(error) });
   const r = ready(input, id, runsDir, dataDir);
   if ('error' in r) return fail(r.error);
   const { repo, row } = r;
@@ -466,7 +467,10 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
     const d = git(repo.root, 'diff-tree', '-r', '--name-only', '-z', '--no-renames', mb.out.trim(), branch);
     if (!d.ok) return fail(`git diff-tree: ${tail(d.err)}`);
     const files = d.out.split('\0').filter((f) => f === '.github' || f.startsWith('.github/'));
-    if (files.length) return fail(`${branch} changes ${files.length} file(s) under .github/, and GitHub runs workflows from the pushed branch's own files, with the repo's secrets; review them, then allow it: ${files.slice(0, 20).map(scrub).join(', ')}${files.length > 20 ? `, and ${files.length - 20} more` : ''}`);
+    if (files.length) {
+      const shown = files.slice(0, 20).map(scrub);
+      return { ...fail(`${branch} changes ${files.length} file(s) under .github/, and GitHub runs workflows from the pushed branch's own files, with the repo's secrets; review them, then allow it: ${shown.join(', ')}${files.length > 20 ? `, and ${files.length - 20} more` : ''}`), githubFiles: shown };
+    }
   }
 
   // gh must be there and signed in before anything is pushed: a push starts CI, and the pull request comes after it.

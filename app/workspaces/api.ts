@@ -47,6 +47,9 @@ async function act<T>(id: string, payload: Record<string, unknown>): Promise<T> 
 export const dryRun = (folder: string, id: string) => act<DryRun>(id, { action: 'dry-run', folder });
 export const updateFromBase = (folder: string, id: string) => act<ActResult>(id, { action: 'update', folder });
 export const landBranch = (folder: string, id: string, strategy: Strategy, message: string) => act<ActResult>(id, { action: 'land', folder, strategy, message });
+/** `githubFiles`: the refusal for a branch that changes `.github/`: those files, so the page can ask before pushing them. */
+export type PrResult = { ok: true; url: string; updated: boolean } | { ok: false; error: string; githubFiles?: string[] };
+export const openPr = (folder: string, id: string, p: { title: string; body: string; allowGithubChanges?: boolean }) => act<PrResult>(id, { action: 'pr', folder, draft: true, ...p });
 export const cleanUp = (folder: string, id: string, force: boolean) => act<ActResult>(id, { action: 'clean', folder, force });
 
 /** The command a person would type for the same thing; every action on these pages shows its own. */
