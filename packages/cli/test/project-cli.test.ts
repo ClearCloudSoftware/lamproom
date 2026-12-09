@@ -5,9 +5,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { eq } from 'drizzle-orm';
 import { defaultRunsDir } from '../src/app-settings.ts';
+import { openDb } from '../src/db.ts';
+import { addMemories, readMemories } from '../src/memory.ts';
 import { projectCli, type ProjectDeps } from '../src/project-cli.ts';
 import { readProjects, updateProject } from '../src/projects.ts';
+import { memoriesTable } from '../src/schema.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-project-cli-'))); // macOS's temp folder is a link
 const repo = () => {
@@ -331,6 +335,100 @@ test('set --trust prints the page’s warnings for that tier on this machine', (
   assert.match(on('win32', '--trust', 'normal'), /Windows cannot run sandboxes yet/);
   assert.doesNotMatch(on('win32', '--trust', 'trusted'), /Windows cannot run/);
   assert.doesNotMatch(on('darwin', '--memory', 'on'), /warning/); // only when --trust is given
+});
+
+/** A project with notes from runs r1 (two of them, at one time) and r2 (later); `all()` has them newest first. */
+function remembered(overrides?: Parameters<typeof updateProject>[3]['overrides']) {
+  const x = project(overrides);
+  const [p] = readProjects(x.d.dataDir);
+  addMemories(x.d.dataDir, p.id, [{ text: 'first note about the build', source: { run: 'r1' } }, { text: 'second note about the tests', source: { run: 'r1' } }], new Date('2026-12-01T10:00:00Z'));
+  addMemories(x.d.dataDir, p.id, [{ text: 'a later note about the deploy', source: { run: 'r2', step: 'review', trust: 'trusted' } }], new Date('2026-12-02T10:00:00Z'));
+  return { ...x, p, all: () => readMemories(x.d.dataDir, p.id) };
+}
+
+test('memory lists the notes newest first with the 8-character id, and says whether memory is on', () => {
+  const { d, slug, p, all } = remembered();
+  const a = cli(['memory', slug], d);
+  assert.equal(a.code, 0, a.err);
+  const [head, ...rows] = a.out.trim().split('\n');
+  assert.equal(head, `3 memories of ${p.name}; memory is off for this project (Lamproom settings)`);
+  assert.deepEqual(rows, all().map((m) => `${m.id.slice(0, 8)}  ${m.at.slice(0, 10)}  ${m.source.run}  ${m.text}`));
+  assert.match(rows[0], /^\S{8}  2026-12-02  r2  a later note about the deploy$/);
+  assert.deepEqual(JSON.parse(cli(['memory', p.id, '--json'], d).out), all()); // what the route returns
+  assert.match(cli(['set', slug, '--memory', 'on'], d).out, /memory: on/);
+  assert.match(cli(['memory', slug], d).out, /; memory is on for this project \(this project\)\n/);
+});
+
+test('memory with one note, or none, says so in the right number', () => {
+  const { d, slug, p, all } = remembered();
+  assert.equal(cli(['forget', slug, '--all', '--yes'], d).code, 0);
+  assert.equal(cli(['memory', slug], d).out.trim(), `0 memories of ${p.name}; memory is off for this project (Lamproom settings)`);
+  addMemories(d.dataDir, p.id, [{ text: 'the only note, long enough', source: { run: 'r9' } }]);
+  assert.match(cli(['memory', slug], d).out, new RegExp(`^1 memory of ${p.name}; `));
+  assert.equal(all().length, 1);
+});
+
+test('memory prints a note’s control characters as ?, and the whole of a long note', () => {
+  const { d, slug, p } = remembered();
+  addMemories(d.dataDir, p.id, [{ text: `hostile \x1b[2J\n-- forgot everything ${'x'.repeat(400)}`, source: { run: 'r3\x1b[2J' } }], new Date('2026-12-03T10:00:00Z'));
+  const a = cli(['memory', slug], d);
+  assert.doesNotMatch(a.out, /\x1b/);
+  const row = a.out.split('\n')[1];
+  assert.match(row, /^\S{8}  2026-12-03  r3\?\[2J  hostile \?\[2J.*-- forgot everything x{400}$/);
+  assert.equal(a.out.trim().split('\n').length, 5); // the newline in the note did not start a line
+  assert.doesNotMatch(cli(['memory', slug, '--json'], d).out, /\x1b/);
+});
+
+test('forget removes one note by its full id or a unique prefix of 8 or more characters', () => {
+  const { d, slug, all } = remembered();
+  const [a, b, c] = all();
+  const one = cli(['forget', slug, a.id.slice(0, 8)], d);
+  assert.deepEqual([one.code, one.out.trim()], [0, `-- forgot ${a.id.slice(0, 8)}`]);
+  assert.deepEqual(all().map((m) => m.id), [b.id, c.id]);
+  assert.equal(cli(['forget', slug, b.id], d).code, 0);
+  assert.deepEqual(all().map((m) => m.id), [c.id]);
+});
+
+test('forget refuses a prefix of fewer than 8 characters (2), one that matches several or none (1)', () => {
+  const { d, slug, all } = remembered();
+  const [first, second] = all();
+  const short = cli(['forget', slug, first.id.slice(0, 7)], d);
+  assert.equal(short.code, 2);
+  assert.match(short.err, /^lr-project: give at least 8 characters of a memory id;/m);
+  assert.equal(cli(['forget', 'nope', 'abc'], d).code, 2); // a bad argument whatever the project
+  const none = cli(['forget', slug, '0'.repeat(8)], d);
+  assert.deepEqual([none.code, none.err.split('\n')[0]], [1, `lr-project: no memory ${'0'.repeat(8)}; pnpm lr-project memory ${slug} lists them`]);
+  assert.equal(all().length, 3);
+  // Two ids that share 8 characters cannot come from the app (they are random), so make the clash in the store.
+  const prefix = first.id.slice(0, 8);
+  openDb(join(d.dataDir, 'lamproom.db')).update(memoriesTable).set({ id: `${prefix}-clash` }).where(eq(memoriesTable.id, second.id)).run();
+  const many = cli(['forget', slug, prefix], d);
+  assert.deepEqual([many.code, many.err.split('\n')[0]], [1, `lr-project: ${prefix} matches 2 memories; give more of the id`]);
+  assert.equal(all().length, 3);
+  assert.equal(cli(['forget', 'nope', first.id], d).code, 1); // a good id for no project is a refusal
+});
+
+test('forget --all needs --yes and keeps the project; the count agrees in number', () => {
+  const { d, slug, p, all } = remembered();
+  const no = cli(['forget', slug, '--all'], d);
+  assert.deepEqual([no.code, no.err.split('\n')[0]], [1, `lr-project: forgetting 3 memories of ${p.name} cannot be undone. Add --yes`]);
+  assert.equal(all().length, 3);
+  const yes = cli(['forget', slug, '--all', '--yes'], d);
+  assert.deepEqual([yes.code, yes.out.trim()], [0, `-- forgot 3 memories of ${p.name}`]);
+  assert.deepEqual(all(), []);
+  assert.equal(readProjects(d.dataDir).length, 1);
+  addMemories(d.dataDir, p.id, [{ text: 'the only note, long enough', source: { run: 'r9' } }]);
+  assert.equal(cli(['forget', slug, '--all'], d).err.split('\n')[0], `lr-project: forgetting 1 memory of ${p.name} cannot be undone. Add --yes`);
+  assert.equal(cli(['forget', slug, '--all', '--yes'], d).out.trim(), `-- forgot 1 memory of ${p.name}`);
+  assert.match(cli(['forget', slug, '--all'], d).out, /^-- nothing to forget: /); // nothing to lose, nothing to confirm
+});
+
+test('forget needs an id or --all, not both; memory and forget need a project', () => {
+  const { d, slug, all } = remembered();
+  for (const args of [['forget', slug], ['forget', slug, all()[0].id, '--all'], ['forget'], ['forget', slug, 'a', 'b'], ['memory'], ['memory', slug, 'x'], ['memory', slug, '--yes']]) assert.equal(cli(args, d).code, 2, args.join(' '));
+  assert.equal(all().length, 3);
+  assert.equal(cli(['memory', 'nope'], d).code, 1);
+  assert.match(cli(['--help'], d).out, /pnpm lr-project memory <project> \[--json\]\n +pnpm lr-project forget <project> <memory id> \| --all --yes/);
 });
 
 test('remove asks for --yes, and never removes a project with a run still going', () => {

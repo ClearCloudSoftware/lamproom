@@ -1,5 +1,5 @@
 /**
- * `lr-project`: registers a repo as a project, lists the projects, and sets or removes one from a terminal, over the
+ * `lr-project`: registers a repo as a project, lists the projects, and sets or removes one, or lists and forgets its memories, from a terminal, over the
  * functions the app's project routes call (projects.ts). Exit 0 done, 1 refused (with why), 2 a bad argument.
  */
 import { platform } from 'node:os';
@@ -9,6 +9,7 @@ import { readAppSettings } from './app-settings.ts';
 import { printable } from './ask/terminal.ts';
 import { cliKit, type Io, parse } from './cli-kit.ts';
 import { listRuns } from './flow-logs.ts';
+import { forgetAll, forgetMemory, readMemories } from './memory.ts';
 import { projectSettings } from './project.ts';
 import { createProject, readProjects, removeProject, repoProblems, repoRoot, updateProject } from './projects.ts';
 import { buildEdit, FROM, parseFlags, SET_FLAGS, SET_OPTIONS, trustLine } from './project-set.ts';
@@ -27,17 +28,26 @@ const USAGE = `usage: pnpm lr-project list [--json]
             [--memory-mb <n>|none] [--cpus <n>|none]
             [--allow-host <host>]... [--drop-host <host>]...
             [--allow-edits] [--revoke-edits] [--allow-shell <prefix>]... [--revoke-shell <prefix>]... [--clear-approvals]
+       pnpm lr-project memory <project> [--json]
+       pnpm lr-project forget <project> <memory id> | --all --yes
        pnpm lr-project remove <project> --yes
 <project>: its slug or id. An empty --check-command removes it. inherit drops the project's own value; a setting of
 several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.
 --memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
 --drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files
 or run commands starting with <prefix> without asking; --revoke-edits, --revoke-shell and --clear-approvals take them
-away. --clear-approvals cannot go with another approvals flag.`;
+away. --clear-approvals cannot go with another approvals flag.
+memory lists what runs saved about a project, newest first. forget takes one memory by its id or the first 8 or more
+characters of it, or every memory with --all --yes, which cannot be undone.`;
+/** The fewest characters of a memory id that `forget` takes. */
+const MIN_ID = 8;
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   list: { json: { type: 'boolean' } },
   add: { name: { type: 'string' }, trust: { type: 'string' }, 'check-command': { type: 'string' } },
   set: SET_OPTIONS,
+  memory: { json: { type: 'boolean' } },
+  forget: { all: { type: 'boolean' }, yes: { type: 'boolean' } },
   remove: { yes: { type: 'boolean' } },
 };
 
@@ -46,7 +56,9 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
   const parsed = parse(args, OPTIONS, usage, help);
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
-  if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
+  // forget names the project and a memory (two), or the project and --all (one).
+  if (pos.length !== (cmd === 'list' ? 0 : cmd === 'forget' && !v.all ? 2 : 1)) return usage(cmd === 'forget' ? (v.all ? '--all forgets every memory; give no memory id with it' : 'give a memory id, or --all --yes') : undefined);
+  if (cmd === 'forget' && !v.all && pos[1].length < MIN_ID) return usage(`give at least ${MIN_ID} characters of a memory id; pnpm lr-project memory <project> lists them`);
   const trust = v.trust as string | undefined;
   if (trust !== undefined && !(Object.hasOwn(TRUST, trust) || (cmd === 'set' && trust === 'inherit'))) return usage(`--trust: trusted, normal, untrusted${cmd === 'set' ? ' or inherit' : ''}`);
   if (cmd === 'set' && SET_FLAGS.every((f) => v[f] === undefined)) return usage('nothing to set');
@@ -85,6 +97,34 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       const r = removeProject(deps.dataDir, p.id, listRuns(deps.runsDir));
       if (!r.ok) return refused(r.error);
       out(`-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
+      return 0;
+    }
+    if (cmd === 'memory' || cmd === 'forget') {
+      // The same functions as the project's memory page and its routes; the page shows the whole text (at most 500 characters), so does this.
+      const memories = readMemories(deps.dataDir, p.id);
+      const some = count(memories.length, 'memory', 'memories');
+      if (cmd === 'memory') {
+        const on = resolveSettings(app, p.type, p.overrides).memory;
+        if (v.json) io.out(printable(JSON.stringify(memories, null, 2)));
+        else {
+          out(`${some} of ${p.name}; memory is ${on.value ? 'on' : 'off'} for this project (${FROM[on.from]})`);
+          memories.forEach((m) => out(`${m.id.slice(0, 8)}  ${m.at.slice(0, 10)}  ${m.source.run}  ${m.text}`));
+        }
+        return 0;
+      }
+      if (v.all) {
+        if (!memories.length) out(`-- nothing to forget: ${p.name} has no memories`);
+        else if (!v.yes) return refused(`forgetting ${some} of ${p.name} cannot be undone. Add --yes`);
+        else {
+          forgetAll(deps.dataDir, p.id); // no `also`: the project stays
+          out(`-- forgot ${some} of ${p.name}`);
+        }
+        return 0;
+      }
+      const hits = memories.filter((m) => m.id.startsWith(pos[1]));
+      if (hits.length > 1) return refused(`${pos[1]} matches ${hits.length} memories; give more of the id`);
+      if (!hits.length || !forgetMemory(deps.dataDir, p.id, hits[0].id)) return refused(`no memory ${pos[1]}; pnpm lr-project memory ${p.slug} lists them`);
+      out(`-- forgot ${hits[0].id.slice(0, MIN_ID)}`);
       return 0;
     }
     // set: one updateProject call; it replaces the whole set of overrides, so buildEdit puts the project's others back in.
