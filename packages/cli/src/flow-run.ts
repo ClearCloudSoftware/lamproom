@@ -1050,16 +1050,23 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   // checked against that month's spend, not the old one's.
   const month = () => monthOf(now().getTime());
   const runStart = startOf(basename(d.runDir)) || now().getTime();
-  const projectLeft = () => {
+  // One check is one month: `m` is read once and used for the others' spend and this run's own.
+  const projectLeft = (m?: string) => {
     const cap = projectCapUsd();
-    return cap ? cap - d.project!.others(basename(d.runDir), month()) - spentIn(state.runs, month(), runStart) : Infinity;
+    if (!cap) return Infinity;
+    const at = m ?? month();
+    return cap - d.project!.others(basename(d.runDir), at) - spentIn(state.runs, at, runStart);
   };
   let overFlow = false;
   let overProject = false;
+  /** The month the project's cap was found spent in, for the end line: the clock may have moved on by then. */
+  let spentMonth = '';
   const spentOut = () => {
     if (ended) return false;
     overFlow = budget > 0 && sumCost(state.runs) >= budget;
-    overProject = projectLeft() <= 0;
+    const m = d.project ? month() : ''; // no cap: the clock is not read
+    overProject = projectLeft(m) <= 0;
+    if (overProject) spentMonth = m;
     return overFlow || overProject;
   };
   /** Runs waiting to launch; `due` is when, in ms since the epoch (0: now), later for an automatic retry's wait. */
@@ -1636,7 +1643,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   if (status === 'paused' && overFlow) print(`-- the budget is spent: ${total(state.runs)} of ${usd(budget)}`);
   if (status === 'paused' && overProject) {
     const cap = projectCapUsd() ?? 0;
-    print(`-- the project's budget for ${monthName(month())} is spent: ${usd(cap - projectLeft())} of ${usd(cap)}`);
+    print(`-- the project's budget for ${monthName(spentMonth)} is spent: ${usd(cap - projectLeft(spentMonth))} of ${usd(cap)}`);
   }
   if (d.box && (status === 'done' || status === 'failed')) {
     const patchPath = join(d.runDir, 'changes.patch');
