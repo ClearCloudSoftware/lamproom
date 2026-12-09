@@ -105,3 +105,7 @@ A Docker run now counts what its agents' model calls cost as they are spent, and
 ## E2
 
 `pnpm lr-runs dismiss <run>` takes a paused run's gates out of the inbox, the same as Dismiss on the inbox page; it refuses a run that is not paused, and a gate the run stops at again after you continue it comes back. The inbox shows `→ or pnpm lr-runs dismiss <run>` under each paused run. Usage line: `pnpm lr-runs dismiss <run>`.
+
+## E3
+
+`pnpm lr-settings show` lists Lamproom's settings (runs at once, default trust, budget, draft mode, the approved OpenCode models and the rest) from a terminal, and `pnpm lr-settings set '{"maxRuns":8}'` changes them under the same rules as the Settings page: anything the page refuses, the command refuses. A setting that holds several fields, like the budget, is replaced whole, so give all of its fields. It never touches your tokens or keys; those stay in their own file. Approving OpenCode models stays on the Models page. Usage lines: `pnpm lr-settings show [<key>] [--json]` and `pnpm lr-settings set '<json>'`.
