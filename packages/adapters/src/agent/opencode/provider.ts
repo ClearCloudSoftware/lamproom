@@ -91,6 +91,11 @@ export class OpencodeProvider implements AgentProvider {
         directory: configHome,
         throwOnError: true,
         headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
+        // The SDK rebuilds a GET's Request to put the directory in its query and drops the first one. undici reaches a
+        // Request from the caller's signal through a WeakRef to a controller only that Request holds, so once a garbage
+        // collection takes the first Request the abort never reaches fetch, and the listing waits for undici's 5-minute
+        // header limit. Handing fetch the signal itself links it directly.
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal }),
       });
       const { data } = await client.config.providers(undefined, { signal });
       if (!data) throw new Error('empty response from the opencode server');

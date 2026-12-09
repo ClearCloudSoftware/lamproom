@@ -4,6 +4,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import type { ApprovalCall, ExecHost, NormalizedEvent, RunSpec } from '@lamproom/core';
 import { OpencodeProvider } from '../src/agent/opencode/provider.ts';
 import { startServer } from '../src/agent/opencode/server.ts';
@@ -242,9 +244,16 @@ test('listModels lists the server\'s models, then stops it and removes its confi
   assert.throws(() => process.kill(serverPid()!, 0), 'the server is gone');
 });
 
-test('an aborted listing stops the server that holds it', async () => {
-  const { provider, envLine, serverPid } = setup([], { FAKE_HOLD_PROVIDERS: '1' });
-  await assert.rejects(provider().listModels(AbortSignal.timeout(500)), { name: 'TimeoutError' });
+test('an aborted listing stops the server that holds it, though garbage is collected meanwhile', { timeout: 10_000 }, async () => {
+  const { provider, envLine, serverPid, requests } = setup([], { FAKE_HOLD_PROVIDERS: '1' });
+  const ac = new AbortController();
+  const listing = provider().listModels(ac.signal);
+  while (!requests().some((r) => r.path === '/config/providers')) await new Promise((r) => setTimeout(r, 20));
+  // A collection while the server held the request once lost the abort, and the listing waited five minutes.
+  setFlagsFromString('--expose-gc');
+  runInNewContext('gc')();
+  ac.abort();
+  await assert.rejects(listing, { name: 'AbortError' });
   assert.throws(() => process.kill(serverPid()!, 0), 'the server is gone');
   assert.equal(existsSync(envLine().XDG_CONFIG_HOME!), false);
 });

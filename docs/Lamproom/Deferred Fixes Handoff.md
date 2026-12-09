@@ -69,6 +69,7 @@ Lamproom meets it, the calls made without asking, and how each was checked. Each
 - The tabs on the model source page and the Jira sign-in page now work with the arrow keys and screen readers.
 - System status counts a draft project's flows as needing only OpenRouter, where draft mode runs their AI steps: it no longer asks for Claude or Ollama for them, and asks for OpenRouter for any of them with an AI step.
 - Removing or replacing the Claude token or the OpenRouter key takes effect at once; before, the old one stayed in use until Lamproom restarted.
+- When OpenCode doesn't answer a model listing, Lamproom stops it at the 60-second limit. Before, Node freeing memory while it waited could make Lamproom miss that limit, so the listing, and a settings page waiting on it, could take up to five minutes.
 
 ### Terminal
 
@@ -121,6 +122,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 - **Only a 404 with no reason suggests another app on the port** (final review). Another app answering the port is the case that guess was written for, and such an app answers the paths it doesn't know with 404; a 500 with no reason now says only that. If wrong: another app that answers 500 to every path gets no hint that it is the wrong app.
 - **The prompt editor's *cannot open* box shows only for a prompt that never loaded** (final review). A reload that fails after the prompt loaded keeps the editor and your draft, and the box has a key of its own, so a reload that works after it opens the file's text, not an empty box whose Save would overwrite the file. If wrong: a prompt that can no longer be read while you edit it shows no error in the editor.
 - **A run whose process can't be started says why at once** (final review). The review suggested only catching the error and letting the start's quiet minute run out, but the error already says what went wrong, and a process that never started has nothing more to say. If wrong: nothing that worked before changes; such a failure used to be an uncaught error in the server.
+- **A listing bug found at the finish is fixed on this branch** (finish). The last full test run failed once, on an OpenCode listing test that waited five minutes. The cause is older than the branch: OpenCode's SDK rebuilds the request and drops the first one, and Node's `fetch` reaches the time limit only through that first request, so freeing memory can cut the link. The branch's first batch is about a test suite that tells the truth, and the same fault could stretch the app's 60-second listing limit to five minutes, so it is fixed here: the listing hands `fetch` its time limit directly. A running step's event stream has the same weak link for the moment before OpenCode answers it; that is recorded, not fixed. If wrong: one more small change outside the plan, in how a listing is cancelled.
 
 ## How it was checked
 
@@ -159,6 +161,11 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
   - SIGINT to the dev server's process group (what Ctrl+C sends) ended a stand-in `gh` clone, a stand-in `opencode` model listing and what they started, within 1 second.
   - After the final review's fixes: a failed answer on `/inbox` shows its reason (a permission error naming the file), and the prompt editor shows the file's text once a failed load recovers, keeping a typed draft.
   - Not seen: a tooltip's animation (a headless browser has no hover), a sheet's exit animation, and Task 21's stop tried on `dev` for comparison.
+- Finish: the full `pnpm test:packages` on `3c5ba03` failed once. `an aborted listing stops the server that holds it` waited 301 s and failed on undici's own header limit instead of its 500 ms one.
+  - A script that frees memory (`gc()`) every 20 ms while the fake server holds a listing: 15 of 15 listings hung before the fix, 0 of 15 after, and without the forced collection all of them stop at 0.5 s.
+  - Under the same pressure, a plain `fetch` and one `Request` kept their time limit every time. In review, a `Request` rebuilt from a dropped one, as the SDK does, lost it after one `gc()` 5 of 5 times, and kept it 5 of 5 with the first one kept or the time limit handed to `fetch`; the review found undici 7.16.0 (Node 24.11.1's) and 7.30.1 alike.
+  - The test now waits until the fake server holds the listing, frees memory once, and only then stops the listing, so how fast the server starts no longer matters. With the fix taken out it timed out at its 10 s limit 3 of 3 times; with the fix it passed 5 of 5, in about 50 ms each.
+  - `node --test packages/adapters/test/opencode-provider.test.ts` 40 pass; `pnpm typecheck:packages` and `pnpm lint` clean; `ps` showed no stand-in server left running.
 
 ## Left for later
 
@@ -180,3 +187,4 @@ Entries of [[Deferred Work]] this branch rewrote or added:
 - [[Deferred Work#Run flow rough edges]]: *A start that Node can't spawn at all leaves its log open* (added) (final re-review).
 - [[Deferred Work#App pages]]: *An unreadable prompt file empties the flow library* (added) (final re-review).
 - [[Deferred Work#App pages]]: *The run routes' error wrapper would also catch Next's own throws* (added) (final re-review).
+- [[Deferred Work#Run flow rough edges]]: *Stopping an OpenCode step can be lost while its event stream connects* (added) (finish).
