@@ -10,15 +10,19 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { sql } from 'drizzle-orm';
 import type { ParsedTask } from '@lamproom/core';
+import type { RunStatus } from '../src/flow-logs.ts';
 import {
   deleteTasks,
   failRunningImports,
   finishImport,
+  finishWorkspaceTask,
   findLiveImport,
   findRunningImport,
   IMPORT_MAX_AGE_MS,
   importEnded,
+  linkTaskRun,
   getImport,
   getTask,
   listImports,
@@ -27,6 +31,7 @@ import {
   openDb,
   claimImport,
   recordImport,
+  settleTaskRuns,
   updateImportProgress,
   upsertTask,
   upsertTasks,
@@ -453,4 +458,78 @@ test('moveTask: a self-parented or nested epic does not loop; an epic is in task
   upsertTask(db, 'p', 'jira', { ...base('KAN-11'), type: 'story', parentKey: 'kan-10' }, now);
   upsertTask(db, 'p', 'jira', { ...base('KAN-12'), parentKey: 'kan-11' }, now);
   assert.equal(moveTask(db, 'p', 'jira', 'kan-10', 'done').ok, false);
+});
+
+async function linked(run = 'r1', key = 'k1') {
+  const db = await freshDb();
+  upsertTask(db, 'p', 's', task(key, 'T'), new Date('2026-12-09T10:00:00Z'));
+  linkTaskRun(db, 'p', 's', key, { workspace: `ws-${key}`, run });
+  return db;
+}
+
+test('linkTaskRun sets the workspace and run and puts the task in progress', async () => {
+  const db = await linked();
+  const t = getTask(db, 'p', 's', 'k1');
+  assert.deepEqual([t?.status, t?.workspace, t?.run, t?.pr], ['in progress', 'ws-k1', 'r1', null]);
+});
+
+test('settleTaskRuns moves a task whose run ended to ready-for-human, and leaves a live one alone', async () => {
+  const all: (RunStatus | 'dismissed' | undefined)[] = ['starting', 'running', 'queued', 'waiting', 'paused', 'done', 'failed', 'dismissed', undefined];
+  const ended = new Set<unknown>(['done', 'failed', 'dismissed', undefined]);
+  for (const status of all) {
+    const db = await linked();
+    const asked: string[] = [];
+    settleTaskRuns(db, 'p', (run) => (asked.push(run), status));
+    assert.deepEqual(asked, ['r1']);
+    assert.equal(getTask(db, 'p', 's', 'k1')?.status, ended.has(status) ? 'ready-for-human' : 'in progress', String(status));
+    assert.equal(getTask(db, 'p', 's', 'k1')?.run, 'r1'); // the link stays
+  }
+});
+
+test('settleTaskRuns skips a row someone moved, or linked to a newer run, in the meantime', async () => {
+  const db = await linked();
+  upsertTask(db, 'p', 's', task('k2', 'Two'), new Date('2026-12-09T10:00:00Z'));
+  linkTaskRun(db, 'p', 's', 'k2', { workspace: 'ws-k2', run: 'old' });
+  // while the status is read, k1 is moved by hand and k2 gets a newer run
+  settleTaskRuns(db, 'p', (run) => {
+    if (run === 'r1') db.run(sql`UPDATE tasks SET status = 'done' WHERE import_key = 'k1'`);
+    if (run === 'old') linkTaskRun(db, 'p', 's', 'k2', { workspace: 'ws-k2', run: 'new' });
+    return 'done';
+  });
+  assert.equal(getTask(db, 'p', 's', 'k1')?.status, 'done');
+  const k2 = getTask(db, 'p', 's', 'k2');
+  assert.deepEqual([k2?.status, k2?.run], ['in progress', 'new']);
+});
+
+test('settleTaskRuns settles only its own project', async () => {
+  const db = await linked();
+  upsertTask(db, 'q', 's', task('k1', 'Other'), new Date('2026-12-09T10:00:00Z'));
+  linkTaskRun(db, 'q', 's', 'k1', { workspace: 'w', run: 'r1' });
+  settleTaskRuns(db, 'p', () => 'done');
+  assert.equal(getTask(db, 'q', 's', 'k1')?.status, 'in progress');
+});
+
+test('finishWorkspaceTask marks the workspace’s task done, with its pull request when given, and reports how many changed', async () => {
+  const db = await linked();
+  upsertTask(db, 'q', 's', task('k1', 'Other'), new Date('2026-12-09T10:00:00Z'));
+  linkTaskRun(db, 'q', 's', 'k1', { workspace: 'ws-k1', run: 'r9' });
+  assert.equal(finishWorkspaceTask(db, 'p', 'nowhere'), 0);
+  assert.equal(finishWorkspaceTask(db, 'p', 'ws-k1'), 1);
+  let t = getTask(db, 'p', 's', 'k1');
+  assert.deepEqual([t?.status, t?.pr], ['done', null]);
+  assert.equal(finishWorkspaceTask(db, 'p', 'ws-k1', 'https://github.com/o/r/pull/3'), 1);
+  t = getTask(db, 'p', 's', 'k1');
+  assert.deepEqual([t?.status, t?.pr, t?.run], ['done', 'https://github.com/o/r/pull/3', 'r1']);
+  assert.equal(getTask(db, 'q', 's', 'k1')?.status, 'in progress'); // another project's, same workspace id
+});
+
+test('a re-import keeps the workspace, run and pull request, and the status of a task in progress', async () => {
+  const db = await linked();
+  finishWorkspaceTask(db, 'p', 'ws-k1', 'https://github.com/o/r/pull/3');
+  upsertTask(db, 'p', 's', task('k1', 'Edited'), new Date('2026-12-09T12:00:00Z'));
+  const t = getTask(db, 'p', 's', 'k1');
+  assert.deepEqual([t?.title, t?.workspace, t?.run, t?.pr, t?.status], ['Edited', 'ws-k1', 'r1', 'https://github.com/o/r/pull/3', 'done']);
+  const db2 = await linked();
+  upsertTask(db2, 'p', 's', task('k1', 'Edited'), new Date('2026-12-09T12:00:00Z'));
+  assert.equal(getTask(db2, 'p', 's', 'k1')?.status, 'in progress');
 });

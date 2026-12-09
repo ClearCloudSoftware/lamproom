@@ -14,10 +14,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { canMove, columnOf } from '@lamproom/core';
 import type { ParsedTask, StatusId } from '@lamproom/core';
 import type { LamproomDb } from './db.ts';
+import type { RunStatus } from './flow-logs.ts';
 import { alive } from './lock.ts';
 import {
   importsTable,
@@ -180,6 +181,57 @@ function columnFor(db: LamproomDb, t: TaskRow): StatusId {
     return [];
   });
   return columnOf(t.type, t.status, childColumns);
+}
+
+const taskIs = (projectId: string, sourceId: string, importKey: string) =>
+  and(eq(tasksTable.projectId, projectId), eq(tasksTable.sourceId, sourceId), eq(tasksTable.importKey, importKey));
+
+/** A run started from the card: the task remembers its workspace and run, and is in progress. */
+export function linkTaskRun(
+  db: LamproomDb,
+  projectId: string,
+  sourceId: string,
+  importKey: string,
+  link: { workspace: string; run: string },
+): void {
+  db.update(tasksTable)
+    .set({ workspace: link.workspace, run: link.run, status: 'in progress' })
+    .where(taskIs(projectId, sourceId, importKey))
+    .run();
+}
+
+/**
+ * Moves each `in progress` task whose run ended (done, failed, dismissed, or its folder gone) to `ready-for-human`.
+ * Each move is its own guarded UPDATE, so a card someone moved, or linked to a newer run, while the status was read is left alone.
+ * `runStatus` is `flow-logs.ts`'s, over the runs folder the run was started in.
+ */
+export function settleTaskRuns(
+  db: LamproomDb,
+  projectId: string,
+  runStatus: (run: string) => RunStatus | 'dismissed' | undefined,
+): void {
+  const rows = db
+    .select()
+    .from(tasksTable)
+    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.status, 'in progress'), isNotNull(tasksTable.run)))
+    .all();
+  for (const t of rows) {
+    const status = runStatus(t.run!);
+    if (status !== undefined && status !== 'done' && status !== 'failed' && status !== 'dismissed') continue;
+    db.update(tasksTable)
+      .set({ status: 'ready-for-human' })
+      .where(and(taskIs(projectId, t.sourceId, t.importKey), eq(tasksTable.status, 'in progress'), eq(tasksTable.run, t.run!)))
+      .run();
+  }
+}
+
+/** A workspace landed or got its pull request: its task or tasks are done, with the pull request's address when given. Returns how many rows changed. */
+export function finishWorkspaceTask(db: LamproomDb, projectId: string, workspace: string, pr?: string): number {
+  return db
+    .update(tasksTable)
+    .set({ status: 'done', ...(pr !== undefined && { pr }) })
+    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.workspace, workspace)))
+    .run().changes;
 }
 
 export type MoveResult =

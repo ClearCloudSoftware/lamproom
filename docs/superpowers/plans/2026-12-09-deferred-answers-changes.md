@@ -145,3 +145,7 @@ A project runs one import per source at a time (a Jira import and a markdown imp
 ## F1
 
 In a task workspace, Lamproom now commits each agent step's work on your machine when the step ends, on the task's branch, in every trust tier (OpenSandbox runs excepted: their work comes back as `changes.patch`, uncommitted). The message is the step's name and the task's first line, cleaned and cut at 100 characters, and the commits are unsigned. The agent is told not to commit. A step that was stopped, interrupted or is waiting on a question is not committed, and neither is a run in your own folder or anything in `.lamproom`; a workspace whose `.git` a step deleted is refused. Steps running at once share a commit, and junk that `.gitignore` misses, such as build output, is committed too. If git refuses, the run prints `-- <step>: Lamproom could not commit: <why>` and carries on.
+
+## F2
+
+A task now remembers the workspace and run it was started in and its pull request, and a re-import of the backlog keeps all three; nothing shows them yet. The board Start button and the card following its run come with later tasks.

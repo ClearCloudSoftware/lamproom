@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, keepArtifacts, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, keepArtifacts, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, runStatus, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -606,4 +606,30 @@ test('listRuns: a cost with no day (no costAt, a folder name with no time) stays
   const [run] = listRuns(runs);
   assert.deepEqual(run.spentByDay, { '2026-11-02': 2 });
   assert.equal(run.spentUsd, 3);
+});
+
+test('runStatus: the run as statusOf reads it, dismissed once dismissed, undefined for a folder that is gone', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r1');
+  mkdirSync(dir);
+  assert.equal(runStatus(runs, 'r1'), undefined); // no flow.json: not a run
+  assert.equal(runStatus(runs, 'nope'), undefined);
+  assert.equal(runStatus(runs, '../x'), undefined);
+  writeFileSync(join(dir, 'flow.json'), '{}');
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid }));
+  assert.equal(runStatus(runs, 'r1'), 'starting');
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  assert.equal(runStatus(runs, 'r1'), 'running');
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));
+  assert.equal(runStatus(runs, 'r1'), 'paused');
+  writeFileSync(join(dir, 'dismissed'), '');
+  assert.equal(runStatus(runs, 'r1'), 'dismissed'); // its status stays paused; dismissing is what ends it for a card
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
+  assert.equal(runStatus(runs, 'r1'), 'dismissed');
+  rmSync(join(dir, 'dismissed'));
+  assert.equal(runStatus(runs, 'r1'), 'done');
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'failed', steps: {}, runs: [] }));
+  assert.equal(runStatus(runs, 'r1'), 'failed');
+  rmSync(dir, { recursive: true });
+  assert.equal(runStatus(runs, 'r1'), undefined);
 });

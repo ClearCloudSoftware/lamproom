@@ -40,6 +40,10 @@ export const tasksTable = sqliteTable(
     parentKey: text('parent_key'),
     /** The Lamproom board status; never overwritten by a re-import. */
     status: text('status').$type<StatusId>().notNull().default('backlog'),
+    /** The task workspace the card's run works in, the run's folder name, and the pull request's address; all null until a run starts or a PR opens. A re-import keeps them. */
+    workspace: text('workspace'),
+    run: text('run'),
+    pr: text('pr'),
     importedAt: text('imported_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

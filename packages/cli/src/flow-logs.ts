@@ -86,6 +86,16 @@ export function dismissRun(runsDir: string, name: string): boolean {
   return true;
 }
 
+/**
+ * A run's status as a task card reads it: `statusOf`'s, `'dismissed'` once the run was dismissed from the inbox (its status
+ * stays `paused`; the `dismissed` file is what ends it for a card), undefined when there is no such run folder.
+ */
+export function runStatus(runsDir: string, name: string): RunStatus | 'dismissed' | undefined {
+  const dir = join(runsDir, name);
+  if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
+  return isFile(join(dir, 'dismissed')) ? 'dismissed' : statusOf(dir);
+}
+
 /** Every step log of the run `name`, in run order; undefined when there is no such run. */
 export function readLogs(runsDir: string, name: string): StepLog[] | undefined {
   const dir = join(runsDir, name);
