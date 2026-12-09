@@ -100,6 +100,46 @@ test('a line with no newline does not grow without limit, and the stream recover
   assert.equal(j.result(), undefined);
 });
 
+// Oversized input that is VALID usage: without the cap it would be read, so these fail when the cap is gone.
+const CAP = 2 * 1024 * 1024;
+const USAGE = { prompt_tokens: 11, completion_tokens: 22 };
+const read = { input: 11, output: 22, cacheRead: 0, cacheWrite: 0 };
+/** `{"usage":…,"pad":"xxx"}` of exactly `n` characters. */
+const padded = (n: number) => {
+  const head = `{"usage":${JSON.stringify(USAGE)},"pad":"`;
+  return head + 'x'.repeat(n - head.length - 2) + '"}';
+};
+
+test('the cap: an SSE line past it is dropped even when it holds usage, and the stream goes on', () => {
+  const line = (n: number) => `data: ${padded(n - 6)}`;
+  assert.equal(line(CAP + 1).length, CAP + 1);
+  for (const chunks of [(s: string) => [s + '\n'], (s: string) => split(s + '\n', 1 << 16), (s: string) => [s, '\n']]) {
+    assert.equal(readAll(chunks(line(CAP + 1))), undefined);
+    // the line at the cap is read, and one character more is not
+    assert.deepEqual(readAll(chunks(line(CAP))), read);
+    // a good line after the oversized one is still read
+    const m = usageOf();
+    for (const c of chunks(line(CAP + 1))) m.push(c);
+    assert.equal(m.result(), undefined);
+    m.push(`data: ${JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 2 } })}\n`);
+    assert.deepEqual(m.result(), { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 });
+  }
+});
+
+test('the cap: a JSON body past it is dropped even with usage at the end; one at the cap is read', () => {
+  // `{"pad":"xxx","usage":…}` of exactly `n` characters, the usage last as in a real reply
+  const body = (n: number) => {
+    const [head, tail] = ['{"pad":"', `","usage":${JSON.stringify(USAGE)}}`];
+    return head + 'x'.repeat(n - head.length - tail.length) + tail;
+  };
+  assert.equal(body(CAP).length, CAP);
+  assert.deepEqual(readAll(split(body(CAP), 1 << 16)), read);
+  assert.deepEqual(readAll([body(CAP)]), read);
+  assert.equal(readAll(split(body(CAP + 1), 1 << 16)), undefined);
+  assert.equal(readAll([body(CAP + 1)]), undefined);
+  assert.equal(readAll([body(CAP * 4)]), undefined);
+});
+
 test('a huge stream of many lines is read in constant space and keeps the maximum', () => {
   const m = usageOf();
   const line = `data: ${JSON.stringify({ usage: { output_tokens: 7 } })}\n\n`;

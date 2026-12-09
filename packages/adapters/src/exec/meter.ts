@@ -13,8 +13,14 @@ export type Price = { in: number; out: number };
 export type Prices = { ids?: Record<string, Price>; families?: [string, number, number][] };
 export type Usage = { model?: string; input: number; output: number; cacheRead: number; cacheWrite: number };
 
-/** The longest line (or JSON body) kept in memory, in characters. A longer one is skipped whole. */
-const MAX_LINE = 8 << 20;
+/**
+ * The longest line (or JSON body) kept in memory, in characters. A longer one is skipped whole.
+ * ponytail: 2 Mi characters covers a non-streaming reply of about 128k output tokens with its JSON escaping; an
+ * SSE line is a few KB. A JSON body keeps every character (a non-Latin-1 one takes two bytes) and JSON.parse
+ * copies it, so a bigger cap costs real memory per call. A larger body fails open: it books 0 for that call
+ * and the CLI's own report stays the floor. The cap is per call: the proxy bounds how many calls it meters at once.
+ */
+const MAX_LINE = 2 << 20;
 const MAX_MODEL = 200;
 
 /** An id matches exactly; a family matches when the model id includes it. An inherited name (`constructor`) is no id. */
