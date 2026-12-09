@@ -1,7 +1,7 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentTasks, startBacklogImport, type ImportInput, type RunLook } from '../src/backlog-import.ts';
@@ -12,8 +12,13 @@ import { getImport, linkTaskRun, listImports, listTasks, openDb, recordImport } 
 
 const BACKLOG = '## Backlog\n\n- **Filter list by status** — add a dropdown\n- **Export CSV**: from the table\n';
 
+/** Every folder a test made, removed when the file's tests end. */
+const made: string[] = [];
+after(() => Promise.all(made.map((dir) => rm(dir, { recursive: true, force: true }))));
+
 async function setup() {
   const dir = await mkdtemp(join(tmpdir(), 'lr-backlog-'));
+  made.push(dir);
   const repo = join(dir, 'repo');
   await mkdir(repo);
   const project = { id: 'p1', repoPath: repo } as Project;

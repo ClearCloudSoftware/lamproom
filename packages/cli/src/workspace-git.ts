@@ -16,7 +16,7 @@ import { ghPrCreate, ghPrFind, ghStatusAsync, slugOk } from './github.ts';
 import { findProject } from './isolation.ts';
 import { landMessage } from './land-message.ts';
 import { heldBy } from './lock.ts';
-import { owns } from './projects.ts';
+import { commitRepoFile, owns } from './projects.ts';
 import { resolveSettings } from './settings.ts';
 
 export { landMessage };
@@ -142,7 +142,8 @@ function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: 
       row.problem = `the worktree is on ${on || 'no branch'}, not ${branch}`;
       row.fix = `git -C ${path} switch ${branch}`;
     } else {
-      const st = gitIn(repo.root, path, 'status', '--porcelain');
+      // Untracked files are asked for by name, so a `status.showUntrackedFiles=no` in the person's config cannot hide them.
+      const st = gitIn(repo.root, path, 'status', '--porcelain', '--untracked-files=normal');
       if (st.refused) {
         row.problem = st.err;
         row.fix = `git -C ${repo.root} worktree repair ${path}`;
@@ -482,7 +483,7 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   if (login.state === 'error') return fail(login.message);
 
   // The backlog box is ticked on the branch, before the push, so the pull request carries the tick. Every check passed.
-  const notes = tickOnBranch(dataDir, input, id, repo);
+  const notes = tickOnBranch(dataDir, input, id, repo, opts.allowGithubChanges);
 
   const ssh = sshCommand(repo.root);
   const ref = `refs/heads/${branch}`;
@@ -522,16 +523,19 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   return made.ok ? { ok: true, url: made.url, updated: false, ...done } : fail(made.error);
 }
 
-/** Ticks the markdown cards' boxes in the task worktree and commits each, through `commitStep`; a box already ticked (a re-push) changes nothing. Notes for the ticks skipped. */
-function tickOnBranch(dataDir: string, folder: string, id: string, repo: Repo): string[] {
+/**
+ * Ticks the markdown cards' boxes in the task worktree and commits each, that one file alone and unsigned like the
+ * step commits, with the worktree's HEAD required to be the task branch; a box already ticked (a re-push) changes
+ * nothing. A file under `.github/` is left alone unless `allowGithubChanges`: the check for it ran before the tick.
+ * Notes for the ticks skipped.
+ */
+function tickOnBranch(dataDir: string, folder: string, id: string, repo: Repo, allowGithubChanges?: boolean): string[] {
   try {
     const found = workspaceCards(dataDir, folder, id);
     if (!found) return [];
     const wt = wtPath(repo, id);
-    return tickBacklog(found.cards, repo.root, wt, (_file, message) => {
-      const r = commitStep(repo.root, wt, message);
-      return 'error' in r ? r.error : undefined;
-    });
+    const blocked = allowGithubChanges ? undefined : (rel: string) => (/^\.github(\/|$)/i.test(rel.split(sep).join('/')) ? `${rel} is under .github/, which a pull request needs your say-so to change` : undefined);
+    return tickBacklog(found.cards, repo.root, wt, (file, message) => commitRepoFile(repo.root, branchOf(id), file, message, { cwd: wt, unsigned: true }), blocked);
   } catch (e) {
     return [printableLine(`the backlog boxes were not ticked: ${(e as Error).message}`)];
   }

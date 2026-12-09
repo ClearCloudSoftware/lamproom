@@ -163,6 +163,24 @@ test('land --dry-run on a conflicting branch names the file and changes nothing'
   assert.equal(git(s.root, 'rev-parse', 'HEAD'), head);
 });
 
+test('land --dry-run --json prints the page\'s answer, with the checks, and exits 1 when landing would conflict', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('j1');
+  s.commit(s.at('j1'), 'a.txt', 'one\nBRANCH\nthree\n', 'branch edit');
+  const ok = await s.run('land', 'j1', '--strategy', 'merge', '--dry-run', '--json');
+  assert.equal(ok.code, 0, ok.err.join('\n'));
+  const answer = JSON.parse(ok.out.join('\n'));
+  assert.equal(answer.ok, true);
+  assert.ok(answer.checks.every((c: { ok: boolean }) => c.ok));
+  s.commit(s.root, 'a.txt', 'one\nMAIN\nthree\n', 'main edit');
+  const bad = await s.run('land', 'j1', '--strategy', 'merge', '--dry-run', '--json');
+  assert.equal(bad.code, 1);
+  const refused = JSON.parse(bad.out.join('\n'));
+  assert.deepEqual([refused.ok, refused.conflicts], [false, ['a.txt']]);
+  assert.deepEqual(bad.err, []);
+});
+
 test('update replays the branch on the base; a conflict is named and undone', async (t) => {
   const s = setup();
   t.after(() => rmSync(s.base, { recursive: true, force: true }));
@@ -315,8 +333,18 @@ test('land refuses a broken workspace, and --dry-run shows the failed check', as
 });
 
 test('a terminal land finishes the card and ticks its backlog box, and prints or returns the notes of the ticks it skipped', async (t) => {
+  // no global or system git config: the identity and signing come from the repo itself
+  const before = { g: process.env.GIT_CONFIG_GLOBAL, n: process.env.GIT_CONFIG_NOSYSTEM };
+  process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
   const s = setup();
-  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  t.after(() => {
+    for (const [k, v] of [['GIT_CONFIG_GLOBAL', before.g], ['GIT_CONFIG_NOSYSTEM', before.n]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(s.base, { recursive: true, force: true });
+  });
   const backlog = '## MVP\n\n- [ ] **Add b.** Make b.\n- [ ] **Lost.** Not in the file under this key.\n';
   s.commit(s.root, 'BACKLOG.md', backlog, 'backlog');
   await s.make('t1');

@@ -110,6 +110,11 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
 
   if (cmd === 'land' && v['dry-run']) {
     const r = dryRun(input, id, deps.runsDir, deps.dataDir);
+    if (v.json) {
+      // The same answer the page gets; exit 1 when landing would be refused or would conflict.
+      io.out(printable(JSON.stringify(r, null, 2)));
+      return r.ok && !r.checks?.some((c) => !c.ok) ? 0 : 1;
+    }
     for (const c of r.checks ?? []) out(`${c.ok ? 'ok' : 'no'}  ${c.text}`);
     if (!r.ok) return fail(r.error, r.conflicts);
     if (r.checks?.some((c) => !c.ok)) return refused('landing would be refused; see the checks above');

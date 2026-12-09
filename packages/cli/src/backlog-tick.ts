@@ -10,7 +10,7 @@ import { hostGit, tickBoxOrWhy } from '@lamproom/adapters';
 import { printableLine } from './ask/terminal.ts';
 import { expandHome } from './config.ts';
 import { findProject } from './isolation.ts';
-import { commitRepoFile } from './projects.ts';
+import { commitRepoFile, LITERAL_PATHSPECS } from './projects.ts';
 import type { TaskRow } from './schema.ts';
 import { finishWorkspaceTask, openDb, tasksOfWorkspace } from './storage.ts';
 import type { Repo } from './workspace-git.ts';
@@ -24,10 +24,12 @@ export type Commit = (file: string, message: string) => string | undefined;
 /**
  * Ticks the box of each markdown card in `cards`, in the checkout `dir` (the repo's own folder, or a task worktree) of
  * the repo at `root`, and commits each with `commit`. The file is the card's `extras.path`, or `BACKLOG.md` at the top
- * of `dir`; its real path must lie inside `dir`, and be a file git tracks. Cards from another source (Jira) are left
- * alone. A tick that is skipped says why in `notes`; one that cannot be committed is put back.
+ * of `dir`; its real path must lie inside `dir`, and be a file git tracks, in UTF-8 (a file in another encoding would
+ * be rewritten). Cards from another source (Jira) are left alone. `blocked(rel)`: why a file may not be ticked here.
+ * A tick that is skipped says why in `notes`. One that cannot be committed is put back, in the file and in the index,
+ * unless the file changed since. Every path goes to git as a literal pathspec: a file name can come from an agent.
  */
-export function tickBacklog(cards: TaskRow[], root: string, dir: string, commit: Commit): string[] {
+export function tickBacklog(cards: TaskRow[], root: string, dir: string, commit: Commit, blocked?: (rel: string) => string | undefined): string[] {
   const notes: string[] = [];
   for (const card of cards) {
     if (card.sourceId !== 'markdown') continue;
@@ -47,22 +49,36 @@ export function tickBacklog(cards: TaskRow[], root: string, dir: string, commit:
       continue;
     }
     const rel = relative(top, file);
-    const tracked = hostGit(root, dir, ['ls-files', '--error-unmatch', '--', rel]);
+    const why = blocked?.(rel);
+    if (why) {
+      skip(why);
+      continue;
+    }
+    const tracked = hostGit(root, dir, ['ls-files', '--error-unmatch', '--', rel], { env: LITERAL_PATHSPECS });
     if ('refused' in tracked || tracked.status !== 0) {
       skip(`${rel} is not tracked by git`);
       continue;
     }
-    const before = readFileSync(file, 'utf8');
-    const ticked = tickBoxOrWhy(before, card.importKey, card.title);
+    const before = readFileSync(file);
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(before);
+    } catch {
+      skip(`${rel} is not UTF-8, and Lamproom will not rewrite it`);
+      continue;
+    }
+    const ticked = tickBoxOrWhy(text, card.importKey, card.title);
     if ('why' in ticked) {
       skip(ticked.why);
       continue;
     }
-    writeFileSync(file, ticked.text);
-    const why = commit(rel, `backlog: tick ${card.importKey}`);
-    if (why !== undefined) {
-      writeFileSync(file, before);
-      skip(`${rel} could not be committed: ${why}`);
+    const after = Buffer.from(ticked.text, 'utf8');
+    writeFileSync(file, after);
+    const failed = commit(rel, `backlog: tick ${card.importKey}`);
+    if (failed !== undefined) {
+      hostGit(root, dir, ['reset', '-q', '--', rel], { env: LITERAL_PATHSPECS }); // a failed commit can leave the tick staged
+      if (readFileSync(file).equals(after)) writeFileSync(file, before); // not over a save the person made meanwhile
+      skip(`${rel} could not be committed: ${failed}`);
     }
   }
   return notes;

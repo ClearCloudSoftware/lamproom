@@ -150,25 +150,32 @@ const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', 
 
 const REASON_MAX = 2000; // characters of git's reason a save answers with
 
+/** Git reads a pathspec as plain text, never as `:(glob)` or other magic: a file name can come from an agent. */
+export const LITERAL_PATHSPECS = { GIT_LITERAL_PATHSPECS: '1' };
+
 /**
- * Commits `file` (relative to `repo`) alone, with `message`, when `base` is the branch checked out. It is a pathspec
- * commit, so whatever else is staged stays staged and out of it. A task worktree is cut from the base's last commit, so
- * what its runs should see has to be committed there. Hooks never run (`hostGit`). Returns why it did not commit: the
- * checkout is on another branch, or git refuses (signing, no user name), its words cut to the last `REASON_MAX`
- * characters. The file stays as it is then.
+ * Commits `file` (relative to the checkout) alone, with `message`, when `base` is the branch checked out. It is a
+ * literal pathspec commit, so whatever else is staged stays staged and out of it, and a file name is never read as a
+ * pattern. A task worktree is cut from the base's last commit, so what its runs should see has to be committed
+ * there. Hooks never run (`hostGit`). Returns why it did not commit: the checkout is on another branch, or git
+ * refuses (signing, no user name), its words cut to the last `REASON_MAX` characters. The file stays as it is then.
+ * `at`: a task worktree `cwd` of the repo at `repo`, whose branch is `base`, and `unsigned` to commit without a
+ * signature, as its step commits are. Otherwise it signs as the land's own merge and squash commits do
+ * (workspace-git.ts), and as `commitProjectFile` always did.
  */
-export function commitRepoFile(repo: string, base: string | null, file: string, message: string): string | undefined {
-  const on = currentBranch(repo);
-  if (!base || on !== base) return `${repo} is on ${on ?? 'no branch'}, not ${base ?? 'a base branch'}, so ${file} was not committed`;
+export function commitRepoFile(repo: string, base: string | null, file: string, message: string, at: { cwd?: string; unsigned?: true } = {}): string | undefined {
+  const cwd = at.cwd ?? repo;
+  const head = hostGit(repo, cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
+  const on = 'refused' in head || head.status !== 0 ? undefined : head.stdout.trim();
+  if (!base || on !== base) return `${cwd} is on ${on ?? 'no branch'}, not ${base ?? 'a base branch'}, so ${file} was not committed`;
   const run = (...args: string[]) => {
-    const r = hostGit(repo, repo, args);
+    const r = hostGit(repo, cwd, args, { env: LITERAL_PATHSPECS });
     if ('refused' in r) return r.refused;
     if (r.status === 0) return undefined;
     const why = r.stderr?.trim() || r.stdout?.trim() || r.error?.message || `git ${args[0]} failed`;
     return why.length > REASON_MAX ? `…${why.slice(-REASON_MAX)}` : why; // a chatty signing program's last words say why it refused
   };
-  // Signs as the land's own merge and squash commits do (workspace-git.ts), and as `commitProjectFile` always did.
-  return run('add', '--', file) ?? run('commit', '-q', '-m', message, '--', file);
+  return run('add', '--', file) ?? run('commit', ...(at.unsigned ? ['--no-gpg-sign'] : []), '-q', '-m', message, '--', file);
 }
 
 /**

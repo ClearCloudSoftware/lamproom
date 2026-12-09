@@ -549,7 +549,7 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
 
 What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [[SDLC Flow]].
 
-1. **Nothing writes back to the backlog or the issue.** The **Pull request** option on the Land page pushes the branch and opens a draft pull request (built 2026-12-10), and a land or a pull request marks the board card done. But `BACKLOG.md` keeps its boxes unticked, and a Jira issue gets no comment. Still to build: ticking the box (on the base after a land, on the branch for a pull request) and a Jira comment with the pull request's link (needs the `write:jira-work` scope and a reconnect).
+1. **Nothing writes back to the backlog or the issue.** The **Pull request** option on the Land page pushes the branch and opens a draft pull request (built 2026-12-10), and a land or a pull request marks the board card done. A land and a pull request tick the card's box in `BACKLOG.md` too (built 2026-12-10). Still to build: a Jira comment with the pull request's link (needs the `write:jira-work` scope and a reconnect). A Jira issue gets no comment until then.
 3. **Tasks must run one at a time.** A task workspace branches from the base when it is made, so a second task started before the first lands doesn't see the first one's code.
 4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow.
 5. **The review is read-only.** It reads the diff and the check's output; nothing runs the app or its UI. On a repo without tests, such as the demo app, the check is only lint and a typecheck.

@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeWorkspace } from '@lamproom/adapters';
 import { createServer } from 'node:http';
 import { parseMarkdown } from '@lamproom/adapters';
-import { afterLand } from '../src/backlog-tick.ts';
+import { afterLand, tickBacklog } from '../src/backlog-tick.ts';
 import { commitRepoFile } from '../src/projects.ts';
-import { getTask, linkTaskRun, openDb, upsertTasks } from '../src/storage.ts';
+import { getTask, linkTaskRun, openDb, tasksOfWorkspace, upsertTasks } from '../src/storage.ts';
 import { fakeGh } from './fake-gh.ts';
 import { commitStep, diffOf, dryRun, githubSlug, land, listWorkspaces, openPullRequest, openRepo, preview, removeWorkspace, review, snapshot, updateFromBase } from '../src/workspace-git.ts';
 import type { Repo } from '../src/workspace-git.ts';
@@ -886,7 +886,12 @@ test('a backlog outside the repo (a path, or a symlink out) is not ticked, and t
   // a symlink in the repo that leads out
   const target = join(s.base, 'target.md');
   writeFileSync(target, BACKLOG);
-  execFileSync('ln', ['-s', target, join(s.root, 'link.md')]);
+  try {
+    symlinkSync(target, join(s.root, 'link.md'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EPERM') return t.skip('this account cannot make symlinks'); // Windows without developer mode
+    throw e;
+  }
   git(s.root, 'add', 'link.md');
   git(s.root, 'commit', '-qm', 'link');
   cards(s, { path: 'link.md' });
@@ -925,6 +930,7 @@ test('open PR ticks the box on the branch before the push, and a re-push changes
   assert.deepEqual(await s.open(), { ok: true, url: PR, updated: false });
   assert.equal(readFileSync(join(s.wt, 'BACKLOG.md'), 'utf8'), TICKED_B);
   assert.equal(git(s.wt, 'log', '-1', '--format=%s'), 'backlog: tick add-b');
+  assert.equal(git(s.wt, 'show', '--format=', '--name-only', 'HEAD'), 'BACKLOG.md', 'the tick commit holds that file alone');
   assert.equal(s.remoteRef(), s.tip(), 'the tick went up with the push');
   assert.equal(git(s.bare, 'show', 'refs/heads/lr/task-t1:BACKLOG.md'), TICKED_B.trim());
   const tip = s.tip();
@@ -943,4 +949,115 @@ test('open PR that refuses (gh missing) ticks nothing', unix, async (t) => {
   assert.equal(r.ok, false);
   assert.equal(readFileSync(join(s.wt, 'BACKLOG.md'), 'utf8'), BACKLOG);
   assert.equal(s.tip(), tip);
+});
+
+/** The environment of a test with no identity at all: a commit then fails, as it does for a person who never set one. */
+const NO_IDENTITY = { ...NO_GLOBAL_GIT, EMAIL: undefined, GIT_AUTHOR_NAME: undefined, GIT_AUTHOR_EMAIL: undefined, GIT_COMMITTER_NAME: undefined, GIT_COMMITTER_EMAIL: undefined };
+
+test("with status.showUntrackedFiles=no in the person's git config, an untracked file in the worktree still refuses the PR as dirty, and nothing is committed or pushed", unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  s.commit(s.wt, 'BACKLOG.md', BACKLOG, 'backlog');
+  cards(s);
+  git(s.root, 'config', 'status.showUntrackedFiles', 'no');
+  mkdirSync(join(s.wt, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(s.wt, '.github', 'workflows', 'x.yml'), 'on: push\n');
+  const tip = s.tip();
+  const r = await s.open();
+  assert.ok(!r.ok && /uncommitted file\(s\) in the workspace/.test(r.error), JSON.stringify(r));
+  assert.equal(s.tip(), tip);
+  assert.equal(s.remoteRef(), '');
+  assert.equal(readFileSync(join(s.wt, 'BACKLOG.md'), 'utf8'), BACKLOG);
+});
+
+test("what Lamproom's own run leaves in a worktree (.lamproom) is not an untracked change", async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  mkdirSync(join(s.wt, '.lamproom'), { recursive: true });
+  writeFileSync(join(s.wt, '.lamproom', 'lock'), '{}');
+  assert.deepEqual(listWorkspaces(s.repo(), s.runs).find((r) => r.id === 't1')?.uncommitted, []);
+});
+
+test('a backlog whose real file is named like a git pathspec is committed alone: the name is never a pattern', async (t) => {
+  const s = setup();
+  t.after(() => cleanup(s));
+  writeFileSync(join(s.root, ':(glob)**'), BACKLOG);
+  try {
+    symlinkSync(':(glob)**', join(s.root, 'BACKLOG.md'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EPERM') return t.skip('this account cannot make symlinks');
+    throw e;
+  }
+  git(s.root, 'add', '-A');
+  git(s.root, 'commit', '-qm', 'merged task branch');
+  writeFileSync(join(s.root, 'notes-not-for-git.txt'), 'private\n'); // the person's own, which land allows untracked
+  const db = cards(s);
+  const notes = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo()));
+  assert.deepEqual(notes, []);
+  assert.equal(getTask(db, 'p', 'markdown', 'add-b')?.status, 'done');
+  assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'backlog: tick add-b');
+  assert.deepEqual(git(s.root, 'show', '--format=', '--name-only', 'HEAD').split('\n'), [':(glob)**']);
+  assert.equal(git(s.root, 'status', '--porcelain'), '?? notes-not-for-git.txt');
+});
+
+test('a tick whose commit fails leaves the index, the file and the status as they were, and says why', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  assert.equal((await s.landIt()).ok, true);
+  git(s.root, 'config', '--unset', 'user.name');
+  git(s.root, 'config', '--unset', 'user.email');
+  git(s.root, 'config', 'user.useConfigOnly', 'true');
+  const head = git(s.root, 'rev-parse', 'HEAD');
+  const notes = await withEnv(NO_IDENTITY, async () => afterLand(s.data, s.root, 't1', s.repo()));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /^the backlog box for add-b was not ticked: BACKLOG\.md could not be committed: /);
+  assert.equal(git(s.root, 'status', '--porcelain'), '');
+  assert.equal(s.backlog(), BACKLOG);
+  assert.equal(git(s.root, 'rev-parse', 'HEAD'), head);
+});
+
+test('a failed tick commit never overwrites a save the person made meanwhile', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  const card = tasksOfWorkspace(s.db, 'p', 't1')[0]!;
+  const theirs = BACKLOG + '- [ ] **Added by hand.**\n';
+  const notes = await withEnv(NO_GLOBAL_GIT, async () =>
+    tickBacklog([card], s.root, s.root, () => {
+      writeFileSync(join(s.root, 'BACKLOG.md'), theirs);
+      return 'refused';
+    }),
+  );
+  assert.equal(notes.length, 1);
+  assert.equal(s.backlog(), theirs);
+});
+
+test('a backlog that is not UTF-8 is never rewritten: no commit, the same bytes, and a note', async (t) => {
+  const s = setup();
+  t.after(() => cleanup(s));
+  const latin = Buffer.concat([Buffer.from('## MVP\n\n- [ ] **Add b.** Make b.\n- [ ] **Caf'), Buffer.from([0xe9]), Buffer.from('** '), Buffer.from([0x97]), Buffer.from(' later\n')]);
+  writeFileSync(join(s.root, 'BACKLOG.md'), latin);
+  git(s.root, 'add', 'BACKLOG.md');
+  git(s.root, 'commit', '-qm', 'backlog');
+  const head = git(s.root, 'rev-parse', 'HEAD');
+  cards(s);
+  const notes = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo()));
+  assert.deepEqual(notes, ['the backlog box for add-b was not ticked: BACKLOG.md is not UTF-8, and Lamproom will not rewrite it']);
+  assert.ok(readFileSync(join(s.root, 'BACKLOG.md')).equals(latin));
+  assert.equal(git(s.root, 'rev-parse', 'HEAD'), head);
+});
+
+test('open PR leaves a backlog under .github/ unticked, with a note, unless the .github/ change was allowed', unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  // the file is on the base and the branch does not change it, so the .github/ check passes; the tick would change it
+  mkdirSync(join(s.root, '.github'), { recursive: true });
+  s.commit(s.root, '.github/BACKLOG.md', BACKLOG, 'a backlog under .github');
+  assert.equal(updateFromBase(s.root, 't1', s.runs, s.data).ok, true);
+  cards(s, { path: '.github/BACKLOG.md' });
+  const first = await s.open();
+  assert.deepEqual(first, { ok: true, url: PR, updated: false, notes: ['the backlog box for add-b was not ticked: .github/BACKLOG.md is under .github/, which a pull request needs your say-so to change'] });
+  assert.equal(readFileSync(join(s.wt, '.github', 'BACKLOG.md'), 'utf8'), BACKLOG);
+  const allowed = await s.open({ allowGithubChanges: true }, gh({ 'pr list *': OWN(PR) }));
+  assert.deepEqual(allowed, { ok: true, url: PR, updated: true });
+  assert.equal(readFileSync(join(s.wt, '.github', 'BACKLOG.md'), 'utf8'), TICKED_B);
 });
