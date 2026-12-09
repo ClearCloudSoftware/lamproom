@@ -62,7 +62,7 @@ Since 2026-11-13 a project's trust (*Trusted*, *Normal*, *Untrusted*; [[Project 
 
 ### Approvals in Trusted runs
 
-An agent's file edit or shell command is held until you answer: **Allow**, **Allow from now on** or **Deny**. Anything but file edits and shell commands passes (a plugin's tool the flow allows by name is one of those: it runs without asking, even if it writes files), and so do edits inside the run's own artifacts folder (`.lamproom/<run>/`, where the prompts tell agents to write their outputs).
+An agent's file edit or shell command is held until you answer: **Allow**, **Allow from now on** or **Deny**. Anything but file edits and shell commands passes, and so do edits inside the run's own artifacts folder (`.lamproom/<run>/`, where the prompts tell agents to write their outputs). A plugin's tool the flow allows by name is one of those: it runs without asking, even if it writes files.
 
 - **Where asked:** Claude Code through a `PreToolUse` hook (Claude's `Monitor` tool counts as a shell command; a `Monitor` with no command is denied); OpenCode through its permission requests (`apply_patch` over several files asks per file, all must be allowed). The question reaches the terminal or the runs page like an `ask_user`.
 - **Someone must be able to answer.** A Trusted run with agent steps and neither a terminal nor `--page` is refused at start and at `--resume`: *"this project is Trusted, so agents ask before edits and shell commands, and no one can answer here; run it in a terminal or from the runs page"*.
