@@ -1279,10 +1279,70 @@ test('Update on a task whose parent has not landed brings in the parent\'s new c
   assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one\na two\na one');
   assert.ok(existsSync(join(s.at('b'), 'a2.txt')));
   assert.equal(s.upstreamB(), 'refs/heads/lr/task-a', 'still on a');
-  // a rewritten parent is followed too
-  git(s.at('a'), 'commit', '-q', '--amend', '-m', 'a two, reworded');
+  // a rewritten parent is followed too, and b keeps none of the parent's old commit: a plain merge-base would replay it and conflict
+  writeFileSync(join(s.at('a'), 'a2.txt'), 'a2 fixed\n');
+  git(s.at('a'), 'commit', '-qa', '--amend', '-m', 'a two, reworded');
   assert.ok(updateFromBase(s.root, 'b', s.runs, s.data).ok);
   assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one\na two, reworded\na one');
+  assert.equal(readFileSync(join(s.at('b'), 'a2.txt'), 'utf8'), 'a2 fixed\n');
+});
+
+// A person's `rebase.forkPoint=false` must not change what Update does.
+for (const forkPoint of [undefined, 'false']) {
+  test(`a parent rewritten with a content change is followed, and one then squash-landed is left behind${forkPoint ? ` (rebase.forkPoint=${forkPoint})` : ''}`, async (t) => {
+    const s = await stack(t);
+    if (forkPoint) git(s.root, 'config', 'rebase.forkPoint', forkPoint);
+    writeFileSync(join(s.at('a'), 'a1.txt'), 'a1 fixed\n');
+    git(s.at('a'), 'commit', '-qa', '--amend', '-m', 'a one fixed');
+    const open = updateFromBase(s.root, 'b', s.runs, s.data);
+    assert.ok(open.ok, JSON.stringify(open));
+    assert.equal(git(s.root, 'log', '--format=%s', 'lr/task-a..lr/task-b'), 'b one');
+    assert.equal(s.upstreamB(), 'refs/heads/lr/task-a');
+    // a is amended again, then lands: b's own commit goes onto main, not the old versions of a's
+    writeFileSync(join(s.at('a'), 'a1.txt'), 'a1 fixed twice\n');
+    git(s.at('a'), 'commit', '-qa', '--amend', '-m', 'a one fixed twice');
+    assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
+    const landed = updateFromBase(s.root, 'b', s.runs, s.data);
+    assert.ok(landed.ok, JSON.stringify(landed));
+    assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one');
+    assert.equal(s.upstreamB(), '');
+  });
+}
+
+test("when git no longer remembers the parent's old commits, Update refuses to guess and names the command to run; a parent that was not rewritten still works", async (t) => {
+  const s = await stack(t);
+  const expire = () => git(s.root, 'reflog', 'expire', '--expire=now', '--all');
+  // not moved: its tip is in b, so the cut is exact
+  expire();
+  assert.ok(updateFromBase(s.root, 'b', s.runs, s.data).ok);
+  assert.equal(git(s.root, 'log', '--format=%s', 'lr/task-a..lr/task-b'), 'b one');
+  // rewritten, and the reflog that knew the old tip is gone
+  writeFileSync(join(s.at('a'), 'a1.txt'), 'a1 fixed\n');
+  git(s.at('a'), 'commit', '-qa', '--amend', '-m', 'a one fixed');
+  expire();
+  const before = git(s.at('b'), 'rev-parse', 'HEAD');
+  const u = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.ok(!u.ok && !u.conflicts, JSON.stringify(u));
+  assert.match(!u.ok ? u.error : '', /^lr\/task-a was rewritten after lr\/task-b was cut from it, and git no longer remembers its old commits, so Lamproom can't tell which commits are this task's own; nothing was changed\./);
+  assert.ok(!u.ok && u.error.endsWith(`then run: git -C ${s.at('b')} rebase --onto lr/task-a <that commit>`), JSON.stringify(u));
+  assert.equal(git(s.at('b'), 'rev-parse', 'HEAD'), before);
+  assert.equal(git(s.at('b'), 'status', '--porcelain'), '');
+  // a parent that landed after the rewrite: the same refusal, with the base as where to go
+  assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
+  const v = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.ok(!v.ok && v.error.endsWith(`rebase --onto main <that commit>`), JSON.stringify(v));
+  assert.equal(git(s.at('b'), 'rev-parse', 'HEAD'), before);
+  assert.equal(s.upstreamB(), 'refs/heads/lr/task-a');
+});
+
+test('when the stack cannot be cleared after the replay, Update says the branch was replayed and what to run', async (t) => {
+  const s = await stack(t);
+  assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
+  writeFileSync(join(s.root, '.git', 'config.lock'), '');
+  const u = updateFromBase(s.root, 'b', s.runs, s.data);
+  rmSync(join(s.root, '.git', 'config.lock'));
+  assert.ok(!u.ok && u.error.startsWith(`lr/task-b was replayed onto main, but git branch --unset-upstream failed: `) && u.error.endsWith(`run it yourself (git -C ${s.at('b')} branch --unset-upstream lr/task-b), then Update again`), JSON.stringify(u));
+  assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one', 'the replay itself was done');
 });
 
 test('when the parent branch is gone, the stacked task says so, and Update replays it on main (carrying the parent\'s commits) and clears the stack', async (t) => {
@@ -1368,5 +1428,18 @@ test("open PR refuses a stacked task whose parent landed or is gone until it is 
     // updated, it opens
     assert.ok(updateFromBase(s.root, 't2', s.runs, s.data).ok);
     assert.equal((await s.openRaw({}, NONE, 't2')).ok, true);
+  });
+});
+
+test("open PR looks up the parent's pull request before it pushes: a gh that fails there leaves nothing pushed", unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  await withEnv(NO_GLOBAL_GIT, async () => {
+    await worktreeWorkspace(s.root).create({ id: 't2' }, { from: 't1' });
+    s.commit(join(s.root, '.lamproom', 'worktrees', 'task-t2'), 'c.txt', 'c\n', 'add c');
+    const broken = gh({ 'pr list * --head lr/task-t1 *': 'echo boom >&2; exit 1' });
+    const r = await s.openRaw({}, broken, 't2');
+    assert.ok(!r.ok && /^gh pr list: /.test(r.error), JSON.stringify(r));
+    assert.equal(git(s.bare, 'for-each-ref', '--format=%(refname)'), '', 'nothing was pushed');
   });
 });

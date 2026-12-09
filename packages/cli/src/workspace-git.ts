@@ -293,9 +293,15 @@ function landedIn(repo: Repo, branch: string): boolean {
   return m.ok && m.out.split('\n')[0].trim() === git(repo.root, 'rev-parse', `${repo.base}^{tree}`).out.trim();
 }
 
+/** A stacked task's parent: `open` (there, not landed), `landed`, or `gone` (its branch was deleted); undefined for a task that builds on nothing. */
+function stackOf(repo: Repo, row: WorkspaceRow): 'open' | 'landed' | 'gone' | undefined {
+  return !row.on ? undefined : row.onGone ? 'gone' : landedIn(repo, row.on) ? 'landed' : 'open';
+}
+
 /** What must hold before landing; each says how to make it hold. `checkout: false` leaves out the repo's own checkout, which a pull request does not touch. */
 export function preflight(repo: Repo, row: WorkspaceRow, checkout = true): Array<{ ok: boolean; text: string }> {
-  const stack = !row.on ? undefined : row.onGone ? 'gone' : landedIn(repo, row.on) ? 'landed' : 'open';
+  const stack = stackOf(repo, row);
+  const stale = stack && { gone: `${row.on} is gone; update this branch first`, landed: `${row.on} landed; update this branch first`, open: `builds on ${row.on}, which hasn't landed; land it first` }[stack];
   const changed = checkout ? lines(git(repo.root, 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).lamproom').out).length : 0;
   return [
     ...(checkout ? [{ ok: changed === 0, text: changed ? `${repo.root} has ${changed} uncommitted change(s) on ${repo.base}; commit or stash them first` : `${repo.root} is on ${repo.base}, nothing uncommitted` }] : []),
@@ -304,7 +310,7 @@ export function preflight(repo: Repo, row: WorkspaceRow, checkout = true): Array
     { ok: row.state !== 'dirty', text: row.state === 'dirty' ? `${row.uncommitted.length} uncommitted file(s) in the workspace would not land; commit them in the workspace first` : 'nothing uncommitted in the workspace' },
     { ok: row.ahead > 0, text: row.ahead ? `${row.ahead} commit(s) to land` : `nothing to land: ${row.branch} has no commits ${repo.base} lacks` },
     // A stacked task lands after its parent, and after an Update that moves it onto the base (which clears `on`). A pull request has no wait for an unlanded parent (it can target the parent's branch), but a stale child would carry the parent's landed commits again.
-    ...(stack === 'open' && !checkout ? [] : stack ? [{ ok: false, text: stack === 'gone' ? `${row.on} is gone; update this branch first` : stack === 'landed' ? `${row.on} landed; update this branch first` : `builds on ${row.on}, which hasn't landed; land it first` }] : []),
+    ...(stale && (checkout || stack !== 'open') ? [{ ok: false, text: stale }] : []),
   ];
 }
 
@@ -389,6 +395,20 @@ function rebase(repo: Repo, row: WorkspaceRow, args: string[] = [repo.base], ont
 }
 
 /**
+ * The commit above which the task's own commits start, when its parent `row.on` may have been rewritten since the
+ * task was cut from it: git's fork point (the parent's old tips in its reflog), else the parent's tip when that is
+ * already in the task (not rewritten). Otherwise there is nothing to go on, and guessing would replay the parent's
+ * old commits as the task's own, so the person is told the command to run by hand.
+ */
+function ownStart(repo: Repo, row: WorkspaceRow, target: string): { sha: string } | { error: string } {
+  const at = (...args: string[]) => gitIn(repo.root, row.path, ...args);
+  const fork = at('merge-base', '--fork-point', row.on!, 'HEAD');
+  if (fork.ok) return { sha: fork.out.trim() };
+  if (at('merge-base', '--is-ancestor', row.on!, 'HEAD').ok) return { sha: at('merge-base', row.on!, 'HEAD').out.trim() };
+  return { error: `${row.on} was rewritten after ${row.branch} was cut from it, and git no longer remembers its old commits, so Lamproom can't tell which commits are this task's own; nothing was changed. Find the newest of ${row.on}'s old commits in the log (git -C ${row.path} log --oneline), then run: git -C ${row.path} rebase --onto ${target} <that commit>` };
+}
+
+/**
  * Replays the task branch on the base's tip, in the workspace; a conflict is undone in full and named. A stacked
  * task (`on`) follows its stack: onto the parent while it has not landed (and still on it, its upstream); once it
  * has landed, onto the base with only the task's own commits, and off the stack; with the parent's branch gone,
@@ -401,18 +421,18 @@ export function updateFromBase(input: string, id: string, runsDir: string, dataD
   if (row.state === 'running' || row.state === 'dirty' || row.state === 'broken' || row.state === 'branch-only') {
     return { ok: false, error: `the workspace is ${row.state === 'dirty' ? 'holding uncommitted work' : row.state}; it can be updated only when it is idle and clean` };
   }
-  const parent = !row.on ? undefined : row.onGone ? 'gone' : landedIn(repo, row.on) ? 'landed' : 'open';
+  const parent = stackOf(repo, row);
   let u: Act;
-  if (parent === 'open') u = rebase(repo, row, [], row.on); // no argument: onto the upstream, in fork-point mode, so it follows a parent that was rewritten
-  else if (parent === 'landed') {
-    const fork = gitIn(repo.root, row.path, 'merge-base', '--fork-point', row.on!, 'HEAD');
-    const from = (fork.ok ? fork : gitIn(repo.root, row.path, 'merge-base', row.on!, 'HEAD')).out.trim();
-    u = from ? rebase(repo, row, ['--onto', repo.base, from]) : { ok: false, error: `${row.branch} and ${row.on} share no history` };
+  if (parent === 'open' || parent === 'landed') {
+    // Where the task's own commits start above its parent. Not a bare `git rebase`: whether that follows a rewritten parent depends on the person's `rebase.forkPoint`.
+    const target = parent === 'open' ? row.on! : repo.base;
+    const from = ownStart(repo, row, target);
+    u = 'error' in from ? { ok: false, error: from.error } : rebase(repo, row, ['--onto', target, from.sha], target);
   } else u = rebase(repo, row);
   if (!u.ok) return u;
   if (parent === 'landed' || parent === 'gone') {
     const off = gitIn(repo.root, row.path, 'branch', '--unset-upstream', row.branch);
-    if (!off.ok) return { ok: false, error: `git branch --unset-upstream: ${off.err}` };
+    if (!off.ok) return { ok: false, error: `${row.branch} was replayed onto ${repo.base}, but git branch --unset-upstream failed: ${off.err}; run it yourself (git -C ${row.path} branch --unset-upstream ${row.branch}), then Update again` };
   }
   return { ok: true, head: gitIn(repo.root, row.path, 'rev-parse', '--short', 'HEAD').out.trim() };
 }
@@ -528,6 +548,14 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   if (login.state === 'rejected') return fail(`GitHub refused gh's login (${login.message}); run: gh auth login`);
   if (login.state === 'error') return fail(login.message);
 
+  // A stacked task's pull request goes into its parent's branch while the parent's own pull request is open, so it shows only this task's commits. Asked before the push, which would leave a branch with no pull request if the lookup failed. The parent is there and has not landed: preflight refused otherwise.
+  let base = repo.base;
+  if (row.on) {
+    const parent = await ghPrFind(slug, row.on, gh);
+    if (!parent.ok) return fail(parent.error);
+    if (parent.url) base = row.on;
+  }
+
   // The backlog box is ticked on the branch, before the push, so the pull request carries the tick. Every check passed.
   const notes = tickOnBranch(dataDir, input, id, repo, opts.allowGithubChanges);
 
@@ -565,13 +593,6 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   if (!found.ok) return fail(found.error);
   const done = notes.length ? { notes } : {};
   if (found.url) return { ok: true, url: found.url, updated: true, ...done };
-  // A stacked task's pull request goes into its parent's branch while the parent's own pull request is open, so it shows only this task's commits.
-  let base = repo.base;
-  if (row.on) { // the parent has not landed and is there: preflight refused otherwise
-    const parent = await ghPrFind(slug, row.on, gh);
-    if (!parent.ok) return fail(parent.error);
-    if (parent.url) base = row.on;
-  }
   const made = await ghPrCreate({ slug, base, head: branch, title, body: opts.body, draft: opts.draft ?? true }, gh);
   return made.ok ? { ok: true, url: made.url, updated: false, ...done } : fail(made.error);
 }
