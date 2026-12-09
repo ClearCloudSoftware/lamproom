@@ -8,6 +8,7 @@ import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { endWithProcess, killTree } from '@lamproom/adapters';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
+import { printableLine } from './ask/terminal.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { type Limits, limitsError, PROJECT_FILE, projectLimits } from './project.ts';
 import { createProject, ownerOf, type Project, readProjects, type Result } from './projects.ts';
@@ -67,9 +68,10 @@ export type Analyse = (project: Project, say: (line: string) => void) => Promise
 /**
  * Checks everything a clone needs before it starts, then starts it; the job is returned at once and fills as git goes.
  * `quietMs`: how long git may say nothing before the clone is stopped and failed (a stalled network, a prompt).
- * `analyse`: started, not awaited, once the project is registered and the job is done; none starts no analysis.
+ * `analyse`: started, not awaited, once the project is registered and the job is done; none starts no analysis. Its
+ * lines also go to `log` (the server log), because the wizard stops reading the job at done.
  */
-export function startClone(dataDir: string, flowsDir: string, input: CloneInput, gh = 'gh', quietMs = 5 * 60_000, analyse?: Analyse): Result<CloneJob> {
+export function startClone(dataDir: string, flowsDir: string, input: CloneInput, gh = 'gh', quietMs = 5 * 60_000, analyse?: Analyse, log: (line: string) => void = console.log): Result<CloneJob> {
   for (const [id, j] of jobs) if (j.finishedAt && Date.now() - j.finishedAt > KEEP_MS) jobs.delete(id);
   if (!REPO.test(input.repo)) return fail(400, `not a GitHub repository: ${input.repo}`);
   const type = PROJECT_TYPES[input.type];
@@ -161,9 +163,10 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
     if (!analyse) return;
     const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${r.error.split('\n')[0]}`);
     // detached; the async wrapper turns a synchronous throw into a rejection, and the catch keeps any rejection from reaching the server
-    void (async () => analyse(p, (line) => job.lines.push(line)))()
+    const note = (line: string) => (job.lines.push(line), log(`-- clone ${input.repo}: ${printableLine(line)}`));
+    void (async () => analyse(p, note))()
       .catch((e: Error) => ({ ok: false as const, error: e.message }))
-      .then((r) => job.lines.push(said(r)));
+      .then((r) => note(said(r)));
   });
   return { ok: true, value: job };
 }

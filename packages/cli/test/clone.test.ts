@@ -207,28 +207,33 @@ test('a clone that finished stays done after the quiet time has passed', async (
   assert.equal(cloneJob(done.id)!.phase, 'done', cloneJob(done.id)!.error);
 });
 
-const settle = () => new Promise((r) => setTimeout(r, 30));
+/** Polls until `job` has a line starting `-- analysis`, for at most 5 s; the analyst's result arrives after the job is done. */
+async function analysisLine(job: CloneJob) {
+  for (const end = Date.now() + 5000; Date.now() < end && !job.lines.some((l) => l.startsWith('-- analysis')); ) await new Promise((r) => setTimeout(r, 10));
+  return job.lines.at(-1);
+}
 
 test('a clone is done once the project is registered; the repo analyst starts in the background and a refusal never fails the clone', async () => {
   const seen: Project[] = [];
-  const slow = async (p: Project) => (seen.push(p), await new Promise((r) => setTimeout(r, 100)), { ok: true as const, run: '2026-11-13T10-00-00-repo-analyst' });
-  const ok = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a1' }), ghCloning('lamproom/a1', remote()), undefined, slow)));
+  const logged: string[] = [];
+  const log = (l: string) => void logged.push(l);
+  const slow = async (p: Project, say: (l: string) => void) => (seen.push(p), say('-- knowledge build not started: no uvx'), await new Promise((r) => setTimeout(r, 100)), { ok: true as const, run: '2026-11-13T10-00-00-repo-analyst' });
+  const ok = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a1' }), ghCloning('lamproom/a1', remote()), undefined, slow, log)));
   assert.equal(ok.phase, 'done', ok.error);
   assert.ok(!ok.lines.some((l) => l.startsWith('-- analysis')), 'done before the analyst is through');
-  await new Promise((r) => setTimeout(r, 150));
-  assert.equal(ok.lines.at(-1), '-- analysis started: run 2026-11-13T10-00-00-repo-analyst');
+  assert.equal(await analysisLine(ok), '-- analysis started: run 2026-11-13T10-00-00-repo-analyst');
   assert.deepEqual(seen.map((p) => p.id), [ok.project!.id]); // called exactly once
+  // the lines after done reach the server log too, since the wizard stops reading at done
+  assert.deepEqual(logged, ['-- clone lamproom/a1: -- knowledge build not started: no uvx', '-- clone lamproom/a1: -- analysis started: run 2026-11-13T10-00-00-repo-analyst']);
   const refused = async () => ({ ok: false as const, error: 'flow.yaml: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine\'s login\nmore' });
-  const no = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a2' }), ghCloning('lamproom/a2', remote()), undefined, refused)));
+  const no = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a2' }), ghCloning('lamproom/a2', remote()), undefined, refused, log)));
   assert.equal(no.phase, 'done', no.error);
-  await settle();
-  assert.equal(no.lines.at(-1), "-- analysis not started: flow.yaml: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login");
+  assert.equal(await analysisLine(no), "-- analysis not started: flow.yaml: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login");
   // a throw, not a refusal, is a logged line too and never an unhandled rejection
   const boom = async (): Promise<never> => { throw new Error('serena fell over'); };
-  const bad = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, boom)));
+  const bad = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, boom, log)));
   assert.equal(bad.phase, 'done', bad.error);
-  await settle();
-  assert.equal(bad.lines.at(-1), '-- analysis not started: serena fell over');
+  assert.equal(await analysisLine(bad), '-- analysis not started: serena fell over');
   // a clone that fails never starts it
   const calls: Project[] = [];
   const gone = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/gone2' }), fakeGh({ 'repo clone lamproom/gone2 *': 'echo "GraphQL: Could not resolve to a Repository" >&2; exit 1' }), undefined, async (p) => (calls.push(p), { ok: true as const, run: 'x' }))));
