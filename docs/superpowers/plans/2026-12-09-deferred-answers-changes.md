@@ -65,3 +65,7 @@ Before each agent step that runs on your machine or in Docker, Lamproom records 
 ## C7
 
 Project memory now keeps your answers and the notes you write at manual steps from Lamproom's own record of what you answered, not from the step logs an agent can write. A run paused before this update keeps none of its earlier answers, and notes you wrote at manual steps appear on the Memory card as your answer.
+
+## C8
+
+A manual step marked **Not done** twice is now flagged to you like a check that fails the same way twice: the step it sends back to stops at a gate reading `<step> failed the same way twice`. What you write in the note doesn't matter.

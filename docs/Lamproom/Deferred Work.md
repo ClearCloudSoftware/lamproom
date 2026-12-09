@@ -110,15 +110,6 @@ More a reminder than a question. Before a packaged app or a published Docker ima
 
 My Pick: let's talk about this in more detail as later i want to also monetize this app somehow
 
-### 17. Two small things about manual steps
-
-A manual step is one a person does by hand, then marks **Done** or **Not done**. This one takes two yes-or-no answers, like "17 yes yes".
-
-- **17.1** The note you write on a manual step goes into the project's memory, which agents read later. Keep that?
-- **17.2** An AI step that fails the same way twice gets flagged to you. A manual step marked **Not done** twice doesn't. Should it?
-
-**Claude's pick: yes and yes.** The note is useful to agents, and **Not done** twice is worth a flag. More: [[#Run engine gaps]] item 18.
-My Pick: yes and yes
 ### 18. Plugin tools that write files don't ask first
 
 When a flow allows one of a plugin's tools by name, and that tool writes files, it runs without asking. Only the built-in edit and shell tools still ask.
@@ -549,7 +540,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
 16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
-18. **A failed manual run has no fingerprint**, so the same **Not done** twice never escalates as *failed the same way twice*.
 19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
 21. **A retry prints "waits its turn" again for each of its runs**.

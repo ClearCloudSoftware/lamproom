@@ -702,6 +702,18 @@ test('execManual keeps its note as a choice with ask note, and nothing for an em
   assert.equal(kept.length, 1);
 });
 
+test('a manual step marked Not done ends with one fingerprint whatever its note, and Done has none', async () => {
+  const end = async (answer: Record<string, string>) => {
+    const s = stepSetup({ answer: async () => answer });
+    return execManual({ kind: 'manual', instructions: 'Sign it off' }, RUN, [], s.ctx).ended;
+  };
+  const a = await end({ done: 'fail', note: 'the notes are thin' });
+  const b = await end({ done: 'fail', note: 'still wrong' });
+  assert.equal(a.fingerprint, fingerprint('not done'));
+  assert.equal(b.fingerprint, a.fingerprint);
+  assert.equal((await end({ done: 'pass', note: 'signed' })).fingerprint, undefined);
+});
+
 test('processStart reads a start time with PowerShell on Windows, and ps elsewhere', () => {
   const seen: unknown[][] = [];
   const fake = (status: number, stdout: string) => ((...call: unknown[]) => (seen.push(call), { status, stdout })) as unknown as typeof spawnSync;

@@ -333,7 +333,7 @@ export function execManual(step: ManualStep, run: RunCommand, produces: string[]
       }
       if (unsaved) return finish({ costUsd: 0, error: unsaved });
       if (note.trim()) ctx.keep?.([{ step: run.step, ask: 'note', text: note.trim() }]);
-      finish({ costUsd: 0, outcome: a.done === 'pass' ? 'pass' : 'fail', ...(note.trim() && { reason: note.trim() }) }, note);
+      finish({ costUsd: 0, outcome: a.done === 'pass' ? 'pass' : 'fail', ...(note.trim() && { reason: note.trim() }), ...(a.done !== 'pass' && { fingerprint: fingerprint('not done') }) }, note); // the note is no part of it: the same Not done twice is stuck
     },
     (e: unknown) => {
       if ((e as Error).name === 'ExitPromptError') ctx.onInterrupt(); // Ctrl+C at the prompt: the host stops this run next

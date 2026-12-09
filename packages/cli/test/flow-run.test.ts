@@ -373,6 +373,15 @@ test('Not done reworks the target, which reads the note', async () => {
   assert.equal(state().runs.find((r) => r.step === 'sign-off')?.reason, 'the notes are thin');
 });
 
+test('Not done twice stops the rework as failed the same way twice, under max_attempts', async () => {
+  const { out, deps, state } = setup(MANUAL);
+  deps.answer = async (qs) => ({ ...(qs.some((q) => q.id === 'decision') ? { decision: 'fail' } : { done: 'fail', note: 'the notes are thin' }) });
+  await runFlow([...RUN, 'flow.yaml'], deps);
+  const build = state().steps.build;
+  assert.equal(build.gate?.reason, 'sign-off failed the same way twice', out.join('\n'));
+  assert.equal(build.attempts, 2);
+});
+
 test('a flow with a manual step and no one to answer is refused before it starts', async () => {
   const { err, deps } = setup(`${HEAD}steps:\n  sign-off: { manual: Sign it off }\n`);
   deps.canAsk = false;
