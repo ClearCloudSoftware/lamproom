@@ -1716,6 +1716,31 @@ test("a spend line mid-step that crosses --budget-usd tells the proxy it is spen
   assert.ok(s.out.includes('-- the budget is spent: $0.20 of $0.15'), s.out.join('\n'));
 });
 
+test("an over-budget stop leaves an agent waiting on a question to save its place: the proxy is not told it is spent", { timeout: 15_000 }, async (t) => {
+  const yaml = `budget_usd: 0.15\ndefaults: { adapter: claude-code, model: sonnet, limits: { max_turns: 5 } }\nsteps:\n  plan: { prompt: prompts/plan.md }\n  a: { prompt: prompts/a.md }\n  b: { prompt: prompts/b.md }\nedges:\n  - { from: plan, to: a }\n  - { from: plan, to: b }\n`;
+  const s = normalSetup(t, yaml, { a: ['park'], b: ['long'] });
+  const open = () => (existsSync(join(s.runDir, 'asks')) ? readdirSync(join(s.runDir, 'asks')) : []);
+  const bRun = () => s.state().runs.find((r) => r.step === 'b')?.id;
+  when(() => s.proxy.opened.length > 0 && s.script.timeline.includes('start:b') && open().length > 0 && bRun() !== undefined, () => s.proxy.opened[0].onEvent(spendOf(bRun()!, 0.2)));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.ok(s.out.includes('-- stopping: 1 agent(s) waiting on a question save their place first'), s.out.join('\n'));
+  assert.ok(s.state().runs.find((r) => r.step === 'a')!.parked, s.out.join('\n'));
+  assert.ok(!s.proxy.calls.includes('spent'), s.proxy.calls.join());
+});
+
+test("a run a rework superseded still counts what its box spent until its end is folded: the replacement is capped below it", { timeout: 15_000 }, async (t) => {
+  const yaml = SIBLING.replace('budget_usd: 0', 'budget_usd: 1').replace(FAILS_ONCE, `'sleep 0.3; test -f done.flag || { touch done.flag; echo FAIL; exit 1; }'`);
+  const s = normalSetup(t, yaml, { lint: ['hang', 'pass'] });
+  s.deps.dockerExecHost = () => ({ ...hostExecHost, id: 'container' }); // the check runs on this machine, not in a container
+  const lintRun = () => s.state().runs.find((r) => r.step === 'lint')?.id;
+  when(() => s.proxy.opened.length > 0 && s.script.timeline.includes('start:lint') && lintRun() !== undefined, () => s.proxy.opened[0].onEvent(spendOf(lintRun()!, 0.2)));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.deepEqual(s.state().runs.filter((r) => r.step === 'lint').map((r) => [r.wasted, r.error]), [[true, 'superseded'], [false, undefined]]);
+  // the second build: 1.00 less the first build's 0.10 and the superseded lint's 0.20
+  const builds = s.script.specs.filter((sp) => sp.prompt.template?.trim() === 'build');
+  assert.ok(Math.abs((builds[1].limits?.maxBudgetUsd ?? 0) - 0.7) < 1e-9, JSON.stringify(builds.map((b) => b.limits)));
+});
+
 test("the box made for step run 2 gets the proxy's env for run 2", async (t) => {
   const s = normalSetup(t, `${HEAD}steps:\n  plan: { prompt: prompts/plan.md }\n  build: { prompt: prompts/build.md }\nedges:\n  - { from: plan, to: build }\n`);
   const tags: (string | undefined)[] = [];

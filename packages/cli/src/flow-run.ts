@@ -1078,10 +1078,14 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   // checked against that month's spend, not the old one's.
   const month = () => monthOf(now().getTime());
   const runStart = startOf(basename(d.runDir)) || now().getTime();
-  /** What the proxy has priced of the runs going now: they are spending it now, so it counts in this month and in the flow's. Their folded cost replaces it once they end. */
+  /**
+   * What the proxy has priced of the runs going now: they are spending it now, so it counts in this month and in the flow's.
+   * Their folded cost replaces it once they end. A run the engine has superseded is no longer live in the state, but its box
+   * is still spending until the host sees it end: it counts while the host holds it. A late line of a folded run never does.
+   */
   const meteredNow = () => {
     let n = 0;
-    for (const [id, usd] of d.meter?.usd ?? []) if (state.runs.find((r) => r.id === id)?.live) n += usd;
+    for (const [id, usd] of d.meter?.usd ?? []) if (live.has(id) || state.runs.find((r) => r.id === id)?.live) n += usd;
     return n;
   };
   const spentNow = () => sumCost(state.runs) + meteredNow();
@@ -1518,9 +1522,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
 
   /**
    * Stops launching and stops every live run; each one's end is fed as interrupted, so --resume reruns it. With `park`
-   * (not on a crash), an agent waiting on a question parks instead, and --resume asks it again.
+   * (not on a crash), an agent waiting on a question parks instead, and --resume asks it again. With `refuse` (the budget is
+   * spent), the proxy refuses the boxes' model calls, unless an agent parks: saving its place takes a model call, which the
+   * park grace bounds.
    */
-  const stopAll = async (park = true) => {
+  const stopAll = async (park = true, refuse = false) => {
     stopping = true;
     // Runs that ended just before go first, so what they would start is stopped with the rest.
     while (inbox.length) feed(inbox.shift()!);
@@ -1530,6 +1536,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     live.clear();
     const parking = new Set(park ? runs.filter((x) => x.run.park()) : []);
     if (parking.size) show(`-- stopping: ${parking.size} agent(s) waiting on a question save their place first`);
+    if (refuse && !parking.size) await d.proxy?.spent().catch(() => {}); // the boxes' next calls are refused while they are stopped
     runs.forEach((x) => parking.has(x) || x.run.stop());
     const ends = await Promise.all(runs.map((x) => x.run.ended));
     if (d.proxy && runs.some((x) => config.steps[x.cmd.step].kind === 'ai')) {
@@ -1608,8 +1615,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         abortAsks(); // --resume asks them again
       }
       if (stopAsked || overBudget) {
-        if (overBudget) await d.proxy?.spent().catch(() => {}); // the box's next calls are refused while it is stopped
-        await stopAll();
+        await stopAll(true, overBudget && !stopAsked);
         break;
       }
       if (inbox.length) {
