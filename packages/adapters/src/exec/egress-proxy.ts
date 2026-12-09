@@ -52,6 +52,8 @@ export interface Proxy {
   key(key: string): void;
   /** The run's budget is spent: from now on every priced call gets 402, before its body is read. */
   spent(): void;
+  /** Step run `run` has ended: its tag is refused from now on (a call already past the tag check carries on). */
+  end(run: number): void;
   close(): Promise<void>;
 }
 
@@ -290,6 +292,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
   let metered = 0;
   let tagKey: string | undefined;
   let budgetSpent = false;
+  const ended = new Set<number>(); // step runs whose box is done: a tag left in a shared folder must not outlive its step
 
   // A route: a listed request goes on to its upstream with the real credential and none of the box's.
   async function onRoute(route: Route, upstream: URL, req: http.IncomingMessage, res: http.ServerResponse) {
@@ -314,7 +317,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       // The tag comes off first and the rest of the path is judged as any path is, so the prefix opens no way round the list.
       const tag = TAGGED.exec(path);
       // Equal-length buffers: the tag is 8 hex characters by the pattern, as tagOf's is.
-      if (!tag || !tagKey || !timingSafeEqual(Buffer.from(tag[2]), Buffer.from(tagOf(tagKey, Number(tag[1]))))) return deny('the call carries no tag of this run');
+      if (!tag || !tagKey || !timingSafeEqual(Buffer.from(tag[2]), Buffer.from(tagOf(tagKey, Number(tag[1])))) || ended.has(Number(tag[1]))) return deny('the call carries no tag of this run');
       run = Number(tag[1]);
       target = target.slice(path.length - tag[3].length);
       path = tag[3];
@@ -500,6 +503,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       tagKey = key;
     },
     spent: () => void (budgetSpent = true),
+    end: (run) => void ended.add(run),
     forward,
     unforward,
     close: async () => {

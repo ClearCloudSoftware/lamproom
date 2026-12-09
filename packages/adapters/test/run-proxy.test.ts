@@ -3,10 +3,16 @@ import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { tagOf } from '../src/exec/egress-proxy.ts';
+import type { ProxyEvent } from '../src/exec/egress-proxy.ts';
 import { openRunProxy, pruneProxyNetworks } from '../src/exec/run-proxy.ts';
 import type { RunProxy, RunProxyOptions } from '../src/exec/run-proxy.ts';
 
@@ -73,7 +79,7 @@ test('the main process says ready, answers each op with its id, and exits 0 when
   assert.equal(await p.exited, 0);
 });
 
-test('the ops key, spent and flush are answered ok, and a key must be a non-empty string, set once', async () => {
+test('the ops key, spent, flush and end are answered ok, and a key must be a non-empty string, set once, and a run an integer', async () => {
   const p = await mainProcess();
   p.send({ id: 1, op: 'key', key: 'k'.repeat(64) });
   p.send({ id: 2, op: 'spent' });
@@ -81,8 +87,11 @@ test('the ops key, spent and flush are answered ok, and a key must be a non-empt
   p.send({ id: 4, op: 'key', key: 'again' });
   p.send({ id: 5, op: 'key', key: '' });
   p.send({ id: 6, op: 'key' });
-  for (const id of [1, 2, 3]) assert.deepEqual(await p.reply(id), { id, ok: true });
-  for (const id of [4, 5, 6]) assert.equal((await p.reply(id)).ok, false, `line ${id}`);
+  p.send({ id: 7, op: 'end', run: 3 });
+  p.send({ id: 8, op: 'end', run: 'three' });
+  p.send({ id: 9, op: 'end' });
+  for (const id of [1, 2, 3, 7]) assert.deepEqual(await p.reply(id), { id, ok: true });
+  for (const id of [4, 5, 6, 8, 9]) assert.equal((await p.reply(id)).ok, false, `line ${id}`);
   p.child.stdin.end();
   assert.equal(await p.exited, 0);
 });
@@ -261,7 +270,86 @@ test("a box's env and routes name the proxy and the fakes; an unset credential i
   assert.equal(docker(['network', 'ls', '-q', '--filter', `name=${rp.network}`]), '');
 });
 
-test("a step run's env and routes carry its tag, the key is in no env and no argv, and spent() and flush() are answered", { skip: noDocker }, async (t) => {
+// A stand-in for `docker` that runs the proxy's main process on this machine, so a test can reach a route without Docker or a live
+// provider: its https requests go to a local fake upstream, and everything the container would be given (its argv, the values of the
+// env names it is passed, and every line sent on its stdin) is written to a log.
+const FAKE_DOCKER = `#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === 'port') console.log('127.0.0.1:9000');
+if (args[0] !== 'run') process.exit(0);
+const names = args.flatMap((a, i) => (args[i - 1] === '-e' ? [a] : []));
+appendFileSync(process.env.D6_LOG, JSON.stringify({ argv: args, env: Object.fromEntries(names.map((n) => [n, process.env[n]])) }) + '\\n');
+const config = JSON.parse(process.env.LAMPROOM_PROXY_CONFIG);
+Object.assign(config, { listenHost: '127.0.0.1', connectPort: 0, inboundPort: 0 });
+config.routes[0].port = Number(process.env.D6_ROUTE_PORT);
+const child = spawn(process.execPath, ['--import', process.env.D6_PRELOAD, args.at(-1)], { env: { ...process.env, LAMPROOM_PROXY_CONFIG: JSON.stringify(config) }, stdio: ['pipe', 'inherit', 'inherit'] });
+process.stdin.on('data', (d) => (appendFileSync(process.env.D6_LOG, JSON.stringify({ stdin: String(d) }) + '\\n'), child.stdin.write(d)));
+process.stdin.on('end', () => child.stdin.end());
+child.on('close', (code) => process.exit(code ?? 1));
+`;
+const PRELOAD = `import http from 'node:http';
+import https from 'node:https';
+https.request = (o, cb) => http.request({ ...o, hostname: '127.0.0.1', port: Number(process.env.D6_UPSTREAM) }, cb);
+`;
+
+test("a call through routesFor(run)'s prefix reaches the proxy under the key openRunProxy sent, and is metered against that run; end(run) kills the tag", { skip: process.platform === 'win32' && 'the stand-in for docker is a shell script' }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-fake-docker-'));
+  const fake = join(dir, 'docker');
+  writeFileSync(fake, FAKE_DOCKER, { mode: 0o755 });
+  writeFileSync(join(dir, 'preload.mjs'), PRELOAD);
+  const upstreamUrls: string[] = [];
+  const upstream = http.createServer((req, res) => {
+    upstreamUrls.push(req.url!);
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ model: 'claude-sonnet-x', usage: { input_tokens: 10, output_tokens: 5 } }));
+  });
+  const routePort = await freePort();
+  const saved = { ...process.env };
+  Object.assign(process.env, { D6_LOG: join(dir, 'log'), D6_PRELOAD: join(dir, 'preload.mjs'), D6_UPSTREAM: String(await listen(upstream)), D6_ROUTE_PORT: String(routePort), CLAUDE_CODE_OAUTH_TOKEN: 'real-probe-value' });
+  const events: ProxyEvent[] = [];
+  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: ['CLAUDE_CODE_OAUTH_TOKEN'], models: {}, claudePrices: [['claude-sonnet', 3, 15]], forwards: [], onEvent: (e) => events.push(e) });
+  t.after(async () => {
+    await rp.close();
+    upstream.close();
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const post = (path: string) =>
+    new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: routePort, method: 'POST', path, headers: { 'content-type': 'application/json' } }, (res) => (res.resume(), res.on('end', () => resolve(res.statusCode!))));
+      req.on('error', reject);
+      req.end('{"model":"claude-sonnet-x"}');
+    });
+  const via = (run: number) => `${new URL(rp.routesFor(run)['api.anthropic.com']).pathname}/v1/messages`;
+
+  // The key the proxy was given, read from what the stand-in logged: it is the one the tags are made with, and not the inbound token.
+  const log = readFileSync(join(dir, 'log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { argv?: string[]; env?: Record<string, string>; stdin?: string });
+  const key = log.flatMap((l) => (l.stdin ? l.stdin.trim().split('\n').map((x) => JSON.parse(x) as { op: string; key?: string }) : [])).find((m) => m.op === 'key')!.key!;
+  assert.match(key, /^[0-9a-f]{64}$/);
+  assert.notEqual(key, rp.inbound.token);
+  assert.equal(via(3), `/s/3-${tagOf(key, 3)}/v1/messages`);
+  // ... and it is on neither the proxy's command line nor in any env value it is passed.
+  const given = log.find((l) => l.argv)!;
+  for (const v of [...given.argv!, ...Object.values(given.env!)]) assert.ok(!v.includes(key), `the key is in ${v.slice(0, 40)}`);
+
+  assert.equal(await post(via(3)), 200);
+  assert.equal(await post(via(4)), 200);
+  assert.equal(await post('/v1/messages'), 403);
+  assert.equal(await post(via(3).replace(/-[0-9a-f]{8}\//, '-00000000/')), 403);
+  assert.deepEqual(upstreamUrls, ['/v1/messages', '/v1/messages'], 'upstream saw the path with its tag stripped, and only the two good calls');
+  await rp.flush();
+  assert.deepEqual(events.flatMap((e) => (e.kind === 'spend' ? [e.run] : [])), [3, 4]);
+
+  await rp.end(3);
+  assert.equal(await post(via(3)), 403);
+  assert.equal(await post(via(4)), 200);
+  assert.equal(upstreamUrls.length, 3);
+});
+
+test("a step run's env and routes carry its tag, no env or argument of the proxy container is the key the tag is made with, and spent(), flush() and end() are answered", { skip: noDocker }, async (t) => {
   const saved = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   t.after(() => (saved === undefined ? delete process.env.CLAUDE_CODE_OAUTH_TOKEN : (process.env.CLAUDE_CODE_OAUTH_TOKEN = saved)));
   process.env.CLAUDE_CODE_OAUTH_TOKEN = 'real-probe-value';
@@ -277,9 +365,15 @@ test("a step run's env and routes carry its tag, the key is in no env and no arg
     assert.notEqual(rp.routesFor(4)['api.anthropic.com'], rp.routesFor(3)['api.anthropic.com']);
     assert.deepEqual(rp.routesFor(3), rp.routesFor(3));
     assert.equal(rp.env.ANTHROPIC_BASE_URL, `http://${h}:8081`);
-    // neither the tag nor the HMAC key it comes from is in the proxy container's config (env and argv): the key reaches it over stdin
-    assert.ok(!docker(['inspect', '--format', '{{json .Config}}', h]).includes(tag), 'no tag in the container config');
+    // The key the tags are made with is no value in the container's env or arguments (it reaches the proxy over stdin): were any value
+    // the key, the tag made from it would be this one.
+    const config = JSON.parse(docker(['inspect', '--format', '{{json .Config}}', h])) as { Env: string[] };
+    const args = JSON.parse(docker(['inspect', '--format', '{{json .Args}}', h])) as string[];
+    const values = [...config.Env.map((e) => e.slice(e.indexOf('=') + 1)), ...args];
+    assert.ok(values.length > 3, 'the container has env and arguments to check');
+    for (const v of values) assert.notEqual(tagOf(v, 3), tag, `a value of the container is the key: ${v.slice(0, 20)}`);
     await rp.flush();
+    await rp.end(3);
     await rp.spent();
     await rp.flush();
   } finally {

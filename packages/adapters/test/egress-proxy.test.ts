@@ -539,7 +539,7 @@ test('a priced route refuses a call with no tag, a forged tag, or a malformed on
 
 test('an untagged or forged call takes no slot: 16 calls still fit after 20 of them', NET, async () => {
   for (let i = 0; i < 20; i++) assert.equal((await call(routePorts.claude, 'POST', '/hold', JSON_HEADERS, '{"model":"claude-hold"}')).status, 403);
-  const reqs = await Promise.all(Array.from({ length: 16 }, hold));
+  const reqs = await Promise.all(Array.from({ length: 16 }, () => hold()));
   assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 429);
   for (const r of reqs) r.destroy();
   await until(() => held.length === 16);
@@ -579,7 +579,7 @@ test('an unpriced route ignores tags: a tagged path is just a path that is not o
 async function ownProxy(events: ProxyEvent[]) {
   const port = await freePort();
   const p = await startProxy(
-    { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-s-', egress: [], routes: [{ port, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic'], prices: { families: [['claude-sonnet', 3, 15]] } }], forwardHost: '127.0.0.1', forwards: [] },
+    { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-s-', egress: [], routes: [{ port, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold'], prices: { families: [['claude-sonnet', 3, 15], ['claude-hold', 1, 1]] } }], forwardHost: '127.0.0.1', forwards: [] },
     ENV,
     (e) => events.push(e),
     { request: ((o: http.RequestOptions, cb?: (res: http.IncomingMessage) => void) => http.request({ ...o, hostname: '127.0.0.1', port: upstreamPort }, cb)) as unknown as typeof https.request },
@@ -587,7 +587,7 @@ async function ownProxy(events: ProxyEvent[]) {
   return { port, p };
 }
 
-test('after spent(), a priced call gets 402 with x-should-retry false, its body unread, no slot taken and upstream never called', NET, async () => {
+test('after spent(), a priced call gets 402 with x-should-retry false, its body unread, and upstream never called', NET, async () => {
   const mine: ProxyEvent[] = [];
   const { port, p } = await ownProxy(mine);
   try {
@@ -610,6 +610,45 @@ test('after spent(), a priced call gets 402 with x-should-retry false, its body 
   }
 });
 
+test('spent() is checked before the slot cap: with all 16 slots held, a call gets 402, not 429', NET, async () => {
+  const { port, p } = await ownProxy([]);
+  const reqs: http.ClientRequest[] = [];
+  try {
+    p.key(KEY);
+    reqs.push(...(await Promise.all(Array.from({ length: 16 }, () => hold(port)))));
+    assert.equal((await call(port, 'POST', `${tagged()}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 429, 'the cap is on');
+    p.spent();
+    const res = await call(port, 'POST', `${tagged()}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}');
+    assert.deepEqual([res.status, res.headers['x-should-retry']], [402, 'false']);
+  } finally {
+    for (const r of reqs) r.destroy();
+    await p.close();
+    for (const h of held.splice(0)) h.destroy();
+  }
+});
+
+test("after end(3), run 3's tag is refused and upstream is not called, run 4's still works, and a call already in carries on and books", NET, async () => {
+  const mine: ProxyEvent[] = [];
+  const { port, p } = await ownProxy(mine);
+  try {
+    p.key(KEY);
+    const inFlight = await hold(port, 3); // past the tag check
+    const before = seen.length;
+    p.end(3);
+    const res = await call(port, 'POST', `${tagged(3)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}');
+    assert.deepEqual([res.status, res.body], [403, NO_TAG]);
+    assert.equal(seen.length, before, 'upstream was not called');
+    assert.equal((await call(port, 'POST', `${tagged(4)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 200);
+    // the call that was already in finishes and books under run 3
+    held.pop()!.end();
+    await until(() => mine.some((e) => e.kind === 'spend' && e.run === 3));
+    inFlight.destroy();
+  } finally {
+    await p.close();
+    for (const h of held.splice(0)) h.destroy();
+  }
+});
+
 test('a proxy that has no key yet refuses every priced call', NET, async () => {
   const { port, p } = await ownProxy([]);
   try {
@@ -620,9 +659,9 @@ test('a proxy that has no key yet refuses every priced call', NET, async () => {
 });
 
 /** Starts a /hold call and resolves once the first bytes of the answer are in, so the proxy holds its slot. */
-function hold(): Promise<http.ClientRequest> {
+function hold(port = routePorts.claude, run = 1): Promise<http.ClientRequest> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: routePorts.claude, method: 'POST', path: `${tagged()}/hold`, headers: JSON_HEADERS }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `${tagged(run)}/hold`, headers: JSON_HEADERS }, (res) => {
       res.resume();
       res.once('data', () => resolve(req));
     });
@@ -634,7 +673,7 @@ function hold(): Promise<http.ClientRequest> {
 
 test('a priced route meters 16 calls at once; the 17th gets 429 with retry-after and calls nothing', NET, async () => {
   const cutBefore = spends('claude-hold').filter((e) => e.cut).length; // earlier tests may have left some
-  const reqs = await Promise.all(Array.from({ length: 16 }, hold));
+  const reqs = await Promise.all(Array.from({ length: 16 }, () => hold()));
   const before = seen.length;
   const res = await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}');
   assert.deepEqual([res.status, res.headers['retry-after'], res.body], [429, '1', refusal('too many model calls at once')]);

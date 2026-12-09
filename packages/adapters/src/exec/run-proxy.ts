@@ -58,6 +58,8 @@ export interface RunProxy {
   envFor(run: number): Record<string, string>;
   /** The run's budget is spent: every priced call from now on gets 402 with x-should-retry: false. */
   spent(): Promise<void>;
+  /** Step run `run`'s box is done: the proxy refuses its tag from now on, so a tag left in a shared folder is dead. Calls already in carry on and book as before. */
+  end(run: number): Promise<void>;
   /** Resolves once every event line the proxy wrote before this is in `onEvent`. */
   flush(): Promise<void>;
   inbound: { url: string; token: string };
@@ -247,6 +249,7 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
     routesFor,
     envFor: (run) => ({ ...env, ...(routes['api.anthropic.com'] ? { ANTHROPIC_BASE_URL: routesFor(run)['api.anthropic.com'] } : {}) }),
     spent: () => send({ op: 'spent' }),
+    end: (run) => send({ op: 'end', run }),
     flush: () => send({ op: 'flush' }),
     inbound: { url: inboundUrl, token },
     missing,

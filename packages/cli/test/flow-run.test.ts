@@ -1644,6 +1644,7 @@ function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[]; exit?: string
         routesFor: () => ({}),
         envFor: () => ({}),
         spent: async () => void calls.push('spent'),
+        end: async (run) => void calls.push(`end:${run}`),
         flush: async () => void calls.push('flush'),
         inbound: { url: 'http://127.0.0.1:1', token: 't' },
         missing: o.missing ?? [],

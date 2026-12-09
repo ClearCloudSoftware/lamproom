@@ -92,4 +92,4 @@ A boxed run now refuses a model call whose model has no price, with a message th
 
 ## D6
 
-In a boxed run, each step's model calls now carry that step's tag in the address they go to, and the proxy counts their spend per step in `egress.jsonl`. A call with no valid tag is refused. Once a run's budget is spent, the proxy refuses every further model call with a "budget is spent" message that the agents do not retry. A step run in a box fails at its first call if Claude Code does not accept the tagged address; that check needs one live Docker run, which has not been done.
+In a boxed run, each step's model calls now carry that step's tag in the address they go to, and the proxy counts their spend per step in `egress.jsonl`. A call with no valid tag is refused. A step run in a box fails at its first call if Claude Code does not accept the tagged address; that check needs one live Docker run, which has not been done.
