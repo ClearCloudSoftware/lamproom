@@ -602,7 +602,7 @@ test("a runs folder that is the repo itself keeps the run's own folder out of a 
   process.env.LAMPROOM_RUNS_DIR = proj;
   t.after(() => delete process.env.LAMPROOM_RUNS_DIR);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
-  const run = join(proj, readdirSync(proj).find((n) => n.startsWith('2026-'))!);
+  const run = join(proj, STAMPED); // deps.now is fixed, so the run folder's name is too
   assert.deepEqual(snapshotOf(run, '002-build.jsonl', proj).files, ['f.txt']);
 });
 
