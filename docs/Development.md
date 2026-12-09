@@ -16,6 +16,7 @@ pnpm lr-project add ~/code/app --trust trusted   # register a repo; lr-run-flow 
 pnpm lr-project list | set <project> … | remove <project> --yes
 pnpm lr-inbox                                    # what waits on you, each with the command that answers it
 pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>]
+pnpm lr-workspace list | diff <id> | update <id> | land <id> --strategy merge|squash|ff | clean <id>   # task workspaces
 ```
 
 `lr-run-flow` and these commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM_RUNS_DIR`), so a terminal and the app can steer the same run. `--json` prints what the app's routes return; add `-s` (`pnpm -s`) to drop pnpm's banner. Exit 0 means done, 1 refused (with why), and 2 a bad argument. Only a run started with `--page`, as the app starts its runs, takes answers from another terminal.
@@ -88,7 +89,7 @@ The project was FlowBoard until 2026-11-16. Nothing reads the old names, so an e
 - In each project repo: `.flowboard.yaml` → `.lamproom.yaml`, `.flowboard/` → `.lamproom/`. Task branches are now `lr/task-<id>`; existing `fb/task-<id>` branches and worktrees are no longer listed.
 - Environment variables `FLOWBOARD_*` → `LAMPROOM_*`.
 - Docker images: rebuild as `lamproom:cli` and `lamproom:sandbox` (see `docker/README.md`).
-- Commands: `pnpm run-agent`, `run-flow`, `clean-workspace` → `pnpm lr-run-agent`, `lr-run-flow`, `lr-clean-workspace`. The MCP tools are `mcp__lamproom__*`.
+- Commands: `pnpm run-agent`, `run-flow`, `clean-workspace` → `pnpm lr-run-agent`, `lr-run-flow`, `lr-workspace clean`. The MCP tools are `mcp__lamproom__*`.
 
 ## Moved up from code/lamproom
 

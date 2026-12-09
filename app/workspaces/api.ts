@@ -51,6 +51,6 @@ export const cleanUp = (folder: string, id: string, force: boolean) => act<ActRe
 
 /** The command a person would type for the same thing; every action on these pages shows its own. */
 export const cli = {
-  clean: (folder: string, id: string, force: boolean) => `pnpm lr-clean-workspace --folder ${folder}${force ? ' --force' : ''} ${id}`,
+  clean: (folder: string, id: string, force: boolean) => `pnpm lr-workspace clean --folder ${folder}${force ? ' --force' : ''} ${id}`,
   run: (folder: string, id: string) => `pnpm lr-run-flow --folder ${folder} --task <file> --workspace ${id} <flow.yaml>`,
 };

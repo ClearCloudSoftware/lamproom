@@ -15,7 +15,6 @@ import type { Box, BoxProxy, ProxyEvent, RunProxy, RunProxyOptions } from '@lamp
 import { askBroker } from '@lamproom/ask-user';
 import { processStart } from '../src/flow-exec.ts';
 import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
-import { cleanWorkspace } from '../src/workspace.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { versionOf } from '../src/flow-files.ts';
 import { listVersions, recordVersion } from '../src/flow-versions.ts';
@@ -699,29 +698,6 @@ test('a folder whose .lamproom is a link is refused, and nothing is written thro
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
   assert.deepEqual(err.splice(0), [`flow.yaml: --workspace: ${proj}/.lamproom/worktrees is a link; remove it: Lamproom keeps its lock, artifacts and maps there`]);
   assert.deepEqual(readdirSync(target), []);
-});
-
-test('lr-clean-workspace refuses while a run holds the worktree, and uncommitted work without --force', async () => {
-  const { base, deps } = setup(SHELL_ONLY.replace("shell: 'exit 0'", "shell: 'echo x > new.txt'"));
-  const proj = gitProj(base);
-  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0);
-  const path = join(proj, '.lamproom', 'worktrees', 'task-t1');
-  const out: string[] = [];
-  const err: string[] = [];
-  const clean = (...args: string[]) => cleanWorkspace([...args, 't1'], { cwd: base, dataDir: join(base, 'data'), print: (l) => out.push(l), printErr: (l) => err.push(l) });
-  writeFileSync(join(path, '.lamproom', 'lock'), JSON.stringify({ pid: process.pid }));
-  assert.equal(await clean('--folder', 'proj'), 2);
-  assert.deepEqual(err.splice(0), [`lr-clean-workspace: a lr-run-flow (pid ${process.pid}) is working in ${path}; let it finish or stop it first`]);
-  rmSync(join(path, '.lamproom', 'lock'));
-  assert.equal(await clean('--folder', 'proj'), 1); // new.txt is the flow's uncommitted work
-  assert.match(err.splice(0)[0], /pass --force to throw them away$/);
-  assert.ok(existsSync(path));
-  assert.equal(await clean('--folder', 'proj', '--force'), 0);
-  assert.deepEqual([out, err], [['-- removed the workspace of task t1'], []]);
-  assert.equal(existsSync(path), false);
-  assert.equal(execFileSync('git', ['branch', '--list', 'lr/task-t1'], { cwd: proj, encoding: 'utf8' }), '');
-  assert.equal(await clean('--folder', 'proj'), 1);
-  assert.deepEqual(err, ['lr-clean-workspace: task t1 has no workspace']);
 });
 
 test('a live lock refuses the run; a stale one is replaced with a warning', async () => {

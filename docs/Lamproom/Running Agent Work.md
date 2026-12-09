@@ -346,6 +346,18 @@ To steer a run from another terminal, run `pnpm lr-inbox`: it lists every questi
 
 With Slack connected (**Settings → Connections → Escalation channels**), a question that waits longer than the project's escalation minutes is also posted to its Slack channel. Slack never shows a typed (text or number) answer, and a question that looks like it holds a secret is posted as a link to Lamproom only.
 
+To work with a task's workspace from a terminal, run `pnpm lr-workspace`. Every subcommand takes `--folder <dir>` (default: where you ran pnpm) or `--project <slug|id>`, never both:
+
+```
+pnpm lr-workspace list [--json]
+pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
+pnpm lr-workspace update <task id>
+pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run]
+pnpm lr-workspace clean <task id> [--force]
+```
+
+`list` shows each workspace's state, as the `/workspaces` page does. `diff` shows the files a branch changes, and with `--patch` the patch. `update` replays the branch on the base. `land` merges the branch into the base branch of your checkout: `--strategy` is required, and `--message` defaults to the page's message. `land --dry-run` prints the checks and any conflicts and changes nothing. `clean` removes the workspace and keeps an unmerged branch. These commands refuse what the page refuses: a checkout with uncommitted changes, a run still working in the workspace, uncommitted work in the workspace, a conflict (undone in full), and nothing to land. Neither `land` nor `clean` asks for `--yes`; a landed branch is a git commit you can undo with git.
+
 To continue a run that was stopped, paused, or cut off by a crash, run the following command. After a spent budget, add `--budget-usd` with a higher ceiling, or `0` for none:
 
 ```
@@ -355,7 +367,7 @@ pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--pa
 ### Limits and status
 
 - **Built (2026-10-23):** the engine and the `lr-run-flow` host, with fan-out, joins, conditional routes, approval gates, rework with `max_attempts` escalation, fingerprints, shell checks, the `requires` and `produces` contract, `budget_usd`, `--max-runs`, and `--resume`.
-- **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-clean-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
+- **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
 - **Snapshot before every agent step (2026-12-09):** on the host and in Docker, new files too, but not ignored files and not `.lamproom/`. It is a git tree with no branch, so git removes it after about 2 weeks. A folder outside git gets none, and a failed snapshot warns and the step launches anyway. OpenSandbox steps get none.
 - **Artifacts kept (2026-12-09):** when a run ends, whatever the status, `lr-run-flow` copies its artifacts into `<run folder>/artifacts/`, so cleaning up a workspace no longer deletes them. A run that ended before this shows its artifacts as lost.
 - **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, task statuses such as `blocked`, and Cancel.

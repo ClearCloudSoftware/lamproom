@@ -40,7 +40,7 @@ export function worktreeWorkspace(repoPath: string): Workspace {
 > - **Branch.** `destroy` removes the folder (`git worktree remove`, which refuses uncommitted work unless `force`), then `git branch -d`. An unmerged branch is kept and reported, never deleted.
 > - **Ids.** A task id must match `^[A-Za-z0-9][A-Za-z0-9_-]*$`, so it is safe in a path and a branch name.
 >
-> `lr-run-flow --workspace <id>` runs a flow inside the task's worktree, keeping the place of `--folder` within the repo. The lock is per worktree, so tasks in one repo run in parallel. `pnpm lr-clean-workspace --folder <dir> [--force] <id>` removes a workspace, and refuses while a run holds its lock.
+> `lr-run-flow --workspace <id>` runs a flow inside the task's worktree, keeping the place of `--folder` within the repo. The lock is per worktree, so tasks in one repo run in parallel. `pnpm lr-workspace clean <id> [--force]` removes a workspace, and refuses while a run holds its lock. `lr-workspace` also lists, diffs, updates and lands workspaces; see [[Running Agent Work#Execution]].
 
 ## The git commands
 

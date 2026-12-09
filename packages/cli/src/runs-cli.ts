@@ -42,7 +42,7 @@ export function runAt(arg: string, cwd: string, runsDir: string): { runsDir: str
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 /** A path as lr-run-flow's hints show it: quoted when the shell would split it. */
-const shown = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
+export const shown = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
 /** What continues the paused run `name`: the same command `lr-runs` and the inbox both print. */
 const resumeHint = (runsDir: string, name: string) => `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
 /** The asks a person can answer now, oldest first: as the inbox counts them, only while the run waits on the page. */

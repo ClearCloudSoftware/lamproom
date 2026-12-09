@@ -1,0 +1,258 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { worktreeWorkspace } from '@lamproom/adapters';
+import { landMessage, listWorkspaces, openRepo, type Repo, review } from '../src/workspace-git.ts';
+import { workspaceCli } from '../src/workspace-cli.ts';
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
+
+/** A repo on main with one commit (in a folder called `repoName`), a data folder registering it, and a way to run the command. */
+function setup(repoName = 'repo') {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-wscli-')));
+  const root = join(base, repoName);
+  mkdirSync(root);
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.name', 't');
+  git(root, 'config', 'user.email', 't@t');
+  git(root, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(join(root, 'a.txt'), 'one\ntwo\nthree\n');
+  git(root, 'add', '.');
+  git(root, 'commit', '-qm', 'start');
+  const data = join(base, 'data');
+  mkdirSync(data);
+  writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'p1', name: 'repo', slug: 'repo', repoPath: root, defaultFlow: null, baseBranch: 'main', createdAt: '', type: 'software', source: { kind: 'local' }, overrides: {} }]));
+  const runs = join(base, 'runs');
+  const commit = (cwd: string, file: string, text: string, msg: string) => {
+    writeFileSync(join(cwd, file), text);
+    git(cwd, 'add', file);
+    git(cwd, 'commit', '-qm', msg);
+  };
+  const at = (id: string) => join(root, '.lamproom', 'worktrees', `task-${id}`);
+  const make = async (id: string) => void (await worktreeWorkspace(root).create({ id }));
+  const run = async (...args: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await workspaceCli(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, { cwd: root, dataDir: data, runsDir: runs });
+    return { code, out, err };
+  };
+  return { base, root, data, runs, commit, at, make, run };
+}
+
+test('list shows each workspace and its state; --json is what the page gets', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('ahead');
+  await s.make('idle');
+  s.commit(s.at('ahead'), 'b.txt', 'b\n', 'add b');
+  writeFileSync(join(s.at('idle'), 'scratch.txt'), 'x');
+  const r = await s.run('list');
+  assert.equal(r.code, 0);
+  assert.equal(r.out[0], `workspaces of ${s.root} (base main @ ${git(s.root, 'rev-parse', '--short', 'HEAD')})`);
+  assert.equal(r.out[1], `ahead  unmerged  +1/-0  lr/task-ahead  ${s.at('ahead')}`);
+  assert.equal(r.out[2], `idle  dirty  +0/-0  lr/task-idle  ${s.at('idle')}  uncommitted 1`);
+  const j = await s.run('list', '--json');
+  const repo = openRepo(s.root, s.data) as Repo;
+  // `when` is a relative time ("5 seconds ago"), so it can differ between the two reads
+  const noWhen = (x: { rows: Array<{ lastCommit?: { when?: string } }> }) => ({ ...x, rows: x.rows.map((r) => ({ ...r, lastCommit: { ...r.lastCommit, when: '' } })) });
+  assert.deepEqual(noWhen(JSON.parse(j.out.join('\n'))), noWhen(JSON.parse(JSON.stringify({ repo, rows: listWorkspaces(repo, s.runs) }))));
+  // the same repo by its project
+  assert.deepEqual((await s.run('list', '--project', 'repo')).out, r.out);
+  assert.deepEqual((await s.run('list', '--project', 'p1')).out, r.out);
+});
+
+test('a broken workspace prints its problem and fix, and a control character in them prints as ?', async (t) => {
+  const s = setup('re\x1b[2Jpo'); // the problem names the repo's path
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  mkdirSync(s.at('plain'), { recursive: true });
+  const r = await s.run('list');
+  assert.equal(r.code, 0);
+  assert.ok(r.out.some((l) => l.includes('re?[2Jpo') && l.startsWith('  ') && l.includes('is not a git worktree')), r.out.join('\n'));
+  assert.ok(r.out.some((l) => l.startsWith('  → mv ')));
+  assert.ok(!r.out.join('\n').includes('\x1b'));
+});
+
+test('--folder and --project together, an unknown project, no subcommand and --help', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  const both = await s.run('list', '--folder', '.', '--project', 'repo');
+  assert.equal(both.code, 2);
+  assert.equal(both.err[0], 'lr-workspace: give --folder or --project, not both');
+  const no = await s.run('list', '--project', 'nope');
+  assert.deepEqual([no.code, no.err], [1, ['lr-workspace: no project nope; pnpm lr-project list names them']]);
+  assert.equal((await s.run()).code, 2);
+  assert.equal((await s.run('diff')).code, 2); // a task id is needed
+  const h = await s.run('land', '--help');
+  assert.equal(h.code, 0);
+  assert.match(h.out[0], /^usage: pnpm lr-workspace list/);
+});
+
+test('land refuses while a run holds the workspace, then lands with the default message', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('t1');
+  s.commit(s.at('t1'), 'b.txt', 'b\n', 'add b');
+  s.commit(s.at('t1'), 'c.txt', 'c\n', 'add c');
+  mkdirSync(join(s.at('t1'), '.lamproom'), { recursive: true });
+  writeFileSync(join(s.at('t1'), '.lamproom', 'lock'), JSON.stringify({ pid: process.pid }));
+  const no = await s.run('land', 't1', '--strategy', 'merge');
+  assert.equal(no.code, 1);
+  assert.match(no.err[0], /^lr-workspace: .*a run is working in the workspace/);
+  const missing = await s.run('land', 't1');
+  assert.deepEqual([missing.code, missing.err[0]], [2, 'lr-workspace: --strategy merge, squash or ff is required']);
+  assert.equal((await s.run('land', 't1', '--strategy', 'rebase')).code, 2);
+  rmSync(join(s.at('t1'), '.lamproom', 'lock'));
+  const ok = await s.run('land', 't1', '--strategy', 'merge', '--folder', '.');
+  assert.equal(ok.code, 0, ok.err.join('\n'));
+  const head = git(s.root, 'rev-parse', '--short', 'HEAD');
+  assert.deepEqual(ok.out, [`-- landed: main is now at ${head}`, `→ pnpm lr-workspace clean t1 --folder .`]);
+  assert.equal(git(s.root, 'log', '-1', '--format=%B').trimEnd(), 'Land t1\n\n- add b\n- add c\n\nLamproom-Task: t1');
+  // nothing left to land
+  const again = await s.run('land', 't1', '--strategy', 'merge');
+  assert.deepEqual([again.code, again.err[0].includes('nothing to land')], [1, true]);
+});
+
+test('land --message, squash\'s note, ff, and a dirty checkout', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('sq');
+  await s.make('ff');
+  s.commit(s.at('sq'), 'b.txt', 'b\n', 'add b');
+  s.commit(s.at('ff'), 'c.txt', 'c\n', 'add c');
+  writeFileSync(join(s.root, 'a.txt'), 'edited\n');
+  const dirty = await s.run('land', 'sq', '--strategy', 'squash');
+  assert.equal(dirty.code, 1);
+  assert.match(dirty.err[0], /uncommitted change\(s\) on main/);
+  git(s.root, 'checkout', 'a.txt');
+  const sq = await s.run('land', 'sq', '--strategy', 'squash', '--message', 'my words');
+  assert.equal(sq.code, 0, sq.err.join('\n'));
+  assert.equal(sq.out[1], '-- git cannot tell a squashed branch was merged, so clean up keeps lr/task-sq');
+  assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'my words');
+  const ff = await s.run('land', 'ff', '--strategy', 'ff');
+  assert.equal(ff.code, 0, ff.err.join('\n'));
+  assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'add c');
+});
+
+test('land --dry-run on a conflicting branch names the file and changes nothing', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('c1');
+  s.commit(s.at('c1'), 'a.txt', 'one\nBRANCH\nthree\n', 'branch edit');
+  s.commit(s.root, 'a.txt', 'one\nMAIN\nthree\n', 'main edit');
+  const r = await s.run('land', 'c1', '--strategy', 'merge', '--dry-run');
+  assert.equal(r.code, 1);
+  assert.ok(r.out.includes('ok  1 commit(s) to land'), r.out.join('\n'));
+  assert.deepEqual(r.err, ['  conflict: a.txt', 'lr-workspace: landing would conflict']);
+  assert.equal(git(s.root, 'status', '--porcelain'), '');
+  // the real land is refused the same way, and leaves the checkout clean
+  const real = await s.run('land', 'c1', '--strategy', 'merge');
+  assert.equal(real.code, 1);
+  assert.equal(real.err[0], '  conflict: a.txt');
+  assert.equal(git(s.root, 'status', '--porcelain'), '');
+  // without a conflict the dry run lands nothing and exits 0
+  await s.make('ok');
+  s.commit(s.at('ok'), 'b.txt', 'b\n', 'add b');
+  const head = git(s.root, 'rev-parse', 'HEAD');
+  const clean = await s.run('land', 'ok', '--strategy', 'squash', '--dry-run');
+  assert.deepEqual([clean.code, clean.out.at(-1)], [0, '-- lr/task-ok would land in main with no conflicts']);
+  assert.equal(git(s.root, 'rev-parse', 'HEAD'), head);
+});
+
+test('update replays the branch on the base; a conflict is named and undone', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('u1');
+  s.commit(s.at('u1'), 'b.txt', 'b\n', 'add b');
+  s.commit(s.root, 'z.txt', 'z\n', 'main moves');
+  const r = await s.run('update', 'u1');
+  assert.equal(r.code, 0, r.err.join('\n'));
+  assert.equal(r.out[0], `-- lr/task-u1 now on main: ${git(s.at('u1'), 'rev-parse', '--short', 'HEAD')}`);
+  assert.equal(git(s.at('u1'), 'rev-list', '--count', 'main..HEAD'), '1');
+  await s.make('u2');
+  s.commit(s.at('u2'), 'a.txt', 'one\nBRANCH\nthree\n', 'branch edit');
+  s.commit(s.root, 'a.txt', 'one\nMAIN\nthree\n', 'main edit');
+  const bad = await s.run('update', 'u2');
+  assert.equal(bad.code, 1);
+  assert.deepEqual(bad.err[0], '  conflict: a.txt');
+  assert.equal(git(s.at('u2'), 'status', '--porcelain'), '');
+});
+
+test('clean refuses while a run holds the worktree, and uncommitted work without --force', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('t1');
+  const path = s.at('t1');
+  writeFileSync(join(path, 'new.txt'), 'x'); // uncommitted work
+  mkdirSync(join(path, '.lamproom'), { recursive: true });
+  writeFileSync(join(path, '.lamproom', 'lock'), JSON.stringify({ pid: process.pid }));
+  let r = await s.run('clean', 't1');
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.err, [`lr-workspace: a lr-run-flow (pid ${process.pid}) is working in ${path}; let it finish or stop it first`]);
+  rmSync(join(path, '.lamproom', 'lock'));
+  r = await s.run('clean', 't1');
+  assert.equal(r.code, 1);
+  assert.match(r.err[0], /pass --force to throw them away$/);
+  assert.ok(existsSync(path));
+  r = await s.run('clean', 't1', '--force');
+  assert.deepEqual([r.code, r.out, r.err], [0, ['-- removed the workspace of task t1'], []]);
+  assert.equal(existsSync(path), false);
+  assert.equal(git(s.root, 'branch', '--list', 'lr/task-t1'), '');
+  r = await s.run('clean', 't1');
+  assert.deepEqual([r.code, r.err], [1, ['lr-workspace: task t1 has no workspace']]);
+  assert.equal((await s.run('clean', 'bad id')).code, 1); // refused by the task id rule
+});
+
+test('clean keeps an unmerged branch and says how to delete it', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('k1');
+  s.commit(s.at('k1'), 'b.txt', 'b\n', 'add b');
+  const r = await s.run('clean', 'k1');
+  assert.equal(r.code, 0, r.err.join('\n'));
+  assert.equal(r.out[1], '-- kept branch lr/task-k1: it has commits not merged into HEAD; delete it with git branch -D lr/task-k1');
+});
+
+test('diff prints the stat, --patch the hunks, and a control character in a patch prints escaped', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('d1');
+  s.commit(s.at('d1'), 'a.txt', 'one\ntwo\nthree\nfour \x1b[2J\n', 'edit a');
+  s.commit(s.at('d1'), 'b.txt', 'b\n', 'add b');
+  const stat = await s.run('diff', 'd1');
+  assert.deepEqual([stat.code, stat.out], [0, ['+1 -0  a.txt', '+1 -0  b.txt']]);
+  const patch = await s.run('diff', 'd1', '--patch');
+  assert.equal(patch.code, 0);
+  const text = patch.out.join('\n');
+  assert.ok(text.includes('+four ?[2J'), text);
+  assert.ok(text.includes('@@ '));
+  assert.ok(!text.includes('\x1b'));
+  const bad = await s.run('diff', 'nope');
+  assert.deepEqual([bad.code, bad.err[0]], [1, 'lr-workspace: task nope has no branch lr/task-nope']);
+  const sha = git(s.at('d1'), 'rev-parse', '--short', 'HEAD');
+  assert.deepEqual((await s.run('diff', 'd1', '--commit', sha)).out, ['+1 -0  b.txt']);
+});
+
+test('diff names the command for a patch cut at 3000 lines', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('big');
+  s.commit(s.at('big'), 'my file.txt', Array.from({ length: 3500 }, (_, i) => `line ${i}`).join('\n') + '\n', 'big');
+  const r = await s.run('diff', 'big', '--patch');
+  assert.equal(r.code, 0);
+  assert.equal(r.out.at(-1), `-- cut at 3000 lines; the rest: git -C ${s.root} diff main...lr/task-big -- 'my file.txt'`);
+});
+
+test('landMessage lists the commits oldest first', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('m1');
+  s.commit(s.at('m1'), 'b.txt', 'b\n', 'first');
+  s.commit(s.at('m1'), 'c.txt', 'c\n', 'second');
+  const rv = review(s.root, 'm1', s.runs, s.data);
+  assert.ok(!('error' in rv));
+  assert.equal(landMessage(rv as Exclude<typeof rv, { error: string }>), 'Land m1\n\n- first\n- second\n\nLamproom-Task: m1');
+});

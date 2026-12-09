@@ -10,9 +10,11 @@ import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import type { RunStatus } from './flow-logs.ts';
 import { findProject } from './isolation.ts';
+import { landMessage } from './land-message.ts';
 import { heldBy } from './lock.ts';
 import { owns } from './projects.ts';
 
+export { landMessage };
 export const ID_RULE = 'use letters, digits, - and _, starting with a letter or digit';
 
 type Git = { ok: boolean; code: number | null; out: string; err: string; refused?: true };
@@ -54,7 +56,7 @@ export function openRepo(input: string, dataDir: string): Repo | { error: string
 }
 
 const wtPath = (repo: Repo, id: string) => join(repo.root, '.lamproom', 'worktrees', `task-${id}`);
-const branchOf = (id: string) => `lr/task-${id}`;
+export const branchOf = (id: string) => `lr/task-${id}`;
 const hasBranch = (repo: Repo, branch: string) => git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).ok;
 
 /**
@@ -367,16 +369,16 @@ export function updateFromBase(input: string, id: string, runsDir: string, dataD
  * work unless `force`. `lockSub`: where the run's folder sits in the repo, for the lock of a run in a subfolder.
  */
 // ponytail: only the lock of a run in `lockSub` is seen, and a run starting after this check still loses its folder.
-export async function removeWorkspace(root: string, lockSub: string, id: string, force: boolean): Promise<{ ok: true; branchKept?: string } | { ok: false; error: string; code: 1 | 2 }> {
-  if (!TASK_ID.test(id)) return { ok: false, code: 2, error: `task id ${JSON.stringify(id)}: ${ID_RULE}` };
+export async function removeWorkspace(root: string, lockSub: string, id: string, force: boolean): Promise<{ ok: true; branchKept?: string } | { ok: false; error: string }> {
+  if (!TASK_ID.test(id)) return { ok: false, error: `task id ${JSON.stringify(id)}: ${ID_RULE}` };
   const path = join(root, '.lamproom', 'worktrees', `task-${id}`);
   const pid = heldBy(join(path, lockSub, '.lamproom', 'lock')) ?? heldBy(join(path, '.lamproom', 'lock'));
-  if (pid !== undefined) return { ok: false, code: 2, error: `a lr-run-flow (pid ${pid}) is working in ${path}; let it finish or stop it first` };
+  if (pid !== undefined) return { ok: false, error: `a lr-run-flow (pid ${pid}) is working in ${path}; let it finish or stop it first` };
   try {
     const { branchKept } = await worktreeWorkspace(root).destroy({ id }, { force });
     return { ok: true, ...(branchKept && { branchKept }) };
   } catch (e) {
-    return { ok: false, code: 1, error: (e as Error).message };
+    return { ok: false, error: (e as Error).message };
   }
 }
 

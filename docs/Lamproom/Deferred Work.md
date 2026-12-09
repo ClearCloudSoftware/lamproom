@@ -603,7 +603,6 @@ Minor findings from the branch's final review (2026-12-08), left for later:
 
 ### Commands to add when needed
 
-- **Workspaces.** `lr-workspace list | diff | update | land` over `listWorkspaces`, `diffOf`, `updateFromBase`, `dryRun` and `land` (`packages/cli/src/workspace-git.ts`), with `lr-clean-workspace` folded in as `clean`. Landing checks what plain git doesn't, such as no run still going in the workspace and a clean tree. That matters once landing is automated.
 - **Skills library.** `lr-library list | add <git url> | check | remove <name>` over `listPlugins`, `previewPlugin` then `installPreview`, `checkUpdates` and `removePlugin` (`library.ts`). Without it, a flow that names a library skill fails on a machine set up without a browser.
 - **App settings.** `lr-settings show | set '<json>'` over `readAppSettings` and `updateAppSettings` (`app-settings.ts`), for *Runs at once*, the default trust, the approved OpenCode models and draft mode.
 - **Markdown backlog import.** `lr-import markdown <file> --project <project>` over `startBacklogImport` (`backlog-import.ts`). There are two catches. The server marks every running import as failed when it starts (`failRunningImports`, `instrumentation-node.ts`), so a restart would cut off an import a command is running. And the command must wait on its importer run, as the page polls `GET /api/imports/<id>`.

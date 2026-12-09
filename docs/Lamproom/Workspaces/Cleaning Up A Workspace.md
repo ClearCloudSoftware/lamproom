@@ -56,6 +56,9 @@ Artifacts live in `<worktree>/.vibe/task-<id>/`. After cleanup, `artifacts.path`
 - Backlog 2.3 lists *"Retry, Cancel, Cleanup, Promote, Start, Demote"* as sheet actions (**PRD/GAP**).
 - PRD §12 has no endpoint. See [[Workspaces API And Routes]].
 
+> [!note] From a terminal
+> `pnpm lr-workspace clean <task id> [--force]` does what **Clean up** on `/workspaces` does, with the same refusals (a run holds the workspace, or uncommitted work without `--force`). It replaces `lr-clean-workspace`.
+
 ## Related
 
 - [[Workspaces Index]]

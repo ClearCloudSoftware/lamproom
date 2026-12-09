@@ -20,7 +20,7 @@ const Action = z.discriminatedUnion('action', [
 
 /**
  * What the host does to a task workspace, on a person's say-so: a dry-run merge, an update from the base, landing
- * the branch, or removing the workspace. 422 with git's or lr-clean-workspace's own words when it refuses.
+ * the branch, or removing the workspace. 422 with git's or lr-workspace's own words when it refuses.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const no = refused(request);

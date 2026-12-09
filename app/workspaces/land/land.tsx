@@ -12,6 +12,7 @@ import { cleanUp, cli, diffQuery, dryRun, landBranch, reviewQuery, updateFromBas
 import type { ActResult, Commit, DryRun, Review, Strategy } from '../api.ts';
 import { Diff } from '../diff.tsx';
 import { Loader } from '@/components/loader';
+import { landMessage } from '../../../packages/cli/src/land-message.ts';
 
 const STRATS: Record<Strategy, { name: string; says: (base: string) => string; cmd: (root: string, base: string, branch: string, path: string) => string }> = {
   merge: {
@@ -313,9 +314,7 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
 
 function LandStage({ r, folder, onLanded, onUpdated }: { r: Review; folder: string; onLanded: (head: string, s: Strategy, note?: string) => void; onUpdated: () => void }) {
   const [strategy, setStrategy] = useState<Strategy>('merge');
-  const [message, setMessage] = useState(() =>
-    [`Land ${r.row.id}`, '', ...[...r.commits].reverse().map((c) => `- ${c.subject}`), '', `Lamproom-Task: ${r.row.id}`].join('\n'),
-  );
+  const [message, setMessage] = useState(() => landMessage(r));
   const [dry, setDry] = useState<DryRun | undefined>();
   const [busy, setBusy] = useState<'' | 'dry' | 'update' | 'land'>('');
   const [result, setResult] = useState<ActResult | undefined>();
