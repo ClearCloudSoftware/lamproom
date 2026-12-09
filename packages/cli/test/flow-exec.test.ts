@@ -689,6 +689,8 @@ test('resumePrompt: a forked session gets the answers and the outputs; a replay 
   const s = resumePrompt(prompt, p, { c: 'red' }, true);
   assert.equal(s.preamble, 'Your questions have been answered:\n- Colour?: red\nCarry on where you left off.');
   assert.deepEqual([s.template, s.invocation, s.outputs, s.closing], [undefined, undefined, prompt.outputs, 'CLOSE']);
+  assert.ok(resumePrompt(prompt, p, { c: 'red' }, true, 'use the cache').preamble.endsWith("\n\nA person's note for this attempt: use the cache"));
+  assert.equal(resumePrompt(prompt, p, { c: 'red' }, false, 'use the cache').preamble.includes('use the cache'), false, 'a replay has the note already, in its task');
   const r = resumePrompt(prompt, p, { c: 'red' }, false);
   assert.ok(r.preamble.startsWith('TASK\n\nYou started this step before and stopped to wait for answers. Read your notes in /a/.parked/001-a.md first.'));
   assert.equal(r.template, 'TEMPLATE');

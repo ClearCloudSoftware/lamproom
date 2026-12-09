@@ -36,7 +36,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -62,6 +62,7 @@ function scripted(plays: Record<string, Play[]>) {
   const specs: RunSpec[] = [];
   const counts: Record<string, number> = {};
   const approvals: boolean[] = [];
+  let lastStep = '';
   let live = 0;
   let maxLive = 0;
   const provider: AgentProvider = {
@@ -70,7 +71,8 @@ function scripted(plays: Record<string, Play[]>) {
     resolveModel: (m) => m,
     listModels: async () => [],
     launch: (spec) => {
-      const step = (spec.prompt.template ?? '').trim();
+      const step = spec.prompt.template?.trim() || lastStep; // a forked session's prompt has no task text: it is the step launched last
+      lastStep = step;
       const n = counts[step] ?? 0;
       counts[step] = n + 1;
       const play = plays[step]?.[n] ?? 'pass';
@@ -98,6 +100,7 @@ function scripted(plays: Record<string, Play[]>) {
         timeline.push(`end:${step}`);
         live -= 1;
         if (halted) return { usage: { ...ZERO_USAGE, input: 1000 }, exitCode: 1, error: 'stopped' };
+        if (play === 'gone') return { usage: ZERO_USAGE, exitCode: 1, error: 'No conversation found with session ID: s-1' };
         if (play === 'error') return { usage, exitCode: 1, error: 'boom' };
         if (play === 'busy') return { usage, exitCode: 1, error: 'API Error: 529 Overloaded' };
         if (['pass', 'fail', 'none', 'ask', 'slow', 'long', 'approve', 'write-own'].includes(play)) for (const o of spec.prompt.outputs) writeFileSync(o.path, step);
@@ -108,7 +111,7 @@ function scripted(plays: Record<string, Play[]>) {
       async function* events(): AsyncGenerator<NormalizedEvent> {
         await result;
       }
-      return { sessionId: Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
+      return { sessionId: play === 'gone' ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
     },
   };
   return {
@@ -833,6 +836,40 @@ test("an agent's question unanswered past the park time parks the run; the answe
   assert.deepEqual(script.specs[1].resume, { sessionId: 's-1', fork: true });
   assert.ok(script.specs[1].prompt.preamble.startsWith('Your questions have been answered:\n- Colour?: red'));
   assert.deepEqual(state().runs.map((r) => [r.attempt, r.wasted, !!r.parked, r.resumes]), [[1, false, true, undefined], [1, false, false, 1]]);
+});
+
+/** Parks the run on its question, answers it when asked again, and takes Retry at the gate that follows. */
+function parkThenRetry() {
+  let asked = 0;
+  return (qs: Question[], signal: AbortSignal) =>
+    qs[0].id === 'decision' ? Promise.resolve({ decision: 'retry', note: 'use the cache' })
+    : asked++ ? Promise.resolve({ colour: 'red' }) : new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+}
+
+test("Retry at the run failed gate keeps a resumed run's answers: it forks the session again, with the note", async () => {
+  const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'error', 'pass'] });
+  deps.parkAfterMs = 50;
+  deps.answer = parkThenRetry();
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.deepEqual(script.specs[2].resume, { sessionId: 's-1', fork: true });
+  assert.ok(script.specs[2].prompt.preamble.startsWith('Your questions have been answered:\n- Colour?: red'));
+  assert.ok(script.specs[2].prompt.preamble.endsWith("A person's note for this attempt: use the cache"));
+  assert.deepEqual(state().runs.map((r) => r.resumes), [undefined, 1, 1]);
+});
+
+test('a resumed run whose session is gone starts over with the answers, in the same run and without a gate', async () => {
+  const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'gone', 'pass'] });
+  deps.parkAfterMs = 50;
+  deps.answer = parkThenRetry();
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes('-- build: its earlier session is gone; it starts over with your answers'), out.join('\n'));
+  assert.equal(script.specs.length, 3);
+  assert.deepEqual(script.specs[1].resume, { sessionId: 's-1', fork: true }, 'the first spec is not changed in place');
+  assert.equal(script.specs[2].resume, undefined);
+  assert.ok(script.specs[2].prompt.preamble.includes('Read your notes in'), script.specs[2].prompt.preamble);
+  assert.ok(script.specs[2].prompt.preamble.includes('Colour?: red'));
+  assert.equal(state().status, 'done');
+  assert.equal(state().runs.length, 2, 'no new run, no gate');
 });
 
 test('Stop while an agent waits on its question parks it; --resume asks again and resumes the session', { timeout: 20_000 }, async () => {

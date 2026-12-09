@@ -49,3 +49,7 @@ If the database cannot record a version, Save and a new flow still write the fil
 ## C3
 
 When a run ends (a pause too), Lamproom copies its artifacts into the run's own folder, so cleaning up a workspace no longer deletes them. Runs that ended before this still show as lost.
+
+## C4
+
+When a run that picked up your answers fails and you press **Retry**, it carries on with the answers you already gave instead of asking again, and takes the note you type with it. If the agent's earlier session is gone, the step starts over with your answers as notes.

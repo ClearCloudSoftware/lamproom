@@ -57,9 +57,10 @@ export function answersText(questions: Question[], answers: Answers): string {
  * The prompt of a run that picks up `parked`: a forked `session` has the task already, so it gets the answers and where to
  * write; a fresh run (a replay) gets the whole task, its notes to read, and the answers.
  */
-export function resumePrompt(prompt: PromptParts, parked: Parked, answers: Answers, session: boolean): PromptParts {
+export function resumePrompt(prompt: PromptParts, parked: Parked, answers: Answers, session: boolean, note?: string): PromptParts {
   const text = answersText(parked.questions, answers);
-  if (session) return { preamble: text, inputs: [], outputs: prompt.outputs, closing: prompt.closing };
+  // A replay's `prompt` already carries the note; a forked session does not, so it is added here.
+  if (session) return { preamble: note ? `${text}\n\nA person's note for this attempt: ${note}` : text, inputs: [], outputs: prompt.outputs, closing: prompt.closing };
   return { ...prompt, preamble: `${prompt.preamble}\n\nYou started this step before and stopped to wait for answers. Read your notes in ${parked.notes} first.\n\n${text}` };
 }
 export interface ExecContext {
@@ -509,11 +510,12 @@ export function execAi(
       // Absent, not empty, when nothing is recalled: the prompt is then exactly the six parts.
       const memory = ctx.recall?.(run.step, `${preamble}\n${spec.prompt.template ?? ''}`);
       spec.prompt = { ...spec.prompt, preamble, inputs: run.inputs.filter((type) => !missing.includes(type)).map(ref), outputs: produces.map(ref), ...(memory && { memory }) };
+      const fresh = spec.prompt; // the whole task, should a forked session turn out to be gone
       if (opts.resume) {
         const { parked, answers, replay } = opts.resume;
         const fork = !replay && !!parked.sessionId && ctx.makeProvider(config.adapter).capabilities.has('resume_fork');
         if (fork) spec.resume = { sessionId: parked.sessionId!, fork: true };
-        spec.prompt = resumePrompt(spec.prompt, parked, answers, fork);
+        spec.prompt = resumePrompt(spec.prompt, parked, answers, fork, run.note);
       }
       spec.guards = { ...spec.guards, writeRoots: [...(spec.guards?.writeRoots ?? []), ctx.artifactsDir] };
       if (ctx.approve) {
@@ -530,8 +532,8 @@ export function execAi(
       if (stopReason) return noRun(stopReason);
 
       const startedAt = Date.now();
-      const launch = () => {
-        agent = ctx.makeProvider(config.adapter).launch(spec);
+      const launch = (s: RunSpec) => () => {
+        agent = ctx.makeProvider(config.adapter).launch(s);
         agent.sessionId.then((id) => (sessionId = id), () => {}); // a parked run's session, for its resume to fork
         // To stop it, should this host die first; `started` tells it from a later process given the same pid. On this
         // machine its CLI leads a process group of its own, so what it started is stopped with it.
@@ -541,7 +543,16 @@ export function execAi(
         }, () => {});
         return agent;
       };
-      const { result, failedTools, last } = await streamRun(launch, log, ctx.show);
+      let { result, failedTools, last } = await streamRun(launch(spec), log, ctx.show);
+      // A fork whose session is gone ends before its CLI starts one, so every Retry would end the same way: start over, with the answers.
+      const firstError = result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
+      if (opts.resume && spec.resume?.fork && !sessionId && !stopReason && firstError && !isTransient(firstError)) {
+        ctx.show(`-- ${run.step}: its earlier session is gone; it starts over with your answers`);
+        log('replay', { error: firstError });
+        const again: RunSpec = { ...spec, prompt: resumePrompt(fresh, opts.resume.parked, opts.resume.answers, false, run.note) };
+        delete again.resume;
+        ({ result, failedTools, last } = await streamRun(launch(again), log, ctx.show));
+      }
       // Its own outputs and verdict only, before anything below reads them: other files may be newer here.
       await ctx.pull?.([...produces.map((type) => artifactPath(ctx.artifactsDir, type)), ...(verdict ? [outcomeFile] : []), ...(parkedQs ? [notes] : [])]);
       await broker.close(); // withdraw any question still open, so the log ends with the result

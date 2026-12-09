@@ -122,15 +122,6 @@ More a reminder than a question. Before a packaged app or a published Docker ima
 
 My Pick: let's talk about this in more detail as later i want to also monetize this app somehow
 
-### 15. When a resumed run fails, should Retry remember your answers?
-
-A run asked you something, you answered, it carried on, and then it failed. Today **Retry** starts that step from scratch, and you answer everything again.
-
-- **a.** Keep it.
-- **b.** **Retry** keeps your answers and carries on from there. If the old session is gone, it starts over with your answers as notes.
-
-**Claude's pick: b.** Answering the same questions twice is annoying. More: [[#Run engine open questions]] item 1.
-My Pick: b
 ### 17. Two small things about manual steps
 
 A manual step is one a person does by hand, then marks **Done** or **Not done**. This one takes two yes-or-no answers, like "17 yes yes".
@@ -567,7 +558,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
 11. **The page cannot discard one parked run by its id.**
 12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
-13. **A resumed run that then fails for another reason goes to the *run failed* gate**, and a person's Retry starts fresh without the answers, so they answer again.
 15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
 16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
@@ -584,12 +574,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 29. **`host.json` is now written by rename** (`publish` in `cli/src/pin.ts`). On Windows a rename refused by a handle opened without share-delete (an antivirus scan) throws inside `watchStop`'s unguarded interval and crashes the host; `save()` has the same exposure for `state.json`. Catch and retry the write, or guard the interval (see item 16).
 30. **The new screens have not been seen in a browser:** **Stop this run**, **Pause** and **Resume**, the queued banner, a manual step's **Done** and **Not done** on the runs page, **History** with **View** and **Restore**, the inspector's new groups and the **Runs at once** field. They pass typecheck, lint and unit tests only. Check them against a copy of the data folder until the branch is merged ([[Run Engine Gaps Handoff#Merging]]).
 31. **A recipe that uses a library skill still fails its check when the database cannot open.** The check reads the skill from the database (`installedDir` in `cli/src/library.ts`) and nothing catches the error, so Save answers 500 for such a recipe, though one without a library skill saves with a warning. It needs a broken database and a library skill at once, and the draft stays in the editor.
-
-### Run engine open questions
-
-A ruling from the build, set aside on 2026-12-07 as yours to decide. It is in [[Run Engine Gaps Handoff#Rulings made on your behalf]].
-
-1. **Should Retry keep the answers after a resumed run fails?** Ruling 12; the answer settles item 13. Today, when a resumed run fails and is not retried automatically, the *run failed* gate opens, and **Retry** starts the step fresh without the answers, so the person answers again. That includes a resumed run the person ended with **Stop this run**. The alternative is for **Retry** to resume the parked run again with the answers it already has (the Retry decision's `run_failed` branch in `advance`, `core/src/flow/engine.ts`, would pass on the failed run's `resumes`). Claude would keep the answers. Where resuming is what broke, as when the forked session has gone (item 8), the retry could replay with the notes instead of forking.
 
 ## Real runs
 

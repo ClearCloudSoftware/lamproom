@@ -411,6 +411,13 @@ test('a rework above a parked step discards its parked run', () => {
   assert.deepEqual([lint?.wasted, !!lint?.parked, state.steps.lint], [true, true, undefined]);
 });
 
+test('Retry at the run failed gate of a resumed run keeps the answers; a run that resumed nothing starts fresh', () => {
+  const { state } = play(ab, [{ end: 'a', parked }, { type: 'answered', run: 1, answers: { colour: 'red' } }, { end: 'a', error: 'boom' }, { type: 'decide', step: 'a', decision: 'retry' }]);
+  assert.equal(state.runs.at(-1)?.resumes, 1);
+  const plain = play(ab, [{ end: 'a', error: 'boom' }, { type: 'decide', step: 'a', decision: 'retry' }]);
+  assert.equal(plain.state.runs.at(-1)?.resumes, undefined);
+});
+
 test('a transient failure of a resumed run retries it as a resume of the same parked run', () => {
   const { state } = play(ab, [{ end: 'a', parked }, { type: 'answered', run: 1, answers: { colour: 'red' } }, busy]);
   assert.deepEqual([state.runs.at(-1)?.retry, state.runs.at(-1)?.resumes], [1, 1]);

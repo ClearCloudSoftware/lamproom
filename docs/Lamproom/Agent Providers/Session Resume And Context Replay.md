@@ -55,11 +55,13 @@ Claude's call (D4), open to Alex's review. The run that picks up a parked one (`
 | Where the parked run ran | Resume | Why |
 |---|---|---|
 | This machine (Trusted), with a session id | Fork: `resume = { sessionId, fork: true }`, when the provider has `resume_fork` | The session file is still there |
-| An OpenSandbox box, with a session id | The same fork, in the box | The box keeps the session while it lives (the box lasts 24 hours unattended; a fork after that fails, with no replay as a fallback) |
+| An OpenSandbox box, with a session id | The same fork, in the box | The box keeps the session while it lives (the box lasts 24 hours unattended; once it has expired, the connection fails before any step starts, so no replay can follow) |
 | A Docker container (`runtime: docker`) | Context replay: a fresh run | The container, and the session with it, is gone |
 | Any run with no session id recorded | Context replay | Nothing to fork |
 
 The session id is the one `agent.sessionId` resolved while the parked run ran; it is saved on the run's `parked` record. A fork's prompt is the answers, the output paths and the closing line. A replay's prompt is the whole task, a pointer to the notes the agent wrote to `.parked/<NNN>-<step>.md`, and the answers, so the replay does carry the requires and produces paths. Recalled memory goes into a replay's prompt as in any run; a fork's prompt leaves it out, since the session already had it. The resumed run takes a slot in the run queue like any other. Context replay is the fallback the design names, and here it is the only path in Docker, because nothing keeps the session.
+
+A person's **Retry** at the *run failed* gate of a resumed run resumes the same parked run again, so it forks with the answers it already has, and a note typed with the Retry is added to the fork's prompt (a replay's prompt carries it already). If the session is gone, the fork's CLI ends before it starts a session, with an error that is not a transient one. The host then prints `-- <step>: its earlier session is gone; it starts over with your answers`, writes a `replay` line to the step's log and launches once more, in the same run, as a replay: no new run and no gate. Not checked against a real Claude or OpenCode: that a fork of a missing session ends before its init event. If either sends init first, the check needs a second clue.
 
 Not checked: that a real Claude or OpenCode parks and resumes as the scripted ones do, and what a Claude run costs after a forked resume, which may include the parked session's earlier turns ([[Cost And Control Open Questions]] #16).
 

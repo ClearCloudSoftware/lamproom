@@ -265,7 +265,7 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
     if (event.decision === 'approve') complete(event.step, 'pass', event.note);
     else if (event.decision === 'reject') complete(event.step, 'fail', event.note);
     else if (event.decision === 'fail') failFlow();
-    else if (inst.gate.kind === 'run_failed') startRun(event.step, inst.attempts, inst.inputs, event.note ?? inst.note); // the same attempt
+    else if (inst.gate.kind === 'run_failed') startRun(event.step, inst.attempts, inst.inputs, event.note ?? inst.note, { resumes: s.runs.findLast((r) => r.step === event.step)?.resumes }); // the same attempt, still carrying the answers it was given
     else if (inst.gate.kind === 'escalation') {
       // One more attempt, past max_attempts, with the evidence the gate showed.
       redo(event.step, [...def(event.step).requires, ...inst.gate.evidence], inst.attempts + 1, event.note ?? inst.gate.note);
