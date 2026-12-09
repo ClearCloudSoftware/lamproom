@@ -2480,6 +2480,62 @@ test("a box from another image gets graphify's report but not Serena", async (t)
   assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, true]); // lr-serena is only in lamproom's own image
 });
 
+test("a run in a task's worktree reads the base repo's maps; a subfolder that is no worktree gets none", async () => {
+  const s = setup(ONE_BUILD);
+  const proj = gitProj(s.base);
+  builtMaps(s.base);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  const spec = s.script.specs[0];
+  const wt = join(proj, '.lamproom', 'worktrees', 'task-t1');
+  assert.deepEqual([hasSerena(spec), hasMap(spec)], [true, true]);
+  assert.deepEqual(spec.tools?.find((t) => t.name === 'serena')?.args?.slice(6, 8), ['--project', proj]); // the base, not the worktree
+  assert.match(spec.prompt.preamble, new RegExp(`${proj}/\\.lamproom/knowledge/graphify-out/GRAPH_REPORT\\.md`));
+  assert.ok(spec.prompt.preamble.includes(`This is the main checkout's map, read only. Your task's edits are in ${wt} and are not in it. Edit files only under ${wt}.`), spec.prompt.preamble);
+
+  const sub = setup(ONE_BUILD);
+  mkdirSync(join(sub.base, 'proj', 'sub'));
+  builtMaps(sub.base);
+  assert.equal(await runFlow(['--folder', 'proj/sub', '--task', 'task.md', 'flow.yaml'], sub.deps), 0, sub.err.join('\n'));
+  assert.deepEqual([hasSerena(sub.script.specs[0]), hasMap(sub.script.specs[0])], [false, false]);
+
+  // the folder that holds the worktrees is no worktree
+  const root = setup(ONE_BUILD);
+  const rp = gitProj(root.base);
+  builtMaps(root.base);
+  mkdirSync(join(rp, '.lamproom', 'worktrees'), { recursive: true });
+  assert.equal(await runFlow(['--folder', 'proj/.lamproom/worktrees', '--task', 'task.md', 'flow.yaml'], root.deps), 0, root.err.join('\n'));
+  assert.deepEqual([hasSerena(root.script.specs[0]), hasMap(root.script.specs[0])], [false, false]);
+
+  for (const ended of ['failed', 'none'] as const) {
+    const f = setup(ONE_BUILD);
+    gitProj(f.base);
+    builtMaps(f.base, ended);
+    assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], f.deps), 0, f.err.join('\n'));
+    assert.deepEqual([hasSerena(f.script.specs[0]), hasMap(f.script.specs[0])], [false, false], ended);
+  }
+});
+
+test("a worktree run in a Normal project's box mounts the base repo's maps read-only, and gets graphify's report but not Serena", async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'x');
+  const s = setup(ONE_BUILD.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`));
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  const mounts: unknown[] = [];
+  s.deps.dockerExecHost = (profile) => (mounts.push(profile.mounts), { ...hostExecHost, id: 'container' });
+  const proj = gitProj(s.base);
+  builtMaps(s.base);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, true]);
+  const maps = join(proj, '.lamproom', 'knowledge');
+  assert.ok(mounts.length > 0 && mounts.every((m) => (m as Array<{ source: string; readOnly?: boolean }>).some((x) => x.source === maps && x.readOnly === true)), JSON.stringify(mounts));
+});
+
+test("a docker box mounts the maps it is given read-only", () => {
+  const mounts = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', '/runs', undefined, undefined, '/repo/.lamproom/knowledge')({}).profile?.mounts;
+  assert.deepEqual(mounts, [{ source: '/art', target: '/art' }, { source: '/repo/.lamproom/knowledge', target: '/repo/.lamproom/knowledge', readOnly: true }]);
+});
+
 // --- project memory
 
 const VITEST = '- Tests use vitest, run with pnpm test';

@@ -363,7 +363,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       rmSync(hostFile, { force: true }); // ponytail: only this process has written it so far, so no pid check
       return 2;
     }
-    return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(capped!.cap && { project: capped!.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
+    return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(maps.mount && { mapsDir: maps.mount }), ...(capped!.cap && { project: capped!.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
   } finally {
     releaseLock(lockPath);
     await proxy?.close();
@@ -422,28 +422,40 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
 }
 
 /**
- * The project's built maps for its agents: Serena as an MCP server and a line pointing at graphify's report. Only for a
- * run in the repo's own folder (a task worktree or a subfolder has no index of its own, and a box sees only its folder)
- * on this machine or in a Docker box; an OpenSandbox box holds the last commit, which never has `.lamproom/`.
+ * The project's built maps for its agents: Serena as an MCP server and a line pointing at graphify's report. For a run in
+ * the repo's own folder, or in a task worktree of it (the base repo's maps, read only: they miss the task's edits), on
+ * this machine or in a Docker box; a subfolder has no index of its own, and an OpenSandbox box holds the last commit,
+ * which never has `.lamproom/`. A worktree's Docker box gets only graphify's report, through `mount`, the maps folder to
+ * mount read-only: Serena there would need the base checkout's files, untracked `.env` files too.
  * Only what Lamproom's last build made counts: none when that build failed, or when git tracks anything under
  * `.lamproom/` (the repo shipped it). Serena not in a box from an image other than Lamproom's own, and not when a `project.local.yml` would override Lamproom's project file,
  * which could hand agents its shell and editing tools, pre-approved as every injected server is.
  */
-function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { serena?: ReturnType<typeof serenaTool>; line?: string } {
+function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { serena?: ReturnType<typeof serenaTool>; line?: string; mount?: string } {
   const { kn, commit } = iso.knowledge;
   const tier = iso.isolation.tier;
-  if (config.folder !== iso.repoPath || tier === 'opensandbox' || !iso.knowledge.built) return {};
+  const worktree = inWorktree(iso.repoPath, config.folder);
+  if ((config.folder !== iso.repoPath && !worktree) || tier === 'opensandbox' || !iso.knowledge.built) return {};
   const tracked = hostGit(iso.repoPath, iso.repoPath, ['ls-files', '--', '.lamproom']);
   // Not a git repo: nothing can be tracked. A git Lamproom refuses to run in, or that fails: nothing is trusted.
   if ('refused' in tracked ? existsSync(join(iso.repoPath, '.git')) : tracked.status !== 0 || tracked.stdout.trim()) return {};
   const where = tier === 'host' ? 'host' : 'box';
   const yml = join(iso.repoPath, SERENA_PROJECT);
   // lr-serena exists only in Lamproom's own image; a box from another image gets the report alone
-  const serenaOk = (where === 'host' || iso.sandbox?.image === boxImage()) && isFile(yml) && /^read_only: true$/m.test(readFileSync(yml, 'utf8')) && !existsSync(join(iso.repoPath, KNOWLEDGE_DIR, 'serena', 'project.local.yml'));
+  const serenaOk = (where === 'host' || (!worktree && iso.sandbox?.image === boxImage())) && isFile(yml) && /^read_only: true$/m.test(readFileSync(yml, 'utf8')) && !existsSync(join(iso.repoPath, KNOWLEDGE_DIR, 'serena', 'project.local.yml'));
+  const report = kn.graphify && isFile(join(iso.repoPath, GRAPH_REPORT));
   return {
     ...(kn.serena && serenaOk && { serena: serenaTool(where, iso.repoPath, where === 'host' ? writeSerenaConfig(dataDir) : '', process.env) }),
-    ...(kn.graphify && isFile(join(iso.repoPath, GRAPH_REPORT)) && { line: graphifyLine(iso.repoPath, commit) }),
+    ...(report && { line: graphifyLine(iso.repoPath, commit, worktree ? config.folder : undefined) }),
+    ...(report && worktree && where === 'box' && { mount: join(iso.repoPath, KNOWLEDGE_DIR) }),
   };
+}
+
+/** True for a folder below `<repo>/.lamproom/worktrees`, where a task's worktree is; not that folder itself, nor one reached through a link. */
+function inWorktree(repoPath: string, folder: string): boolean {
+  const all = join(repoPath, '.lamproom', 'worktrees');
+  // `folder` is a real path: a link in the way of `all` makes it differ from `all`, and the folder is then not trusted
+  return folder !== all && inside(all, folder) && isDir(all) && realpathSync.native(all) === all;
 }
 
 const NO_ONE = 'this project is Trusted, so agents ask before edits and shell commands, and no one can answer here; run it in a terminal or from the runs page';
@@ -887,7 +899,9 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     // A new budget goes into the pin, for the next resume.
     const pin = given.budget === undefined ? text! : JSON.stringify({ ...pinned, config }, null, 2) + '\n';
     if (pin !== text) writePin(dataDir, runDir, pin);
-    return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
+    // The maps a worktree's box reads are the base repo's, as they are now: the pin holds the agents' line, not the mount.
+    const mapsDir = config.sandbox?.runtime === 'docker' ? knowledgeFor(now, config, dataDir).mount : undefined;
+    return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(mapsDir && { mapsDir }),...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
   } finally {
     releaseLock(lockPath);
     await proxy?.close();
@@ -931,14 +945,15 @@ const BOX_SECONDS = 86_400;
  * Each step's box: the folder (its cwd) and the artifacts read-write, `mounts` read-only; only agents go online.
  * The git dir of the project's repo at `repoPath` (its worktrees' too) is mounted read-only over the folder:
  * Lamproom's own git calls on this machine use only it (`hostGit`), and would run a hook or `core.fsmonitor` a box
- * wrote there. Flows commit on the host (workspace-git.ts), never in a box.
+ * wrote there. Flows commit on the host (workspace-git.ts), never in a box. `maps`: a task worktree's run also reads the
+ * base repo's maps folder, read-only (the worktree is a folder of its own, outside it).
  * Lamproom's data folder (`dataDir`) and the runs folder (`runsDir`) are hidden from every box, wherever the cwd or a mount
  * brings them in (a project on Lamproom's own repo holds both): the data folder holds the API key and `secrets.json`, the
  * runs folder every run's logs, questions and answers, and a paused run's `flow.json`. A box needs nothing from either.
  * With the run's `proxy`, an agent box joins its network, reaches only `sb.egress` and the model APIs through it, and
  * gets the credentials' fakes in place of their names; a check box stays offline either way.
  */
-export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy, makeHost = dockerExecHost): NonNullable<ExecContext['sandbox']> => {
+export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy, makeHost = dockerExecHost, maps?: string): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
   const hide = [...new Set([dataDir, runsDir].flatMap((p) => [p, existsSync(p) ? realpathSync.native(p) : p]))]; // native: on-disk case, as mounts are
@@ -948,7 +963,7 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       image: sb.image,
       egressAllow: online && proxy ? sb.egress : [],
       ...(sb.limits && { limits: sb.limits }),
-      mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
+      mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : []), ...(maps ? [maps] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
       env: online ? sb.env.filter((k) => !proxy || !Object.hasOwn(CREDENTIALS, k)) : [], // names: the exec host reads the values, so the step log holds none
@@ -982,6 +997,8 @@ interface Drive {
   dataDir: string;
   /** The top folder of the run's project's repo. */
   repoPath: string;
+  /** A task worktree's Docker box: the base repo's maps folder, mounted read-only. */
+  mapsDir?: string;
   /** Its project's monthly cap; none when the project has none, or the run goes past it (`--over-project-budget`). */
   project?: ProjectCap;
 }
@@ -1100,7 +1117,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     onInterrupt: () => interrupt(), // Ctrl+C at an agent's question
     temps,
     opencodeConfig: opencodeConfigFor(d.dataDir),
-    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy, deps.dockerExecHost) }),
+    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy, deps.dockerExecHost, d.mapsDir) }),
     ...(d.box && {
       sandbox: ({ tmpDir, mounts }) => d.box!.exec({ ...(tmpDir && { tmpDir }), ...(mounts && { mounts }), push: () => pushable(d.artifactsDir, producing) }),
       pull: (files) => d.box!.pullFiles(files),

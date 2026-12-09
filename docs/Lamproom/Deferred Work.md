@@ -101,18 +101,6 @@ My Pick: a
 
 My Pick: b
 
-### 7. Agents working on a task don't get the maps
-
-Lamproom builds two maps of each repo, a knowledge graph and a code index, so agents can find their way around. But most real work happens in a task's own copy of the repo (a worktree), and agents there get neither map.
-
-- **a.** Let them use the main repo's maps, read-only. The maps miss the task's own new edits, but they're close enough.
-- **b.** Build fresh maps for every task's copy. Always current, but slow and heavy.
-- **c.** Leave it.
-
-**Claude's pick: a.** A slightly old map beats no map. More: [[#Knowledge assets]] (D-9).
-
-My Pick:  a
-
 ### 10. When does draft mode end?
 
 Draft mode runs every AI step on free models, so trying Lamproom out costs nothing. It was always meant to be temporary.
@@ -348,7 +336,8 @@ The final review declined to judge these. I left each as it is.
 
 From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open to your review*; m-numbers to its *Review*.
 
-- **Agents in a task worktree get neither map** (decision 6). Waiting on D-9. Most real work runs in a worktree, so this limits the value of the feature most.
+- **A rebuild of the base repo's maps can delete them while a worktree run reads them.** A build starts by deleting `.lamproom/knowledge/` and takes the lock of the base folder, not the worktree's, so a scheduled or manual rebuild during a task's run leaves its agents with a missing or half-written map until the build ends. Accepted for now. Better: `dueBuild` skips while a run holds a worktree lock under the repo, or the build writes to a new folder and swaps it in.
+- **Serena is not offered in a Docker box for a worktree run.** Serena in a box needs the base checkout's source files, and mounting the checkout would show a sandboxed agent its untracked files, `.env` included (a worktree holds only tracked files). A worktree run in a box gets graphify's report only, through a read-only mount; a Trusted worktree run gets both. Better: mount a read-only `git archive` of the base commit and point Serena at that. `knowledgeFor` in `packages/cli/src/flow-run.ts`.
 - **A file a run makes appear between a Trusted build's delete of `.lamproom/knowledge` and its write could still steer the write** (review m1), a scheduled build included. A symlink at `.lamproom` or at `.lamproom/knowledge` is covered: runs refuse the first, and the build deletes the second. Runs also refuse the maps when git tracks anything under `.lamproom/`, but the build itself doesn't check.
 - **A Serena index outlives turning Serena off, only when both maps are off.** With either map on, the next build deletes the whole folder, so the index goes. With both off no build runs, so the files stay in `.lamproom/knowledge/` until removed by hand; runs stop getting Serena at once.
 

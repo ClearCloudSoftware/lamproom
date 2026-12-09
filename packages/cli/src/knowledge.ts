@@ -84,6 +84,7 @@ export function serenaTool(where: 'host' | 'box', repoPath: string, serenaHome: 
     : { name: 'serena', command: '/usr/local/bin/lr-serena', args: SERENA_SERVE(repoPath), env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp' } };
 }
 
-/** What an agent is told about graphify's map. */
-export const graphifyLine = (repoPath: string, commit: string | null | undefined) =>
-  `Lamproom's map of this repo's code (graphify, built at ${commit ? commit.slice(0, 7) : 'an unknown commit'}; it may be older than the code): ${repoPath}/${GRAPH_REPORT}, with graph.json beside it.`;
+/** What an agent is told about graphify's map; in a task's `worktree`, that it is the main checkout's. */
+export const graphifyLine = (repoPath: string, commit: string | null | undefined, worktree?: string) =>
+  `Lamproom's map of this repo's code (graphify, built at ${commit ? commit.slice(0, 7) : 'an unknown commit'}; it may be older than the code): ${repoPath}/${GRAPH_REPORT}, with graph.json beside it.` +
+  (worktree ? ` This is the main checkout's map, read only. Your task's edits are in ${worktree} and are not in it. Edit files only under ${worktree}.` : '');

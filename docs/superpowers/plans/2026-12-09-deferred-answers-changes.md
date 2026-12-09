@@ -33,3 +33,7 @@ The repo analyst now runs for $0 when you have approved a local (Ollama) model o
 ## B5
 
 The new-project wizard's review step shows what the analysis will cost next to a checkbox, *analyse the repo after cloning*, ticked by default. If you have approved a local or free model, it says the analysis is free and names the model; if not, it says the analysis costs up to the analyst's budget and links to where you approve a free model first. Unticked, the clone skips the analysis, and the project page has an **Analyse** button. The project page and Internal steps settings say the same.
+
+## B6
+
+A run in a task's worktree now gets the main repo's maps, read only. On this machine the agent gets Serena and graphify's report; in a Docker box it gets the report only. The agent is told the map is the main checkout's, that it misses the task's edits, and to edit files only in the task's worktree.
