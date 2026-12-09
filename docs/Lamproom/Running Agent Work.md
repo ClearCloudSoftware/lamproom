@@ -323,7 +323,7 @@ To run a flow from the terminal, follow these steps:
    pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>
    ```
 
-2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Open the app once to seed the *Scratch* project and use `--folder data/scratch`, or add your own repo with **New project** or `pnpm lr-project add <repo folder>`. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
+2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Add your repo with **New project**, or `pnpm lr-project add <repo folder>`. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
 
 3. Start the run in that folder, with a task file. `--workspace <task id>` works in that task's own worktree and branch instead of the folder itself:
 

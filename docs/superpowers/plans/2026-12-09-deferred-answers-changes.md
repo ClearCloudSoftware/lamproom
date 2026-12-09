@@ -13,3 +13,7 @@ Lamproom's own git commands (landing a task, updating a workspace from its base 
 ## A3
 
 Quitting the desktop app while runs are going now shows a dialog that lists what is still running (flow, project folder and status; up to six, then "and N more"). Choose **Stop them and quit**, or **Cancel** to keep the app and its window open. Closing the window asks the same way. With no runs going, it quits at once. `pnpm dev` has no dialog: stopping the server leaves its runs going.
+
+## B1
+
+Lamproom no longer makes a Scratch project the first time you open it. Add your own repo with **New project**, or `pnpm lr-project add <repo folder>`. A Scratch project already on your machine stays until you remove it, and its folder `<data>/scratch` stays on disk.

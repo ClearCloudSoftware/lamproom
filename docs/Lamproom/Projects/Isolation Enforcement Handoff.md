@@ -75,8 +75,6 @@ A **Normal** project, which is the default for a new Software project, now runs 
 
 A **Trusted** project needs none of this: its runs work on your machine with your `claude` login. Start them from the runs page or a terminal, so there is someone to answer the agents' questions. An **Untrusted** project needs a Linux host with gVisor (`runsc`); on a Mac it is always refused.
 
-The sample **Scratch** project is seeded as Trusted on a fresh install. An existing install keeps its Scratch project as it is.
-
 ## Fixed: the .git escape
 
 **A boxed agent could get Lamproom's own git calls on your machine to run its git config. That is fixed. Your own git, run in the same folders, is not covered: see [[#What it does not cover]].**
@@ -237,7 +235,7 @@ These are the decisions taken while building, in the order they were made. They 
 | 18 | Writes to the run's own output folder don't ask | They are Lamproom's files; asking nudged you toward "every file edit" | None |
 | 19 | A Trusted run with agent steps and no one to answer is refused; a failed question logs "no one could be asked" | Otherwise every edit was denied silently while the run spent budget | Trusted runs in CI need `--page` |
 | 20 | A Resume refused from the page shows lr-run-flow's reason | It returned ok and nothing happened | None |
-| 21 | The sample Scratch project is seeded as Trusted, for new installs only | Lamproom writes that repo itself, and a fresh install's first run would need Docker, the image and a token | A fresh install's sample runs ask before edits instead of running boxed |
+| 21 | Removed 2026-12-09: Lamproom no longer makes a Scratch project | | |
 | 22 | Small fixes before merge: `git` or a package manager followed by a flag saves no rule; the package-manager check ignores case; the flow designer no longer says "the flow has no sandbox" | A bare `git` or `npm` rule allowed `git -c core.fsmonitor=…` or `npm install` | None |
 | 23 | A test-only hook `RunDeps.canAsk`; the no-one-to-answer refusal applies only to flows with agent steps; Ctrl+C at a question isn't logged as "no one could be asked" | Shell steps never ask, and Ctrl+C is your own choice | None |
 | 24 | The `.git` escape is fixed by never letting Lamproom's git use a git dir outside the repo's real one, found without running git, instead of a `-c` blocklist | A git dir the box controls controls all of git's config | A repo whose `<repo>/.git` is a file or a link is refused |

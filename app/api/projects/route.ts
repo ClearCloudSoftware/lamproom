@@ -4,17 +4,16 @@ import { analysisView } from '../../../packages/cli/src/analysis-run.ts';
 import { slackProblems } from '../../../packages/cli/src/escalation.ts';
 import { listRuns } from '../../../packages/cli/src/flow-logs.ts';
 import { knowledgeView } from '../../../packages/cli/src/knowledge-run.ts';
-import { createProject, readProjects, seedOnce, viewProjects } from '../../../packages/cli/src/projects.ts';
+import { createProject, readProjects, viewProjects } from '../../../packages/cli/src/projects.ts';
 import { readAppSettings } from '../../../packages/cli/src/app-settings.ts';
 import type { Overrides } from '../../../packages/cli/src/settings.ts';
 import { body, dataDir, flowsDir, refused, runsDir } from '../flows/local.ts';
 
-/** Every project, with its runs counted by status and the last seven days' spend. The first call seeds one. */
+/** Every project, with its runs counted by status and the last seven days' spend. */
 export async function GET(request: Request) {
   await connection(); // the list is read on every request, never at build time
   const no = refused(request);
   if (no) return no;
-  seedOnce(dataDir(), flowsDir());
   const runs = runsDir();
   const summaries = listRuns(runs);
   const byName = new Map(summaries.map((s) => [s.name, s])); // each run is read once per poll, by listRuns

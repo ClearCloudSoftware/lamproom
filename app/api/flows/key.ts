@@ -3,7 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-/** `LAMPROOM_DATA_DIR`, else `data/` in the app's folder: the project list, and the seeded scratch repo. */
+/** `LAMPROOM_DATA_DIR`, else `data/` in the app's folder: the project list. */
 export const dataDir = () => (process.env.LAMPROOM_DATA_DIR ? resolve(process.env.LAMPROOM_DATA_DIR) : join(process.cwd(), 'data'));
 
 /**

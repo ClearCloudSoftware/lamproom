@@ -73,8 +73,8 @@ pnpm lr-run-flow --check flows/review-loop.yaml
 pnpm lr-run-flow --folder <repo> --task <task.md> flows/review-loop.yaml
 ```
 
-The folder must be in a Lamproom project's repo, and a run outside every project is refused. Open the app once for
-the seeded *Scratch* project (`--folder data/scratch`), or add your repo with **New project**. A project's monthly cap
+The folder must be in a Lamproom project's repo, and a run outside every project is refused. Add your repo with
+**New project**, or `pnpm lr-project add <repo folder>`. A project's monthly cap
 stops a run once its runs have spent it; on an *ask me first* project, add `--over-project-budget` to run anyway.
 
 A valid flow prints `-- flow ok: 2 steps, starting at implement`. Each run writes its state, logs, and a pinned copy of

@@ -10,7 +10,7 @@ import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
 import { getImport, listTasks, openDb, recordImport, upsertTasks } from '../src/storage.ts';
-import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, seedOnce, slugify, updateProject, viewProjects } from '../src/projects.ts';
+import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
@@ -190,21 +190,6 @@ test('a project with a run still going is not removed; paused, ended and other r
   assert.ok(readProjects(data).some((x) => x.id === p.id));
   assert.equal(removeProject(data, p.id, [run('paused'), run('done'), run('running', temp())]).ok, true);
   assert.deepEqual(readProjects(data), []);
-});
-
-test('the first look seeds a scratch project with a commit and a passing check, once', () => {
-  const data = temp();
-  const lib = flows();
-  seedOnce(data, lib);
-  const [p] = readProjects(data);
-  assert.deepEqual([p.name, p.slug, p.repoPath, p.defaultFlow], ['Scratch', 'scratch', join(data, 'scratch'), 'delivery']);
-  assert.deepEqual(p.overrides, { trust: 'trusted' }); // Lamproom wrote it, so its sample runs work on this machine
-  assert.equal(spawnSync('git', ['rev-list', '--count', 'HEAD'], { cwd: p.repoPath, encoding: 'utf8' }).stdout.trim(), '1');
-  assert.equal(viewProjects([p], [], lib, APP_DEFAULTS)[0].checkCommand, 'node --test');
-  assert.equal(spawnSync('node', ['--test'], { cwd: p.repoPath }).status, 0);
-  removeProject(data, p.id, []);
-  seedOnce(data, lib);
-  assert.deepEqual(readProjects(data), []); // removing the seed does not bring it back
 });
 
 test("a record with an unknown type is listed with a problem, on the app's settings", () => {

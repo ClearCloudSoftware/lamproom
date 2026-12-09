@@ -135,17 +135,6 @@ On a big repo, the wizard waits while the code index builds, for up to 20 minute
 **Claude's pick: a.** Nobody wants to stare at a spinner. More: [[#Knowledge assets]] (D-10).
 My Pick: a
 
-### 9. The Scratch project downloads tools by itself
-
-Scratch is the playground project Lamproom makes for you. Lamproom builds its maps on its own, which downloads a few tools from the internet once. It's free, but nobody asked for it, and it's only a playground.
-
-- **a.** Never build maps for Scratch.
-- **b.** Leave it.
-
-**Claude's pick: a.** A playground doesn't need maps. More: [[#Knowledge assets]] (D-11).
-
-My Pick: you can remove the scratch project
-
 ### 10. When does draft mode end?
 
 Draft mode runs every AI step on free models, so trying Lamproom out costs nothing. It was always meant to be temporary.
@@ -393,7 +382,6 @@ From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open
 
 - **Agents in a task worktree get neither map** (decision 6). Waiting on D-9. Most real work runs in a worktree, so this limits the value of the feature most.
 - **The wizard can wait minutes** on a large repo's Serena index (decision 4). Waiting on D-10. The build's shell step stops at 20 minutes.
-- **The seeded *Scratch* project gets built on its own.** Waiting on D-11. It is a Trusted Software project, so the scheduler's first pass builds its maps on this machine, which downloads graphify, Serena and its language servers through `uvx` once. Free, but it uses the network.
 - **A file a run makes appear between a Trusted build's delete of `.lamproom/knowledge` and its write could still steer the write** (review m1), a scheduled build included. A symlink at `.lamproom` or at `.lamproom/knowledge` is covered: runs refuse the first, and the build deletes the second. Runs also refuse the maps when git tracks anything under `.lamproom/`, but the build itself doesn't check.
 - **A Serena index outlives turning Serena off, only when both maps are off.** With either map on, the next build deletes the whole folder, so the index goes. With both off no build runs, so the files stay in `.lamproom/knowledge/` until removed by hand; runs stop getting Serena at once.
 
@@ -780,7 +768,6 @@ Known limits:
 
 Minor findings from the branch's final review (2026-12-08), left for later:
 
-- **An early `lr-project add` means Scratch is never seeded.** The app seeds the Scratch project only while `projects.json` doesn't exist (`seedOnce`, `projects.ts`), and `add` creates that file. Step 2 of *Running Agent Work* still offers Scratch. Either `lr-project` seeds first, or step 2 says that only the app's first look makes Scratch.
 - **`add --check-command` is dropped without a word** when the repo's `.lamproom.yaml` doesn't parse, because `createProject` skips the write. `add` never prints the check command. It could print `-- check command: …` afterwards, as `set` does.
 - **`add` expands only `~/`.** `~\code\app` (cmd.exe) and a bare `~` are taken as folder names; `expandHome` (`config.ts`) handles all three.
 - **Wrong advice when a run's host dies while you answer.** You get `answerAsk`'s "start it with --page"; the paused run's `--resume` hint would be right.

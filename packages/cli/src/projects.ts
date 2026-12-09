@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { excludeLamproom, hostGit } from '@lamproom/adapters';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
@@ -324,33 +324,6 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[]): 
   forgetAll(dataDir, id, (db) => forgetProjectRows(db, id));
   writeProjects(dataDir, projects.filter((x) => x !== p));
   return { ok: true, value: p };
-}
-
-// Plain git: the scratch repo is one Lamproom makes here, before any run.
-const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=Lamproom', '-c', 'user.email=lamproom@localhost', ...args], { cwd, encoding: 'utf8', windowsHide: true });
-
-/**
- * The first time Lamproom looks for projects, it makes one so there is something to run: a scratch repo in the
- * data folder, committed once so worktrees can branch from it, with a test its check command runs. Never again,
- * even once every project is removed.
- */
-export function seedOnce(dataDir: string, flowsDir: string) {
-  if (isFile(fileOf(dataDir))) return;
-  writeProjects(dataDir, []);
-  const repo = join(dataDir, 'scratch');
-  if (isDir(join(repo, '.git'))) return; // a seed left from before projects.json was deleted: not made twice
-  mkdirSync(repo, { recursive: true });
-  const files: Record<string, string> = {
-    'README.md': '# Scratch\n\nLamproom made this repo so a flow has somewhere to run. Break the test to watch a check fail.\n',
-    'package.json': '{ "type": "module" }\n',
-    'sum.js': 'export const sum = (a, b) => a + b;\n',
-    'sum.test.js': "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { sum } from './sum.js';\n\ntest('sum adds', () => assert.equal(sum(2, 3), 5));\n",
-    [PROJECT_FILE]: '# What a shell step with an empty `shell:` runs.\ncheck_command: node --test\n',
-  };
-  for (const [f, text] of Object.entries(files)) writeFileSync(join(repo, f), text);
-  if (git(repo, 'init', '-q', '-b', 'main').status !== 0 || git(repo, 'add', '.').status !== 0 || git(repo, 'commit', '-q', '-m', 'Scratch repo for Lamproom').status !== 0) return;
-  // Lamproom wrote this repo itself, so its runs work on this machine, asking before agents' edits and commands.
-  createProject(dataDir, flowsDir, { name: 'Scratch', repoPath: repo, type: 'software', overrides: { trust: 'trusted' } });
 }
 
 /** A project as the projects page shows it: its runs counted by status and what they cost in the last seven days. */
