@@ -464,11 +464,7 @@ export function execAi(
           onAnswer: (answers, batch) => {
             const qs = asked.get(batch) ?? [];
             closed(batch);
-            try {
-              ctx.keep?.(choicesOf(run.step, qs, answers));
-            } catch {
-              // the broker's reply to the agent must not wait on the record
-            }
+            ctx.keep?.(choicesOf(run.step, qs, answers)); // choicesOf never throws
             quietly('answer', { batch, answers });
           },
           onWithdrawn: (batch, shown) => {

@@ -688,6 +688,7 @@ test('execAi keeps the choices of each answered batch, and nothing of a withdraw
     answer: (_qs, signal) => (++calls < 3 ? Promise.resolve({ db: 'pg', name: 'x' }) : new Promise((resolve) => signal.addEventListener('abort', () => resolve({ db: 'pg' })))),
   });
   await execAi(aiConfig(s.folder), PLAN, [], s.ctx).ended;
+  assert.equal(calls, 3, 'the third batch reached the answerer, so it was on screen when the agent ended');
   assert.deepEqual(kept, [[{ step: 'plan', ask: 'db', text: 'Q: Which database? A: Postgres' }], []]); // a typed answer is no choice; a withdrawn batch is not kept
 });
 

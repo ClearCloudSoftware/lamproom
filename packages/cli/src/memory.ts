@@ -180,7 +180,13 @@ export interface Choice { step: string; ask: string; text: string }
 export function choicesOf(step: string, questions: Question[], answers: Answers): Choice[] {
   const parsed = QuestionsSchema.safeParse(questions);
   if (!parsed.success) return [];
-  return parsed.data.filter((q) => CHOICES.has(q.kind) && answers[q.id] != null).map((q) => ({ step, ask: q.id, text: `Q: ${q.prompt} A: ${answerText(q, answers[q.id])}` }));
+  // A question with id `note` is left out: that id marks a manual step's note, and an agent chooses its questions' ids.
+  // Never throws: it runs where the broker replies to an agent and where a parked answer is posted, and a Trusted agent writes answers.
+  try {
+    return parsed.data.filter((q) => q.id !== 'note' && CHOICES.has(q.kind) && answers[q.id] != null).map((q) => ({ step, ask: q.id, text: `Q: ${q.prompt} A: ${answerText(q, answers[q.id])}` }));
+  } catch {
+    return [];
+  }
 }
 
 /**
