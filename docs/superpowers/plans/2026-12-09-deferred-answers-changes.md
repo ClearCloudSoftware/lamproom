@@ -21,3 +21,7 @@ Lamproom no longer makes a Scratch project the first time you open it. Add your 
 ## B2
 
 On Windows, a new project starts Trusted, because Windows has no sandbox yet; before, every run of a new project there was refused until you switched it. The wizard shows Trusted as the project's own setting, you can still pick Normal, and a Windows project that is not Trusted shows a warning on the Sandbox page. Projects that already exist keep the trust they have.
+
+## B3
+
+The new-project wizard now finishes as soon as the clone is registered. The code maps build in the background, and the analysis starts after them; the project page's Knowledge card shows *building…* with the time it started. If Lamproom restarts during the build, press **Analyse** on the project page.

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FOLDER, FOLDER_RE, type ProjectType } from '../../../packages/cli/src/settings.ts';
 import { type AppView, cloneJobQuery, cloneLost, startClone, targetQuery } from '../api.ts';
-import { type Ctx, type Draft, fromLabel, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
+import { type Ctx, type Draft, effective, fromLabel, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
 import { NotCommitted, Warn } from '../settings-pages.tsx';
 import { Analysis } from '../analysis.tsx';
 import { Frame, type WizardState } from './wizard.tsx';
@@ -57,6 +57,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
   }, [job.data?.lines.length]);
 
   const s = summary(draft, ctx);
+  const kn = effective(draft, ctx, 'knowledge');
   const pr = problems(draft, ctx);
   const subAt = (id: PageId) => SETTING_PAGES.findIndex((x) => x.id === id);
   const src = (k: keyof typeof draft.ov) => (draft.ov[k] ? 'override' : fromLabel(ctx.base[k].from, type.name));
@@ -94,6 +95,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
               {done.repoPath} on <b>{done.baseBranch}</b> · {type.name}: {type.flows.join(', ')} · {s.trust}
             </span>
             <span>knowledge: {s.knowledge}</span>
+            {(kn.serena || kn.graphify) && <span className="text-muted-foreground">Knowledge is building in the background; the project page shows it.</span>}
             {j?.projectFile && <span className="text-muted-foreground">the repo&apos;s .lamproom.yaml holds the limits; Lamproom commits it on {done.baseBranch}, and the project page says if it could not</span>}
             <span className="text-muted-foreground">Next: accept the proposals below, or later on the project page.</span>
           </div>

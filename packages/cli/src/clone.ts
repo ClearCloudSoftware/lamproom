@@ -59,14 +59,15 @@ const fail = (status: 400 | 409, error: string) => ({ ok: false as const, status
 
 /**
  * What starts the repo analyst on a new project (`buildThenAnalyse`, which builds the knowledge assets first); `say`
- * adds a line to the clone's log. Its refusal is logged, never the clone's failure.
+ * adds a line to the clone's log. It runs after the job is done, so it can take minutes; its result line is added when
+ * it settles. Its refusal is logged, never the clone's failure.
  */
 export type Analyse = (project: Project, say: (line: string) => void) => Promise<{ ok: true; run: string } | { ok: false; error: string }>;
 
 /**
  * Checks everything a clone needs before it starts, then starts it; the job is returned at once and fills as git goes.
  * `quietMs`: how long git may say nothing before the clone is stopped and failed (a stalled network, a prompt).
- * `analyse`: run once the project is registered, before the job is done; none starts no analysis.
+ * `analyse`: started, not awaited, once the project is registered and the job is done; none starts no analysis.
  */
 export function startClone(dataDir: string, flowsDir: string, input: CloneInput, gh = 'gh', quietMs = 5 * 60_000, analyse?: Analyse): Result<CloneJob> {
   for (const [id, j] of jobs) if (j.finishedAt && Date.now() - j.finishedAt > KEEP_MS) jobs.delete(id);
@@ -156,14 +157,13 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
       ...(notCommitted ? [`-- .lamproom.yaml is not committed: ${notCommitted}`] : []),
       ...(!limits ? [] : wrote ? [`-- wrote .lamproom.yaml: sandbox limits ${limits}`] : ['-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why']),
     );
-    if (!analyse) return end({ phase: 'done', project: p });
+    end({ phase: 'done', project: p }); // the wizard stops here; the build and the analysis go on without it
+    if (!analyse) return;
     const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${r.error.split('\n')[0]}`);
-    void analyse(p, (line) => job.lines.push(line))
+    // detached; the async wrapper turns a synchronous throw into a rejection, and the catch keeps any rejection from reaching the server
+    void (async () => analyse(p, (line) => job.lines.push(line)))()
       .catch((e: Error) => ({ ok: false as const, error: e.message }))
-      .then((r) => {
-        job.lines.push(said(r));
-        end({ phase: 'done', project: p });
-      });
+      .then((r) => job.lines.push(said(r)));
   });
   return { ok: true, value: job };
 }

@@ -125,16 +125,6 @@ Lamproom builds two maps of each repo, a knowledge graph and a code index, so ag
 
 My Pick:  a
 
-### 8. The new-project wizard can keep you waiting for minutes
-
-On a big repo, the wizard waits while the code index builds, for up to 20 minutes.
-
-- **a.** Finish the wizard right away and build in the background. The project page shows the progress.
-- **b.** Keep waiting in the wizard.
-
-**Claude's pick: a.** Nobody wants to stare at a spinner. More: [[#Knowledge assets]] (D-10).
-My Pick: a
-
 ### 10. When does draft mode end?
 
 Draft mode runs every AI step on free models, so trying Lamproom out costs nothing. It was always meant to be temporary.
@@ -372,7 +362,6 @@ The final review declined to judge these. I left each as it is.
 From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open to your review*; m-numbers to its *Review*.
 
 - **Agents in a task worktree get neither map** (decision 6). Waiting on D-9. Most real work runs in a worktree, so this limits the value of the feature most.
-- **The wizard can wait minutes** on a large repo's Serena index (decision 4). Waiting on D-10. The build's shell step stops at 20 minutes.
 - **A file a run makes appear between a Trusted build's delete of `.lamproom/knowledge` and its write could still steer the write** (review m1), a scheduled build included. A symlink at `.lamproom` or at `.lamproom/knowledge` is covered: runs refuse the first, and the build deletes the second. Runs also refuse the maps when git tracks anything under `.lamproom/`, but the build itself doesn't check.
 - **A Serena index outlives turning Serena off, only when both maps are off.** With either map on, the next build deletes the whole folder, so the index goes. With both off no build runs, so the files stay in `.lamproom/knowledge/` until removed by hand; runs stop getting Serena at once.
 

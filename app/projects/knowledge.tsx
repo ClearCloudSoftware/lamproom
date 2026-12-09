@@ -39,7 +39,7 @@ export function Knowledge({ projectId }: { projectId: string }) {
   let line;
   if (k.status === 'off') line = <span className={small}>off; turn Serena or graphify on in the project settings</span>;
   else if (k.status === 'never') line = <span className={small}>never built; builds in the project’s sandbox, free</span>;
-  else if (k.status === 'building') line = <span className="text-xs">building…</span>;
+  else if (k.status === 'building') line = <span className="text-xs">building…{k.run && ` started ${when(k.run)}`}</span>;
   else if (k.status === 'failed') line = <Warn>build failed: {k.error}</Warn>;
   else
     line = (
