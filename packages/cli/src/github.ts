@@ -4,6 +4,9 @@
  * never through a shell, and a name from a request is checked before it becomes one of them.
  */
 import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export type GhStatus =
   | { state: 'connected'; login: string; accounts: string[] }
@@ -27,9 +30,9 @@ const GH_ENV = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' }
 /** What a `gh` call said, in `spawnSync`'s shape: `error` only when gh could not run or did not finish; a death by a signal is a null status. */
 type Ran = { status: number | null; stdout: string; stderr: string; error?: Error };
 /** Runs `gh` without blocking the server: a non-zero exit is a status, not an error. */
-const runAsync = (gh: string, args: string[], timeout = 30_000): Promise<Ran> =>
+const runAsync = (gh: string, args: string[], timeout = 30_000, cwd?: string): Promise<Ran> =>
   new Promise((done) =>
-    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV(), windowsHide: true }, (err, stdout, stderr) => {
+    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV(), windowsHide: true, cwd },(err, stdout, stderr) => {
       const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
       if (!e) return done({ status: 0, stdout, stderr });
       if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${timeout / 1000} s`) });
@@ -111,4 +114,50 @@ export async function ghSwitch(login: string, gh = 'gh'): Promise<{ ok: true } |
   if (!loginOk(login)) return { ok: false, error: badLogin(login) };
   const r = await runAsync(gh, ['auth', 'switch', '--hostname', 'github.com', '--user', login]);
   return r.error || r.status !== 0 ? { ok: false, error: why(r) } : { ok: true };
+}
+
+/** `owner/repo` as GitHub names them: letters, digits, `.`, `_` and `-`, never starting with a symbol, so it is never read as a flag. */
+export const slugOk = (slug: string) => /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9_][\w.-]*$/.test(slug);
+const badSlug = (slug: string) => `not a GitHub repository name: ${slug}`;
+/** A pull request's address on github.com: all Lamproom accepts as what gh answered. */
+const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+
+/** The open pull request from `head` in `slug`, if any: its address. */
+export async function ghPrFind(slug: string, head: string, gh = 'gh', timeoutMs = 30_000): Promise<{ ok: true; url?: string } | { ok: false; error: string }> {
+  if (!slugOk(slug)) return { ok: false, error: badSlug(slug) };
+  const r = await runAsync(gh, ['pr', 'list', '--repo', slug, '--head', head, '--state', 'open', '--json', 'url'], timeoutMs);
+  if (r.error || r.status !== 0) return { ok: false, error: `gh pr list: ${why(r)}` };
+  let rows: unknown;
+  try {
+    rows = JSON.parse(r.stdout);
+  } catch {
+    return { ok: false, error: 'gh pr list: its answer was not JSON' };
+  }
+  if (!Array.isArray(rows)) return { ok: false, error: 'gh pr list: its answer was not a list' };
+  const url = (rows[0] as { url?: unknown } | undefined)?.url;
+  if (url === undefined) return { ok: true };
+  return typeof url === 'string' && PR_URL.test(url) ? { ok: true, url } : { ok: false, error: 'gh pr list: its answer was not a github.com pull request address' };
+}
+
+/**
+ * Opens a pull request of `head` into `base` in `slug`. gh runs in a folder of its own, so it reads no repo's config,
+ * and gets the body as a file, never on its command line; both are removed after, whatever happened. `--head` is
+ * named, so gh does not push. The address is the last line gh printed.
+ */
+export async function ghPrCreate(a: { slug: string; base: string; head: string; title: string; body: string; draft: boolean }, gh = 'gh', timeoutMs = 60_000): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  if (!slugOk(a.slug)) return { ok: false, error: badSlug(a.slug) };
+  let dir: string | undefined;
+  try {
+    dir = mkdtempSync(join(tmpdir(), 'lr-pr-'));
+    const file = join(dir, 'body.md');
+    writeFileSync(file, a.body);
+    const r = await runAsync(gh, ['pr', 'create', '--repo', a.slug, '--base', a.base, '--head', a.head, '--title', a.title, '--body-file', file, ...(a.draft ? ['--draft'] : [])], timeoutMs, dir);
+    if (r.error || r.status !== 0) return { ok: false, error: `gh pr create: ${why(r)}` };
+    const url = r.stdout.trim().split('\n').filter(Boolean).at(-1) ?? '';
+    return PR_URL.test(url) ? { ok: true, url } : { ok: false, error: 'gh pr create: it did not print a github.com pull request address' };
+  } catch (e) {
+    return { ok: false, error: `gh pr create: ${(e as Error).message}` };
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
 }

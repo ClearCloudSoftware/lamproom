@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostGit, repoGitDirs } from '../src/workspace/host-git.ts';
+import { hostGit, hostGitAsync, repoGitDirs } from '../src/workspace/host-git.ts';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.file.allow=always', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -228,4 +228,49 @@ test("a task worktree whose .git file a box deleted is refused, never answered w
   assert.deepEqual(repoGitDirs(s.r, s.r), { gitDir: s.common, workTree: s.r });
   assert.deepEqual(repoGitDirs(s.r, join(s.r, 'src')), { gitDir: s.common, workTree: s.r });
   assert.deepEqual(repoGitDirs(s.r, join(s.r, '.lamproom', 'worktrees')), { gitDir: s.common, workTree: s.r });
+});
+
+test('hostGitAsync keeps every protection hostGit has: the pinned dirs, no hooks, no fsmonitor, and a refusal runs nothing', async (t) => {
+  const s = setup(t);
+  const other = join(s.base, 'other');
+  mkdirSync(other);
+  git(other, 'init', '-q', '-b', 'main');
+  git(s.r, 'config', 'core.hooksPath', join(s.base, 'hooks')); // the repo's own, which `-c` outranks
+  git(s.r, 'config', 'core.fsmonitor', `touch '${s.marker}'; false`);
+  const run = async (args: string[], env?: Record<string, string>) => {
+    const r = await hostGitAsync(s.r, s.r, args, { timeoutMs: 20_000, env });
+    assert.ok(!('refused' in r) && !r.error && r.status === 0, JSON.stringify(r));
+    return r.stdout.trim();
+  };
+  assert.equal(realpathSync(await run(['rev-parse', '--git-dir'], { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other })), realpathSync(s.common));
+  assert.equal(await run(['config', '--get', 'core.fsmonitor']), 'false');
+  assert.equal(await run(['config', '--get', 'core.hooksPath']), process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hooks') : '/dev/null');
+  assert.equal(await run(['config', '--get', 'diff.ignoreSubmodules']), 'all');
+  assert.equal(await run(['config', '--get', 'status.submoduleSummary']), 'false');
+  await run(['status', '--porcelain']);
+  assert.equal(existsSync(s.marker), false);
+  assert.ok((await run(['var', 'GIT_AUTHOR_IDENT'], { GIT_AUTHOR_NAME: 'Zed' })).startsWith('Zed '));
+  // a worktree whose .git a box rewrote is refused without git running
+  evilGitDir(join(s.wt, 'evil'), s.marker);
+  writeFileSync(join(s.wt, '.git'), 'gitdir: evil\n');
+  assert.deepEqual(await hostGitAsync(s.r, s.wt, ['status', '--porcelain'], { timeoutMs: 20_000 }), { refused: planted(s.wt, s.r) });
+  assert.equal(existsSync(s.marker), false);
+  assert.throws(() => hostGitAsync(s.r, s.r, ['-c', 'x=y', 'status'], { timeoutMs: 1000 }), /start with the subcommand/);
+});
+
+test('hostGitAsync does not block, reports a non-zero exit as a status, and a timeout as an error that says so', { skip: process.platform === 'win32' && 'needs a POSIX shell' }, async (t) => {
+  const s = setup(t);
+  const bad = await hostGitAsync(s.r, s.r, ['rev-parse', '--verify', 'nope'], { timeoutMs: 20_000 });
+  assert.ok(!('refused' in bad) && bad.status !== 0 && !bad.error, JSON.stringify(bad));
+  // a push whose ssh never answers
+  const ssh = join(s.base, 'slow-ssh');
+  writeFileSync(ssh, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
+  const started = Date.now();
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 20);
+  const r = await hostGitAsync(s.r, s.r, ['push', '--no-verify', 'ssh://git@localhost/x.git', 'main'], { timeoutMs: 300, env: { GIT_SSH_COMMAND: ssh } });
+  clearInterval(timer);
+  assert.ok(!('refused' in r) && r.status === null && /timed out after 0\.3 s/.test(r.error?.message ?? ''), JSON.stringify(r));
+  assert.ok(Date.now() - started < 4000, 'it was cut off, not waited out');
+  assert.ok(ticks > 5, 'the event loop kept running while git waited');
 });

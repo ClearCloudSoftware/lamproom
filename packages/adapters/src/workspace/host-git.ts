@@ -4,7 +4,7 @@
  * (core.fsmonitor, hooks, filters, diff.external…). So the git dir is found here without running git, only the
  * repo's own (mounted read-only in a box) or a worktree git made in it is accepted, and git is told which.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,6 +73,23 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
 const NO_HOOKS = process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hooks') : '/dev/null';
 
 /**
+ * The command `hostGit` and `hostGitAsync` both run, one copy so the two keep every protection: the pinned git dir and
+ * work tree, no hooks, no fsmonitor, the submodule options; or `refused` when there is no git dir Lamproom may use.
+ */
+export function hostGitCommand(repoRoot: string, cwd: string, args: string[], env?: Record<string, string>): { argv: string[]; env: NodeJS.ProcessEnv } | { refused: string } {
+  if (args[0]?.startsWith('-')) throw new Error(`hostGit: start with the subcommand, not ${args[0]}`); // so the submodule option lands after it
+  const dirs = repoGitDirs(repoRoot, cwd);
+  if ('error' in dirs) return { refused: dirs.error };
+  // The config only sets a default, which a .gitmodules the box wrote overrides (`ignore = none`); the option does not.
+  const [sub, ...rest] = args;
+  const subArgs = sub === 'status' || sub === 'diff' ? [sub, '--ignore-submodules=all', ...rest] : args;
+  return {
+    argv: ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', ...subArgs],
+    env: { ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }, // the pinned dirs win over a caller's env
+  };
+}
+
+/**
  * `git <args>` in `cwd`, in the repo at `repoRoot`, with the git dir `repoGitDirs` found, never one git discovers;
  * `refused` without running git when there is none it may use. Submodules are left alone: a box can replace theirs.
  * Hooks never run: `core.hooksPath` points at an empty path, because a repo that keeps its hooks in its work tree
@@ -85,17 +102,31 @@ const NO_HOOKS = process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hook
 export function hostGit(repoRoot: string, cwd: string, args: string[], opts?: { maxBuffer?: number; env?: Record<string, string> }): SpawnSyncReturns<string> | { refused: string };
 export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; env?: Record<string, string>; buffer: true }): SpawnSyncReturns<Buffer> | { refused: string };
 export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; env?: Record<string, string>; buffer?: true } = {}): SpawnSyncReturns<string | Buffer> | { refused: string } {
-  if (args[0]?.startsWith('-')) throw new Error(`hostGit: start with the subcommand, not ${args[0]}`); // so the submodule option lands after it
-  const dirs = repoGitDirs(repoRoot, cwd);
-  if ('error' in dirs) return { refused: dirs.error };
-  // The config only sets a default, which a .gitmodules the box wrote overrides (`ignore = none`); the option does not.
-  const [sub, ...rest] = args;
-  const subArgs = sub === 'status' || sub === 'diff' ? [sub, '--ignore-submodules=all', ...rest] : args;
-  return spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', ...subArgs], {
+  const c = hostGitCommand(repoRoot, cwd, args, opts.env);
+  if ('refused' in c) return c;
+  return spawnSync('git', c.argv, {
     cwd,
-    env: { ...process.env, ...opts.env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }, // the pinned dirs win over a caller's env
+    env: c.env,
     encoding: opts.buffer ? 'buffer' : 'utf8',
     windowsHide: true,
     ...(opts.maxBuffer && { maxBuffer: opts.maxBuffer }),
   });
+}
+
+/**
+ * `hostGit` without blocking the server, for a call that waits on the network (a push). `timeoutMs` ends it: `error`
+ * then says so. A non-zero exit is a `status`, not an `error`; `error` is only for git not running or not finishing.
+ */
+export function hostGitAsync(repoRoot: string, cwd: string, args: string[], opts: { timeoutMs: number; env?: Record<string, string>; maxBuffer?: number }): Promise<{ status: number | null; stdout: string; stderr: string; error?: Error } | { refused: string }> {
+  const c = hostGitCommand(repoRoot, cwd, args, opts.env);
+  if ('refused' in c) return Promise.resolve(c);
+  return new Promise((done) =>
+    execFile('git', c.argv, { cwd, env: c.env, encoding: 'utf8', timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+      if (!e) return done({ status: 0, stdout, stderr });
+      if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${opts.timeoutMs / 1000} s`) });
+      if (typeof e.code === 'number') return done({ status: e.code, stdout, stderr });
+      done({ status: null, stdout, stderr, error: e });
+    }),
+  );
 }

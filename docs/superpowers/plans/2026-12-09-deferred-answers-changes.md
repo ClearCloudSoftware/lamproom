@@ -157,3 +157,7 @@ The board can now start a run for a task or bug card and follow it: the start is
 ## F4
 
 A task or bug in Backlog, Ready for agent or Ready for human now has a **Start** button on its sheet. It opens **New run** filled in with the project's default flow and folder, a task workspace named after the card, and the card's title, description, acceptance criteria and non-goals; a started run moves the card to In progress, and the card shows one line that opens the run, or the **Land** page once the run is done. A refused Start shows the reason in the sheet, and **Start run** is off while a start is going. Promote and demote, and the `task_types` table, are written up as not built.
+
+## F5
+
+A finished task's branch can be pushed to GitHub and opened as a draft pull request from the server side (the Land page option comes with the next task). It uses your own git and GitHub CLI logins and never asks for a password. It is refused for Untrusted projects, and for a branch that changes files under `.github/` unless that is allowed. The pushed branch holds the step commits Lamproom made, which are unsigned.

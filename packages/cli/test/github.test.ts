@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { fakeGh } from './fake-gh.ts';
-import { ghOwners, ghRepos, ghStatusAsync, ghSwitch, loginOk } from '../src/github.ts';
+import { ghOwners, ghPrCreate, ghPrFind, ghRepos, ghStatusAsync, ghSwitch, loginOk } from '../src/github.ts';
 
 const host = (login: string, active: boolean, state = 'success', error = '') =>
   ({ state, ...(error && { error }), active, host: 'github.com', login, tokenSource: 'keyring', gitProtocol: 'https' });
@@ -107,4 +110,60 @@ test('repos: a restricted org says so whatever line gh puts it on', async () => 
   });
   const r = await ghRepos('partner-co', gh);
   assert.deepEqual(r, { ok: false, reason: 'restricted', error: 'see https://docs.github.com/articles/restricting-access' });
+});
+
+const unix = { skip: process.platform === 'win32' && 'needs a POSIX shell' };
+const PR = 'https://github.com/o/r/pull/7';
+const pr = { slug: 'o/r', base: 'main', head: 'lr/task-t1', title: 'Add b', body: 'the body, with `ticks` and $(not run)\nsecond line', draft: true };
+
+/** A gh whose `pr create` writes what it saw next to `log`: its arguments, its folder, and the body file's text. */
+const recordingGh = (log: string, then: string) =>
+  fakeGh({
+    'pr create *': `p=0; for a in "$@"; do [ "$p" = 1 ] && cat "$a" > "${log}.body"; p=0; [ "$a" = --body-file ] && p=1; done; pwd > "${log}.cwd"; echo "$*" > "${log}.args"; ${then}`,
+  });
+
+test('pr create: --draft and --body-file, the body only in the file, from a folder of its own that is gone after', unix, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-ghlog-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, 'log');
+  const gh = recordingGh(log, `echo ${PR}`);
+  assert.deepEqual(await ghPrCreate(pr, gh), { ok: true, url: PR });
+  const args = readFileSync(`${log}.args`, 'utf8').trim();
+  const file = /--body-file (\S+)/.exec(args)?.[1] ?? '';
+  assert.match(args, /^pr create --repo o\/r --base main --head lr\/task-t1 --title Add b --body-file \S+ --draft$/);
+  assert.ok(!args.includes('the body'), 'the body is not on the command line');
+  assert.equal(readFileSync(`${log}.body`, 'utf8'), pr.body);
+  const cwd = readFileSync(`${log}.cwd`, 'utf8').trim();
+  assert.ok(file && basename(dirname(file)) === basename(cwd), "the body file sits in gh's own folder");
+  assert.ok(!existsSync(cwd) && !existsSync(file), 'folder and file removed');
+  await ghPrCreate({ ...pr, draft: false }, gh);
+  assert.ok(!readFileSync(`${log}.args`, 'utf8').includes('--draft'));
+});
+
+test('pr create: on failure the last line gh wrote, and the folder is still removed; an answer that is no github.com pull request is refused', unix, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-ghlog-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, 'log');
+  const bad = await ghPrCreate(pr, recordingGh(log, `echo 'warning: a line' >&2; echo 'GraphQL: Head sha is blank' >&2; exit 1`));
+  assert.deepEqual(bad, { ok: false, error: 'gh pr create: GraphQL: Head sha is blank' });
+  assert.ok(!existsSync(readFileSync(`${log}.cwd`, 'utf8').trim()), 'removed after a failure');
+  const odd = await ghPrCreate(pr, recordingGh(log, 'echo https://evil.example/o/r/pull/7'));
+  assert.deepEqual(odd, { ok: false, error: 'gh pr create: it did not print a github.com pull request address' });
+  assert.ok(!existsSync(readFileSync(`${log}.cwd`, 'utf8').trim()));
+  const timed = await ghPrCreate(pr, recordingGh(log, 'exec sleep 5'), 200);
+  assert.deepEqual(timed, { ok: false, error: 'gh pr create: timed out after 0.2 s' });
+  assert.ok(!existsSync(readFileSync(`${log}.cwd`, 'utf8').trim()));
+  assert.deepEqual(await ghPrCreate(pr, '/nonexistent/gh'), { ok: false, error: 'gh pr create: spawn /nonexistent/gh ENOENT' });
+});
+
+test('pr find: the open pull request, none, or why gh could not say; a name that could be a flag never reaches gh', unix, async () => {
+  const list = (out: string) => fakeGh({ 'pr list --repo o/r --head lr/task-t1 --state open --json url': out });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(`echo '[{"url":"${PR}"}]'`)), { ok: true, url: PR });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list("echo '[]'")), { ok: true });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list('echo nope')), { ok: false, error: 'gh pr list: its answer was not JSON' });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(`echo '[{"url":"https://evil.example/x"}]'`)), { ok: false, error: 'gh pr list: its answer was not a github.com pull request address' });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list('echo "HTTP 401: Bad credentials" >&2; exit 1')), { ok: false, error: 'gh pr list: HTTP 401: Bad credentials' });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list('exec sleep 5'), 200), { ok: false, error: 'gh pr list: timed out after 0.2 s' });
+  assert.deepEqual(await ghPrFind('--web/x', 'lr/task-t1', list('exit 1')), { ok: false, error: 'not a GitHub repository name: --web/x' });
+  assert.deepEqual(await ghPrCreate({ ...pr, slug: 'o' }, list('exit 1')), { ok: false, error: 'not a GitHub repository name: o' });
 });

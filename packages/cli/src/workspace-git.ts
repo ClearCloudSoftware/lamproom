@@ -5,14 +5,18 @@
  */
 import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { hostGit, repoGitDirs, TASK_ID, worktreeWorkspace } from '@lamproom/adapters';
+import { hostGit, hostGitAsync, repoGitDirs, TASK_ID, worktreeWorkspace } from '@lamproom/adapters';
+import { printableLine } from './ask/terminal.ts';
+import { readAppSettings } from './app-settings.ts';
 import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import type { RunStatus } from './flow-logs.ts';
+import { ghPrCreate, ghPrFind, slugOk } from './github.ts';
 import { findProject } from './isolation.ts';
 import { landMessage } from './land-message.ts';
 import { heldBy } from './lock.ts';
 import { owns } from './projects.ts';
+import { resolveSettings } from './settings.ts';
 
 export { landMessage };
 export const ID_RULE = 'use letters, digits, - and _, starting with a letter or digit';
@@ -265,11 +269,11 @@ export function diffOf(input: string, id: string, dataDir: string, commit?: stri
   });
 }
 
-/** What must hold before landing; each says how to make it hold. */
-export function preflight(repo: Repo, row: WorkspaceRow): Array<{ ok: boolean; text: string }> {
-  const changed = lines(git(repo.root, 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).lamproom').out).length;
+/** What must hold before landing; each says how to make it hold. `checkout: false` leaves out the repo's own checkout, which a pull request does not touch. */
+export function preflight(repo: Repo, row: WorkspaceRow, checkout = true): Array<{ ok: boolean; text: string }> {
+  const changed = checkout ? lines(git(repo.root, 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).lamproom').out).length : 0;
   return [
-    { ok: changed === 0, text: changed ? `${repo.root} has ${changed} uncommitted change(s) on ${repo.base}; commit or stash them first` : `${repo.root} is on ${repo.base}, nothing uncommitted` },
+    ...(checkout ? [{ ok: changed === 0, text: changed ? `${repo.root} has ${changed} uncommitted change(s) on ${repo.base}; commit or stash them first` : `${repo.root} is on ${repo.base}, nothing uncommitted` }] : []),
     { ok: row.state !== 'broken', text: row.state === 'broken' ? `${row.problem}; fix it with: ${row.fix}` : 'the workspace is a healthy worktree' },
     { ok: row.state !== 'running', text: row.state === 'running' ? 'a run is working in the workspace; let it finish first' : 'no lr-run-flow holds the workspace' },
     { ok: row.state !== 'dirty', text: row.state === 'dirty' ? `${row.uncommitted.length} uncommitted file(s) in the workspace would not land; commit them in the workspace first` : 'nothing uncommitted in the workspace' },
@@ -363,6 +367,103 @@ export function updateFromBase(input: string, id: string, runsDir: string, dataD
   }
   const u = rebase(repo, row);
   return u.ok ? { ok: true, head: gitIn(repo.root, row.path, 'rev-parse', '--short', 'HEAD').out.trim() } : u;
+}
+
+/** An error from git or gh, or a name in one, for a page or a log: no userinfo in a URL (a token can sit there), printable, one line. */
+const scrub = (text: string) => printableLine(text.replace(/(\w+:\/\/)[^\s/]*@/g, '$1'));
+/** The end of what a command printed: where it says why it stopped. */
+const tail = (text: string) => scrub(text.trim().split('\n').filter(Boolean).slice(-6).join('\n'));
+
+/** `owner/repo` of a github.com remote, over https or ssh; undefined for any other host however it is spelled (`github.com.evil.example`, `evil.example/github.com/o/r`). */
+export function githubSlug(url: string): string | undefined {
+  let path = /^[\w.-]+@github\.com:([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url)?.[1]; // git@github.com:o/r.git
+  if (path === undefined) {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      return undefined;
+    }
+    if ((u.protocol !== 'https:' && u.protocol !== 'ssh:') || u.hostname !== 'github.com' || u.port) return undefined;
+    path = u.pathname.replace(/^\/+/, '').replace(/\/$/, '').replace(/\.git$/, '');
+  }
+  return slugOk(path) ? path : undefined;
+}
+
+/**
+ * The ssh command a push uses: the person's own (`GIT_SSH_COMMAND`, else the repo's `core.sshCommand`) or `ssh`, never
+ * asking for a password. undefined when they use `GIT_SSH`, a program whose options Lamproom cannot add to.
+ */
+function sshCommand(root: string): string | undefined {
+  let own = process.env.GIT_SSH_COMMAND ?? '';
+  if (!own) {
+    const c = hostGit(root, root, ['config', '--get', 'core.sshCommand']);
+    own = 'refused' in c || c.status !== 0 ? '' : c.stdout.trim();
+  }
+  return !own && process.env.GIT_SSH ? undefined : `${own || 'ssh'} -o BatchMode=yes`;
+}
+
+type Opened = { ok: true; url: string; updated: boolean } | { ok: false; error: string };
+
+/**
+ * Pushes the task branch to the repo's GitHub origin and opens a pull request for it with gh, on the person's own git
+ * and gh logins: draft unless `draft` is false. An open pull request from the branch is returned with `updated`, after
+ * the push brought it up to date. Refused for an Untrusted project, and for a branch that changes files under `.github/`
+ * (GitHub runs workflows from the pushed branch, with the repo's secrets) unless `allowGithubChanges`. The step commits
+ * on the branch are unsigned. Never throws; every error is clean text with no URL userinfo.
+ */
+export async function openPullRequest(input: string, id: string, opts: { title: string; body: string; draft?: boolean; allowGithubChanges?: boolean }, runsDir: string, dataDir: string, gh = 'gh'): Promise<Opened> {
+  try {
+    return await openPr(input, id, opts, runsDir, dataDir, gh);
+  } catch (e) {
+    return { ok: false, error: scrub((e as Error).message) };
+  }
+}
+
+async function openPr(input: string, id: string, opts: { title: string; body: string; draft?: boolean; allowGithubChanges?: boolean }, runsDir: string, dataDir: string, gh: string): Promise<Opened> {
+  const fail = (error: string): Opened => ({ ok: false, error: scrub(error) });
+  const r = ready(input, id, runsDir, dataDir);
+  if ('error' in r) return fail(r.error);
+  const { repo, row } = r;
+  const project = findProject(dataDir, repo.root);
+  if (!project) return fail(`${repo.root} is not in a Lamproom project`);
+  if (resolveSettings(readAppSettings(dataDir), project.type, project.overrides).trust.value === 'untrusted') return fail("pull requests aren't offered for Untrusted projects yet");
+  const failed = preflight(repo, row, false).filter((c) => !c.ok);
+  if (failed.length) return fail(failed.map((c) => c.text).join('; '));
+  const title = printableLine(opts.title).trim();
+  if (!title) return fail('the pull request title is empty');
+
+  const origin = git(repo.root, 'config', '--get', 'remote.origin.url').out.trim();
+  const slug = project.source.kind === 'github' ? project.source.repo : githubSlug(origin);
+  if (!slug) return fail('Open PR needs a GitHub origin');
+
+  const branch = row.branch;
+  if (!opts.allowGithubChanges) {
+    const d = git(repo.root, 'diff', '--name-only', '-z', '--no-renames', `${repo.base}...${branch}`, '--');
+    if (!d.ok) return fail(`git diff: ${tail(d.err)}`);
+    const files = d.out.split('\0').filter((f) => f.startsWith('.github/'));
+    if (files.length) return fail(`${branch} changes ${files.length} file(s) under .github/, and GitHub runs workflows from the pushed branch's own files, with the repo's secrets; review them, then allow it: ${files.slice(0, 20).map(scrub).join(', ')}${files.length > 20 ? `, and ${files.length - 20} more` : ''}`);
+  }
+
+  const ssh = sshCommand(repo.root);
+  const ref = `refs/heads/${branch}`;
+  const push = await hostGitAsync(repo.root, repo.root, ['push', '--no-verify', '--force-with-lease', 'origin', `${ref}:${ref}`], {
+    env: { GIT_TERMINAL_PROMPT: '0', ...(ssh && { GIT_SSH_COMMAND: ssh }) },
+    timeoutMs: 120_000,
+  });
+  if ('refused' in push) return fail(push.refused);
+  if (push.error) return fail(`git push ${push.error.message.startsWith('timed out') ? '' : 'failed: '}${push.error.message}`);
+  if (push.status !== 0) {
+    const text = push.stderr || push.stdout;
+    const noLogin = /terminal prompts disabled|could not read (Username|Password)|Authentication failed/i.test(text) && /^https:/i.test(origin);
+    return fail(`git push: ${tail(text) || `exited ${push.status}`}${noLogin ? '; this https remote has no saved login, run: gh auth setup-git' : ''}`);
+  }
+
+  const found = await ghPrFind(slug, branch, gh);
+  if (!found.ok) return fail(found.error);
+  if (found.url) return { ok: true, url: found.url, updated: true };
+  const made = await ghPrCreate({ slug, base: repo.base, head: branch, title, body: opts.body, draft: opts.draft ?? true }, gh);
+  return made.ok ? { ok: true, url: made.url, updated: false } : fail(made.error);
 }
 
 /**
