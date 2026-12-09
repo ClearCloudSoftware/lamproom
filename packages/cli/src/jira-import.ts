@@ -62,7 +62,7 @@ export function makeRefreshOAuthFn(dataDir: string, settings: JiraSettings) {
 }
 
 /** Secret stored in jira.json wins; `.env.local` is the legacy fallback. */
-function resolveClientSecret(settings: JiraSettings): string | undefined {
+export function resolveClientSecret(settings: JiraSettings): string | undefined {
   const stored = settings.oauthClientSecret;
   if (stored !== undefined && stored.trim() !== '') return stored.trim();
   const env = process.env['ATLASSIAN_CLIENT_SECRET'];

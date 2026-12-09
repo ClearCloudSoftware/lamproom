@@ -122,6 +122,11 @@ function AuthStatusBanner({ status }: { status: JiraStatus }) {
     () => new URLSearchParams(window.location.search).get('auth'),
     () => null,
   );
+  const refusal = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get('auth_error'),
+    () => null,
+  );
   if (status.connected) {
     if (status.kind === 'atlassian_oauth')
       return (
@@ -140,6 +145,12 @@ function AuthStatusBanner({ status }: { status: JiraStatus }) {
   if (auth === 'no_secret') return <p className={warnBox}>OAuth cannot run: no client secret saved. Paste it in the field below and try again.</p>;
   if (auth === 'exchange') return <p className={warnBox}>OAuth was refused: Atlassian would not exchange the code. Check that the Client Secret is current.</p>;
   if (auth === 'no_sites') return <p className={warnBox}>Signed in, but your account has no Jira sites.</p>;
+  if (auth === 'missing' && refusal !== null && /^[a-z_]{1,40}$/.test(refusal))
+    return (
+      <p className={warnBox}>
+        Atlassian refused the sign-in: <code className="font-mono">{refusal}</code>. Lamproom&apos;s Atlassian app may not allow write:jira-work yet.
+      </p>
+    );
   if (auth === 'missing') return <p className={warnBox}>Sign-in was cancelled.</p>;
   return <p className="m-0 font-sans text-xs text-[var(--ink-2)]">Not connected. Pick a path below.</p>;
 }

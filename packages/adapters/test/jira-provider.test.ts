@@ -252,3 +252,14 @@ test('id is "jira"', () => {
   });
   assert.equal(src.id, 'jira');
 });
+
+test('each card records the site it was imported from: the OAuth cloud id, or the API token address', async () => {
+  const sites = async (c: SourceCredentials) => {
+    const src = new JiraTaskSource({ resolver: resolver(c), defaultJql: 'project = X', mcpClient: fakeClient([await fixturePayload()]) });
+    const { tasks } = await src.fetch({});
+    assert.ok(tasks.length > 0);
+    return new Set(tasks.map((t) => t.extras?.['site']));
+  };
+  assert.deepEqual(await sites(oauthCred()), new Set(['cid-xxx']));
+  assert.deepEqual(await sites(apiTokenCred), new Set(['https://acme.atlassian.net']));
+});

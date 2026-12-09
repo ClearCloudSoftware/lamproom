@@ -33,6 +33,7 @@ test('a url that is not a GitHub pull request is plain text, never a link', asyn
   const { calls, t } = stub();
   await t.callTool('addCommentToJiraIssue', { issueKey: 'ABC-1', text: 'x ', url: 'javascript:alert(1)' });
   assert.ok(!(calls[0]!.init.body as string).includes('"marks"'));
+  assert.deepEqual(JSON.parse(calls[0]!.init.body as string).body.content[0].content, [{ type: 'text', text: 'x ' }, { type: 'text', text: 'javascript:alert(1)' }]);
 });
 
 test('a 403 throws with the status, and no response body in the message', async () => {

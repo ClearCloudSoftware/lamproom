@@ -73,7 +73,8 @@ the TLS module.
    Grant these scopes: `read:jira-work`, `write:jira-work`, `read:jira-user`,
    `read:jira:agent-interface`, `search:jira:agent-interface`, `offline_access`.
    `write:jira-work` is what lets Lamproom comment on an issue (see
-   [Jira comments](#jira-comments-when-a-task-lands-or-opens-a-pull-request)).
+   [[#Jira comments when a task lands or opens a pull request]]). Add `write:jira-work` to the app before you use this
+   version: until then, **Sign in with Atlassian** can fail.
    Set the callback URL to `http://127.0.0.1:5267/api/jira/auth/callback`. Register this exact string: Atlassian compares it whole, port and host included, so `localhost` needs its own entry.
    Copy the **Client ID** and **Client Secret**.
 
@@ -193,8 +194,12 @@ A comment that can't be made never stops the land or the pull request. The Land 
 
 To allow comments:
 
-- **OAuth connection:** the Atlassian app must allow `write:jira-work` (in the developer console, under the app's permissions). Then connect Jira again on the Jira settings page, because a connection made before this update was granted read access only. A comment on such a connection is refused with a 401 or 403, and the note says to connect again.
-- **API-token connection:** nothing to change, but the Jira user must be allowed to comment on the issue.
+- **OAuth connection:** add `write:jira-work` to Lamproom's Atlassian app in the developer console (under the app's permissions) before you use this version. Until you do, **Sign in with Atlassian** can fail, and the Jira settings page says "Atlassian refused the sign-in: <code>. Lamproom's Atlassian app may not allow write:jira-work yet." Then connect Jira again, because a connection made before this update was granted read access only. A comment on such a connection is refused with a 401 or 403, and the note says to connect again.
+- **API-token connection:** nothing to change, but the Jira user must be allowed to comment on the issue. A 401 note means the token is wrong or revoked: save it again.
+
+A comment goes only to the Jira site the task was imported from. Each task imported from now on records its site (the OAuth site, or the API token's address). If you connect Jira to a different site and land such a task, its note says `Jira <key> was not commented on: it was imported from another Jira site`, because the same key on another site is another issue. A task imported before this update recorded no site: it is commented on as before, on whatever site Jira is connected to. Import it again to record its site.
+
+If the Jira sign-in has expired and can't be refreshed, the note says so in fixed words (`the Jira sign-in could not be refreshed (status 403); connect Jira again`) and never quotes what Atlassian answered. A comment that may have reached Jira before a timeout says `may not have been commented on`.
 
 ### Rotate the Atlassian OAuth client secret
 

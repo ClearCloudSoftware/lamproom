@@ -136,6 +136,6 @@ export async function afterPullRequest(dataDir: string, folder: string, id: stri
     return found ? await commentOnJira(dataDir, found.cards, 'Lamproom opened ', url, jira) : [];
   } catch (e) {
     console.error(e);
-    return [];
+    return [printableLine(`the Jira comment was not made: ${(e as Error).message}`)];
   }
 }

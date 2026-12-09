@@ -11,10 +11,12 @@
  * The shape this transport serves is the SAME envelope Rovo would return:
  *   { content: [{ type: 'text', text: '<JSON string of search result>' }] }
  * so `JiraTaskSource` + `normalize.ts` see no difference. When Rovo opens up
- * to third parties, swap `restTransport` for `httpTransport` and nothing
- * else needs to change.
+ * to third parties, swap `restTransport` for `httpTransport`; search needs
+ * nothing else.
  *
  * Two tools are implemented: `searchJiraIssuesUsingJql` and `addCommentToJiraIssue`. Other tools throw.
+ * The comment tool takes Lamproom's own arguments (`{ issueKey, text, url? }`, which this transport turns into the
+ * ADF body), not those of Rovo's tool of the same name: `jira-comment.ts` (cli) would need to change with a swap.
  */
 
 import type { McpTransport, McpToolDescriptor } from '../../mcp/client.ts';

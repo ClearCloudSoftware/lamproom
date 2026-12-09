@@ -378,3 +378,24 @@ test('a terminal land finishes the card and ticks its backlog box, and prints or
   assert.equal(answer.base, 'main');
   assert.equal(getTask(db, 'p1', 'markdown', 'spook')?.status, 'done');
 });
+
+test('land comments on the Jira issue of the card: with no connection it prints the note, and --json carries it', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('t1');
+  s.commit(s.at('t1'), 'b.txt', 'b\n', 'add b');
+  const db = openDb(join(s.data, 'lamproom.db'));
+  upsertTasks(db, 'p1', 'jira', [{ importKey: 'kan-7', title: 'Seven', _hint: { titleSlug: 'seven' }, extras: { issueKey: 'KAN-7' } }], new Date());
+  linkTaskRun(db, 'p1', 'jira', 'kan-7', { workspace: 't1', run: 'r1' });
+  const ok = await s.run('land', 't1', '--strategy', 'merge');
+  assert.equal(ok.code, 0, ok.err.join('\n'));
+  assert.ok(ok.out.includes('-- Jira KAN-7 was not commented on: Jira is not connected'), ok.out.join('\n'));
+  assert.equal(getTask(db, 'p1', 'jira', 'kan-7')?.status, 'done', 'the land stands');
+
+  await s.make('t2');
+  s.commit(s.at('t2'), 'c.txt', 'c\n', 'add c');
+  upsertTasks(db, 'p1', 'jira', [{ importKey: 'kan-8', title: 'Eight', _hint: { titleSlug: 'eight' }, extras: { issueKey: 'KAN-8' } }], new Date());
+  linkTaskRun(db, 'p1', 'jira', 'kan-8', { workspace: 't2', run: 'r2' });
+  const j = await s.run('land', 't2', '--strategy', 'merge', '--json');
+  assert.deepEqual(JSON.parse(j.out.join('\n')).notes, ['Jira KAN-8 was not commented on: Jira is not connected']);
+});
