@@ -280,19 +280,22 @@ export function diffOf(input: string, id: string, dataDir: string, commit?: stri
 }
 
 /**
- * Whether `branch`'s work is in the base: a land Lamproom made (recorded in git config, and still in the base's
- * history), or else a merge of the two that leaves the base's tree as it is, which also sees a land made elsewhere
+ * Whether `branch`'s work is in the base: a land Lamproom made (recorded in git config with the branch's tip then;
+ * trusted while the base still has that land and the branch is still at that tip, so a branch that moved on after
+ * landing must land again), or else a merge of the two that leaves the base's tree as it is, which also sees a land made elsewhere
  * (a pull request merged on GitHub and pulled). The merge check alone says "not landed" once the base edits the same lines.
  */
 function landedIn(repo: Repo, branch: string): boolean {
-  const sha = git(repo.root, 'config', '--get', `branch.${branch}.lamproomLanded`).out.trim();
-  if (/^[0-9a-f]{40,64}$/.test(sha) && git(repo.root, 'merge-base', '--is-ancestor', sha, repo.base).ok) return true;
+  const [sha, tip] = git(repo.root, 'config', '--get', `branch.${branch}.lamproomLanded`).out.trim().split(' ');
+  const hex = /^[0-9a-f]{40,64}$/;
+  if (hex.test(sha) && hex.test(tip) && tip === git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).out.trim() && git(repo.root, 'merge-base', '--is-ancestor', sha, repo.base).ok) return true;
   const m = git(repo.root, 'merge-tree', '--write-tree', repo.base, branch);
   return m.ok && m.out.split('\n')[0].trim() === git(repo.root, 'rev-parse', `${repo.base}^{tree}`).out.trim();
 }
 
 /** What must hold before landing; each says how to make it hold. `checkout: false` leaves out the repo's own checkout, which a pull request does not touch. */
 export function preflight(repo: Repo, row: WorkspaceRow, checkout = true): Array<{ ok: boolean; text: string }> {
+  const stack = !row.on ? undefined : row.onGone ? 'gone' : landedIn(repo, row.on) ? 'landed' : 'open';
   const changed = checkout ? lines(git(repo.root, 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).lamproom').out).length : 0;
   return [
     ...(checkout ? [{ ok: changed === 0, text: changed ? `${repo.root} has ${changed} uncommitted change(s) on ${repo.base}; commit or stash them first` : `${repo.root} is on ${repo.base}, nothing uncommitted` }] : []),
@@ -300,10 +303,8 @@ export function preflight(repo: Repo, row: WorkspaceRow, checkout = true): Array
     { ok: row.state !== 'running', text: row.state === 'running' ? 'a run is working in the workspace; let it finish first' : 'no lr-run-flow holds the workspace' },
     { ok: row.state !== 'dirty', text: row.state === 'dirty' ? `${row.uncommitted.length} uncommitted file(s) in the workspace would not land; commit them in the workspace first` : 'nothing uncommitted in the workspace' },
     { ok: row.ahead > 0, text: row.ahead ? `${row.ahead} commit(s) to land` : `nothing to land: ${row.branch} has no commits ${repo.base} lacks` },
-    // A stacked task lands after its parent, and after an Update that moves it onto the base (which clears `on`). A pull request has no such wait: it can target the parent's branch.
-    ...(checkout && row.on
-      ? [{ ok: false, text: row.onGone ? `${row.on} is gone; update this branch first` : landedIn(repo, row.on) ? `${row.on} landed; update this branch first` : `builds on ${row.on}, which hasn't landed; land it first` }]
-      : []),
+    // A stacked task lands after its parent, and after an Update that moves it onto the base (which clears `on`). A pull request has no wait for an unlanded parent (it can target the parent's branch), but a stale child would carry the parent's landed commits again.
+    ...(stack === 'open' && !checkout ? [] : stack ? [{ ok: false, text: stack === 'gone' ? `${row.on} is gone; update this branch first` : stack === 'landed' ? `${row.on} landed; update this branch first` : `builds on ${row.on}, which hasn't landed; land it first` }] : []),
   ];
 }
 
@@ -371,7 +372,7 @@ export function land(input: string, id: string, strategy: Strategy, message: str
     if (!f.ok) return { ok: false, error: `git merge --ff-only: ${f.err}` };
   }
   // The land is recorded, which the merge check cannot see once the base edits the same lines; a stack left on the branch is cleared, so clean-up's `-d` checks against the base.
-  git(repo.root, 'config', `branch.${row.branch}.lamproomLanded`, git(repo.root, 'rev-parse', 'HEAD').out.trim());
+  git(repo.root, 'config', `branch.${row.branch}.lamproomLanded`, `${git(repo.root, 'rev-parse', 'HEAD').out.trim()} ${git(repo.root, 'rev-parse', `refs/heads/${row.branch}`).out.trim()}`);
   if (git(repo.root, 'config', '--get', `branch.${row.branch}.merge`).ok) git(repo.root, 'branch', '--unset-upstream', row.branch);
   const head = git(repo.root, 'rev-parse', '--short', 'HEAD').out.trim();
   return { ok: true, head, ...(strategy === 'squash' && { note: `git cannot tell a squashed branch was merged, so clean up keeps ${row.branch}` }) };
@@ -566,7 +567,7 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   if (found.url) return { ok: true, url: found.url, updated: true, ...done };
   // A stacked task's pull request goes into its parent's branch while the parent's own pull request is open, so it shows only this task's commits.
   let base = repo.base;
-  if (row.on && !row.onGone && !landedIn(repo, row.on)) {
+  if (row.on) { // the parent has not landed and is there: preflight refused otherwise
     const parent = await ghPrFind(slug, row.on, gh);
     if (!parent.ok) return fail(parent.error);
     if (parent.url) base = row.on;

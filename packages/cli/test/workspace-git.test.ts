@@ -1235,7 +1235,7 @@ test('after the task it builds on squash-lands, Update moves only the stacked ta
   const s = await stack(t);
   const a = land(s.root, 'a', 'squash', 'Land a', s.runs, s.data);
   assert.ok(a.ok, JSON.stringify(a));
-  assert.equal(git(s.root, 'config', '--get', 'branch.lr/task-a.lamproomLanded'), git(s.root, 'rev-parse', 'HEAD'), 'the land is recorded');
+  assert.equal(git(s.root, 'config', '--get', 'branch.lr/task-a.lamproomLanded'), `${git(s.root, 'rev-parse', 'HEAD')} ${git(s.root, 'rev-parse', 'lr/task-a')}`, 'the land and the branch tip are recorded');
   assert.deepEqual(s.landB(), { ok: false, error: 'lr/task-a landed; update this branch first' });
   const u = updateFromBase(s.root, 'b', s.runs, s.data);
   assert.ok(u.ok, JSON.stringify(u));
@@ -1338,5 +1338,35 @@ test("open PR targets the parent's branch while the parent's pull request is ope
     // the parent has no open pull request (or only a fork's): the base
     assert.ok((await s.openRaw({}, open("echo '[]'"), 't2')).ok);
     assert.match(readFileSync(log, 'utf8'), /^pr create --repo o\/r --base main --head lr\/task-t2 /);
+  });
+});
+
+test('a parent that got a new commit after it landed counts as not landed, and must land again', async (t) => {
+  const s = await stack(t);
+  assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
+  assert.deepEqual(s.landB(), { ok: false, error: 'lr/task-a landed; update this branch first' });
+  s.commit(s.at('a'), 'a2.txt', 'a2\n', 'a two, after the land');
+  assert.deepEqual(s.landB(), { ok: false, error: "builds on lr/task-a, which hasn't landed; land it first" });
+  assert.ok(land(s.root, 'a', 'squash', 'Land a again', s.runs, s.data).ok);
+  assert.deepEqual(s.landB(), { ok: false, error: 'lr/task-a landed; update this branch first' });
+});
+
+test("open PR refuses a stacked task whose parent landed or is gone until it is updated, and pushes nothing", unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  await withEnv(NO_GLOBAL_GIT, async () => {
+    const ws = worktreeWorkspace(s.root);
+    await ws.create({ id: 't2' }, { from: 't1' });
+    s.commit(join(s.root, '.lamproom', 'worktrees', 'task-t2'), 'c.txt', 'c\n', 'add c');
+    assert.ok(land(s.root, 't1', 'squash', 'Land t1', s.runs, s.data).ok);
+    const refused = await s.openRaw({}, NONE, 't2');
+    assert.deepEqual(refused, { ok: false, error: 'lr/task-t1 landed; update this branch first' });
+    git(s.root, 'worktree', 'remove', '--force', s.wt);
+    git(s.root, 'branch', '-D', 'lr/task-t1');
+    assert.deepEqual(await s.openRaw({}, NONE, 't2'), { ok: false, error: 'lr/task-t1 is gone; update this branch first' });
+    assert.equal(git(s.bare, 'for-each-ref', '--format=%(refname)'), '', 'nothing was pushed');
+    // updated, it opens
+    assert.ok(updateFromBase(s.root, 't2', s.runs, s.data).ok);
+    assert.equal((await s.openRaw({}, NONE, 't2')).ok, true);
   });
 });
