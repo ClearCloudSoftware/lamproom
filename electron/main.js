@@ -70,15 +70,17 @@ const handOver = (to) => {
   } catch {} // not a URL: dropped
 };
 
+let mainWin; // the window `open` made; the dialog hangs off it
 function open(url) {
-  const win = new BrowserWindow({
+  const win = (mainWin = new BrowserWindow({
     width: 1440,
     height: 900,
     title: 'Lamproom',
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false }, // no preload script, so the sandbox costs nothing
-  });
+  }));
   win.once('ready-to-show', () => win.show());
+  win.on('session-end', () => (quitOk = true)); // Windows log-off or shut-down must never wait on the dialog
   // Closing the main window is a quit like Cmd+Q: it asks first, and Cancel leaves the window as it was. Popups close freely.
   win.on('close', (e) => {
     if (quitOk) return;
@@ -94,10 +96,13 @@ let asking = false; // a dialog is open: a second Cmd+Q does not stack another
 async function askBeforeQuit() {
   const runs = await liveRuns(appUrl);
   if (runs.length) {
-    const win = BrowserWindow.getAllWindows()[0];
+    // A sheet needs a window that is on screen; a hidden or minimized parent could keep it from ever showing.
+    const win = mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !mainWin.isMinimized() ? mainWin : undefined;
     const options = { type: 'warning', title: 'Lamproom', ...describeRuns(runs), buttons: ['Stop them and quit', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
-    const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
-    if (response !== 0) return;
+    try {
+      const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+      if (response !== 0) return;
+    } catch {} // a dialog that fails (its window went away) must not leave Cmd+Q dead: quit, as when the list can't be read
   }
   quitOk = true;
   app.quit();

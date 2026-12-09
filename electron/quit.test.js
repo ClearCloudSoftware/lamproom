@@ -29,6 +29,15 @@ test('Windows folders show their last part too', () => {
   assert.match(describeRuns([run('delivery', 'running', 'C:\\work\\shop')]).detail, /^delivery in shop \(running\)/);
 });
 
+test('a run folder an agent wrote cannot break the lines: control characters go, parts are cut at 80, missing fields read empty', () => {
+  const { detail } = describeRuns([run('evil\nflow x', 'running', `/work/${'a'.repeat(200)}`), { flow: { x: 1 }, status: 'running' }]);
+  const [a, b, blank] = detail.split('\n');
+  assert.equal(a, `evil flow x in ${'a'.repeat(80)} (running)`);
+  assert.equal(b, ' in  (running)');
+  assert.equal(blank, '');
+  assert.equal(describeRuns([run('f', 'running', '/work/a\nb')]).detail.split('\n')[0], 'f in a b (running)');
+});
+
 test('liveRuns asks the live list of the app and returns it', async () => {
   const asked = [];
   const list = [run('delivery', 'running')];

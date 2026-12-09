@@ -14,12 +14,14 @@ export async function liveRuns(url, fetchFn = fetch) {
   }
 }
 
+// A run folder's flow.json can be written by an agent, and a folder name can hold a newline: one line, no control characters, bounded.
+const clean = (x) => (typeof x === 'string' ? x : '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 80);
 // The folder's last part, whichever way the OS writes the path.
-const base = (folder) => String(folder).split(/[\\/]/).filter(Boolean).pop() ?? '';
+const base = (folder) => clean(String(folder ?? '').split(/[\\/]/).filter(Boolean).pop());
 
 /** The dialog's words for these runs. */
 export function describeRuns(runs) {
-  const lines = runs.slice(0, MAX_LINES).map((r) => `${r.flow} in ${base(r.folder)} (${r.status === 'waiting' ? 'waiting for you' : r.status})`);
+  const lines = runs.slice(0, MAX_LINES).map((r) => `${clean(r.flow)} in ${base(r.folder)} (${r.status === 'waiting' ? 'waiting for you' : clean(r.status)})`);
   if (runs.length > MAX_LINES) lines.push(`and ${runs.length - MAX_LINES} more`);
   return { message: runs.length === 1 ? '1 run is still going' : `${runs.length} runs are still going`, detail: `${lines.join('\n')}\n\n${NOTE}` };
 }
