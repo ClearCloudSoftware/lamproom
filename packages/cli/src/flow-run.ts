@@ -3,7 +3,7 @@
  * decides what happens next; this host carries out its commands in one
  * process and one folder, and saves the state after every transition.
  */
-import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
@@ -436,6 +436,8 @@ function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { ser
   const tier = iso.isolation.tier;
   const worktree = inWorktree(iso.repoPath, config.folder);
   if ((config.folder !== iso.repoPath && !worktree) || tier === 'opensandbox' || !iso.knowledge.built) return {};
+  // a worktree run reads the base's maps folder: a link planted there by a run is never followed
+  if (worktree && !realDir(join(iso.repoPath, KNOWLEDGE_DIR))) return {};
   const tracked = hostGit(iso.repoPath, iso.repoPath, ['ls-files', '--', '.lamproom']);
   // Not a git repo: nothing can be tracked. A git Lamproom refuses to run in, or that fails: nothing is trusted.
   if ('refused' in tracked ? existsSync(join(iso.repoPath, '.git')) : tracked.status !== 0 || tracked.stdout.trim()) return {};
@@ -444,12 +446,26 @@ function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { ser
   // lr-serena exists only in Lamproom's own image; a box from another image gets the report alone
   const serenaOk = (where === 'host' || (!worktree && iso.sandbox?.image === boxImage())) && isFile(yml) && /^read_only: true$/m.test(readFileSync(yml, 'utf8')) && !existsSync(join(iso.repoPath, KNOWLEDGE_DIR, 'serena', 'project.local.yml'));
   const report = kn.graphify && isFile(join(iso.repoPath, GRAPH_REPORT));
+  const serena = kn.serena && serenaOk;
+  // A worktree run's agents are told once, whichever map they get, that it is the main checkout's: Serena reads its live files, which may be on another branch
+  const line = report
+    ? graphifyLine(iso.repoPath, commit, worktree ? config.folder : undefined) + (worktree && serena ? ' Serena reads the main checkout too.' : '')
+    : worktree && serena ? `Serena reads the main checkout, read only. Your task's edits are in ${config.folder} and are not in it. Edit files only under ${config.folder}.` : undefined;
   return {
-    ...(kn.serena && serenaOk && { serena: serenaTool(where, iso.repoPath, where === 'host' ? writeSerenaConfig(dataDir) : '', process.env) }),
-    ...(report && { line: graphifyLine(iso.repoPath, commit, worktree ? config.folder : undefined) }),
+    ...(serena && { serena: serenaTool(where, iso.repoPath, where === 'host' ? writeSerenaConfig(dataDir) : '', process.env) }),
+    ...(line && { line }),
     ...(report && worktree && where === 'box' && { mount: join(iso.repoPath, KNOWLEDGE_DIR) }),
   };
 }
+
+/** True for a real folder: not a link, and no link in the way of its path. */
+const realDir = (p: string) => {
+  try {
+    return lstatSync(p).isDirectory() && realpathSync.native(p) === p;
+  } catch {
+    return false;
+  }
+};
 
 /** True for a folder below `<repo>/.lamproom/worktrees`, where a task's worktree is; not that folder itself, nor one reached through a link. */
 function inWorktree(repoPath: string, folder: string): boolean {
@@ -963,7 +979,7 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       image: sb.image,
       egressAllow: online && proxy ? sb.egress : [],
       ...(sb.limits && { limits: sb.limits }),
-      mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : []), ...(maps ? [maps] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
+      mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : []), ...(maps && realDir(maps) ? [maps] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
       env: online ? sb.env.filter((k) => !proxy || !Object.hasOwn(CREDENTIALS, k)) : [], // names: the exec host reads the values, so the step log holds none

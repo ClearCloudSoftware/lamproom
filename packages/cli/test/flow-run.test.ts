@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2531,9 +2531,47 @@ test("a worktree run in a Normal project's box mounts the base repo's maps read-
   assert.ok(mounts.length > 0 && mounts.every((m) => (m as Array<{ source: string; readOnly?: boolean }>).some((x) => x.source === maps && x.readOnly === true)), JSON.stringify(mounts));
 });
 
-test("a docker box mounts the maps it is given read-only", () => {
-  const mounts = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', '/runs', undefined, undefined, '/repo/.lamproom/knowledge')({}).profile?.mounts;
-  assert.deepEqual(mounts, [{ source: '/art', target: '/art' }, { source: '/repo/.lamproom/knowledge', target: '/repo/.lamproom/knowledge', readOnly: true }]);
+test("a docker box mounts the maps it is given read-only, only while that folder is there and is no link", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lr-maps-')));
+  const maps = join(dir, 'knowledge');
+  mkdirSync(maps);
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', '/runs', undefined, undefined, maps);
+  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }, { source: maps, target: maps, readOnly: true }]);
+  // a rebuild deletes the folder between two steps: docker would make it, root-owned, on a Linux host
+  rmSync(maps, { recursive: true });
+  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
+  // a link planted in its place is not followed
+  mkdirSync(join(dir, 'other'));
+  symlinkSync(join(dir, 'other'), maps);
+  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
+});
+
+test("a worktree run is told the maps are the main checkout's whichever it gets, and gets none through a link", async () => {
+  const off = setup(ONE_BUILD);
+  gitProj(off.base);
+  builtMaps(off.base);
+  const projects = JSON.parse(readFileSync(join(off.base, 'data', 'projects.json'), 'utf8'));
+  projects[0].overrides.knowledge = { serena: true, graphify: false, rebuild: 'manual' };
+  writeFileSync(join(off.base, 'data', 'projects.json'), JSON.stringify(projects));
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], off.deps), 0, off.err.join('\n'));
+  const wt = join(off.base, 'proj', '.lamproom', 'worktrees', 'task-t1');
+  assert.equal(hasSerena(off.script.specs[0]), true);
+  assert.ok(off.script.specs[0].prompt.preamble.includes(`Serena reads the main checkout, read only. Your task's edits are in ${wt} and are not in it. Edit files only under ${wt}.`), off.script.specs[0].prompt.preamble);
+  // both on: the report's sentence, then Serena's
+  const both = setup(ONE_BUILD);
+  gitProj(both.base);
+  builtMaps(both.base);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], both.deps), 0, both.err.join('\n'));
+  assert.match(both.script.specs[0].prompt.preamble, /Edit files only under \S+\. Serena reads the main checkout too\./);
+  // the base's maps folder is a link to another folder that holds a report
+  const link = setup(ONE_BUILD);
+  const proj = gitProj(link.base);
+  builtMaps(link.base);
+  const real = join(link.base, 'elsewhere');
+  renameSync(join(proj, '.lamproom', 'knowledge'), real);
+  symlinkSync(real, join(proj, '.lamproom', 'knowledge'));
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], link.deps), 0, link.err.join('\n'));
+  assert.deepEqual([hasSerena(link.script.specs[0]), hasMap(link.script.specs[0])], [false, false]);
 });
 
 // --- project memory
