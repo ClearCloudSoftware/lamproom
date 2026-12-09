@@ -14,6 +14,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 
 ## Contents
 
+- [[#Questions for Alex]]
 - [[#Run flow engine]]
 - [[#Projects and the wizard]]
 - [[#Isolation enforcement]]
@@ -39,6 +40,247 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Command line]]
 - [[#App pages]]
 - [[#Deferred fixes review]]
+
+## Questions for Alex
+
+Everything Claude can't settle alone, in plain words, sorted on 2026-12-08. Answer by number and letter, like "1a 3b 13c", or say "all picks" to take every pick below. Each question links to its entry, which has the details. An answered question goes, and so does its entry once the answer is built.
+
+### 1. An agent can still wipe earlier steps' work
+
+One git command gets past the guard. `git checkout <file>` throws away edits that aren't committed, and in a flow those edits are the earlier steps' work. Every other way of doing that is blocked, but this one looks like switching branches, so it slips through.
+
+- **a.** Block `git checkout` for agents, except to make a new branch. Switching branches still works with `git switch`.
+- **b.** Take a snapshot before every agent step, so a wipe can be undone.
+- **c.** Leave it.
+
+**Claude's pick: a.** It's one rule, and an agent inside a flow never needs to switch branches. More: [[#Run flow safety and leftovers]] (D-2).
+
+### 2. "Edit any file" plus one allowed command lets an agent run anything
+
+A project can let agents edit every file without asking, and also allow a saved command such as `pnpm test`. Together that's a back door: the agent rewrites what `pnpm test` does in `package.json`, then runs it.
+
+- **a.** Even with "every file edit" on, ask before an agent edits the files that commands read: `package.json`, `Makefile`, `.husky/`.
+- **b.** Only warn when both are switched on.
+- **c.** Accept it. Trusted means trusted.
+
+**Claude's pick: a.** It shuts the back door. The cost: a run stops to ask you when an agent wants to add a dependency. More: [[#Isolation enforcement]] (D-3).
+
+### 3. A run that pauses over the end of a month: which month pays?
+
+Today a run's whole bill goes to the month it started in. A run that paused on October 31 and resumes on November 2 is refused if October's budget is used up, even though it's November now. The Cost page also puts the whole bill on the run's first day.
+
+- **a.** Keep it.
+- **b.** Count money when it's spent. The resume checks November's budget, and the Cost page spreads the run over the days it ran.
+
+**Claude's pick: b.** That's what anyone expects from a monthly budget. More: [[#Budget open questions]] item 1, [[#Cost page]] item 1 (D-4).
+
+### 4. After *Start anyway*, should the budget stay out of the way?
+
+When a run hits the monthly budget, you can press *Start anyway*. Today that waves the run through until it next pauses. Only the flow's own budget still limits it.
+
+- **a.** Keep it.
+- **b.** Let it start, but stop and ask again at the next AI call.
+
+**Claude's pick: a.** Asking at every AI call would nag you to death. More: [[#Budget open questions]] item 2 (D-5).
+
+### 5. Runs started from the terminal in another folder go missing
+
+`lr-run-flow` started from another folder keeps the run's records there. The app never sees that run: it's not on the runs page or in the inbox, and its money doesn't count toward the budget.
+
+- **a.** Keep it.
+- **b.** `lr-run-flow` writes to the app's runs folder unless you name another folder on purpose. A folder you name stays uncounted.
+- **c.** Keep a list of every runs folder ever used, and read them all.
+
+**Claude's pick: b.** It's simple, and it fixes three entries at once: the budget, the skills library's *Used by*, and removing a project. More: [[#Budget open questions]] item 3 (D-6).
+
+### 6. Every new project spends up to 50 cents without asking
+
+When you clone a repo into a new project, an AI reads it right away. That costs up to $0.50 each time.
+
+- **a.** Keep it automatic.
+- **b.** A checkbox in the wizard, ticked by default, that shows the price.
+- **c.** Off unless you tick it.
+
+**Claude's pick: b.** You still get the analysis, but you see the price and can skip it. More: [[#Analysis agent]] (D-8).
+
+### 7. Agents working on a task don't get the maps
+
+Lamproom builds two maps of each repo, a knowledge graph and a code index, so agents can find their way around. But most real work happens in a task's own copy of the repo (a worktree), and agents there get neither map.
+
+- **a.** Let them use the main repo's maps, read-only. The maps miss the task's own new edits, but they're close enough.
+- **b.** Build fresh maps for every task's copy. Always current, but slow and heavy.
+- **c.** Leave it.
+
+**Claude's pick: a.** A slightly old map beats no map. More: [[#Knowledge assets]] (D-9).
+
+### 8. The new-project wizard can keep you waiting for minutes
+
+On a big repo, the wizard waits while the code index builds, for up to 20 minutes.
+
+- **a.** Finish the wizard right away and build in the background. The project page shows the progress.
+- **b.** Keep waiting in the wizard.
+
+**Claude's pick: a.** Nobody wants to stare at a spinner. More: [[#Knowledge assets]] (D-10).
+
+### 9. The Scratch project downloads tools by itself
+
+Scratch is the playground project Lamproom makes for you. Lamproom builds its maps on its own, which downloads a few tools from the internet once. It's free, but nobody asked for it, and it's only a playground.
+
+- **a.** Never build maps for Scratch.
+- **b.** Leave it.
+
+**Claude's pick: a.** A playground doesn't need maps. More: [[#Knowledge assets]] (D-11).
+
+### 10. When does draft mode end?
+
+Draft mode runs every AI step on free models, so trying Lamproom out costs nothing. It was always meant to be temporary.
+
+- **a.** At the first packaged build of the app.
+- **b.** Now.
+- **c.** Another time. Say when.
+
+And once it ends: delete it, or turn it into a "cheapest paid models" mode, as the original plan had it?
+
+**Claude's pick: a, then the cheapest-models mode.** Free testing matters most while the app is being built. More: [[#Draft mode]] item 1 (D-12).
+
+### 11. Legal homework before the app ships
+
+More a reminder than a question. Before a packaged app or a published Docker image goes out, two things need doing. The app has to carry the license notices of the libraries inside it (one of them, libvips, is LGPL). And someone has to read Anthropic's terms for the Agent SDK and the Claude Code CLI, which the image would hand out.
+
+**What Claude needs:** an "ok" that you'll do the legal read when packaging starts. Claude can draft the notices file then, for you to check. More: [[#License]] item 1 (D-13).
+
+### 12. The web app starts run processes itself
+
+The design said the web server never starts processes. In practice, pressing **Start** or **Resume** makes it launch `lr-run-flow` in the background. That works: a run keeps going when the web server reloads, and quitting Lamproom stops it.
+
+- **a.** Fine. Write it down as the official way.
+- **b.** Move it behind a separate worker process, as the design said.
+
+**Claude's pick: a.** It works, and a worker would add moving parts for nothing. More: [[#Run flow rough edges]].
+
+### 13. Should a stuck AI step ever give up on its own?
+
+AI steps have no time limit unless the flow sets one. The free models sometimes say "slow down" (a rate limit) again and again, and the step keeps retrying, all night if it has to.
+
+- **a.** No limit, as today.
+- **b.** A default limit for every AI step, such as 60 minutes.
+- **c.** A default limit only in draft mode, where the free models are.
+
+**Claude's pick: c.** The stalls come from the free models' limits, and a long real step shouldn't be cut off. More: [[#Draft mode]] item 3.
+
+### 14. Cleaning up a workspace deletes the run's artifacts
+
+Artifacts, the reports and files a run produces, live in the task's workspace. Clean up the workspace and they're deleted with it.
+
+- **a.** Copy them into the run's own folder when the run ends, so they stay.
+- **b.** Read them back from the task's git branch.
+- **c.** Leave it.
+
+**Claude's pick: a.** It's cheap, and the run's record stays whole. More: [[#Artifacts page]] item 1.
+
+### 15. When a resumed run fails, should Retry remember your answers?
+
+A run asked you something, you answered, it carried on, and then it failed. Today **Retry** starts that step from scratch, and you answer everything again.
+
+- **a.** Keep it.
+- **b.** **Retry** keeps your answers and carries on from there. If the old session is gone, it starts over with your answers as notes.
+
+**Claude's pick: b.** Answering the same questions twice is annoying. More: [[#Run engine open questions]] item 1.
+
+### 16. If the database breaks, should Save still save?
+
+Saving a flow writes the file and records a version in Lamproom's database. Today, if the database is broken, Save (and making a new flow) refuses and writes nothing, though opening and running flows still work.
+
+- **a.** Keep it: no save without a version in the history.
+- **b.** Save the file anyway and warn that no version was recorded. The next save that works puts it in the history.
+
+**Claude's pick: b.** Losing your edit is worse than a gap in the history. More: [[#Run engine open questions]] item 2.
+
+### 17. Two small things about manual steps
+
+A manual step is one a person does by hand, then marks **Done** or **Not done**. This one takes two yes-or-no answers, like "17 yes yes".
+
+- **17.1** The note you write on a manual step goes into the project's memory, which agents read later. Keep that?
+- **17.2** An AI step that fails the same way twice gets flagged to you. A manual step marked **Not done** twice doesn't. Should it?
+
+**Claude's pick: yes and yes.** The note is useful to agents, and **Not done** twice is worth a flag. More: [[#Run engine gaps]] item 18.
+
+### 18. Plugin tools that write files don't ask first
+
+When a flow allows one of a plugin's tools by name, and that tool writes files, it runs without asking. Only the built-in edit and shell tools still ask.
+
+- **a.** Fine, the flow named the tool on purpose. Say so in the docs.
+- **b.** Ask before any tool that isn't on a known read-only list.
+
+**Claude's pick: a.** Whoever wrote the flow already said yes. More: [[#Isolation enforcement]].
+
+### 19. An agent could plant a git hook that runs on your real machine
+
+When Lamproom commits by itself (landing a task, saving project settings), git runs the repo's hooks. Some repos keep their hooks inside the project folder; husky does. An agent in a sandbox could write a hook there, and it would then run on your machine, outside the sandbox.
+
+- **a.** Turn hooks off for Lamproom's own commits.
+- **b.** Leave it.
+
+**Claude's pick: a.** The cost: a repo's pre-commit formatting won't run when Lamproom lands work, but the flow's own checks have run by then. More: [[#Isolation enforcement]].
+
+### 20. A link can open the wrong app
+
+Lamproom's default address is `http://localhost:3000`, but the server only listens on `127.0.0.1`. If another app holds port 3000, a Slack *Open in Lamproom* link can open that app instead.
+
+- **a.** Change the default to `http://127.0.0.1:3000`, and update saved settings that still hold the old default.
+- **b.** Leave it.
+
+**Claude's pick: a.** It's the address the server really uses. More: [[#Slack escalation]].
+
+### 21. On Windows, every new project starts out unable to run
+
+New projects start at Normal trust. Normal needs a sandbox, and Lamproom can't run sandboxes on Windows yet, so a new project refuses to run until you switch it to Trusted.
+
+- **a.** Keep Normal, and have the wizard on Windows explain this and offer Trusted.
+- **b.** Make new projects Trusted by default on Windows.
+
+**Claude's pick: a.** Trusting a project should be your choice, not a default. More: [[#Sandboxes on Windows]].
+
+### 22. The SDLC flow only knows pnpm
+
+The SDLC flow's coding step may only run `pnpm` commands. A project that uses npm or yarn can't run its scripts from there.
+
+- **a.** Allow npm and yarn too.
+- **b.** Leave it until a project needs them.
+
+**Claude's pick: a,** once you've finished trying the flow out. More: [[#SDLC flow]] item 4.
+
+### Features: yes, no or later
+
+Each of these goes past what was designed, so Claude builds it only on your yes. Answer by name, like "lr-library yes, Mermaid no".
+
+- **More terminal commands** for things only the app does today: workspaces (`lr-workspace`), the skills library (`lr-library`), settings (`lr-settings`), importing a markdown or Jira backlog, dismissing a run (`lr-runs dismiss`), the rest of `lr-project set`, and project memory. `lr-library` matters most: a flow that uses a library skill fails on a machine set up only from the terminal.
+- **Artifacts page:** a diff when you compare two versions, a filter by type, and Mermaid diagrams. Diagrams are risky: agents write these pages, and a diagram is one more way to sneak a script in.
+- **Skills library:** install from a branch, tag or subfolder URL; let one step use a second plugin.
+- **Discard a run:** throw away one parked run by its id. It would also let you remove a skill that a never-resumed run still holds.
+- **Prices:** for Claude models beyond the three families Lamproom knows, and for the OpenCode models it can't price today.
+- **Counting spend at the sandbox's proxy:** the proxy is the only thing that sees model calls an agent makes outside its CLI.
+- **A memory payoff meter:** does project memory actually help?
+- **Checking hand-offs for prompt injection:** look for planted instructions in what one step passes to the next.
+- **Answers only through Lamproom itself:** so a run can't fake your answers. One command-line decision waits on it.
+- **A packaged desktop app** with Node built in, which also fixes the Windows `nvm` problem. Question 11 comes with it.
+- **Sandboxes on Windows:** translate Windows paths for Docker, or tell Windows users to use WSL2.
+- **SDLC flow, after your trial:** open pull requests and update the backlog; let the board start runs; tasks that build on tasks not landed yet; a review step that runs the app.
+- **Claude's suggestion, not from the list:** a Windows runner in CI. It would check most Windows fixes without anyone needing a Windows machine.
+
+### Things only you have
+
+These need your money, your accounts or a Windows machine. Say yes and Claude runs them, or run them yourself.
+
+- **Your Claude subscription and some OpenRouter credit:** real park-and-resume runs with Claude and OpenCode (does a resumed run count the paused part twice?), project memory with a real agent, the backlog importer with a real `claude`, and what the importer and the analyst can reach inside a sandbox at each trust level.
+- **Your OpenRouter key and OpenSandbox server, at no cost:** does OpenCode in a sandbox find the free models?
+- **A Slack workspace:** the first real Slack setup, and whether both tokens can come from one Slack app.
+- **A Windows machine, or the CI runner above:** confirm the Windows fixes: temp folders, named pipes, `.cmd` shims, process trees and console windows, Ctrl+C, the sandbox refusal and more.
+- **Your eyes:** the desktop app's window guards from the security review, and the hand checks in [[#Checks no one has run]].
+
+### Nothing to answer unless you disagree
+
+These calls are already made, and they stand unless you overturn one: the inbox calls 1 to 14 ([[#Inbox]]), the command-line decisions 1 to 13 and the 7 calls in [[#Kept in the app]], "no flow-level status is stored" ([[#Run flow engine]]), and the 22 rulings in [[#Deferred fixes review]].
 
 ## Run flow engine
 
