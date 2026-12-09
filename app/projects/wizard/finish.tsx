@@ -42,7 +42,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
   const destProblem = st.dest === 'custom' && !FOLDER_RE.test(st.custom.trim()) ? FOLDER : '';
   const target = useQuery({ ...targetQuery(parent, repo.name), enabled: !destProblem && !!parent && !st.job });
   const start = useMutation({
-    mutationFn: () => startClone({ repo: full, type: type.id, parent, makeDefault: st.dest === 'custom' && st.makeDefault, overrides: toOverrides(draft), limits: toLimits(draft) }),
+    mutationFn: () => startClone({ repo: full, type: type.id, parent, makeDefault: st.dest === 'custom' && st.makeDefault, overrides: toOverrides(draft), limits: toLimits(draft), analyse: true }),
     onSuccess: (job) => onStarted(job.id),
   });
   const job = useQuery({ ...cloneJobQuery(st.job ?? ''), enabled: !!st.job });

@@ -105,16 +105,17 @@ export function stopStuck(runsDir: string, project: Project): void {
 
 /**
  * After a clone: the maps first, so the analyst can read them, then the analyst. Each line goes to `say` (the clone's
- * log). A build that cannot start or fails never stops the analyst; the analyst's own start is returned.
+ * log). A build that cannot start or fails never stops the analyst; the analyst's own start is returned. With
+ * `skipAnalysis` the maps are built and no analyst starts.
  */
 export async function buildThenAnalyse(
   dataDir: string,
   runsDir: string,
   project: Project,
   say: (line: string) => void,
-  deps: { build?: typeof startKnowledgeBuild; analyse?: typeof startAnalysis; pollMs?: number; deadlineMs?: number } = {},
+  deps: { build?: typeof startKnowledgeBuild; analyse?: typeof startAnalysis; pollMs?: number; deadlineMs?: number; skipAnalysis?: boolean } = {},
 ): Promise<Started> {
-  const { build = startKnowledgeBuild, analyse = startAnalysis, pollMs = 1000, deadlineMs = DEADLINE_MS } = deps;
+  const { build = startKnowledgeBuild, analyse = startAnalysis, pollMs = 1000, deadlineMs = DEADLINE_MS, skipAnalysis } = deps;
   const kn = knowledgeOf(dataDir, project);
   if (kn.graphify || kn.serena) {
     const b = await build(dataDir, runsDir, project).catch((e: Error): Started => ({ ok: false, error: e.message }));
@@ -131,7 +132,7 @@ export async function buildThenAnalyse(
       say(v.status === 'built' || v.status === 'stale' ? `-- knowledge built at ${v.commit ? v.commit.slice(0, 7) : 'a repo with no commits'}` : `-- knowledge build failed: ${v.error ?? `it ran past ${Math.round(deadlineMs / 60_000)} min and was stopped`}; the analysis starts anyway`);
     }
   }
-  return analyse(dataDir, runsDir, project);
+  return skipAnalysis ? { ok: false, error: 'analysis skipped: unticked in the wizard' } : analyse(dataDir, runsDir, project);
 }
 
 const DAY_MS = 24 * 3600 * 1000;

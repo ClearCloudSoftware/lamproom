@@ -25,3 +25,7 @@ On Windows, a new project starts Trusted, because Windows has no sandbox yet; be
 ## B3
 
 The new-project wizard now finishes as soon as the clone is registered. The code maps build in the background, and the analysis starts after them; the project page's Knowledge card shows *building…* with the time it started. If Lamproom restarts during the build, press **Analyse** on the project page.
+
+## B4
+
+The repo analyst now runs for $0 when you have approved a local (Ollama) model or a free OpenRouter model: it uses the first approved local one, else the first approved free one. If none is approved, it runs on Claude as before, up to its budget. A free or local run that cannot start stays stopped; it never switches to a paid model. If you set the analyst to OpenCode yourself, your choice is kept. The new-project wizard can also skip the analysis.

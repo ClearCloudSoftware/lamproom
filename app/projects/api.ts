@@ -143,7 +143,7 @@ export const switchAccount = (login: string) => call<{ ok: true }>('/api/github/
 /** Where a clone of `name` into `parent` would land, numbered past a folder that holds something. */
 export const targetQuery = (parent: string, name: string) =>
   queryOptions({ queryKey: ['clone-target', parent, name], queryFn: () => call<{ folder: string }>(`/api/projects/clone?parent=${encodeURIComponent(parent)}&name=${encodeURIComponent(name)}`) });
-export const startClone = (input: CloneInput) => call<CloneJob>('/api/projects/clone', { method: 'POST', body: JSON.stringify(input) });
+export const startClone = (input: CloneInput & { analyse: boolean }) => call<CloneJob>('/api/projects/clone', { method: 'POST', body: JSON.stringify(input) });
 /** The server no longer knows the clone: it restarted. Any other error is passing, and polling goes on. */
 export const cloneLost = (e: Error | null) => e instanceof ApiError && e.status === 404;
 /** A clone as it goes, polled until it is done or failed, or the server has forgotten it. */

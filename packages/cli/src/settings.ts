@@ -112,6 +112,14 @@ export function modelProblem(id: string, approved: ApprovedModel[], catalogue: C
 }
 
 /** Free as OpenRouter lists it now, else as it was when approved. */
+/**
+ * The approved model the repo analyst runs on for $0: a local one first (private), then a free OpenRouter one; null when none.
+ * ponytail: takes the first in list order; sort by context window if the picks turn out poor.
+ */
+export function freeAnalystModel(approved: ApprovedModel[]): ApprovedModel | null {
+  return approved.find((m) => m.local) ?? approved.find((m) => m.free && !m.local) ?? null;
+}
+
 export const isFree = (id: string, approved: ApprovedModel[], catalogue: Catalogue | null) =>
   catalogue?.models.find((m) => m.id === id)?.free ?? approved.find((m) => m.id === id)?.free ?? false;
 

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appSettingsFallback, appSettingsForRun, appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
 import type { ProviderModel } from '@lamproom/core';
-import { APP_DEFAULTS, APP_PORT, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, platformOverrides, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
+import { APP_DEFAULTS, APP_PORT, AppSettingsSchema, cellProblem, freeAnalystModel, MODELS_PAGE, OverridesSchema, platformOverrides, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-settings-')));
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
@@ -257,4 +257,12 @@ test('platformOverrides: a new project is Trusted on Windows, which has no sandb
   assert.deepEqual(platformOverrides('win32'), { trust: 'trusted' });
   assert.deepEqual(platformOverrides('darwin'), {});
   assert.deepEqual(platformOverrides('linux'), {});
+});
+
+test('the analyst model: an approved local model first, then a free OpenRouter one, never a paid one', () => {
+  const m = (id: string, free: boolean, local?: true) => ({ id, free, price: { in: 0, out: 0 }, approvedAt: '2026-12-09T00:00:00.000Z', ...(local ? { local } : {}) });
+  assert.equal(freeAnalystModel([]), null);
+  assert.equal(freeAnalystModel([m('openrouter/a/paid', false)]), null);
+  assert.equal(freeAnalystModel([m('openrouter/a/free:free', true), m('ollama/q', true, true)])?.id, 'ollama/q');
+  assert.equal(freeAnalystModel([m('openrouter/a/paid', false), m('openrouter/a/free:free', true)])?.id, 'openrouter/a/free:free');
 });
