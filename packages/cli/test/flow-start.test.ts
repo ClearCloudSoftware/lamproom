@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { monthOf } from '../src/budget.ts';
-import { resumeRun, startRun } from '../src/flow-start.ts';
+import { launch, resumeRun, startRun } from '../src/flow-start.ts';
+import { alive } from '../src/lock.ts';
 import { registerProject } from './fixtures/flow.ts';
 
 const project = () => {
@@ -29,6 +30,73 @@ test('a start that names no run folder in time is stopped: no run outlives it', 
   const made = existsSync(p.runs) ? readdirSync(p.runs).filter((n) => n.endsWith('-quick')) : [];
   if (r.ok) assert.deepEqual(made, [r.name]);
   else assert.deepEqual(made, [], JSON.stringify(r));
+});
+
+/**
+ * A stand-in for lr-run-flow in a folder of its own: it runs `code`, then writes its pid to `pid`. `start` launches it
+ * with a quiet limit; `end` kills it and what it started.
+ */
+const fake = (code: string) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-start-fake-'));
+  const script = join(dir, 'fake.mjs');
+  const log = join(dir, 'out.log');
+  writeFileSync(script, `import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\n${code}\nwriteFileSync('pid', String(process.pid));\n`);
+  const pid = () => Number(readFileSync(join(dir, 'pid'), 'utf8'));
+  const start = async (quietMs: number) => {
+    const started = launch([], dir, undefined, log, /^-- run folder (.+)$/m, quietMs, true, script);
+    // A busy machine can take seconds to start a process (the whole suite at once does): until the fake is up, the
+    // log is kept growing for it, so the quiet limit times the fake, not the machine.
+    let settled = false;
+    const settle = () => (settled = true);
+    started.then(settle, settle);
+    while (!settled && !existsSync(join(dir, 'pid'))) {
+      appendFileSync(log, '-- starting\n');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return started;
+  };
+  const end = () => {
+    try {
+      process.kill(process.platform === 'win32' ? pid() : -pid(), 'SIGKILL');
+    } catch {
+      // gone already, or never started
+    }
+  };
+  return { dir, log, pid, start, end };
+};
+/** Whether `ok` comes true within `ms`. */
+const until = async (ok: () => boolean, ms = 10_000) => {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return true;
+};
+
+test('a start that keeps printing is not stopped', { timeout: 30_000 }, async (t) => {
+  // A line every 100 ms for 1.5 s, then the run folder.
+  const f = fake(`console.log('-- setting up');
+let n = 0;
+const tick = setInterval(() => {
+  if (++n < 15) return console.log('-- still setting up');
+  clearInterval(tick);
+  console.log('-- run folder x');
+}, 100);`);
+  t.after(f.end);
+  const r = await f.start(400);
+  assert.equal('ready' in r ? r.ready?.[1] : undefined, 'x', JSON.stringify(r));
+});
+
+test('a start that goes quiet is stopped, and what it waits on finishes', { timeout: 30_000, skip: process.platform === 'win32' && 'needs sh, sleep and touch' }, async (t) => {
+  // An ordinary child, so in the fake's process group, as `git worktree add` is in lr-run-flow's; then it hangs.
+  const f = fake("spawn('sh', ['-c', 'sleep 1; touch done'], { stdio: 'ignore' });\nsetInterval(() => {}, 60_000);");
+  t.after(f.end);
+  const r = await f.start(300);
+  assert.deepEqual(r, { said: `lr-run-flow named no run folder and was stopped after 0.3 s with no new output; its output is in ${f.log}`, code: null });
+  const pid = f.pid();
+  assert.ok(await until(() => !alive(pid)), `the fake (pid ${pid}) is still running`);
+  assert.ok(await until(() => existsSync(join(f.dir, 'done'))), 'what the fake waited on was cut off');
 });
 
 test('a run started from the page is named as soon as lr-run-flow makes its folder', { timeout: 30_000 }, async () => {

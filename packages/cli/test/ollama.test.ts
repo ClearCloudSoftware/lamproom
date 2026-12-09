@@ -136,13 +136,24 @@ test('run start asks Ollama only when a local model is approved', async () => {
   process.env.OLLAMA_HOST = '127.0.0.1:9'; // nothing listens on the discard port
   try {
     value(updateAppSettings(data, { opencodeModels: [local(GEMMA)] }));
-    const rules = await prepareRun(data, (l) => lines.push(l));
+    const rules = await prepareRun(data, (l) => lines.push(l), () => lines.push('fetching'));
     assert.match(rules.problem(GEMMA) ?? '', /^Ollama does not answer on http:\/\/127\.0\.0\.1:9/);
     assert.deepEqual(lines, []); // and no OpenRouter fetch, so no warning about one
   } finally {
     if (saved === undefined) delete process.env.OLLAMA_HOST;
     else process.env.OLLAMA_HOST = saved;
   }
+});
+
+test("run start says it is fetching OpenRouter's list only when it fetches it", async (t) => {
+  const data = temp();
+  value(updateAppSettings(data, { opencodeModels: [{ id: 'openrouter/x/y', free: false, price: { in: 1, out: 2 }, approvedAt: '2026-11-15T00:00:00.000Z' }] }));
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [] }));
+  let fetching = 0;
+  await prepareRun(data, assert.fail, () => fetching++);
+  assert.equal(fetching, 1); // no saved list
+  await prepareRun(data, assert.fail, () => fetching++);
+  assert.equal(fetching, 1); // the list it saved is under an hour old
 });
 
 test('an approved model saved before local models existed still reads; an ollama/ id is accepted', () => {

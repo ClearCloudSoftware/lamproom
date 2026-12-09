@@ -152,7 +152,11 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
   }
-  const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;
+  // Setup can be slow and says nothing of its own: a run prints a line before each step of it that can take long (the
+  // catalogue fetch here, the Docker checks in isolate, `git worktree add` below), so the runs page sees a start still
+  // busy. A check or a diagram prints what it always has, so `--mermaid`'s output stays the diagram alone.
+  const fetching = v.check || v.mermaid ? undefined : () => print('-- fetching the OpenRouter model list');
+  const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr, fetching) : undefined;
   // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
   const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
   // A run reads its recipe once: the text it is checked on, and the text its version is recorded for.
@@ -185,7 +189,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   }
   // A workspace is made only for a flow that loads, then the flow is loaded again to work in it.
   if (loaded.ok && v.workspace !== undefined) {
-    const ws = await openWorkspace(loaded.config.folder, v.workspace, dataDir);
+    const ws = await openWorkspace(loaded.config.folder, v.workspace, dataDir, (path) => print(`-- making the workspace ${path}`));
     if ('error' in ws) {
       printErr(`${yaml}: --workspace: ${ws.error}`);
       return 2;
@@ -544,7 +548,14 @@ function draftFor(dataDir: string, folder: string): boolean {
 function isolate(project: Project, flowSandbox: Sandbox | undefined, steps: FlowConfig['steps'], dataDir: string, deps: RunDeps): Isolated | { refused: string[] } {
   const resolved = resolveSettings(readAppSettings(dataDir), project.type, project.overrides);
   const trust = resolved.trust.value;
-  const docker = deps.docker ?? { gvisor: () => dockerHasGvisor(), notReady: (image: string) => dockerNotReady(image) };
+  const probe = deps.docker ?? { gvisor: () => dockerHasGvisor(), notReady: (image: string) => dockerNotReady(image) };
+  // Docker can take its time to answer: one line before whichever check comes first.
+  let said = false;
+  const checking = () => {
+    if (!said) deps.print?.('-- checking Docker');
+    said = true;
+  };
+  const docker = { gvisor: () => (checking(), probe.gvisor()), notReady: (image: string) => (checking(), probe.notReady(image)) };
   const needs = agentNeeds(steps).flatMap((n) => n.credential ?? []);
   const r = isolationFor(trust, flowSandbox, needs, trust === 'untrusted' && docker.gvisor(), project.networkHosts ?? []);
   if ('refused' in r) return { refused: [r.refused] };

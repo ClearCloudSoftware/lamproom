@@ -173,6 +173,18 @@ test('--mermaid prints the diagram', async () => {
   assert.equal(out[0], 'flowchart LR');
 });
 
+test("a run says it is fetching OpenRouter's list; --mermaid fetches it too and prints the diagram alone", async (t) => {
+  const { out, deps } = setup(SHELL_ONLY);
+  assert.ok(updateAppSettings(deps.dataDir!, { opencodeModels: [{ id: 'openrouter/x/y', free: false, price: { in: 1, out: 2 }, approvedAt: '2026-12-06T00:00:00.000Z' }] }).ok);
+  const fetched = t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [] }));
+  assert.equal(await runFlow(['--mermaid', 'flow.yaml'], deps), 0);
+  assert.deepEqual([fetched.mock.callCount(), out[0]], [1, 'flowchart LR']);
+  rmSync(join(deps.dataDir!, 'openrouter-models.json')); // no saved list again
+  out.length = 0;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.deepEqual([fetched.mock.callCount(), out[0]], [2, '-- fetching the OpenRouter model list']);
+});
+
 test('bad arguments print the usage and exit 2', async () => {
   const cases = [
     [], ['--nope', 'flow.yaml'], ['--check', '--mermaid', 'flow.yaml'], ['--allow-dirty', '--check', 'flow.yaml'], ['--workspace', 't1', '--check', 'flow.yaml'], ['--workspace', 't1', '--resume', 'runs/x'], ['--page', '--check', 'flow.yaml'], ['--over-project-budget', '--check', 'flow.yaml'], ['--resume', 'runs/x', 'flow.yaml'], [...RUN, 'a.yaml', 'b.yaml'],
@@ -501,6 +513,7 @@ test('--workspace runs each task in its own worktree, so two tasks run at once i
   assert.deepEqual([codes, err], [[0, 0], []], out.join('\n'));
   for (const id of ['t1', 't2']) {
     const path = join(proj, '.lamproom', 'worktrees', `task-${id}`);
+    assert.ok(out.includes(`-- making the workspace ${path}`), out.join('\n'));
     assert.ok(out.includes(`-- workspace ${path} on branch lr/task-${id}, new`), out.join('\n'));
     assert.equal(realpathSync(readFileSync(join(path, 'where.txt'), 'utf8').trim()), path);
     assert.equal(existsSync(join(path, '.lamproom', 'lock')), false);
@@ -510,6 +523,7 @@ test('--workspace runs each task in its own worktree, so two tasks run at once i
   // the second run of a task picks its worktree up again
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0);
   assert.ok(out.includes(`-- workspace ${join(proj, '.lamproom', 'worktrees', 'task-t1')} on branch lr/task-t1, picked up again`), out.join('\n'));
+  assert.equal(out.filter((l) => l.startsWith('-- making the workspace ')).length, 2); // a worktree picked up as it is is not made again
 });
 
 test('--workspace needs a git repository and a good id, and makes nothing for a flow that does not load', async () => {
@@ -1850,6 +1864,7 @@ test('a trusted project runs on this machine, and says so before the run starts'
   const { out, deps, runDir } = setup(SHELL_ONLY);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
   assert.ok(out.includes('-- isolation: Trusted (host), from project proj; agents ask before edits and shell commands'), out.join('\n'));
+  assert.ok(!out.includes('-- checking Docker'), out.join('\n')); // no Docker check runs
   const { config } = JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8'));
   assert.deepEqual([config.sandbox, config.isolation], [undefined, { projectId: 'p-1', trust: 'trusted', tier: 'host', approvals: true }]);
 });
@@ -2101,9 +2116,12 @@ test('a resume whose pin names an unknown sandbox runtime is refused, in Untrust
   withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
   const s = setup(GATE, { review: ['none'] });
   registerProject(s.base, join(s.base, 'proj'), 'untrusted');
-  s.deps.docker = fakeDocker({ gvisor: true }).docker;
+  const fd = fakeDocker({ gvisor: true });
+  s.deps.docker = fd.docker;
   s.deps.dockerMemoryMb = () => undefined;
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  // gVisor's check, then the image's, under one line
+  assert.deepEqual([fd.calls, s.out.filter((l) => l === '-- checking Docker')], [['gvisor', 'notReady:lamproom:cli'], ['-- checking Docker']]);
   editPin(s, (c) => {
     c.sandbox = { ...ODD, env: ['CLAUDE_CODE_OAUTH_TOKEN'], gvisor: true }; // what isolationFor would make of ODD
     c.isolation.flowSandbox = ODD;

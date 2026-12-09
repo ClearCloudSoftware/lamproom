@@ -15,16 +15,16 @@ const USAGE = 'usage: pnpm lr-clean-workspace --folder <dir> [--force] <task id>
 
 /**
  * Makes task `id`'s workspace in the repo of `folder`'s project (in `dataDir`), or picks it up again; `folder` is the
- * run's place in it.
+ * run's place in it. `making`: told the worktree's path just before git makes it.
  */
-export async function openWorkspace(folder: string, id: string, dataDir: string): Promise<{ path: string; branch?: string; reused: boolean; folder: string } | { error: string }> {
+export async function openWorkspace(folder: string, id: string, dataDir: string, making?: (path: string) => void): Promise<{ path: string; branch?: string; reused: boolean; folder: string } | { error: string }> {
   const repo = repoOf(folder, dataDir);
   if ('error' in repo) return repo;
   const lamproom = join(repo.root, '.lamproom');
   const link = linkRefusal(lamproom) ?? linkRefusal(join(lamproom, 'worktrees'));
   if (link) return { error: link };
   try {
-    const ws = await worktreeWorkspace(repo.root).create({ id });
+    const ws = await worktreeWorkspace(repo.root, making).create({ id });
     return { ...ws, folder: join(ws.path, repo.sub) };
   } catch (e) {
     return { error: (e as Error).message };

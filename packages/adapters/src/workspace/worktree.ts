@@ -39,8 +39,9 @@ export function excludeLamproom(repo: string): void {
 /**
  * One git worktree per task: `<repo>/.lamproom/worktrees/task-<id>` on branch `lr/task-<id>`, cut from the
  * repo's current HEAD. `repo` is the repository's top folder. See docs/Lamproom/Workspaces/Workspace Naming.md.
+ * `making` is told the worktree's path just before `git worktree add`, which can take a while; never for one picked up as it is.
  */
-export function worktreeWorkspace(repo: string): Workspace {
+export function worktreeWorkspace(repo: string, making?: (path: string) => void): Workspace {
   const at = (task: TaskRef) => {
     if (!TASK_ID.test(task.id)) throw new Error(`task id ${JSON.stringify(task.id)}: use letters, digits, - and _, starting with a letter or digit`);
     return { path: join(repo, '.lamproom', 'worktrees', `task-${task.id}`), branch: `lr/task-${task.id}` };
@@ -62,6 +63,7 @@ export function worktreeWorkspace(repo: string): Workspace {
       }
       git(repo, repo, 'worktree', 'prune'); // a worktree folder deleted by hand stays registered until pruned
       const reused = hasBranch(branch); // removed before, branch kept: pick the task's work up again
+      making?.(path);
       const add = git(repo, repo, 'worktree', 'add', '--quiet', ...(reused ? [path, branch] : ['-b', branch, path]));
       if (!add.ok) throw new Error(`git worktree add: ${add.err}`);
       return { path, branch, reused };

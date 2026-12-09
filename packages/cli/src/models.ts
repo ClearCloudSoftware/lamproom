@@ -7,7 +7,7 @@ import { readAppSettings } from './app-settings.ts';
 import type { ModelRules } from './config.ts';
 import { installedDir } from './library.ts';
 import { localModels, ollamaConfig, readOllamaList, refreshOllama, type OllamaState } from './ollama.ts';
-import { applySavedKey, readCatalogue, refreshCatalogue } from './openrouter.ts';
+import { applySavedKey, CATALOGUE_MAX_AGE_MS, readCatalogue, refreshCatalogue } from './openrouter.ts';
 import { isLocal, type LocalModels, modelProblem, modelWarning, resolveCell } from './settings.ts';
 
 /**
@@ -32,14 +32,15 @@ export function modelRules(dataDir: string, ollama?: OllamaState): ModelRules {
 /**
  * What lr-run-agent and lr-run-flow do first: put the saved key where OpenCode finds it, ask each source the approved
  * models come from for its list (OpenRouter when stale, so a price rise is seen; Ollama every time, as it is local),
- * and hand back the rules to check the steps' models against.
+ * and hand back the rules to check the steps' models against. `fetching` is called just before OpenRouter's list is
+ * fetched, which can take 15 s, and never when the saved list is used.
  */
-export async function prepareRun(dataDir: string, warn: (line: string) => void): Promise<ModelRules> {
+export async function prepareRun(dataDir: string, warn: (line: string) => void, fetching?: () => void): Promise<ModelRules> {
   applySavedKey(dataDir);
   // A source nothing is approved from is not asked: no fetch, and no warning on an offline Claude run.
   const approved = readAppSettings(dataDir).opencodeModels;
   if (approved.some((m) => !isLocal(m.id))) {
-    const { error } = await refreshCatalogue(dataDir);
+    const { error } = await refreshCatalogue(dataDir, CATALOGUE_MAX_AGE_MS, (...a) => (fetching?.(), fetch(...a)));
     if (error) warn(`-- warning: ${error}; checking models against the list saved earlier`);
   }
   return modelRules(dataDir, approved.some((m) => isLocal(m.id)) ? await refreshOllama(dataDir) : undefined);
