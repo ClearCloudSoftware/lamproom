@@ -158,7 +158,7 @@ before(async () => {
       egress: ['allowed.test', 'inside.test'],
       routes: [
         { port: routePorts.anthropic, upstream: 'https://api.anthropic.com', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens', 'GET /stream/*'] },
-        { port: routePorts.openrouter, upstream: 'https://openrouter.ai', credential: 'OPENROUTER_API_KEY', allow: ['POST /api/v1/chat/completions', 'POST /openai'], models: ['x/approved'], prices: { ids: { 'x/approved': { in: 1, out: 2 } } } },
+        { port: routePorts.openrouter, upstream: 'https://openrouter.ai', credential: 'OPENROUTER_API_KEY', allow: ['POST /api/v1/chat/completions', 'POST /openai'], models: ['x/approved', 'x/cheap', 'x/dear'], prices: { ids: { 'x/approved': { in: 1, out: 2 }, 'x/cheap': { in: 0, out: 0 }, 'x/dear': { in: 10, out: 20 } } } },
         { port: routePorts.unset, upstream: 'https://unset.test', credential: 'NOT_SET_HERE', allow: ['POST /v1/messages'] },
         // As run-proxy.ts's Anthropic route.
         { port: routePorts.checked, upstream: 'https://checked.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] }, prices: { ids: { m: { in: 1, out: 2 } } } },
@@ -451,6 +451,29 @@ test('a priced route reads an OpenRouter stream, asks for its usage, and prices 
   near(spends('x/approved')[had].usd, (1000 * 1 + 500 * 2) / 1e6);
   await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', JSON_HEADERS, '{"model":"x/approved","messages":[]}');
   assert.equal(JSON.parse(seen.at(-1)!.body.toString()).stream_options, undefined, 'only a stream is asked for usage');
+});
+
+test('a priced route prices an answer from an unpriced model at the dearest model the body named, fallbacks included', NET, async () => {
+  const had = spends('x/cheap').length;
+  const body = JSON.stringify({ model: 'x/cheap', models: ['x/approved', 'x/dear'], stream: true, messages: [] });
+  assert.equal((await call(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, body)).status, 200);
+  await until(() => spends('x/cheap').length === had + 1);
+  // the answer names x/other-model, which has no price: 1000 in and 500 out at the dearest, x/dear
+  near(spends('x/cheap')[had].usd, (1000 * 10 + 500 * 20) / 1e6);
+  // no fallbacks: the request's own price, as before
+  await call(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, JSON.stringify({ model: 'x/cheap', stream: true }));
+  await until(() => spends('x/cheap').length === had + 2);
+  assert.equal(spends('x/cheap')[had + 1].usd, 0);
+});
+
+test('a priced route refuses a stream that is not true or false, and calls nothing', NET, async () => {
+  const before = seen.length;
+  for (const stream of ['1', '"true"', 'null', '{}']) {
+    const res = await call(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, `{"model":"x/approved","stream":${stream}}`);
+    assert.deepEqual([res.status, res.body], [403, refusal("the body's stream is not true or false")], stream);
+  }
+  assert.equal(seen.length, before);
+  for (const stream of ['true', 'false']) assert.equal((await call(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, `{"model":"x/approved","stream":${stream}}`)).status, 200, stream);
 });
 
 test('a priced route refuses a model with no price, and calls nothing', NET, async () => {

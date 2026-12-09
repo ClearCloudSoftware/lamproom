@@ -283,6 +283,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     const path = q < 0 ? target : target.slice(0, q);
     let model: string | undefined;
     let priced: string | undefined; // the model the body names, whole, when this route prices it
+    let fallbackNames: string[] = []; // OpenRouter's fallback `models`, all approved: the call may be billed at any of them
     const called = (status: number) => emit({ kind: 'call', host, method, path, status, ...(model === undefined ? {} : { 'gen_ai.request.model': model }) });
     const deny = (reason: string) => {
       emit({ kind: 'denied', host, method, path, reason });
@@ -331,6 +332,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
           if (!Array.isArray(fallbacks) || !fallbacks.every((m) => typeof m === 'string')) return deny('the body\'s models is not a list of names');
           const off = fallbacks.find((m: string) => !approved.includes(m));
           if (off !== undefined) return deny(`model ${shown(off)} is not approved`);
+          fallbackNames = fallbacks;
         }
       }
       if (route.forbid) {
@@ -348,6 +350,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
         model = shown(named);
         if (!priceOf(prices, named)) return deny(`model ${shown(named)} has no price`);
         priced = named;
+        if (fields.stream !== undefined && typeof fields.stream !== 'boolean') return deny("the body's stream is not true or false");
         if (route.models && fields.stream === true) {
           // OpenRouter sends a stream's usage only when asked; without it the call is not counted.
           const so = fields.stream_options;
@@ -378,7 +381,11 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
             if (booked) return;
             booked = true;
             const u = reader.result();
-            const price = (u?.model ? priceOf(prices, u.model) : undefined) ?? priceOf(prices, sent);
+            // The answer's own model when the table has it. Else the dearest of the models the body named: OpenRouter may
+            // have fallen back to any of them, and a box must not get a paid model counted at a free one's price.
+            const own = u?.model ? priceOf(prices, u.model) : undefined;
+            const named = [sent, ...fallbackNames].flatMap((m) => priceOf(prices, m) ?? []);
+            const price = own ?? (u ? named.sort((a, b) => usdOf(u, b) - usdOf(u, a))[0] : undefined);
             emit({
               kind: 'spend', host, path, 'gen_ai.request.model': model!,
               'gen_ai.usage.input_tokens': u?.input ?? 0, 'gen_ai.usage.output_tokens': u?.output ?? 0, cacheRead: u?.cacheRead ?? 0, cacheWrite: u?.cacheWrite ?? 0,
