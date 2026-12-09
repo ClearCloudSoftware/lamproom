@@ -54,6 +54,8 @@ export type FlowLoadResult = { ok: true; config: FlowConfig } | { ok: false; err
 export interface RunInputs { folder: string; task: string; budgetUsd?: number; draft?: boolean }
 
 const SHELL_TIMEOUT_MINUTES = 30;
+/** The limit a draft run gives an AI step that sets no `timeout_minutes`: on free models a step still going after this is almost always retrying 429s. */
+export const DRAFT_TIMEOUT_MINUTES = 30;
 /** Step names and artifact types become file names; lowercase only, since macOS treats Plan.md and plan.md as one file. */
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 const DIGITS = 'a step name needs a letter; JavaScript would move it to the front';
@@ -336,13 +338,14 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
     if (warning) warnings.push(`${at}.model: ${warning}`);
     if (r.config.unrestrictedShell) warnings.push(`${at}: unrestricted shell: commands can write outside ${run ? folder : 'the folder'}`);
     if (st.write_roots) spec.guards = { ...spec.guards, writeRoots: roots }; // [] leaves only the artifacts folder
+    const timeoutMinutes = st.timeout_minutes ?? (run?.draft ? DRAFT_TIMEOUT_MINUTES : undefined);
     steps[name] = {
       kind: 'ai',
       run: { yamlPath: read.abs, ...r.config },
       verdict,
       ...(resolved && { resolved }),
       ...(run?.draft && { draft: true as const }),
-      ...(st.timeout_minutes !== undefined && { timeoutMinutes: st.timeout_minutes }),
+      ...(timeoutMinutes !== undefined && { timeoutMinutes }),
     };
   }
 

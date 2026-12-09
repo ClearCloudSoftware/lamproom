@@ -8,7 +8,7 @@ module: Cost And Control
 > **Draft mode** — A switch that forces every step onto the cheapest, fastest AI while you're tinkering with the recipe rather than the code. (feature map §7)
 
 > [!info] Built 2026-11-30
-> Draft mode, set on a project or app-wide, runs every AI step on OpenCode with `openrouter/openrouter/free`, OpenRouter's free router. Claude Code steps move too, whatever model, class or effort a step names. Shell steps are untouched. It is a testing aid while Lamproom is being built, not the haiku/low switch the rest of this note describes. Design: `docs/superpowers/specs/2026-11-30-draft-mode-free-router-design.md`; what is left open: [[Deferred Work#Draft mode]].
+> Draft mode, set on a project or app-wide, runs every AI step on OpenCode with `openrouter/openrouter/free`, OpenRouter's free router. Claude Code steps move too, whatever model, class or effort a step names. Shell steps are untouched. An AI step with no `timeout_minutes` of its own is stopped after 30 minutes, so a step stuck on the free models' rate limits ends at the *run failed* gate instead of retrying all night. It is a testing aid while Lamproom is being built, not the haiku/low switch the rest of this note describes. Design: `docs/superpowers/specs/2026-11-30-draft-mode-free-router-design.md`; what is left open: [[Deferred Work#Draft mode]].
 
 Feature map §19 lists it again under Settings: *"Force everything onto cheap, fast AI while you iterate on recipes."*
 

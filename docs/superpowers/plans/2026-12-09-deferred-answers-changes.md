@@ -37,3 +37,7 @@ The new-project wizard's review step shows what the analysis will cost next to a
 ## B6
 
 A run in a task's worktree now gets the main repo's maps, read only. On this machine the agent gets Serena and graphify's report; in a Docker box it gets the report only. The agent is told the map is the main checkout's, that it misses the task's edits, and to edit files only in the task's worktree.
+
+## C1
+
+In draft mode, an AI step that sets no `timeout_minutes` stops after 30 minutes and waits at the *run failed* gate, so a step stuck on the free models' rate limits no longer retries all night. A step's own `timeout_minutes` always wins, and outside draft mode nothing changes.

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { FlowDef } from '@lamproom/core';
 import { CLOSING } from '../src/config.ts';
 import type { ModelRules } from '../src/config.ts';
-import { agentNeeds, loadFlow, NEEDS, OUTCOME_CLOSING, toMermaid } from '../src/flow-config.ts';
+import { agentNeeds, DRAFT_TIMEOUT_MINUTES, loadFlow, NEEDS, OUTCOME_CLOSING, toMermaid } from '../src/flow-config.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { modelRules } from '../src/models.ts';
 import { APP_DEFAULTS, DRAFT_MODEL, FREE_WARNING, MODELS_PAGE } from '../src/settings.ts';
@@ -435,6 +435,18 @@ test('draft mode puts every ai step on OpenCode and the free router, whatever it
   assert.deepEqual(r.config.steps.check, { kind: 'shell', command: 'pnpm test', timeoutMinutes: 30 });
   assert.deepEqual(agentNeeds(r.config.steps), [NEEDS.openrouter]);
   assert.ok(!r.config.warnings.some((w) => w.includes('names a model directly')), r.config.warnings.join('\n'));
+});
+
+test("a draft run gives an ai step a 30 minute limit unless the step sets its own; outside draft mode there is none", () => {
+  const limits = (r: ReturnType<typeof loadFlow>) => {
+    assert.ok(r.ok, JSON.stringify(r));
+    return Object.fromEntries(Object.entries(r.config.steps).map(([n, s]) => [n, s.kind === 'manual' ? undefined : s.timeoutMinutes]));
+  };
+  const own = change('plan: { prompt: prompts/plan.md,', 'plan: { prompt: prompts/plan.md, timeout_minutes: 90,');
+  assert.equal(DRAFT_TIMEOUT_MINUTES, 30);
+  assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(DELIVERY), DRAFT_IN)), { plan: 30, implement: 30, tests: 30, check: 30, review: 30 });
+  assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(own), DRAFT_IN)), { plan: 90, implement: 30, tests: 30, check: 30, review: 30 });
+  assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(own), RUN_IN)), { plan: 90, implement: undefined, tests: undefined, check: 30, review: undefined });
 });
 
 test('a draft run is refused when the free router is not approved, and warned of as a free model when it is', () => {

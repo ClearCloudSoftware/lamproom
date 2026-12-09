@@ -122,16 +122,6 @@ More a reminder than a question. Before a packaged app or a published Docker ima
 
 My Pick: let's talk about this in more detail as later i want to also monetize this app somehow
 
-### 13. Should a stuck AI step ever give up on its own?
-
-AI steps have no time limit unless the flow sets one. The free models sometimes say "slow down" (a rate limit) again and again, and the step keeps retrying, all night if it has to.
-
-- **a.** No limit, as today.
-- **b.** A default limit for every AI step, such as 60 minutes.
-- **c.** A default limit only in draft mode, where the free models are.
-
-**Claude's pick: c.** The stalls come from the free models' limits, and a long real step shouldn't be cut off. More: [[#Draft mode]] item 3.
-My Pick: C
 ### 14. Cleaning up a workspace deletes the run's artifacts
 
 Artifacts, the reports and files a run produces, live in the task's workspace. Clean up the workspace and they're deleted with it.
@@ -540,7 +530,7 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 
 1. **A testing aid** (waiting on D-12). Draft mode runs everything on OpenRouter's free router while Lamproom is being built. Once the app is stable, remove it or give it back its PRD meaning, the cheapest models.
 2. **The router is a black box.** Accepted with approach C, which chose the free router knowing this. OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, the run doesn't say which model answered, and OpenCode's catalogue caps its output at 8k tokens.
-3. **Free limits stall or end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429. OpenCode retries provider errors itself, and the run log now shows each retry as a `warning` line, but a step stuck on 429s still does not fail: AI steps have no default timeout (open question: should they get one?). Not checked against OpenCode 1.19.3's retry policy. Set `timeout_minutes` on steps you try in draft mode.
+3. **Free limits stall or end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429. OpenCode retries provider errors itself, and the run log now shows each retry as a `warning` line, but OpenCode keeps retrying them inside its own CLI, so a step stuck on 429s ends only at the 30-minute limit a draft run gives an AI step (a step's own `timeout_minutes` wins), and waits at the *run failed* gate. Not checked against OpenCode 1.19.3's retry policy.
 4. **Not everywhere, by design.** `lr-run-agent`, `lr-run-flow --check` and the flow designer ignore draft mode (a test pins `--check` and `--mermaid`).
 5. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
 6. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked is under *Real runs*.
