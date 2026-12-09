@@ -64,10 +64,9 @@ test('--json prints the final import row, as GET /api/imports/<id> returns it', 
   const { deps, file } = setup();
   const r = await cli(['markdown', file, '--project', 'demo', '--json'], deps);
   assert.equal(r.code, 0, r.err);
-  const row = JSON.parse(r.out.slice(r.out.indexOf('{')));
+  const row = JSON.parse(r.out); // stdout is only the JSON: a script can pipe it to jq
   assert.deepEqual([row.state, row.created, row.updated, row.sourceId, row.projectId], ['done', 2, 0, 'markdown', 'p1']);
-  assert.match(r.out, /^-- importing /m); // the progress line still comes first
-  assert.doesNotMatch(r.out, /-- imported:/);
+  assert.doesNotMatch(r.out, /^-- /m); // no `--` line at all: the import id is in the row
 });
 
 test('a failed import exits 1 with the error', async () => {
@@ -84,13 +83,17 @@ test('what the app would refuse is refused before anything runs: no project, no 
   const no = { ...deps, import: { start: (async () => assert.fail('must not start a run')) as never } };
   const empty = join(dir, 'empty.md');
   writeFileSync(empty, ' \n');
+  const bad = join(dir, 'bad.md');
+  writeFileSync(bad, Buffer.alloc(200_000, 0xff));
   const big = join(dir, 'big.md');
   writeFileSync(big, 'x'.repeat(256 * 1024 + 1));
   const cases: [string[], RegExp][] = [
     [['markdown', file, '--project', 'nope'], /^lr-import: no project nope; pnpm lr-project list names them$/m],
     [['markdown', join(dir, 'missing.md'), '--project', 'demo'], new RegExp(`^lr-import: ${join(dir, 'missing.md')}: no such file$`, 'm')],
-    [['markdown', dir, '--project', 'demo'], /: no such file$/m], // a folder is not a file
-    [['markdown', empty, '--project', 'demo'], /^lr-import: the backlog is empty$/m],
+    [['markdown', dir, '--project', 'demo'], new RegExp(`^lr-import: ${dir}: is not a file$`, 'm')],
+    [['markdown', empty, '--project', 'demo'], new RegExp(`^lr-import: ${empty}: the backlog is empty$`, 'm')],
+    // 200 000 bad bytes pass the size check but decode to 600 000 bytes of U+FFFD, which the app's check refuses.
+    [['markdown', bad, '--project', 'demo'], new RegExp(`^lr-import: ${bad}: the backlog is larger than 256 KB$`, 'm')],
     [['markdown', big, '--project', 'demo'], new RegExp(`^lr-import: ${big} is larger than 256 KB$`, 'm')],
   ];
   if (process.platform !== 'win32' && process.getuid?.() !== 0) {
@@ -119,23 +122,24 @@ test('bad arguments exit 2, --help prints the usage', async () => {
   assert.match(h.out, /^usage: pnpm lr-import markdown <file> --project <project> \[--json\]/);
 });
 
-test('an import another process is running is not waited on: exit 1 names it, nothing starts', async () => {
+test('an import another process is running is not waited on: exit 1 names it, nothing starts', async (t) => {
   const { db, deps, file } = setup();
   const other = recordImport(db, 'p1', 'markdown', new Date(), process.pid);
+  t.after(() => finishImport(db, other.id, 'done')); // ends the start's own wait on it, even when an assertion fails
   const r = await cli(['markdown', file, '--project', 'demo'], { ...deps, import: { start: (async () => assert.fail('must not start a run')) as never, pollMs: 1 } });
   assert.equal(r.code, 1);
   assert.equal(r.err, `lr-import: an import of Demo App was already running (process ${process.pid}, import ${other.id}); yours was not started. Import again when it ends\n`);
   assert.equal(r.out, '');
   assert.equal(getImport(db, other.id)?.state, 'running'); // theirs is untouched
   assert.equal(listImports(db, 'p1').length, 1);
-  finishImport(db, other.id, 'done'); // lets the start's own wait on it end
 });
 
-test('Ctrl+C marks our import failed, exits 130 and leaves the importer run going', async () => {
+test('Ctrl+C marks our import failed, exits 130 and leaves the importer run going', async (t) => {
   const { db, deps, file } = setup();
   const signals = new EventEmitter();
   let starts = 0;
   const { look, release } = hold();
+  t.after(release); // ends the importer's polling loop, even when an assertion fails
   const import_ = { start: async () => (starts++, { ok: true as const, name: 'run-1' }), look, pollMs: 5, maxMs: 60_000 };
   const running = cli(['markdown', file, '--project', 'demo'], { ...deps, import: import_, signals: signals as never });
   while (!listImports(db, 'p1').length) await sleep(2);
@@ -147,13 +151,13 @@ test('Ctrl+C marks our import failed, exits 130 and leaves the importer run goin
   assert.deepEqual([row.state, row.error], ['failed', 'interrupted from the terminal']);
   assert.equal(starts, 1); // the importer's run was started once, and nothing stops it
   assert.equal(signals.listenerCount('SIGINT'), 0);
-  release();
 });
 
-test('Ctrl+C does not overwrite an import that has just finished', async () => {
+test('Ctrl+C does not overwrite an import that has just finished', async (t) => {
   const { db, deps, file } = setup();
   const signals = new EventEmitter();
   const { look, release } = hold();
+  t.after(release); // ends the importer's polling loop, even when an assertion fails
   const running = cli(['markdown', file, '--project', 'demo'], { ...deps, import: { start: started, look, pollMs: 5, maxMs: 60_000 }, signals: signals as never });
   while (!listImports(db, 'p1').length) await sleep(2);
   await sleep(10);
@@ -161,5 +165,4 @@ test('Ctrl+C does not overwrite an import that has just finished', async () => {
   signals.emit('SIGINT');
   assert.equal((await running).code, 130);
   assert.equal(listImports(db, 'p1')[0].state, 'done');
-  release();
 });
