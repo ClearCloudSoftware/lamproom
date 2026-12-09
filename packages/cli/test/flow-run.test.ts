@@ -284,6 +284,8 @@ test('a linear flow runs each step once and ends done', async (t) => {
   const without = out.find((l) => l.startsWith('-- shell steps run without: '));
   assert.ok(without?.slice('-- shell steps run without: '.length).split(', ').includes('FAKE_TOKEN'), without);
   assert.equal(out.at(-1), '-- flow done: 3 runs, $0.20 spent, $0.00 wasted');
+  assert.equal(out.some((l) => /snapshot/.test(l)), false); // outside git: no snapshot, and no warning beyond the one above
+  assert.equal(readFileSync(join(runDir, '001-plan.jsonl'), 'utf8').includes('"snapshot"'), false);
 });
 
 test('fan-out runs both branches at once, and the join waits for both', async () => {
@@ -536,6 +538,73 @@ function gitProj(base: string): string {
   git(proj, 'commit', '-qm', 'one');
   return proj;
 }
+
+/** The `snapshot` on a step log's `start` line, and the files that tree holds. */
+function snapshotOf(runDir: string, log: string, repo: string): { tree?: string; files: string[] } {
+  const start = readFileSync(join(runDir, log), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.kind === 'start' || l.event === 'start');
+  const tree: string | undefined = start?.snapshot;
+  return { tree, files: tree ? execFileSync('git', ['ls-tree', '-r', '--name-only', tree], { cwd: repo, encoding: 'utf8' }).split('\n').filter(Boolean) : [] };
+}
+
+/** A provider that, as an agent, also writes `made-by-<step>.txt` in its folder. */
+const writingInFolder = (deps: RunDeps) => {
+  const make = deps.makeProvider!;
+  deps.makeProvider = (id) => {
+    const p = make(id);
+    return { ...p, launch: (spec) => (writeFileSync(join(spec.cwd, `made-by-${spec.prompt.template?.trim()}.txt`), 'x'), p.launch(spec)) };
+  };
+};
+
+test('every agent step in a git repo gets a snapshot: logged, in the launch line, the second holding the first step\'s file', async () => {
+  const { base, out, deps, runDir } = setup(LINEAR);
+  const proj = gitProj(base);
+  writingInFolder(deps);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const plan = snapshotOf(runDir, '001-plan.jsonl', proj);
+  const build = snapshotOf(runDir, '002-build.jsonl', proj);
+  assert.match(plan.tree ?? '', /^[0-9a-f]{40}$/);
+  assert.deepEqual([plan.files, build.files], [['f.txt'], ['f.txt', 'made-by-plan.txt']]);
+  assert.ok(out.includes(`-- plan attempt 1 (claude-code sonnet, snapshot ${plan.tree!.slice(0, 7)})`), out.join('\n'));
+  assert.ok(out.includes(`-- build attempt 1 (claude-code sonnet, snapshot ${build.tree!.slice(0, 7)})`), out.join('\n'));
+  assert.ok(out.includes('-- check attempt 1 (shell)'), out.join('\n')); // a shell step gets none
+  assert.equal(readFileSync(join(runDir, '003-check.jsonl'), 'utf8').includes('snapshot'), false);
+  const hint = out.filter((l) => l.startsWith('-- snapshots: '));
+  assert.deepEqual(hint, [`-- snapshots: git restore --source=${plan.tree} -- <file> brings a file back as it was before that step`]);
+  assert.equal(existsSync(join(runDir, 'snapshot.index')), false);
+  assert.equal(execFileSync('git', ['stash', 'list'], { cwd: proj, encoding: 'utf8' }), '');
+  assert.equal(out.some((l) => l.includes('no snapshot')), false);
+});
+
+test("a runs folder inside the repo is not in a snapshot, and neither is the run's own index", async (t) => {
+  const { base, out, deps } = setup(LINEAR);
+  const proj = gitProj(base);
+  process.env.LAMPROOM_RUNS_DIR = join(proj, 'my-runs');
+  t.after(() => delete process.env.LAMPROOM_RUNS_DIR);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const run = join(proj, 'my-runs', readdirSync(join(proj, 'my-runs'))[0]);
+  assert.deepEqual(snapshotOf(run, '002-build.jsonl', proj).files, ['f.txt']);
+});
+
+test('a task worktree run snapshots its own files', async () => {
+  const { base, out, deps } = setup(LINEAR);
+  const proj = gitProj(base);
+  writingInFolder(deps);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0, out.join('\n'));
+  const run = join(base, 'runs', readdirSync(join(base, 'runs'))[0]);
+  assert.deepEqual(snapshotOf(run, '002-build.jsonl', proj).files, ['f.txt', 'made-by-plan.txt']);
+  assert.equal(existsSync(join(run, 'snapshot.index')), false);
+});
+
+test('a snapshot that fails warns and the step launches anyway', async () => {
+  const yaml = `${HEAD}steps:\n  prep: { shell: 'echo junk > .git/index' }\n  build: { prompt: prompts/build.md }\nedges:\n  - { from: prep, to: build }\n`;
+  const { base, out, deps, state } = setup(yaml);
+  gitProj(base);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(state().status, 'done');
+  assert.ok(out.some((l) => l.startsWith('-- warning: build: no snapshot: ')), out.join('\n'));
+  assert.ok(out.includes('-- build attempt 1 (claude-code sonnet)'), out.join('\n'));
+  assert.equal(out.some((l) => l.startsWith('-- snapshots: ')), false);
+});
 
 test('--workspace runs each task in its own worktree, so two tasks run at once in one repo', async () => {
   const { base, out, err, deps } = setup(SHELL_ONLY.replace("shell: 'exit 0'", "shell: 'sleep 0.3; pwd > where.txt'"));
@@ -2842,7 +2911,7 @@ test("--workspace keeps draft mode in the task's worktree", async () => {
   gitProj(s.base);
   draftProject(s.base);
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
-  assert.ok(s.out.includes(DRAFT_LINE), s.out.join('\n'));
+  assert.ok(s.out.some((l) => l.startsWith(`${DRAFT_LINE.slice(0, -1)}, snapshot `)), s.out.join('\n')); // a git repo: the launch line ends with the snapshot
 });
 
 test('a run started in draft mode resumes on the router after draft mode is turned off', { timeout: 10_000 }, async () => {

@@ -363,6 +363,7 @@ function writtenSince(path: string, since: number): boolean {
  * Runs one attempt of an agent step: inputs that exist go in the prompt, the rest are named as missing; the
  * verdict comes from set_outcome, else the provider's result; an output this run did not write is missing.
  * `verdict`: the step's routes or gate use the outcome; without it, set_outcome is not offered and no outcome kept.
+ * `snapshot`: the git tree taken of the folder before this run, noted on its `start` line;
  * `capUsd`: the most this run may spend, what the flow's budget has left; the step's own `budget_usd` if lower.
  * A question left unanswered for `parkAfterMs` parks the run: the agent writes notes and ends its turn, and the run ends
  * `parked`; `onPark` is told when it starts saving its place. `resume`: this run picks a parked one up with its answers,
@@ -373,7 +374,7 @@ export function execAi(
   run: RunCommand,
   produces: string[],
   ctx: ExecContext,
-  opts: { verdict?: boolean; capUsd?: number; parkAfterMs?: number; parkGraceMs?: number; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
+  opts: { verdict?: boolean; capUsd?: number; snapshot?: string; parkAfterMs?: number; parkGraceMs?: number; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
 ): StepRun {
   const verdict = opts.verdict ?? true;
   let stopReason: string | undefined;
@@ -528,7 +529,7 @@ export function execAi(
           });
       }
       if (opts.capUsd !== undefined) spec.limits = { ...spec.limits, maxBudgetUsd: Math.min(spec.limits?.maxBudgetUsd ?? Infinity, opts.capUsd) };
-      log('start', { step: run.step, attempt: run.attempt, adapter: config.adapter, config: spec });
+      log('start', { step: run.step, attempt: run.attempt, adapter: config.adapter, config: spec, ...(opts.snapshot && { snapshot: opts.snapshot }) });
       if (stopReason) return noRun(stopReason);
 
       const startedAt = Date.now();

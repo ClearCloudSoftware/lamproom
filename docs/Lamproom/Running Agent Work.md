@@ -331,7 +331,14 @@ To run a flow from the terminal, follow these steps:
    pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
    ```
 
-4. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
+4. Know how to get a file back. Before each agent step, `lr-run-flow` records the folder as a git snapshot and ends the step's launch line with its first 7 characters. If an agent wipes a file, restore it from the snapshot sha in that line or in the step's log, then look at the difference:
+
+   ```
+   git restore --source=<snapshot> -- <file>
+   git diff <snapshot> -- <file>
+   ```
+
+5. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
 
 To steer a run from the browser, start it with `--page`, or click **+ New run** on `/runs`. The page then offers **Approve**, **Send back**, **Retry**, and **Fail** at each gate; the first answer, terminal or page, wins. **Stop run** works on any run whose host is alive. Since 2026-12-06 the page also offers **Pause**, which lets the runs going finish and starts nothing new, and, on a run that is still going, **Stop this run**, which ends only that run. **Settings → General → Runs at once** sets how many runs go at once on this machine.
 
@@ -349,6 +356,7 @@ pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--pa
 
 - **Built (2026-10-23):** the engine and the `lr-run-flow` host, with fan-out, joins, conditional routes, approval gates, rework with `max_attempts` escalation, fingerprints, shell checks, the `requires` and `produces` contract, `budget_usd`, `--max-runs`, and `--resume`.
 - **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-clean-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
+- **Snapshot before every agent step (2026-12-09):** on the host and in Docker, new files too, but not ignored files and not `.lamproom/`. It is a git tree with no branch, so git removes it after about 2 weeks. A folder outside git gets none, and a failed snapshot warns and the step launches anyway. OpenSandbox steps get none.
 - **Artifacts kept (2026-12-09):** when a run ends, whatever the status, `lr-run-flow` copies its artifacts into `<run folder>/artifacts/`, so cleaning up a workspace no longer deletes them. A run that ended before this shows its artifacts as lost.
 - **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, task statuses such as `blocked`, and Cancel.
 - **Built on 2026-12-06 (Claude's calls D1 to D6, open to Alex's review; the handoff is [[Run Engine Gaps Handoff]]):**

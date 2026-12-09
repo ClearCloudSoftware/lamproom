@@ -57,3 +57,7 @@ When a run that picked up your answers fails and you press **Retry**, it carries
 ## C5
 
 Lamproom can now record every file in a project folder, new ones too but not ignored ones, as a git snapshot without touching your staged changes, stash or branches. This is the building block for the snapshot taken before each agent step.
+
+## C6
+
+Before each agent step that runs on your machine or in Docker, Lamproom records your project folder as a git snapshot, new files included but not ignored ones. The step's launch line ends with the snapshot's first 7 characters, and the first one prints how to bring a file back: `git restore --source=<snapshot> -- <file>`. Git removes a snapshot after about 2 weeks. A folder outside git, and an OpenSandbox step, get none, and a snapshot that fails prints a warning and the step starts anyway.

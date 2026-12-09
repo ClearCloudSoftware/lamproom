@@ -13,7 +13,7 @@ import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } fr
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
-import { noTerminal, printable, terminalAnswerer } from './ask/terminal.ts';
+import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
@@ -37,6 +37,7 @@ import { ollamaAddress } from './ollama.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
 import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
+import { snapshot } from './workspace-git.ts';
 import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, q, SERENA_PROJECT, serenaTool } from './knowledge.ts';
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, stamp } from './run.ts';
@@ -61,7 +62,8 @@ const QUEUE_POLL_MS = 1000;
  * not run them. Staged-only restores, dry-run cleans and `git stash list`/`show` pass.
  */
 // ponytail: like DEFAULT_DENY_COMMANDS, matched anywhere in the command, so a commit message quoting one is blocked
-// too; and `git checkout <path>` without `--` looks like a branch switch and gets through. The sandbox is the floor.
+// too; and `git checkout <path>` without `--` looks like a branch switch and gets through. The floor is the snapshot
+// taken before every agent step (`launch`): `git restore --source=<snapshot> -- <file>` brings a wiped file back.
 const END = String.raw`(?=[\s;&|)"'\x60]|$)`;
 export const DISCARD_COMMANDS = [
   String.raw`${GIT}checkout\b[^;&|\n]*\s(?:--|\.|-f|--force)${END}`,
@@ -1301,15 +1303,31 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     } else ended = c.status;
   };
 
+  let hinted = false; // how to bring a file back is said once per run
   const launch = (cmd: RunCommand) => {
     const step = config.steps[cmd.step];
     const produces = config.flow.steps.find((s) => s.id === cmd.step)!.produces;
     // In a box, an agent's outputs are newest there until it ends: no other step's push may overwrite them.
     const mine = step.kind === 'ai' && d.box ? produces.map((type) => artifactPath(d.artifactsDir, type)) : [];
     for (const f of mine) producing.add(f);
-    show(`-- ${cmd.step} attempt ${cmd.attempt} (${step.kind === 'shell' || step.kind === 'manual' ? step.kind : `${step.run.adapter} ${step.run.spec.model}${step.draft ? ', draft mode' : step.resolved ? `, ${step.resolved.class} in ${step.resolved.profile}` : ''}`})`);
     mkdirSync(d.runDir, { recursive: true });
     mkdirSync(d.artifactsDir, { recursive: true });
+    // A tree of the folder as it stands, so a file an agent wipes can be brought back. A box with its own copy (OpenSandbox) gets none.
+    // ponytail: spawnSync blocks the host while git walks the folder (untracked files at every launch); an async spawn if launches stall.
+    let saved: string | undefined;
+    let notSaved: string | undefined;
+    if (step.kind === 'ai' && !d.box) {
+      const within = relative(config.folder, dirname(d.runDir)); // the runs folder, kept out of the tree when it lies in the folder
+      const r = snapshot(d.repoPath, config.folder, join(d.runDir, 'snapshot.index'), within && inside(config.folder, dirname(d.runDir)) ? [within] : []);
+      if (r && 'tree' in r) saved = r.tree;
+      else if (r) notSaved = r.error;
+    }
+    show(`-- ${cmd.step} attempt ${cmd.attempt} (${step.kind === 'shell' || step.kind === 'manual' ? step.kind : `${step.run.adapter} ${step.run.spec.model}${step.draft ? ', draft mode' : step.resolved ? `, ${step.resolved.class} in ${step.resolved.profile}` : ''}${saved ? `, snapshot ${saved.slice(0, 7)}` : ''}`})`);
+    if (notSaved !== undefined) show(`-- warning: ${cmd.step}: no snapshot: ${printableLine(notSaved)}`);
+    if (saved && !hinted) {
+      hinted = true;
+      show(`-- snapshots: git restore --source=${saved} -- <file> brings a file back as it was before that step`);
+    }
     // timeout_minutes counts the run's own time: the clock stops while one of its questions waits for a person.
     const minutes = step.kind === 'manual' ? undefined : step.timeoutMinutes;
     let left = minutes === undefined ? undefined : Math.min(minutes * 60_000, MAX_TIMER_MS);
@@ -1351,7 +1369,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
       : step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx)
       : execAi(step.run, cmd, produces, runCtx, {
-        verdict: step.verdict, capUsd, parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }),
+        verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }),
         // A run saving its place is bounded by its park grace: its clock stops for good, so a timeout cannot fail the park.
         onPark: () => {
           over = true;
@@ -1546,6 +1564,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     unwatch();
     slots.releaseAll(); // a host killed outright cannot: the next claim finds its pid gone
     rmSync(join(d.runDir, 'host.json'), { force: true });
+    try {
+      rmSync(join(d.runDir, 'snapshot.index'), { force: true }); // the snapshots' working index; the trees stay in git
+    } catch {
+      // a leftover index is only a file in the run folder, and the next snapshot starts from it
+    }
   }
 
   const status = ended ?? (stopAsked ? 'stopped' : 'paused');
