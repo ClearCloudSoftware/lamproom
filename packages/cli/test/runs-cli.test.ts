@@ -199,6 +199,7 @@ test('--help or -h anywhere prints the usage on stdout and exits 0, for lr-runs 
     assert.deepEqual([r.code, r.err], [0, ''], args.join(' '));
     assert.match(r.out, /^usage: pnpm lr-runs list \[--json\]$/m, args.join(' '));
   }
+  assert.deepEqual([inbox(['x'], d).code, inbox(['x'], d).err.split('\n')[0]], [2, "lr-inbox: unexpected argument 'x'; it takes no arguments"]);
   for (const args of [['--help'], ['-h'], ['--nope', '-h']]) {
     const r = inbox(args, d);
     assert.deepEqual([r.code, r.out, r.err], [0, 'usage: pnpm lr-inbox [--json]\n', ''], args.join(' '));

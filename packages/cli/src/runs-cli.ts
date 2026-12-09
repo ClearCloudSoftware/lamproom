@@ -151,7 +151,7 @@ export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' 
   const { out, usage, refused, help } = cliKit('lr-inbox', INBOX_USAGE, io); // summaries and step names come from run folders, as in lr-runs
   const parsed = parse(['inbox', ...args], { inbox: { json: { type: 'boolean' } } }, usage, help); // no subcommand: the one name stands in
   if (typeof parsed === 'number') return parsed;
-  if (parsed.pos.length) return usage();
+  if (parsed.pos.length) return usage(`unexpected argument '${parsed.pos[0]}'; it takes no arguments`);
   const json = !!parsed.v.json;
   try {
     const { cards, running } = readInbox(deps.runsDir, deps.dataDir);

@@ -166,8 +166,13 @@ export async function runAgent(args: string[], deps: RunDeps): Promise<number> {
   const exit = deps.exit ?? process.exit;
   const now = deps.now ?? (() => new Date());
 
+  const USAGE = 'usage: pnpm lr-run-agent <task.yaml>';
+  if (args.some((a) => a === '--help' || a === '-h')) {
+    print(USAGE); // --help or -h anywhere wins, as in the other lr- commands
+    return 0;
+  }
   if (args.length !== 1) {
-    printErr('usage: pnpm lr-run-agent <task.yaml>');
+    printErr(USAGE);
     return 2;
   }
   const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;

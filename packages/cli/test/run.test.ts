@@ -97,6 +97,14 @@ test('no argument prints usage and exits 2', async () => {
   assert.deepEqual(err, ['usage: pnpm lr-run-agent <task.yaml>']);
 });
 
+test('--help or -h anywhere prints usage on stdout and exits 0', async () => {
+  for (const args of [['--help'], ['task.yaml', '-h']]) {
+    const { out, err, deps } = setup(() => new ReplayProvider({ events: HELLO }));
+    assert.equal(await runAgent(args, deps), 0, args.join(' '));
+    assert.deepEqual([out, err], [['usage: pnpm lr-run-agent <task.yaml>'], []], args.join(' '));
+  }
+});
+
 test('a result with error exits 1', async () => {
   const result: RunResult = { usage: ZERO_USAGE, exitCode: 0, error: 'boom' };
   const { deps } = setup(() =>

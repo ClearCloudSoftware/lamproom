@@ -420,6 +420,10 @@ test('doctorCli: exit 0 when ready, 1 on a fail, 2 on an unknown flag', async ()
   assert.equal(bad.code, 2);
   assert.match(bad.err, /usage: lr-doctor \[--json\]/);
   assert.equal(bad.out, '');
+  for (const args of [['--help'], ['-h'], ['--nope', '-h']]) {
+    const help = await run(args, []);
+    assert.deepEqual([help.code, help.out, help.err], [0, 'usage: lr-doctor [--json]\n', ''], args.join(' ')); // help wins over any other error
+  }
 });
 
 test('doctorCli --json: stdout is one JSON document, no ANSI', async () => {

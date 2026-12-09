@@ -100,4 +100,4 @@ A Docker run now counts what its agents' model calls cost as they are spent, and
 
 ## E1
 
-Every `lr-` command answers `--help` (or `-h`) with its usage lines and exits 0, wherever you type it in the command, even next to a mistake. Before, `--help` was reported as an unknown option.
+`lr-project`, `lr-runs`, `lr-inbox`, `lr-doctor`, `lr-run-flow` and `lr-run-agent` answer `--help` (or `-h`) with their usage lines on screen and exit 0, wherever you type it in the command, even next to a mistake. Before, `--help` was an error. `lr-clean-workspace` does not; `lr-workspace` replaces it.

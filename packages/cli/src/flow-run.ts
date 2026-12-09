@@ -95,6 +95,10 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     return 2;
   };
 
+  if (args.some((a) => a === '--help' || a === '-h')) {
+    USAGE.forEach(print); // --help or -h anywhere wins, as in the other lr- commands
+    return 0;
+  }
   let parsed;
   try {
     parsed = parseArgs({

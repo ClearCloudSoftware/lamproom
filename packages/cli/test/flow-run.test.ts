@@ -194,6 +194,14 @@ test("a run says it is fetching OpenRouter's list; --mermaid fetches it too and 
   assert.deepEqual([fetched.mock.callCount(), out[0]], [2, '-- fetching the OpenRouter model list']);
 });
 
+test('--help or -h anywhere prints the usage on stdout and exits 0', async () => {
+  for (const args of [['--help'], ['-h'], ['--nope', 'flow.yaml', '-h'], ['--check', '--mermaid', '--help']]) {
+    const { out, err, deps } = setup();
+    assert.equal(await runFlow(args, deps), 0, args.join(' '));
+    assert.deepEqual([out, err], [USAGE, []], args.join(' '));
+  }
+});
+
 test('bad arguments print the usage and exit 2', async () => {
   const cases = [
     [], ['--nope', 'flow.yaml'], ['--check', '--mermaid', 'flow.yaml'], ['--allow-dirty', '--check', 'flow.yaml'], ['--workspace', 't1', '--check', 'flow.yaml'], ['--workspace', 't1', '--resume', 'runs/x'], ['--page', '--check', 'flow.yaml'], ['--over-project-budget', '--check', 'flow.yaml'], ['--resume', 'runs/x', 'flow.yaml'], [...RUN, 'a.yaml', 'b.yaml'],
