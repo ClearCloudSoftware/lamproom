@@ -124,8 +124,9 @@ const SITE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.atlassian\.net$/;
 /**
  * `https://<site>.atlassian.net` for an address that is exactly that (a trailing slash is fine), else undefined. An API
  * token goes in the Authorization header of every request to this address, so nothing else may pass: not `http:`, not
- * another host, not `https://x@evil.example` (the REST transport strips the scheme and would send to evil.example), not a
- * path, port, query or `x.atlassian.net.` with a trailing dot.
+ * another host (the REST transport builds `https://<rest>`, so `https://evil.example\@acme.atlassian.net`, which reads as
+ * host evil.example, would have sent the token there), not a user part (`https://x@evil.example`), not a path, port,
+ * query or `x.atlassian.net.` with a trailing dot.
  */
 export function jiraSiteUrl(raw: string): string | undefined {
   let u: URL;

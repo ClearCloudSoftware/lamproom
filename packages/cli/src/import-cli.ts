@@ -13,7 +13,7 @@ import { cliKit, type Io, parse } from './cli-kit.ts';
 import { isFile, toAbs } from './config.ts';
 import { startIntake } from './intake.ts';
 import { jiraSiteUrl, saveApiToken, type JiraCredential } from './jira.ts';
-import { collectJiraTokens, ensureFreshCredential, jiraImportSource, readJiraSettings } from './jira-import.ts';
+import { collectJiraTokens, ensureFreshCredential, jiraImportSource, oauthSecretMissing, readJiraSettings } from './jira-import.ts';
 import { readProjects, type Project } from './projects.ts';
 import { failRunning, findLiveImport, getImport, openDb } from './storage.ts';
 
@@ -90,6 +90,9 @@ export async function importCli(args: string[], io: Io, deps: ImportCliDeps): Pr
   }
 
   if (v.project === undefined) return usage('--project <project> is required');
+  // A wrong call is a bad argument (2) whatever the project is: these come before the lookup.
+  if (cmd === 'jira' && pos.length) return usage('jira takes no file; --project and --jql name what to import');
+  if (cmd === 'markdown' && pos.length !== 1) return usage('give the backlog file');
   const project = readProjects(deps.dataDir).find((p) => p.slug === v.project || p.id === v.project);
   if (!project) return refused(`no project ${v.project}; pnpm lr-project list names them`);
   const db = openDb(join(deps.dataDir, 'lamproom.db'));
@@ -124,7 +127,6 @@ export async function importCli(args: string[], io: Io, deps: ImportCliDeps): Pr
   };
 
   if (cmd === 'jira') {
-    if (pos.length) return usage('jira takes no file; --project and --jql name what to import');
     // The route's order: project, credential, JQL, a live import, the OAuth refresh, the source, then startIntake's claim.
     const settings = readJiraSettings(deps.dataDir);
     if (settings.credential === undefined) return refused('no Jira credentials saved; pnpm lr-import jira-login …, or connect Jira in the app');
@@ -140,7 +142,9 @@ export async function importCli(args: string[], io: Io, deps: ImportCliDeps): Pr
       const fresh = await ensureFreshCredential(deps.dataDir, settings);
       built = jiraImportSource(deps.dataDir, fresh, jql, deps.jiraTransport);
     } catch (e) {
-      return refused(`Jira: ${redactJiraTokens((e as Error).message, ...secrets)}`);
+      // The refresh needs the OAuth client secret: the app may have it only in .env.local, which this command does not read.
+      const hint = oauthSecretMissing(settings) && /refresh failed/.test((e as Error).message) ? "; the OAuth client secret is not saved: save the client secret on the app's Jira page" : '';
+      return refused(`Jira: ${redactJiraTokens((e as Error).message, ...secrets)}${hint}`);
     }
     const r = startIntake(db, { projectId: project.id, sourceId: 'jira', source: built.source, input: {}, redactFn: built.redact });
     if (r.reused) return refused(alreadyRunning(project, getImport(db, r.importId), r.importId)); // started elsewhere since the check
@@ -148,7 +152,6 @@ export async function importCli(args: string[], io: Io, deps: ImportCliDeps): Pr
     return settle(r.importId, r.finished);
   }
 
-  if (pos.length !== 1) return usage('give the backlog file');
   const path = toAbs(pos[0], deps.cwd);
   if (!existsSync(path)) return refused(`${path}: no such file`);
   if (!isFile(path)) return refused(`${path}: is not a file`);

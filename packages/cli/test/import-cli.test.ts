@@ -372,3 +372,46 @@ test('--help lists all three commands', async () => {
   assert.match(h.out, /pnpm lr-import jira --project <project> \[--jql <query>\] \[--json\]/);
   assert.ok(!h.out.includes('--token'));
 });
+
+/** Runs `fn` with `fetch` answering the OAuth refresh with `status`, and ATLASSIAN_CLIENT_SECRET unset. */
+async function oauthRefreshFails<T>(status: number, fn: () => Promise<T>): Promise<T> {
+  const real = globalThis.fetch;
+  const env = process.env.ATLASSIAN_CLIENT_SECRET;
+  delete process.env.ATLASSIAN_CLIENT_SECRET;
+  globalThis.fetch = (async () => new Response('invalid_client', { status })) as typeof fetch;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = real;
+    if (env !== undefined) process.env.ATLASSIAN_CLIENT_SECRET = env;
+  }
+}
+
+test('an OAuth refresh that fails with no client secret saved says where to save it; with one saved it adds no hint, and no secret is printed', async () => {
+  const cred = { kind: 'atlassian_oauth', accessToken: 'acc-1', refreshToken: 'ref-1', expiresAt: '2000-01-01T00:00:00Z', cloudId: '11111111-2222-3333-4444-555555555555', siteName: 'acme' };
+  const hint = /save the client secret on the app's Jira page/;
+  const none = setup();
+  writeFileSync(join(none.dataDir, 'jira.json'), JSON.stringify({ credential: cred, defaultJql: 'project = A' }));
+  const a = await oauthRefreshFails(401, () => cli(['jira', '--project', 'demo'], jiraDeps(none.deps)));
+  assert.equal(a.code, 1);
+  assert.match(a.err, /refresh failed/);
+  assert.match(a.err, hint);
+  const saved = setup();
+  writeFileSync(join(saved.dataDir, 'jira.json'), JSON.stringify({ credential: cred, defaultJql: 'project = A', oauthClientSecret: 'CLIENT-SECRET-VALUE' }));
+  const b = await oauthRefreshFails(401, () => cli(['jira', '--project', 'demo'], jiraDeps(saved.deps)));
+  assert.equal(b.code, 1);
+  assert.match(b.err, /refresh failed/);
+  assert.doesNotMatch(b.err, hint);
+  for (const r of [a, b]) for (const secret of ['CLIENT-SECRET-VALUE', 'acc-1', 'ref-1']) assert.ok(!everything(r).includes(secret), secret);
+  assert.deepEqual([listImports(none.db, 'p1'), listImports(saved.db, 'p1')], [[], []]);
+});
+
+test('a wrong number of arguments exits 2 before the project is looked up', async () => {
+  const { deps, file } = setup();
+  for (const args of [['markdown', '--project', 'nope'], ['markdown', file, file, '--project', 'nope'], ['jira', 'extra', '--project', 'nope']]) {
+    const r = await cli(args, jiraDeps(deps));
+    assert.equal(r.code, 2, args.join(' '));
+    assert.doesNotMatch(r.err, /no project/);
+  }
+  assert.equal((await cli(['markdown', file, '--project', 'nope'], deps)).code, 1); // a right call with an unknown project is still 1
+});

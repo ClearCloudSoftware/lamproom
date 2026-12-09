@@ -6,8 +6,12 @@
 import { ATLASSIAN_CLIENT_ID, JiraTaskSource, McpClient, redactJiraTokens, refreshIfNeeded, restTransport, type McpTransport } from '@lamproom/adapters';
 import { jiraSiteUrl, readJira, writeJira, type JiraCredential, type JiraSettings } from './jira.ts';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function buildJiraTransport(cred: JiraCredential): McpTransport {
   if (cred.kind === 'atlassian_oauth') {
+    // restTransport takes a cloudId that is not a UUID for a host, so a hand-edited jira.json could send the bearer there.
+    if (!UUID.test(cred.cloudId)) throw new Error('the saved Jira cloud id is not an Atlassian site id; connect Jira again');
     return restTransport({ cloudId: cred.cloudId, authorization: `Bearer ${cred.accessToken}` });
   }
   // The token is sent to this address, so a saved one that is not https://<site>.atlassian.net is refused, not used.
@@ -29,8 +33,19 @@ export async function ensureFreshCredential(dataDir: string, settings: JiraSetti
   const refreshed = await refreshIfNeeded(cred, ATLASSIAN_CLIENT_ID, new Date(), fetch, resolveClientSecret(settings));
   if (refreshed === cred) return { cred, settings };
   const nextSettings = { ...settings, credential: refreshed };
-  writeJira(dataDir, nextSettings);
+  saveRefreshed(dataDir, cred, refreshed);
   return { cred: refreshed, settings: nextSettings };
+}
+
+/**
+ * Saves a refreshed credential, unless the file no longer holds the one that was refreshed (same OAuth refresh token):
+ * a `jira-login`, or a save on the app's Jira page, made while the refresh ran stays. The file is read again here, so its
+ * other settings are the current ones too. This import carries on with what it refreshed either way.
+ */
+function saveRefreshed(dataDir: string, old: Extract<JiraCredential, { kind: 'atlassian_oauth' }>, refreshed: JiraCredential): void {
+  const now = readJira(dataDir);
+  if (now.credential?.kind !== 'atlassian_oauth' || now.credential.refreshToken !== old.refreshToken) return;
+  writeJira(dataDir, { ...now, credential: refreshed });
 }
 
 export function collectJiraTokens(cred: JiraCredential): Array<string | undefined> {
@@ -41,7 +56,7 @@ export function collectJiraTokens(cred: JiraCredential): Array<string | undefine
 export function makeRefreshOAuthFn(dataDir: string, settings: JiraSettings) {
   return async (c: Extract<JiraCredential, { kind: 'atlassian_oauth' }>) => {
     const refreshed = await refreshIfNeeded(c, ATLASSIAN_CLIENT_ID, new Date(), fetch, resolveClientSecret(settings));
-    writeJira(dataDir, { ...settings, credential: refreshed });
+    saveRefreshed(dataDir, c, refreshed);
     return refreshed;
   };
 }
@@ -54,6 +69,9 @@ function resolveClientSecret(settings: JiraSettings): string | undefined {
   if (env !== undefined && env.trim() !== '') return env.trim();
   return undefined;
 }
+
+/** True when an OAuth credential has no client secret to refresh with: none saved, and none in ATLASSIAN_CLIENT_SECRET. */
+export const oauthSecretMissing = (settings: JiraSettings): boolean => settings.credential?.kind === 'atlassian_oauth' && resolveClientSecret(settings) === undefined;
 
 /** A `SourceCredentialResolver` that always returns the stored credential. */
 export function staticResolver(cred: JiraCredential) {
