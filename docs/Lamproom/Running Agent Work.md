@@ -223,6 +223,8 @@ To edit a flow on the **Flow Design** screen, follow these steps:
 
 To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Work in** (the repo folder itself, or a task workspace with its own worktree and branch), **Task**, and an optional **Budget**, tick *run even with uncommitted changes in the folder* if you want a run on a folder with uncommitted changes, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
 
+To start a run for a task on a project's board, open the task and click **Start**. It opens the same **New run** sheet with the project's default flow, its folder, a task workspace named after the card, and the card's text filled in. A started run moves the card to `in progress`, and the card links to the run. When the run ends the card moves to `ready-for-human`, and a done run links to the **Land** page. Start is offered for a task or bug in `backlog`, `ready-for-agent` or `ready-for-human`. A run started from **New run** on its own never moves a card.
+
 ### Limits and status
 
 - **Built:** the `lr-run-flow` loader and validator (2026-10-23), the designer at `/flows` (2026-10-24), and the prompt-file editor and **Run** button (2026-11-10).

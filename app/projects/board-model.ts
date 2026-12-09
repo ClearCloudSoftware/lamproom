@@ -1,6 +1,54 @@
 /** The board's model: each task's column, cards grouped epic → story → task per column, and the filters. Pure. */
-import { columnOf, isContainer, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
+import { columnOf, isClosed, isContainer, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
 import type { TaskRow } from './api.ts';
+
+/**
+ * What a run starts with: the task as markdown. Source text is data, so it stays text: the New run box holds it as
+ * typed characters and the run passes it on as a prompt, never as HTML. A section with nothing in it is left out.
+ */
+export function taskText(t: TaskRow): string {
+  const list = (head: string, lines: string[]) => (lines.length > 0 ? [`## ${head}`, lines.map((l) => `- ${l}`).join('\n')] : []);
+  const parts = [`# ${t.title}`, ...(t.body?.trim() ? [t.body.trim()] : []), ...list('Acceptance criteria', t.acceptance), ...list('Non-goals', t.nonGoals)];
+  return `${parts.join('\n\n')}\n`;
+}
+
+/**
+ * A workspace id from the import key: letters, digits, `_` and `-` only, at most 40, starting with a letter or digit
+ * (the rule of `TASK_ID` in `packages/adapters`, which this client file cannot import). A key with nothing usable
+ * gets `task-` and a short code of the key, so two such keys do not share a workspace.
+ */
+export function workspaceIdOf(t: Pick<TaskRow, 'importKey'>): string {
+  const clean = t.importKey.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, 40).replace(/[-_]+$/, '');
+  if (clean !== '') return clean;
+  let h = 5381;
+  for (const c of t.importKey) h = (Math.imul(h, 33) + c.codePointAt(0)!) >>> 0;
+  return `task-${h.toString(36)}`;
+}
+
+const RUN_WORDS: Record<NonNullable<TaskRow['runStatus']>, string> = {
+  starting: 'run starting',
+  running: 'run running',
+  queued: 'run queued',
+  waiting: 'run waiting on you',
+  paused: 'run paused',
+  done: 'run done: land it',
+  failed: 'run failed',
+  dismissed: 'run dismissed',
+};
+
+/**
+ * The one line a card and its sheet show for the task's run, and where it links: the run, or once the run is done
+ * the Land page for its workspace. Nothing for a closed card, or a card whose run folder is gone (no `runStatus`).
+ */
+export function runLine(t: TaskRow, repoPath: string): { text: string; href: string } | undefined {
+  if (t.run === null || t.runStatus === undefined || isClosed(t.status)) return undefined;
+  const text = RUN_WORDS[t.runStatus];
+  const href =
+    t.runStatus === 'done' && t.workspace !== null
+      ? `/workspaces/land?folder=${encodeURIComponent(repoPath)}&id=${encodeURIComponent(t.workspace)}`
+      : `/runs?run=${encodeURIComponent(t.run)}`;
+  return { text, href };
+}
 
 export const taskId = (t: TaskRow): string => `${t.sourceId}:${t.importKey}`;
 

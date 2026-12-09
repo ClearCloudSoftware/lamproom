@@ -1,7 +1,8 @@
 'use client';
 /**
  * The New run sheet: a flow from the library, the folder it works in (the repo folder itself, or a task's own
- * workspace in it), the task, and an optional budget.
+ * workspace in it), the task, and an optional budget. Opened from a board card it comes filled in (`task`, `workspace`)
+ * with `link` naming the card, which a successful start moves to in progress; a refusal of the card shows in the sheet.
  */
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -17,7 +18,7 @@ const slug = (task: string) =>
   task.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean).slice(0, 4).join('-');
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
-export function NewRun({ flow: initial = '', workspace: initialWs, folder: initialFolder, onStarted, onClose }: { flow?: string; workspace?: string; folder?: string; onStarted: (name: string) => void; onClose: () => void }) {
+export function NewRun({ flow: initial = '', workspace: initialWs, folder: initialFolder, task: initialTask = '', link, onStarted, onClose }: { flow?: string; workspace?: string; folder?: string; task?: string; link?: { project: string; source: string; key: string }; onStarted: (name: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const queryClient = useQueryClient();
   const library = useQuery(libraryQuery);
@@ -25,7 +26,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
   const [folder, setFolder] = useState(() => initialFolder || remembered());
   const [mode, setMode] = useState<'folder' | 'workspace'>(initialWs ? 'workspace' : 'folder');
   const [wsId, setWsId] = useState(initialWs ?? '');
-  const [task, setTask] = useState('');
+  const [task, setTask] = useState(initialTask);
   const [budget, setBudget] = useState('');
   const [allowDirty, setAllowDirty] = useState(false);
   const id = mode === 'workspace' ? wsId.trim() : '';
@@ -43,8 +44,8 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
   // `over`: Start anyway, past an ask-me-first project's monthly cap.
   const start = useMutation({
     mutationFn: (over: boolean) =>
-      startRun({ flow: picked!.name, folder: folder.trim(), task, ...(budget !== '' && { budgetUsd: Number(budget) }), ...(allowDirty && { allowDirty }), ...(id && { workspace: id }), ...(over && { overProjectBudget: true }) }),
-    onSuccess: ({ name }) => {
+      startRun({ flow: picked!.name, folder: folder.trim(), task, ...(budget !== '' && { budgetUsd: Number(budget) }), ...(allowDirty && { allowDirty }), ...(id && { workspace: id }), ...(link && { link }), ...(over && { overProjectBudget: true }) }),
+    onSuccess: ({ name, linked }) => {
       try {
         localStorage.setItem(FOLDER_KEY, folder.trim());
       } catch {
@@ -53,6 +54,8 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
       void queryClient.invalidateQueries({ queryKey: ['runs'] });
       void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
       onStarted(name);
+      // The run is going either way; a card deleted meanwhile is the one thing worth reading before the sheet goes.
+      if (link && linked === false) return;
       ref.current?.close();
     },
   });
@@ -65,7 +68,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) start.mutate(false);
+          if (ready && !start.isPending && !start.isSuccess) start.mutate(false);
         }}
       >
         <div className="ph">
@@ -153,6 +156,11 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
             <Link href={`/flows?flow=${encodeURIComponent(picked.name)}`}>Fix in the designer</Link>
           </div>
         )}
+        {link && start.data?.linked === false && (
+          <p className="nr-pv" style={{ margin: '0 14px 10px' }}>
+            The run started, but the card was not linked: it was deleted from the board meanwhile.
+          </p>
+        )}
         {start.error && (
           <pre className="nr-err">
             {start.error.message}
@@ -172,7 +180,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
             Cancel
           </button>
           {blocked && <em className="lbl plain nr-why">{blocked}</em>}
-          <button type="submit" className="act primary" disabled={!ready || start.isPending}>
+          <button type="submit" className="act primary" disabled={!ready || start.isPending || start.isSuccess}>
             {start.isPending ? 'Starting…' : 'Start run'}
           </button>
         </div>

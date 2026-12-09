@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
+import { TASK_ID } from '../../packages/adapters/src/workspace/worktree.ts';
 import type { TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord } from './board-model.ts';
+import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, runLine, taskText, workspaceIdOf } from './board-model.ts';
 
 const t = (key: string, type: TaskType, status: StatusId, parent?: string): TaskRow => ({
   projectId: 'p',
@@ -21,6 +22,9 @@ const t = (key: string, type: TaskType, status: StatusId, parent?: string): Task
   hint: { titleSlug: key },
   importedAt: '',
   updatedAt: '',
+  workspace: null,
+  run: null,
+  pr: null,
 });
 
 const ix = indexTasks([
@@ -124,4 +128,51 @@ test('an epic of stories says stories; a mix says items', () => {
   assert.equal(kidsWord(countedKids(only.byId.get('md:e')!, only)), 'stories');
   const mix = indexTasks([t('e', 'epic', 'backlog'), t('s', 'story', 'backlog', 'e'), t('a', 'task', 'backlog', 'e')]);
   assert.equal(kidsWord(countedKids(mix.byId.get('md:e')!, mix)), 'items');
+});
+
+test('taskText writes the title, body, acceptance criteria and non-goals as markdown', () => {
+  const row = { ...t('a', 'task', 'backlog'), title: 'Add login', body: 'Use the <b>old</b> form.', acceptance: ['it logs in', 'it logs out'], nonGoals: ['no SSO'] };
+  assert.equal(taskText(row), '# Add login\n\nUse the <b>old</b> form.\n\n## Acceptance criteria\n\n- it logs in\n- it logs out\n\n## Non-goals\n\n- no SSO\n');
+});
+
+test('taskText leaves out a section that is empty', () => {
+  assert.equal(taskText({ ...t('a', 'task', 'backlog'), title: 'Only a title', body: '  \n' }), '# Only a title\n');
+  const noGoals = taskText({ ...t('a', 'task', 'backlog'), title: 'T', acceptance: ['x'] });
+  assert.ok(noGoals.includes('## Acceptance criteria') && !noGoals.includes('Non-goals') && !noGoals.includes('\n\n\n'));
+});
+
+test('workspaceIdOf always matches the workspace id rule, at most 40 characters', () => {
+  const key = (k: string) => workspaceIdOf({ ...t(k, 'task', 'backlog'), importKey: k });
+  assert.equal(key('feat.login v2'), 'feat-login-v2');
+  assert.equal(key('PROJ-123'), 'PROJ-123');
+  assert.equal(key('-leading'), 'leading');
+  assert.equal(key('._x'), 'x');
+  assert.equal(key('x'.repeat(100)), 'x'.repeat(40));
+  for (const k of ['feat.login v2', '-leading', '!!!', '...', '', 'é', '---', '_1', 'a'.repeat(100), '#'.repeat(100), '-' + 'a'.repeat(100)]) {
+    const id = key(k);
+    assert.match(id, TASK_ID, JSON.stringify(k));
+    assert.ok(id.length <= 40, JSON.stringify(k));
+  }
+});
+
+test('a key of only symbols gets a fallback that still matches, and different keys get different ones', () => {
+  const key = (k: string) => workspaceIdOf({ ...t(k, 'task', 'backlog'), importKey: k });
+  assert.match(key('!!!'), /^task-/);
+  assert.notEqual(key('!!!'), key('???'));
+  assert.equal(key('!!!'), key('!!!'));
+});
+
+test('runLine: a live run links to the run; a done one to Land; failed and dismissed to the run; closed cards show nothing', () => {
+  const repo = '/home/me/my repo';
+  const row = (runStatus?: TaskRow['runStatus'], status: StatusId = 'in progress'): TaskRow => ({ ...t('a', 'task', status), workspace: 'ws-1', run: '2026-12-09T10-00-00', ...(runStatus && { runStatus }) });
+  const run = '/runs?run=2026-12-09T10-00-00';
+  assert.deepEqual(runLine(row('running'), repo), { text: 'run running', href: run });
+  assert.deepEqual(runLine(row('waiting'), repo), { text: 'run waiting on you', href: run });
+  assert.deepEqual(runLine(row('failed', 'ready-for-human'), repo), { text: 'run failed', href: run });
+  assert.deepEqual(runLine(row('dismissed', 'ready-for-human'), repo), { text: 'run dismissed', href: run });
+  assert.deepEqual(runLine(row('done', 'ready-for-human'), repo), { text: 'run done: land it', href: '/workspaces/land?folder=%2Fhome%2Fme%2Fmy%20repo&id=ws-1' });
+  assert.equal(runLine(row('done', 'done'), repo), undefined);
+  assert.equal(runLine(row('failed', 'wontfix'), repo), undefined);
+  assert.equal(runLine(t('a', 'task', 'backlog'), repo), undefined);
+  assert.equal(runLine({ ...t('a', 'task', 'backlog'), run: 'r' }, repo), undefined); // no runStatus: the run folder is gone
 });

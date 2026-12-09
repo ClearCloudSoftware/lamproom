@@ -49,5 +49,6 @@ export const resumeRun = (run: string, budgetUsd?: number, overProjectBudget?: b
 export const builtQuery = (run: string) =>
   queryOptions({ queryKey: ['built', run], queryFn: () => call<{ from: 'patch' | 'folder' | 'none'; text: string; cut: boolean }>(`${at(run)}/built`) });
 
-export const startRun = (input: { flow: string; folder: string; task: string; budgetUsd?: number; allowDirty?: boolean; workspace?: string; overProjectBudget?: boolean }) =>
-  call<{ name: string }>('/api/runs', { method: 'POST', body: JSON.stringify(input) });
+/** `link`: the board card this run is for; the card moves to in progress. `linked` comes back false when the card was deleted meanwhile. */
+export const startRun = (input: { flow: string; folder: string; task: string; budgetUsd?: number; allowDirty?: boolean; workspace?: string; overProjectBudget?: boolean; link?: { project: string; source: string; key: string } }) =>
+  call<{ name: string; linked?: boolean }>('/api/runs', { method: 'POST', body: JSON.stringify(input) });

@@ -23,7 +23,37 @@ Feature map §3: *"**Start a task** — Kicking off a task gives it a clean, pri
 >
 > The mockup guides read the other way: promote **is** the start. The task-detail guide's lifecycle diagram draws *"you promote it"* from `backlog` straight to `running`, with no `todo` box. The monitor guide's beat 2, *"You promote it"*: *"The first step is now in line. It has a private copy of the repo waiting for it, but no worker yet"*. No mockup draws a Start button ([[Monitor Open Questions]] #24, [[Task Detail Open Questions]] #10). See [[Execution Open Questions]] #1 and [[Promoting A Task]].
 
+## Start from a task's sheet
+
+Alex chose the explicit Start button (D1). It is built, and **promote is not**. A person starts a task like this:
+
+1. Open the task on the project's board. A task or bug in `backlog`, `ready-for-agent` or `ready-for-human` has a **Start** button on its sheet, above **Move to**. A story, an epic, a card in progress and a closed card have none.
+2. **Start** opens the **New run** sheet already filled in:
+   - **Flow**: the project's default flow.
+   - **Folder**: the project's repo folder.
+   - **Work in**: a task workspace named after the card's import key, cleaned to letters, digits, `-` and `_`, at most 40 characters. A card that already has a workspace keeps it.
+   - **Task**: the card's title, description, acceptance criteria and non-goals, written as text. Leave out what you don't want the flow to read.
+3. Everything else on **New run** still works: the flow list, the check of the workspace, *run even with uncommitted changes*, the budget, and **Start anyway** when the project's month is spent. **Start run** is off while the start is going, so a double click starts one run.
+4. When the run starts, the card moves to `in progress` and keeps the run and its workspace. The card shows one line, such as *run running*, that opens the run. The sheet shows the same line.
+5. The board checks the run every 10 seconds. When the run ends, the card moves to `ready-for-human`, and its line says whether the run is done, failed or was dismissed. A card with a done run says *run done: land it* and opens the **Land** page for the workspace. Landing moves the card to `done`.
+
+Start refuses, with the reason in the sheet, when:
+
+- the card can't be started from where it sits, or it isn't there any more (refresh the board);
+- the folder isn't the project's;
+- another Start for the same card is going;
+- the run itself refuses, in the words of `lr-run-flow`.
+
+If the card was deleted while the run started, the run still goes. The sheet says the card was not linked.
+
+**New run** on the runs page stays as it was, for free text in any folder. A run started there never moves a card, even in a task's workspace.
+
+A card whose run folder is gone shows no run line, and moves to `ready-for-human` the next time the board reads it.
+
 ## What promote does
+
+> [!warning] Promote and demote are not built
+> There is no Promote button, no `POST /api/tasks/:id/promote`, and no demote. **Start** makes the worktree, and moving a card back to the backlog keeps its workspace. The rest of this note is the design from before.
 
 From PRD §11 and backlog 2.1. No source gives the order of these steps. The intake side is [[Promoting A Task]]; the workspace side is [[Creating A Workspace]].
 
@@ -88,6 +118,9 @@ How many entry steps a flow may have is not settled. Backlog 5.1's validation li
 > One entry step and one producer per artifact type (the lr-run-flow plan). The entry is the step no route points to (Alex's call) or, when every step has a route into it, the step a top-level `entry:` names (Claude's call, 2026-10-23, open to Alex's review); several steps with no route in are an error. The engine starts a flow with one run of its entry step. See [[Run Flow Reference]].
 
 ## Going back
+
+> [!warning] Not built
+> There is no demote. Move the card back to `backlog` from its sheet: it keeps its workspace and its run link, and **Start** on it picks the workspace up again.
 
 *"Demote (todo → backlog) keeps worktree; re‑promote reuses it."* (backlog 2.1, **NEW**). Feature map §3: *"Send a task back to the backlog (keeping its workspace)"*. No demote endpoint is listed in PRD §12.
 

@@ -50,6 +50,12 @@ export interface TaskRow {
   hint: { upstream?: string; titleSlug: string };
   importedAt: string;
   updatedAt: string;
+  /** The task workspace, run folder and pull request the card is linked to; null until a run starts or a PR opens. */
+  workspace: string | null;
+  run: string | null;
+  pr: string | null;
+  /** How the run is doing; left off a closed card and a card with no run, or whose run folder is gone. Mirrors `RunStatus` in `flow-logs.ts`. */
+  runStatus?: 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed' | 'dismissed';
 }
 
 const PAGE = 500;

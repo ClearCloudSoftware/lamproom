@@ -550,7 +550,6 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
 What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [[SDLC Flow]].
 
 1. **A finished task ends at a branch, not a pull request.** Lamproom doesn't push or open PRs, and nothing writes back to the backlog or the issue, so `BACKLOG.md` keeps its boxes unticked. Alex chose landing for the demo (2026-12-08).
-2. **Every task is started by hand.** **New run** takes the task's text, not the task, and the board can't start runs yet, so the task's status doesn't follow its run.
 3. **Tasks must run one at a time.** A task workspace branches from the base when it is made, so a second task started before the first lands doesn't see the first one's code.
 4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow.
 5. **The review is read-only.** It reads the diff and the check's output; nothing runs the app or its UI. On a repo without tests, such as the demo app, the check is only lint and a typecheck.
