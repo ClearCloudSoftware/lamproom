@@ -26,8 +26,11 @@ export interface WorkspaceHandle {
 
 export interface Workspace {
   readonly id: string;
-  /** Makes the task's workspace, or hands back the one it already has. */
-  create(task: TaskRef): Promise<WorkspaceHandle>;
+  /**
+   * Makes the task's workspace, or hands back the one it already has. `from`: the id of another task whose branch this
+   * one starts from and tracks; ignored when the workspace already exists.
+   */
+  create(task: TaskRef, opts?: { from?: string }): Promise<WorkspaceHandle>;
   /** Removes it. Refuses uncommitted work unless `force`. */
   destroy(task: TaskRef, opts?: { force?: boolean }): Promise<{ branchKept?: string }>;
 }

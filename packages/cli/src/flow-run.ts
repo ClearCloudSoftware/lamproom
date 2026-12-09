@@ -49,7 +49,7 @@ import { opencodeConfigFor, prepareRun } from './models.ts';
 import { applySavedKey } from './openrouter.ts';
 
 const USAGE = [
-  'usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>',
+  'usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>',
   '       pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>',
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
@@ -114,6 +114,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
         'max-runs': { type: 'string' },
         'allow-dirty': { type: 'boolean' },
         workspace: { type: 'string' },
+        from: { type: 'string' },
         page: { type: 'boolean' },
         'over-project-budget': { type: 'boolean' },
       },
@@ -124,6 +125,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   const { values: v, positionals } = parsed;
   const modes = [v.check, v.mermaid, v.resume !== undefined].filter(Boolean).length;
   if (modes > 1 || ((v['allow-dirty'] || v.workspace !== undefined) && modes > 0) || ((v.page || v['over-project-budget']) && (v.check || v.mermaid))) return usage();
+  if (v.from !== undefined && v.workspace === undefined) return usage(); // a start point is for a task workspace
   if (v.resume !== undefined ? positionals.length > 0 : positionals.length !== 1) return usage();
   // A flow is a recipe: a run says where to work and what to do; a check may say both, or neither; a resume has them.
   const inputs = [v.folder, v.task].filter((x) => x !== undefined).length;
@@ -197,12 +199,12 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   }
   // A workspace is made only for a flow that loads, then the flow is loaded again to work in it.
   if (loaded.ok && v.workspace !== undefined) {
-    const ws = await openWorkspace(loaded.config.folder, v.workspace, dataDir, (path) => print(`-- making the workspace ${path}`));
+    const ws = await openWorkspace(loaded.config.folder, v.workspace, dataDir, (path) => print(`-- making the workspace ${path}`), v.from);
     if ('error' in ws) {
       printErr(`${yaml}: --workspace: ${ws.error}`);
       return 2;
     }
-    print(`-- workspace ${ws.path} on branch ${ws.branch}${ws.reused ? ', picked up again' : ', new'}`);
+    print(`-- workspace ${ws.path} on branch ${ws.branch}${ws.reused ? `, picked up again${v.from === undefined ? '' : ' (--from ignored: the workspace exists)'}` : `, new${v.from === undefined ? '' : `, building on lr/task-${v.from}`}`}`);
     loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }) }, recipe, models);
   }
   if (!loaded.ok) {

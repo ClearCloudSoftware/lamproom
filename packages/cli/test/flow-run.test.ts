@@ -32,7 +32,7 @@ import { APP_DEFAULTS, DRAFT_MODEL } from '../src/settings.ts';
 import { DELIVERY, flowProject, registerProject, RUN } from './fixtures/flow.ts';
 
 const USAGE = [
-  'usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>',
+  'usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>',
   '       pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>',
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
@@ -3531,4 +3531,44 @@ test("a recipe whose version can't be recorded still runs, and says so", async (
   assert.ok(out.some((l) => l.startsWith("-- warning: the recipe's version was not recorded: ") && l.includes('disk full')), out.join('\n'));
   assert.equal('recipe' in JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8')), false);
   assert.deepEqual(listVersions(deps.dataDir!, join(base, 'flow.yaml')), []);
+});
+
+test('--from starts a new workspace at another task branch and says so; a workspace that exists ignores it and says so', async (t) => {
+  process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  t.after(() => {
+    delete process.env.GIT_CONFIG_GLOBAL;
+    delete process.env.GIT_CONFIG_NOSYSTEM;
+  });
+  const { base, out, err, deps } = setup(SHELL_ONLY);
+  const proj = gitProj(base);
+  assert.equal(await runFlow([...RUN, '--workspace', 'a', 'flow.yaml'], deps), 0, out.join('\n'));
+  writeFileSync(join(wsPath(proj, 'a'), 'a.txt'), 'from a');
+  execFileSync('git', ['add', 'a.txt'], { cwd: wsPath(proj, 'a') });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'a work'], { cwd: wsPath(proj, 'a') });
+  out.length = 0;
+  assert.equal(await runFlow([...RUN, '--workspace', 'b', '--from', 'a', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes(`-- workspace ${wsPath(proj, 'b')} on branch lr/task-b, new, building on lr/task-a`), out.join('\n'));
+  assert.equal(readFileSync(join(wsPath(proj, 'b'), 'a.txt'), 'utf8'), 'from a');
+  assert.equal(execFileSync('git', ['rev-parse', '--abbrev-ref', 'lr/task-b@{upstream}'], { cwd: proj, encoding: 'utf8' }).trim(), 'lr/task-a');
+  out.length = 0;
+  assert.equal(await runFlow([...RUN, '--workspace', 'b', '--from', 'a', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes(`-- workspace ${wsPath(proj, 'b')} on branch lr/task-b, picked up again (--from ignored: the workspace exists)`), out.join('\n'));
+  // refused: a branch that is not there, and the task itself; nothing is made
+  assert.equal(await runFlow([...RUN, '--workspace', 'c', '--from', 'nope', 'flow.yaml'], deps), 2);
+  assert.match(err.splice(0)[0], /^flow\.yaml: --workspace: task nope has no branch lr\/task-nope to build on/);
+  assert.equal(existsSync(wsPath(proj, 'c')), false);
+  assert.equal(await runFlow([...RUN, '--workspace', 'd', '--from', 'd', 'flow.yaml'], deps), 2);
+  assert.match(err.splice(0)[0], /^flow\.yaml: --workspace: task d cannot build on itself/);
+  assert.equal(existsSync(wsPath(proj, 'd')), false);
+  rmSync(base, { recursive: true, force: true });
+});
+
+test('--from needs --workspace: refused with the usage, exit 2', async () => {
+  for (const args of [[...RUN, '--from', 'a', 'flow.yaml'], ['--from', 'a', '--check', 'flow.yaml'], ['--workspace', 't1', '--from', 'a', '--resume', 'runs/x']]) {
+    const { base, err, deps } = setup(SHELL_ONLY);
+    assert.equal(await runFlow(args, deps), 2, args.join(' '));
+    assert.deepEqual(err, USAGE, args.join(' '));
+    rmSync(base, { recursive: true, force: true });
+  }
 });

@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { expandHome } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 
-/** `overProjectBudget`: `--over-project-budget`, a start past an *ask me first* project's monthly cap. */
-export interface StartInput { flow: string; folder: string; task: string; budgetUsd?: number; allowDirty?: boolean; workspace?: string; overProjectBudget?: boolean }
+/** `from`: with `workspace`, another task's id; a new workspace starts at that task's branch. `overProjectBudget`: `--over-project-budget`, a start past an *ask me first* project's monthly cap. */
+export interface StartInput { flow: string; folder: string; task: string; budgetUsd?: number; allowDirty?: boolean; workspace?: string; from?: string; overProjectBudget?: boolean }
 /** `askOver`: lr-run-flow refused for the project's cap (exit 4) and takes `--over-project-budget`, so the page may offer it. */
 export type Refused = { ok: false; error: string; askOver?: true };
 export type Started = { ok: true; name: string } | Refused;
@@ -42,6 +42,7 @@ export async function startRun(runsDir: string, flowsDir: string, input: StartIn
   if (input.budgetUsd !== undefined) args.push('--budget-usd', String(input.budgetUsd));
   if (input.allowDirty) args.push('--allow-dirty');
   if (input.workspace) args.push('--workspace', input.workspace);
+  if (input.from !== undefined) args.push('--from', input.from);
   if (input.overProjectBudget) args.push(OVER);
   args.push(join(flowsDir, `${input.flow}.yaml`));
   const r = await launch(args, dirname(runsDir), dataDir, log, /^-- run folder (.+)$/m, waitMs, true, FLOW_MAIN, runsDir);

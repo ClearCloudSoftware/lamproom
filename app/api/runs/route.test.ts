@@ -134,3 +134,17 @@ test('a card whose run has ended can be started again: Start settles first', asy
   assert.equal(r.status, 200);
   assert.equal(getTask(db, 'p1', 's', 'again')?.run, 'run-again');
 });
+
+test('`from` is only for workspace mode and must be a task id: a 400 otherwise, and no run starts', async () => {
+  for (const extra of [{ from: 'a' }, { workspace: 'b', from: '../a' }, { workspace: 'b', from: '' }, { workspace: 'b', from: '--x' }]) {
+    const r = await post({ flow: 'delivery', folder: repo, task: 't', ...extra });
+    assert.equal(r.status, 400, JSON.stringify(extra));
+  }
+  assert.equal((await start('a-task', { workspace: undefined, from: 'a' })).status, 400); // a card's Start, no workspace
+  startedNothing();
+});
+
+test('`from` with a workspace reaches the start (the flow is not there, so it is refused after)', async () => {
+  const r = await post({ flow: 'delivery', folder: repo, task: 't', workspace: 'b', from: 'a' });
+  assert.notEqual(r.status, 400);
+});

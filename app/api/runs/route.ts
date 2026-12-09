@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TASK_ID } from '../../../packages/adapters/src/workspace/worktree.ts';
 import { listRuns, liveRuns } from '../../../packages/cli/src/flow-logs.ts';
 import { startRun } from '../../../packages/cli/src/flow-start.ts';
 import { startLinked } from './linked.ts';
@@ -15,14 +16,14 @@ export const GET = withReason(async (request: Request) => {
   return Response.json(flow ? runs.filter((r) => r.flow === flow) : runs);
 });
 
-const Start = z.object({ flow: z.string(), folder: z.string(), task: z.string(), budgetUsd: z.number().min(0).optional(), allowDirty: z.boolean().optional(), workspace: z.string().optional(), overProjectBudget: z.boolean().optional(), link: z.object({ project: z.string(), source: z.string(), key: z.string() }).optional() });
+const Start = z.object({ flow: z.string(), folder: z.string(), task: z.string(), budgetUsd: z.number().min(0).optional(), allowDirty: z.boolean().optional(), workspace: z.string().optional(), from: z.string().regex(TASK_ID).optional(), overProjectBudget: z.boolean().optional(), link: z.object({ project: z.string(), source: z.string(), key: z.string() }).optional() }).refine((s) => s.from === undefined || !!s.workspace); // a start point is for a task workspace
 
 /** Starts a run of a flow in the library: `lr-run-flow --page` in the background. 422 with lr-run-flow's words if it refuses. With a `link` (a board card), the card must be startable and the folder the project's (409 otherwise), and the run is linked to the card. */
 export const POST = withReason(async (request: Request) => {
   const no = refused(request);
   if (no) return no;
   const input = Start.safeParse(await body(request));
-  if (!input.success) return Response.json({ error: 'send { flow, folder, task, budgetUsd?, allowDirty?, workspace?, overProjectBudget?, link?: { project, source, key } }' }, { status: 400 });
+  if (!input.success) return Response.json({ error: 'send { flow, folder, task, budgetUsd?, allowDirty?, workspace?, from? (a task id, with workspace), overProjectBudget?, link?: { project, source, key } }' }, { status: 400 });
   const { link, ...start } = input.data;
   const go = (i: typeof start) => startRun(runsDir(), flowsDir(), i, dataDir());
   if (link) return startLinked(link, start, go);

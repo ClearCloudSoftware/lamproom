@@ -38,6 +38,7 @@ export function worktreeWorkspace(repoPath: string): Workspace {
 > - **Reuse.** `create` hands back a worktree that is already there, and checks out the task's branch again when only the branch is left. It prunes first, so a folder deleted by hand is made again.
 > - **Exclude.** `create` writes `.lamproom/` to the repo's `.git/info/exclude` before adding the worktree. Linked worktrees share that file, so one line covers all of them.
 > - **Branch.** `destroy` removes the folder (`git worktree remove`, which refuses uncommitted work unless `force`), then `git branch -d`. An unmerged branch is kept and reported, never deleted.
+> - **Start point.** `create(task, { from })` cuts a new branch from another task's branch, `lr/task-<from>`, instead of from `HEAD`, and tracks it (`worktree add --track`): a task can start from another task's branch, and it tracks that branch. The branch must exist, and a task can't build on itself. A workspace that already exists ignores `from`.
 > - **Ids.** A task id must match `^[A-Za-z0-9][A-Za-z0-9_-]*$`, so it is safe in a path and a branch name.
 >
 > `lr-run-flow --workspace <id>` runs a flow inside the task's worktree, keeping the place of `--folder` within the repo. The lock is per worktree, so tasks in one repo run in parallel. `pnpm lr-workspace clean <id> [--force]` removes a workspace, and refuses while a run holds its lock. `lr-workspace` also lists, diffs, updates and lands workspaces; see [[Running Agent Work#Command line]].

@@ -6,6 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeWorkspace } from '../src/workspace/worktree.ts';
 
+// git here reads no machine config: a global signing or hooks setting must not decide these tests
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
 
@@ -100,4 +104,53 @@ test('adding a worktree runs no hook: a post-checkout hook that would write a ma
   const h = await worktreeWorkspace(r).create({ id: 't1' });
   assert.equal(git(h.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'lr/task-t1');
   assert.equal(existsSync(marker), false);
+});
+
+/** `repo()` with task a made and one commit on its branch. */
+async function stacked() {
+  const r = repo();
+  const ws = worktreeWorkspace(r);
+  const a = await ws.create({ id: 'a' });
+  writeFileSync(join(a.path, 'a.txt'), 'from a');
+  git(a.path, 'add', 'a.txt');
+  git(a.path, 'commit', '-qm', 'a work');
+  return { r, ws, a };
+}
+
+test("create with `from` cuts the branch at the other task's tip and tracks it", async () => {
+  const { r, ws, a } = await stacked();
+  const b = await ws.create({ id: 'b' }, { from: 'a' });
+  assert.deepEqual(b, { path: join(r, '.lamproom', 'worktrees', 'task-b'), branch: 'lr/task-b', reused: false });
+  assert.equal(git(b.path, 'rev-parse', 'HEAD'), git(a.path, 'rev-parse', 'HEAD'));
+  assert.equal(readFileSync(join(b.path, 'a.txt'), 'utf8'), 'from a');
+  assert.equal(git(r, 'rev-parse', '--abbrev-ref', 'lr/task-b@{upstream}'), 'lr/task-a'); // what a later land and update read
+  rmSync(r, { recursive: true, force: true });
+});
+
+test('`from` is refused when it is the task itself, not a task id, or has no branch; nothing is made', async () => {
+  const { r, ws } = await stacked();
+  await assert.rejects(ws.create({ id: 'b' }, { from: 'b' }), /cannot build on itself/);
+  await assert.rejects(ws.create({ id: 'b' }, { from: '../a' }), /--from "\.\.\/a": use letters/);
+  await assert.rejects(ws.create({ id: 'b' }, { from: '--x' }), /--from "--x": use letters/);
+  await assert.rejects(ws.create({ id: 'b' }, { from: 'nope' }), /task nope has no branch lr\/task-nope to build on/);
+  assert.equal(existsSync(join(r, '.lamproom', 'worktrees', 'task-b')), false);
+  assert.equal(git(r, 'branch', '--list', 'lr/task-b'), '');
+  rmSync(r, { recursive: true, force: true });
+});
+
+test('a workspace that exists ignores `from`, folder or only branch', async () => {
+  const { r, ws, a } = await stacked();
+  const own = await ws.create({ id: 'c' });
+  assert.deepEqual(await ws.create({ id: 'c' }, { from: 'a' }), { ...own, reused: true });
+  assert.notEqual(git(own.path, 'rev-parse', 'HEAD'), git(a.path, 'rev-parse', 'HEAD'));
+  const d = await ws.create({ id: 'd' });
+  writeFileSync(join(d.path, 'd.txt'), 'd');
+  git(d.path, 'add', 'd.txt');
+  git(d.path, 'commit', '-qm', 'd work');
+  await ws.destroy({ id: 'd' }); // the folder goes, the branch with its commit stays
+  const back = await ws.create({ id: 'd' }, { from: 'a' }); // branch only: picked up again, not cut again
+  assert.equal(back.reused, true);
+  assert.equal(git(back.path, 'log', '-1', '--format=%s'), 'd work');
+  assert.equal(existsSync(join(back.path, 'a.txt')), false);
+  rmSync(r, { recursive: true, force: true });
 });

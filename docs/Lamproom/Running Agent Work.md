@@ -328,10 +328,10 @@ To run a flow from the terminal, follow these steps:
 
 2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Add your repo with **New project**, or `pnpm lr-project add <repo folder>`. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
 
-3. Start the run in that folder, with a task file. `--workspace <task id>` works in that task's own worktree and branch instead of the folder itself:
+3. Start the run in that folder, with a task file. `--workspace <task id>` works in that task's own worktree and branch instead of the folder itself. Add `--from <task id>` to start a new workspace from another task's branch, `lr/task-<id>`, instead of from the repo's current commit; the new branch tracks that one. A workspace that exists ignores `--from`, and the line says so. The branch must exist, and a task can't build on itself:
 
    ```
-   pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
+   pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
    ```
 
 4. Know how to get a file back. Before each agent step, `lr-run-flow` records the folder as a git snapshot and ends the step's launch line with its first 7 characters. If an agent wipes a file, restore it from the snapshot sha in that line or in the step's log, then look at the difference:
@@ -1110,7 +1110,7 @@ If an import of that project and source is already running, in the app or in ano
 Runs a flow in a project's folder, or continues a run. It is the host that the app starts for each run. For the flow file, gates, budgets, sandboxes and resuming, see [Execution](#execution).
 
 ```
-usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
+usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
        pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>
        pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]
 ```
@@ -1118,7 +1118,7 @@ usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--
 | Command | What it does | What it changes |
 |---|---|---|
 | `--check` or `--mermaid` | Checks a flow file, or draws it. It runs nothing. | Nothing. |
-| `--folder … --task … <flow.yaml>` | Runs the flow in the folder. `--workspace <task id>` works in that task's own worktree. | A run folder in the runs folder, the project's files (the agents' work), a git snapshot before each agent step, and with `--workspace` a worktree and branch. |
+| `--folder … --task … <flow.yaml>` | Runs the flow in the folder. `--workspace <task id>` works in that task's own worktree; `--from <task id>` (with `--workspace`) starts a new one from that task's branch. | A run folder in the runs folder, the project's files (the agents' work), a git snapshot before each agent step, and with `--workspace` a worktree and branch. |
 | `--resume <run folder>` | Continues a stopped, paused or cut-off run. | The same run folder. |
 
 | Exit | Meaning |
