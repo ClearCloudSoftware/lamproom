@@ -18,7 +18,7 @@ export const prCommands = (r: Review) => [
   `gh pr create --repo <owner/repo> --base ${r.repo.base} --head ${r.row.branch} --title <title> --body-file <body> --draft`,
 ];
 
-export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder: string; onOpened: (url: string, updated: boolean) => void; onNext: () => void }) {
+export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder: string; onOpened: (url: string, updated: boolean, notes: string[]) => void; onNext: () => void }) {
   // The run's review, when it wrote one: asked for once, and its absence is no error (the page just leaves it out).
   const run = r.row.lastRun?.name ?? '';
   const review = useQuery({ ...artifactQuery(run, 'review'), enabled: run !== '', retry: false });
@@ -31,7 +31,7 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
   const open = useMutation({
     mutationFn: (allow: boolean): Promise<PrResult> => openPr(folder, r.row.id, { title: title.trim(), body, ...(allow && { allowGithubChanges: true }) }),
     onSuccess: (res) => {
-      if (res.ok) onOpened(res.url, res.updated);
+      if (res.ok) onOpened(res.url, res.updated, res.notes ?? []);
     },
   });
   const res = open.data;

@@ -167,6 +167,7 @@ export function commitRepoFile(repo: string, base: string | null, file: string, 
     const why = r.stderr?.trim() || r.stdout?.trim() || r.error?.message || `git ${args[0]} failed`;
     return why.length > REASON_MAX ? `…${why.slice(-REASON_MAX)}` : why; // a chatty signing program's last words say why it refused
   };
+  // Signs as the land's own merge and squash commits do (workspace-git.ts), and as `commitProjectFile` always did.
   return run('add', '--', file) ?? run('commit', '-q', '-m', message, '--', file);
 }
 

@@ -43,8 +43,8 @@ export function Land() {
   const rv = useQuery(reviewQuery(folder, id));
   const [stage, setStage] = useState<Stage>(1);
   const [skipped, setSkipped] = useState(false);
-  const [landed, setLanded] = useState<{ head: string; strategy: Strategy; note?: string } | undefined>();
-  const [opened, setOpened] = useState<{ url: string; updated: boolean } | undefined>();
+  const [landed, setLanded] = useState<{ head: string; strategy: Strategy; note?: string; notes: string[] } | undefined>();
+  const [opened, setOpened] = useState<{ url: string; updated: boolean; notes: string[] } | undefined>();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['workspace', folder, id] }).then(() => queryClient.invalidateQueries({ queryKey: ['workspace-diff', folder, id] }));
 
   // An effect event reads the latest state, so the listener is added once rather than on every render.
@@ -108,13 +108,13 @@ export function Land() {
           <LandStage
             r={r}
             folder={folder}
-            onLanded={(head, strategy, note) => {
-              setLanded({ head, strategy, ...(note && { note }) });
+            onLanded={(head, strategy, note, notes) => {
+              setLanded({ head, strategy, notes, ...(note && { note }) });
               void refresh();
               setStage(3);
             }}
             onUpdated={() => void refresh()}
-            onOpened={(url, updated) => setOpened({ url, updated })}
+            onOpened={(url, updated, notes) => setOpened({ url, updated, notes })}
             onNext={() => setStage(3)}
           />
         )}
@@ -316,7 +316,7 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
 
 /* ── 2 Land ──────────────────────────────────────────────── */
 
-function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Review; folder: string; onLanded: (head: string, s: Strategy, note?: string) => void; onUpdated: () => void; onOpened: (url: string, updated: boolean) => void; onNext: () => void }) {
+function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Review; folder: string; onLanded: (head: string, s: Strategy, note: string | undefined, notes: string[]) => void; onUpdated: () => void; onOpened: (url: string, updated: boolean, notes: string[]) => void; onNext: () => void }) {
   const [way, setWay] = useState<Strategy | 'pr'>('merge');
   const [message, setMessage] = useState(() => landMessage(r));
   const [dry, setDry] = useState<DryRun | undefined>();
@@ -343,7 +343,7 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
     setBusy('land');
     const res = await landBranch(folder, r.row.id, way, message);
     setBusy('');
-    if (res.ok) onLanded(res.head ?? '', way, res.note);
+    if (res.ok) onLanded(res.head ?? '', way, res.note, res.notes ?? []);
     else setResult(res);
   };
   const blocked = dry?.checks?.filter((c) => !c.ok) ?? [];
@@ -459,7 +459,16 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
 
 /* ── 3 Clean up ──────────────────────────────────────────── */
 
-function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; landed?: { head: string; strategy: Strategy; note?: string }; opened?: { url: string; updated: boolean } }) {
+/** The backlog ticks a land or a pull request skipped, one plain line each; nothing when there are none. */
+function BacklogNotes({ notes }: { notes: string[] }) {
+  return notes.map((n, i) => (
+    <p key={i} className="sans">
+      {n}
+    </p>
+  ));
+}
+
+function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; landed?: { head: string; strategy: Strategy; note?: string; notes: string[] }; opened?: { url: string; updated: boolean; notes: string[] } }) {
   const [res, setRes] = useState<ActResult | undefined>();
   const [busy, setBusy] = useState(false);
   // landed here, or already in the base before this page opened (nothing left to land)
@@ -482,6 +491,7 @@ function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; 
               {opened.url} <ExternalLink size={11} aria-hidden />
             </a>
           </p>
+          <BacklogNotes notes={opened.notes} />
           {keep && (
             <>
               <p className="sans">
@@ -501,6 +511,7 @@ function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; 
           <p className="ln-ok">
             <Check size={13} aria-hidden /> Landed: {r.repo.base} is now at {landed.head}. {landed.note}
           </p>
+          <BacklogNotes notes={landed.notes} />
         </section>
       )}
       {!keep && (

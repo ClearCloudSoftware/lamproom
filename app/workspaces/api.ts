@@ -36,7 +36,7 @@ export const diffQuery = (folder: string, id: string, commit: string) =>
     enabled: folder !== '' && id !== '',
   });
 
-export type ActResult = { ok: true; head?: string; note?: string; branchKept?: string } | { ok: false; error: string; conflicts?: string[] };
+export type ActResult = { ok: true; head?: string; note?: string; notes?: string[]; branchKept?: string } | { ok: false; error: string; conflicts?: string[] };
 export type DryRun = ActResult & { checks?: Array<{ ok: boolean; text: string }> };
 
 /** A refusal comes back as a result, not a throw: the page shows git's words where the button was. */
@@ -48,7 +48,7 @@ export const dryRun = (folder: string, id: string) => act<DryRun>(id, { action: 
 export const updateFromBase = (folder: string, id: string) => act<ActResult>(id, { action: 'update', folder });
 export const landBranch = (folder: string, id: string, strategy: Strategy, message: string) => act<ActResult>(id, { action: 'land', folder, strategy, message });
 /** `githubFiles`: the refusal for a branch that changes `.github/`: those files, so the page can ask before pushing them. */
-export type PrResult = { ok: true; url: string; updated: boolean } | { ok: false; error: string; githubFiles?: string[] };
+export type PrResult = { ok: true; url: string; updated: boolean; notes?: string[] } | { ok: false; error: string; githubFiles?: string[] };
 export const openPr = (folder: string, id: string, p: { title: string; body: string; allowGithubChanges?: boolean }) => act<PrResult>(id, { action: 'pr', folder, draft: true, ...p });
 export const cleanUp = (folder: string, id: string, force: boolean) => act<ActResult>(id, { action: 'clean', folder, force });
 
