@@ -99,6 +99,9 @@ Its five minor findings are in [[Deferred Work#Knowledge assets]]. It declined t
 
 What this work left unfixed or open is in [[Deferred Work#Knowledge assets]], the one list of deferred work.
 
+> [!note] From a terminal
+> `pnpm lr-project set <project> --knowledge-serena`, `--knowledge-graphify` and `--knowledge-rebuild` change a project's code maps from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Project Settings]]: the *Knowledge assets* row

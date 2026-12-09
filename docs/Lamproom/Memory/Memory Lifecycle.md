@@ -73,6 +73,9 @@ The sources give memories no states. A memory is written, recalled, and (under M
 | An answer undone after commit | #16 |
 | A parked run that resumes | #10 |
 
+> [!note] From a terminal
+> `pnpm lr-project forget <project> <memory id>` and `forget <project> --all --yes` forget memories from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Memory Recall]]

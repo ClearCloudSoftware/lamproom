@@ -4,7 +4,7 @@ tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design
 
 # Running agent work in Lamproom
 
-This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing, and ends with what the runs cost. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
+This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing, then what the runs cost. It ends with a reference for every `lr-` terminal command. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
 
 > [!note] Design versus build
 > Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. Where a note and the code disagree, the code-checked note wins.
@@ -812,3 +812,335 @@ The page refreshes every 10 seconds. `GET /api/costs?days=7|30|90&project=<slug>
 - [[Live Cost|Pricing a run before its result]]
 - [[Spend Rollups|The rollups still to build]]
 - The design: `docs/superpowers/specs/2026-12-06-costs-page-design.md`
+
+## Command line
+
+Every `lr-` command is a script. Run it with `pnpm` in Lamproom's own folder, like `pnpm lr-project list`. Each command prints its usage with `--help` (or `-h`). The usage blocks below are what `--help` prints, so when this page and `--help` differ, `--help` is right. Each section says what the command changes and how it exits.
+
+### Rules every command follows
+
+| Rule | What it means |
+|---|---|
+| Help | `--help` or `-h` prints the usage on screen and exits 0, wherever you type it in the command. |
+| Folders | A command uses the same folders as the app. The data folder is `LAMPROOM_DATA_DIR` (default: `data/` in Lamproom's folder), and the runs folder is `LAMPROOM_RUNS_DIR` (default: `runs/` in Lamproom's folder). `lr-project` and `lr-library` also read the flows folder, `LAMPROOM_FLOWS_DIR` (default: `flows/`). Because of this, a terminal and the app can steer the same run. A relative path you type is read from the folder where you ran `pnpm`. |
+| Naming a project | A project is named by its slug or its id. `pnpm lr-project list` shows both. |
+| `--json` | These commands print JSON for scripts when you add `--json`: `lr-project list` and `memory`, `lr-runs list` and `show`, `lr-inbox`, `lr-workspace list`, `lr-library list` and `check`, `lr-settings show`, `lr-import markdown` and `jira`, and `lr-doctor`. `lr-run-flow` and `lr-run-agent` have no `--json`. It prints what the app's page reads, with none of the `--` lines. Add `-s` (`pnpm -s lr-inbox --json`) to drop pnpm's own banner. |
+| `--yes` | Something that cannot be undone needs `--yes`: `lr-project remove`, `lr-project forget --all` and `lr-library remove`. Without it the command says what it would do and stops. `lr-library add` asks you first, and `--yes` answers for you. |
+| No terminal | A command that has to ask you something and has no terminal exits 2 at once. It never waits for input. The message names what to add: `--yes` for `lr-library add`, `--answers` for `lr-runs answer`, or `LAMPROOM_JIRA_TOKEN` for `lr-import jira-login`. |
+| Output | A line that starts with `-- ` says what happened. A line that starts with `→ pnpm` suggests the next command. A row is one line. Text that an agent, a plugin repo or a memory note wrote can't drive your terminal: a control character in it shows as `?`. |
+| Errors | A refusal prints `lr-<name>: <why>` on stderr. A bad argument prints the usage on stderr, after a `lr-<name>: <why>` line when the command can say what was wrong. |
+
+The exit codes are the same for every command, except `lr-doctor`, `lr-run-flow` and `lr-run-agent`, which have their own and list them in their sections.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | Refused. The command understood you and won't do it, and says why. |
+| 2 | A bad argument, or a question it has no way to ask. |
+| 130 | You pressed Ctrl+C at a question, or while the command waited. |
+
+A flag value is checked in two places, and that decides between 1 and 2. The command checks the shape of a value first, and a wrong one exits 2. Then the same save the app's pages use checks the rest, and what it refuses exits 1. So `lr-project set --escalation-channel web` exits 1, because the save refuses a channel that isn't written like `#billing-alerts`, while `--escalation-nudge-min 500` exits 2, because the command itself wants a whole number from 1 to 120.
+
+### Who can run these commands
+
+These commands run as you, and so can anything else that runs as you. That includes an agent in a Trusted run that you allowed to run a command such as `pnpm`. The commands that change settings are `lr-library add --yes`, `lr-settings set`, `lr-project set` with approvals or trust, and `lr-project forget --all --yes`. A sandboxed run can't reach them. The other ways an agent on your machine gets in are listed under [[Deferred Work#Decisions in lr-project, lr-runs and lr-inbox|A Trusted run's agent can answer for you]].
+
+### On Windows
+
+A command that holds a quote needs it escaped. `lr-settings set '<json>'` works as written in a shell that reads single quotes, such as macOS's zsh or bash. cmd.exe and older PowerShell don't. In cmd.exe, put the JSON in double quotes and put a backslash before each quote inside it:
+
+```
+pnpm lr-settings set "{\"maxRuns\":8}"
+```
+
+In older PowerShell, keep the single quotes and add the backslashes:
+
+```
+pnpm lr-settings set '{\"maxRuns\":8}'
+```
+
+Both rely on the Windows rule that a backslash before a quote is a quote in the text. On macOS the text this leaves, `{"maxRuns":8}`, was checked to parse as JSON and to save. These two forms have not been run on Windows. If one fails there, change the setting on the Settings page.
+
+The commands that suggest a next command quote a path with a space in single quotes. cmd.exe doesn't read single quotes, so quote that path with double quotes yourself.
+
+### lr-doctor
+
+Checks that this machine has what your projects need: Docker, the agent CLIs and their logins, and the rest. It is the same check as the System status page.
+
+```
+usage: lr-doctor [--json]
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `lr-doctor` | Prints a table of every check, with the command that fixes what isn't ready. `--json` prints the whole report. | Nothing. |
+
+| Exit | Meaning |
+|---|---|
+| 0 | Nothing the machine needs is broken. |
+| 1 | Something needed is broken. |
+| 2 | A bad argument, or the doctor crashed. |
+
+### lr-project
+
+Registers repos as projects, changes a project's settings, and lists or forgets what runs remembered about it.
+
+```
+usage: pnpm lr-project list [--json]
+       pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
+       pnpm lr-project set <project> [--trust trusted|normal|untrusted|inherit] [--check-command <command>]
+            [--budget-usd <dollars>|inherit] [--budget-alert-at <1-100>] [--budget-on-limit pause|ask]
+            [--memory on|off|inherit] [--draft on|off|inherit]
+            [--escalation-channel <#channel>] [--escalation-nudge-min <1-120>] [--escalation inherit]
+            [--knowledge-serena on|off] [--knowledge-graphify on|off] [--knowledge-rebuild push|daily|manual] [--knowledge inherit]
+            [--memory-mb <n>|none] [--cpus <n>|none]
+            [--allow-host <host>]... [--drop-host <host>]...
+            [--allow-edits] [--revoke-edits] [--allow-shell <prefix>]... [--revoke-shell <prefix>]... [--clear-approvals]
+       pnpm lr-project memory <project> [--json]
+       pnpm lr-project forget <project> <memory id> | --all --yes
+       pnpm lr-project remove <project> --yes
+<project>: its slug or id. An empty --check-command removes it. inherit drops the project's own value; a setting of
+several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.
+--memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
+--drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files
+or run commands starting with <prefix> without asking; --revoke-edits, --revoke-shell and --clear-approvals take them
+away. --clear-approvals cannot go with another approvals flag.
+memory lists what runs saved about a project, newest first. forget takes one memory by its id or the first 8 or more
+characters of it, or every memory with --all --yes, which cannot be undone.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `list` | Lists each project: its slug, trust, repo folder and name. `--json` prints each project's record with its settings as they stand now. | Nothing. |
+| `add` | Registers a repo folder as a software project. Its name is the folder's name, unless `--name` gives one. `--trust` and `--check-command` set those two at once. | Adds the project to `projects.json` in the data folder. A check command goes into the repo's `.lamproom.yaml`, which is committed when the base branch is checked out. Otherwise the file stays uncommitted, and the command says so. |
+| `set` | Changes the settings in the next table. It prints the project's trust, budget and check command afterwards, and one line for each setting you changed, like `-- memory: on (this project)`. A trust change also prints the page's warnings for this machine. | `projects.json`, and the repo's `.lamproom.yaml` for the check command and the limits. |
+| `memory` | Lists what runs saved about the project, newest first, each with its short id, date, run and whole note. The first line says how many there are and whether memory is on for the project. `--json` prints the notes. | Nothing. |
+| `forget <project> <memory id>` | Forgets one memory. Give its id, or the first 8 or more characters of it. | The project's memory. |
+| `forget <project> --all --yes` | Forgets every memory of the project. It can't be undone. The project stays. | The project's memory. |
+| `remove` | Removes the project from Lamproom. | Deletes the project's record, its memory, its imported tasks and its import history. The repo, its runs and its `.lamproom.yaml` stay. It refuses while one of the project's runs is going in the runs folder the command reads. |
+
+What `set` can change. A value of `inherit` drops the project's own value, so the project follows Lamproom's setting again. A setting that has several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now. If a field was inherited, that saves it into the project, as the page does when you turn an override on.
+
+| Flags | Setting | Saved in |
+|---|---|---|
+| `--trust` | Where the project's agents run: Trusted, Normal or Untrusted. | `projects.json` |
+| `--check-command` | The command that checks an agent's work. An empty one removes it. | The repo's `.lamproom.yaml` |
+| `--budget-usd`, `--budget-alert-at`, `--budget-on-limit` | The monthly cap in dollars, the percent at which Lamproom alerts you, and whether a run that hits the cap pauses or asks first. The alert and the limit action need a cap, so give `--budget-usd` too if the project has none. | `projects.json` |
+| `--memory`, `--draft` | Project memory on or off, and draft mode on or off. | `projects.json` |
+| `--escalation-channel`, `--escalation-nudge-min`, `--escalation` | The Slack channel an unanswered question goes to, and how many minutes it waits first (1 to 120). | `projects.json` |
+| `--knowledge-serena`, `--knowledge-graphify`, `--knowledge-rebuild`, `--knowledge` | Which code maps the project builds, and when they rebuild: on every push, daily or manually. | `projects.json` |
+| `--memory-mb`, `--cpus` | The repo's sandbox limits: at least 64 MB, and more than 0 CPUs. `none` removes one limit and leaves the other. | The repo's `.lamproom.yaml` |
+| `--allow-host`, `--drop-host` | The hosts the project's sandbox may reach. Repeat the flag for more than one. Hosts are kept in lower case, once each, at most 20. | `projects.json` |
+| `--allow-edits`, `--revoke-edits`, `--allow-shell`, `--revoke-shell`, `--clear-approvals` | The saved approvals that let an agent edit files, or run commands that start with a prefix, without asking. A rule that the app would not save is refused: one that starts with a shell or a program that runs what it is given, or that holds a line break. `--clear-approvals` can't go with another approvals flag. Asking for the same host or rule to be both added and removed is a bad argument. | `projects.json` |
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | No project has that name. `add` of a folder that can't be registered. The app's rules refuse a value, such as `--escalation-channel` with a name that isn't a Slack channel. The repo's `.lamproom.yaml` doesn't pass, so its limits can't change. `remove` or `forget --all` without `--yes`. A memory id that matches none or several. A project that still has a run going, for `remove`. |
+| 2 | A flag value the command itself can't use, such as `--escalation-nudge-min 500` or a rule that can't be saved. Flags that can't go together. `set` with nothing to set. A memory id shorter than 8 characters. |
+
+### lr-runs
+
+Lists runs, shows one, and steers a run that another process hosts: the app or a terminal. It works through the same files in the run folder as the runs page. `<run>` is a run folder's name in the runs folder, or its path.
+
+```
+usage: pnpm lr-runs list [--json]
+       pnpm lr-runs show <run> [--json]
+       pnpm lr-runs stop <run> [--step <run number>]
+       pnpm lr-runs pause <run>
+       pnpm lr-runs answer <run> [<ask id>] [--answers <json>]
+       pnpm lr-runs dismiss <run>
+<run>: a run folder's name in the runs folder, or its path.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `list` | Lists the runs: name, status, flow, spend, folder, and how many questions wait on you. `--json` prints the runs. | Nothing. |
+| `show` | Shows one run: its steps, its open questions, its artifacts and its patch. `--json` prints the run. | Nothing. |
+| `stop` | Asks the run to stop. With `--step`, it stops only that step run, and the step waits at a gate for Retry or Fail. | Writes a file in the run folder that the run's host reads. |
+| `pause` | Asks the run to pause: the runs going finish and nothing new starts. | Writes a file in the run folder that the run's host reads. |
+| `answer` | Asks the run's oldest open question in the terminal. With an ask id, it answers that one. With an ask id and `--answers` it asks nothing. | Writes the answer. Slack's message says it was answered in Lamproom. |
+| `dismiss` | Takes a paused run's gates out of the inbox, as **Dismiss** does on the inbox page. A gate the run stops at again after you continue it comes back. | Writes a `dismissed` file in the run folder. |
+
+`answer` works only on a run started with `--page`, as the app starts its runs. To continue a paused run, use the `pnpm lr-run-flow --resume <run folder>` line that `show`, `stop`, `pause` and `dismiss` print.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | No such run. Nothing to answer, or no open question with that id. A run that can't be stopped or paused as it is. `dismiss` on a run that isn't paused. |
+| 2 | A bad argument. `--step` that isn't a number. `--answers` that isn't a JSON object, or without the ask id. No terminal to ask in and no `--answers`. |
+| 130 | Ctrl+C at a question. Nothing is answered. |
+
+### lr-inbox
+
+Lists what waits on you, oldest first: each question and gate, with the command that answers it, then the steps running now.
+
+```
+usage: pnpm lr-inbox [--json]
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `lr-inbox` | Prints each card with a `→ pnpm lr-runs answer …` line, or for a paused run the `--resume` line and a `dismiss` line. `--json` prints the cards and the steps running. | Nothing. |
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done, even when nothing waits. |
+| 1 | The inbox couldn't be read. |
+| 2 | A bad argument. |
+
+### lr-workspace
+
+Lists, compares, updates, lands and cleans up the workspaces of tasks: one git worktree and branch (`lr/task-<id>`) for each. It does what the Workspaces and Land pages do, with the same checks. Every command takes `--folder <dir>` (default: where you ran `pnpm`) or `--project <slug|id>`, never both. This command replaces `lr-clean-workspace`.
+
+```
+usage: pnpm lr-workspace list [--folder <dir>] [--project <p>] [--json]
+       pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
+       pnpm lr-workspace update <task id>
+       pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run]
+       pnpm lr-workspace clean <task id> [--force]
+Every command takes --folder <dir> (default: where you ran pnpm) or --project <slug|id>.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `list` | Lists each workspace: its state, how many commits it is ahead of and behind the base, its branch and path. `--json` prints the repo and the rows. | Nothing. |
+| `diff` | Lists the files the branch changes, or with `--commit` the files of one commit. `--patch` prints the patches. | Nothing. |
+| `update` | Replays the branch on the base branch. A conflict is undone in full, and the files are named. | The task's branch. |
+| `land` | Merges the branch into the base branch of your checkout. `--strategy` is required. The commit message is the page's, unless `--message` gives one. `--dry-run` prints the checks and any conflicts and changes nothing. | A commit on the base branch, in your checkout. You can undo it with git. |
+| `clean` | Removes the workspace. It keeps a branch that has commits not merged yet, and says so. A squashed branch counts as not merged, because git can't tell. | Deletes the workspace's folder, and its branch when it is merged. |
+
+These commands refuse what the pages refuse. That is a checkout with uncommitted changes to tracked files, a run still working in the workspace (even in a subfolder of it), a broken workspace, uncommitted work in the workspace, a branch with nothing to land, and a conflict. `clean` takes `--force` to remove a workspace that holds uncommitted work. Neither `land` nor `clean` asks for `--yes`, because a landed branch is a git commit you can undo.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | A refusal from the list above, a `--folder` that is in no project, or a `--project` that doesn't exist. `land --dry-run` when a check fails. |
+| 2 | A bad argument: no `--strategy` for `land`, a malformed task id (it starts with a letter or digit, then letters, digits, `_` or `-`), or both `--folder` and `--project`. |
+
+### lr-library
+
+Lists, installs, checks and removes the plugins in the skills library, so a machine set up without a browser can still install the skills its flows use. It does what the Library page does, with the same rules.
+
+```
+usage: pnpm lr-library list [--json]
+       pnpm lr-library add <git url> [--yes] [--allow-hooks]
+       pnpm lr-library check [--json]
+       pnpm lr-library remove <name> --yes
+<git url>: https://…, ssh://…, git@host:path or file:///…. add shows what the plugin holds and asks before installing; give the URL of an installed plugin to update it.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `list` | Lists each plugin: name, short commit, number of skills, URL, and which flows use it. `--json` prints the plugins. | Nothing. |
+| `add` | Fetches the plugin and shows its name, its source, each skill with the tools it may use, and any hooks or MCP servers. Then it asks before it installs. The URL of an installed plugin updates it. | The library folder, `skills/` in the data folder. Saying no, or Ctrl+C, installs nothing and leaves no fetched files. |
+| `check` | Asks each plugin's remote for its latest commit, and says which have an update. A remote that doesn't answer in 30 seconds counts as unreachable. `--json` prints the plugins and the errors. | The latest commit that it records for each plugin. |
+| `remove` | Removes a plugin. It refuses while a flow uses it, or while an unfinished run has it mounted. | Deletes the plugin's files from the library folder. |
+
+With no terminal, `add` needs `--yes`. A plugin that ships hooks, which are commands Claude Code runs by itself in every step that mounts the plugin, also needs `--allow-hooks`.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. Saying no at the question counts: it prints `-- not installed`. `check` exits 0 when every remote answered. |
+| 1 | A refusal the Library page would give. `check` when a remote couldn't be reached. `remove` without `--yes`. |
+| 2 | A bad argument. `add` with no terminal and no `--yes`. `add` of a plugin with hooks, with `--yes` but no `--allow-hooks`. |
+| 130 | Ctrl+C at the question. |
+
+### lr-settings
+
+Shows and changes Lamproom's own settings: runs at once, the default trust, the budget, draft mode, the agents, the model classes and the rest. It changes them under the Settings page's rules, so what the page refuses, the command refuses.
+
+```
+usage: pnpm lr-settings show [<key>] [--json]
+       pnpm lr-settings set '<json>'
+set takes the keys to change, like '{"maxRuns":8,"draft":false}'. A key that holds an object (budget, escalation, knowledge, agents, internal, opencodeModels, modelClasses) is replaced whole, so give all of its fields.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `show` | Prints one row for each setting, or for the one `<key>` you name. It adds a `-- problem:` line when the settings file holds something wrong. `--json` prints the settings and the problem. | Nothing. |
+| `set` | Changes the keys in the JSON you give and prints each key as it was saved. A key you leave out stays as it is. A setting that holds an object is replaced whole, so give all of its fields: `{"budget":{"capUsd":5}}` is refused, because the alert and the limit action are missing. A key that Lamproom doesn't know is refused. | `settings.json` in the data folder. Keys that the file holds and Lamproom doesn't know stay in it. |
+
+The keys are `trust`, `escalation`, `memory`, `knowledge`, `draft`, `budget`, `projectsFolder`, `maxRuns`, `address`, `agents`, `modelClasses`, `internal` and `opencodeModels`. It never touches your tokens or keys: they are kept in their own file. Approve OpenCode models on the Models page, which checks each model against a live list. Quote the JSON for your shell: see [On Windows](#command-line--on-windows).
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | The save refused it: a key Lamproom doesn't know, a value the Settings page would refuse, or a settings file that doesn't parse. |
+| 2 | A bad argument: JSON that isn't an object, an empty object, or a `show` key that isn't a setting. |
+
+### lr-import
+
+Imports a backlog into a project's tasks, and saves a Jira token. `markdown` and `jira` do what the project's import dialogs do. A project runs one import of each source at a time, so a markdown import and a Jira import can run together.
+
+```
+usage: pnpm lr-import markdown <file> --project <project> [--json]
+       pnpm lr-import jira-login --base-url https://<site>.atlassian.net --email <email> [--jql <default query>]
+       pnpm lr-import jira --project <project> [--jql <query>] [--json]
+<project>: its slug or id. <file> is read here, so it may be anywhere on this machine (at most 256 KB).
+markdown: the importer agent reads the backlog first, the parser if it can't. Ctrl+C marks the import failed and stops
+waiting; the importer's run keeps going (see pnpm lr-runs list), up to its own budget.
+jira-login: saves a Jira API token. The token is never an argument: set LAMPROOM_JIRA_TOKEN, or type it at the hidden
+prompt. It is never printed. jira: --jql, else the default query saved with the login or in the app. Ctrl+C marks the
+import failed and stops it.
+One import of a project's backlog, and one of its Jira issues, runs at a time.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `markdown` | Reads a backlog file, which can be anywhere on this machine and at most 256 KB, and imports it. The importer agent reads it first, and the parser if the agent can't. It prints `-- imported: <n> created, <n> updated`, and a note when the parser read it. `--json` prints only the final import row. | The project's tasks. The importer's run is a real run: it can spend up to its own budget, and `pnpm lr-runs list` shows it. |
+| `jira-login` | Saves a Jira API token. `--base-url` must be exactly `https://<site>.atlassian.net`. `--jql` saves a default query. The token is never an argument. Type it at the hidden prompt, or set `LAMPROOM_JIRA_TOKEN` for a script. Typing `LAMPROOM_JIRA_TOKEN=… pnpm lr-import jira-login …` puts the token in your shell history. It is printed nowhere. | `jira.json` in the data folder, the same file the app's Jira page uses. |
+| `jira` | Imports Jira issues, with `--jql`, or else the default query saved with the login or in the app. It prints `-- imported: <n> created, <n> updated`. `--json` prints only the final import row. | The project's tasks. |
+
+If an import of that project and source is already running, in the app or in another terminal, the command doesn't wait. It exits 1 and names the process and the import. Ctrl+C marks your import failed (`interrupted from the terminal`) and exits 130. The importer's run for a markdown import keeps going.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | No such project. A file that is missing, unreadable, empty or over 256 KB. An import of that project and source already running. An import that failed. No Jira credentials saved, or no query given and no default saved. A `--base-url` that isn't `https://<site>.atlassian.net`. |
+| 2 | A bad argument: no `--project`, no file, or no `--base-url` and `--email`. `jira-login` with no terminal and no `LAMPROOM_JIRA_TOKEN`. |
+| 130 | Ctrl+C at the token prompt, or while an import runs. |
+
+### lr-run-flow
+
+Runs a flow in a project's folder, or continues a run. It is the host that the app starts for each run. For the flow file, gates, budgets, sandboxes and resuming, see [Execution](#execution).
+
+```
+usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
+       pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>
+       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `--check` or `--mermaid` | Checks a flow file, or draws it. It runs nothing. | Nothing. |
+| `--folder … --task … <flow.yaml>` | Runs the flow in the folder. `--workspace <task id>` works in that task's own worktree. | A run folder in the runs folder, the project's files (the agents' work), a git snapshot before each agent step, and with `--workspace` a worktree and branch. |
+| `--resume <run folder>` | Continues a stopped, paused or cut-off run. | The same run folder. |
+
+| Exit | Meaning |
+|---|---|
+| 0 | The flow is done. |
+| 1 | The flow failed: a person chose **Fail the flow**, or `lr-run-flow` itself hit an error after saving its state. |
+| 2 | Bad usage, config or flow, no project, uncommitted changes, another run in the folder, or a refused `--resume`. Nothing launched. |
+| 3 | Paused: a gate nobody can answer, a spent budget, or a click on **Pause**. |
+| 4 | Refused: the project's monthly cap is spent and its budget says *ask me first*. `--over-project-budget` lifts it. |
+| 130 | Stopped with Ctrl+C. |
+
+### lr-run-agent
+
+Runs one agent from a task file, without a flow. For the task file, see [Agent Providers](#agent-providers).
+
+```
+usage: pnpm lr-run-agent <task.yaml>
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `lr-run-agent <task.yaml>` | Runs the agent, prints each event and asks its questions in the terminal. | A log in `runs/`, named `<time>-<adapter>.jsonl`, and whatever the agent does in its folder. |
+
+| Exit | Meaning |
+|---|---|
+| 0 | The run succeeded. |
+| 1 | The run failed. |
+| 2 | A config error, before anything launched. |
+| 130 | Stopped. |

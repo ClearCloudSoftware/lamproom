@@ -119,6 +119,9 @@ A fresh reviewer read the branch (`a9fd234..38e972a`): no critical findings, two
 - **The reviewer accepted the rulings except ruling 6** (see m2).
 - **Left to judgement by the reviewer:** whether real Slack accepts these payloads, total message size included; Slack turning bare URLs in `plain_text` into links; `clip` splitting a surrogate pair (an emoji cut in half); stale asks left by a crashed run; what Next does with an unhandled rejection; agents outside a box reading `secrets.json` (the isolation layer's job, not this one's); two servers on one data folder both posting.
 
+> [!note] From a terminal
+> `pnpm lr-project set <project> --escalation-channel` and `--escalation-nudge-min` change a project's Slack channel and wait from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Project Settings]]: the *Escalation* and *Budget* rows

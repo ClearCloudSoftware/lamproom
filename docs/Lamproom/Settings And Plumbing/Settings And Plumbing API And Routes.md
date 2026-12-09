@@ -75,6 +75,9 @@ Two shortcuts navigate: *"`g i` / `g b` navigate"* (old handoff, backlog 4.3).
 
 Each sibling set proposes endpoints for actions the PRD lists no route for (Start, Fail task, Stop, Allow host, the monitor snapshot, the inbox stream). They are collected in [[Execution Open Questions]] #47 and [[Monitor Open Questions]] #34. This set adds only the settings pair above.
 
+> [!note] From a terminal
+> `pnpm lr-settings` calls the same functions as the settings routes from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Thin Route Handlers]]

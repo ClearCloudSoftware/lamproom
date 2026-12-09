@@ -96,6 +96,9 @@ An agent's file edit or shell command is held until you answer: **Allow**, **All
 
 The project's capability store holds code from git URLs. On the host tier, *"a step that mounts a git-installed plugin does not run … Seed plugins still run there."* (PRD §11.1; Capability Library D15). See [[Capability Tools And Egress]].
 
+> [!note] From a terminal
+> `pnpm lr-project set <project>` changes a project's trust (`--trust`), sandbox limits (`--memory-mb`, `--cpus`), network hosts (`--allow-host`, `--drop-host`) and saved approvals (`--allow-edits`, `--allow-shell`) from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Project Repository]]

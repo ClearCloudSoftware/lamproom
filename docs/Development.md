@@ -9,20 +9,24 @@ pnpm lr-doctor          # what your projects need, what's up, and how to fix wha
 pnpm -s lr-doctor --json   # the same report as JSON (-s: without pnpm's own banner); exit 0 ready, 1 something needed is broken, 2 bad argument
 ```
 
-## Projects and runs from a terminal
+## Lamproom from a terminal
 
 ```bash
-pnpm lr-project add ~/code/app --trust trusted   # register a repo; lr-run-flow runs only in a project's repo
-pnpm lr-project list | set <project> … | remove <project> --yes
+pnpm lr-doctor [--json]                          # check your machine (above)
+pnpm lr-project list | add <repo folder> | set <project> … | memory <project> | forget <project> <memory id> | remove <project> --yes
+pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>] | dismiss <run>
 pnpm lr-inbox                                    # what waits on you, each with the command that answers it
-pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>]
-pnpm lr-import markdown <file> --project <p>     # import a backlog file; --json prints the import row
-pnpm lr-import jira-login --base-url https://<site>.atlassian.net --email <email>   # save a Jira API token (LAMPROOM_JIRA_TOKEN or a hidden prompt)
-pnpm lr-import jira --project <p> [--jql <query>]   # import Jira issues
 pnpm lr-workspace list | diff <id> | update <id> | land <id> --strategy merge|squash|ff | clean <id>   # task workspaces
+pnpm lr-library list | add <git url> | check | remove <name> --yes      # the skills library
+pnpm lr-settings show [<key>] | set '<json>'     # app settings
+pnpm lr-import markdown <file> --project <p> | jira --project <p> | jira-login --base-url https://<site>.atlassian.net --email <email>
+pnpm lr-run-flow --folder <dir> --task <file> <flow.yaml>    # run a flow; --check, --mermaid and --resume too
+pnpm lr-run-agent <task.yaml>                    # run one agent
 ```
 
-`lr-run-flow` and these commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM_RUNS_DIR`), so a terminal and the app can steer the same run. `--json` prints what the app's routes return; add `-s` (`pnpm -s`) to drop pnpm's banner. Exit 0 means done, 1 refused (with why), and 2 a bad argument. Only a run started with `--page`, as the app starts its runs, takes answers from another terminal.
+Every command prints its usage with `--help`. Its flags, what it changes and its exit codes are in the Command line section of `docs/Lamproom/Running Agent Work.md`, which the app's `/docs` page shows.
+
+The commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM_RUNS_DIR`), so a terminal and the app can steer the same run. `--json` prints what the app's pages read: each command's usage says which ones take it (`lr-project list --json` adds each project's resolved settings). Add `-s` (`pnpm -s`) to drop pnpm's banner. Exit 0 means done, 1 refused (with why), and 2 a bad argument; `lr-doctor`, `lr-run-flow` and `lr-run-agent` have their own codes. Only a run started with `--page`, as the app starts its runs, takes answers from another terminal.
 
 ## The flow designer
 

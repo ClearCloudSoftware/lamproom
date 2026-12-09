@@ -36,6 +36,9 @@ Four placements, one global value. If the designer toggle flips the global setti
 > [!note] Not a flow edit
 > The flow-designer guide: *"It's a switch on how runs execute, not an edit to the flow, so it never makes a new version and never shows as unsaved."* This fits a global setting.
 
+> [!note] From a terminal
+> `pnpm lr-project set <project> --draft on|off|inherit` changes a project's draft mode from a terminal, and `pnpm lr-settings set '{"draft":true}'` changes the app-wide one. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Draft Mode]]

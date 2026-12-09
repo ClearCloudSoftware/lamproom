@@ -35,6 +35,9 @@ PRD §13: *"Add a **memory** section in settings as well (§11.2): the adapter (
 
 Memory's own cost is tagged apart from run cost: see [[Memory Cost Accounting]].
 
+> [!note] From a terminal
+> `pnpm lr-project set <project> --memory on|off|inherit` changes a project's memory setting from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Memory Settings]]

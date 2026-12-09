@@ -79,9 +79,6 @@ My Pick: flowboard should be able to create more than just nodejs apps, python, 
 
 Each of these goes past what was designed, so Claude builds it only on your yes. Answer by name, like "lr-library yes, Mermaid no".
 
-- **More terminal commands** for things only the app does today: workspaces (`lr-workspace`), the skills library (`lr-library`), settings (`lr-settings`), importing a markdown or Jira backlog, dismissing a run (`lr-runs dismiss`), the rest of `lr-project set`, and project memory. `lr-library` matters most: a flow that uses a library skill fails on a machine set up only from the terminal.
-  
-	 My Pick: yes
 - **Artifacts page:** a diff when you compare two versions, a filter by type, and Mermaid diagrams. Diagrams are risky: agents write these pages, and a diagram is one more way to sneak a script in.
   My Pick: Later
 - **Skills library:** install from a branch, tag or subfolder URL; let one step use a second plugin.
@@ -560,19 +557,19 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 
 ## Command line
 
-What the app can do that the `lr-*` commands can't, from a review of the app's 59 API routes on 2026-12-08. Every route wraps a function in `packages/cli/src/`, so each item below is a thin command once a use for it appears. The first group, `lr-project`, `lr-runs` and `lr-inbox`, is built on `feature/cli-projects-and-runs` (plan: `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md`). Alex left the rest for later.
+What the app can do that the `lr-*` commands can't, from a review of the app's 59 API routes on 2026-12-08. Every route wraps a function in `packages/cli/src/`. `lr-project`, `lr-runs` and `lr-inbox` were built on `feature/cli-projects-and-runs` (plan: `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md`). Alex said yes to the rest on 2026-12-09, and it is built: `lr-workspace`, `lr-library`, `lr-settings`, `lr-import`, `lr-runs dismiss`, and `lr-project set`, `memory` and `forget`. Every command is in [[Running Agent Work#Command line]].
 
 ### Decisions in lr-project, lr-runs and lr-inbox
 
 These are Claude's calls while building, open to Alex's review.
 
-1. **Three scripts with subcommands.** `lr-project add | list | set | remove`, `lr-runs list | show | stop | pause | answer`, and `lr-inbox`, with no `lr` dispatcher. The code is in `packages/cli/src/project-cli.ts` and `runs-cli.ts`.
+1. **Three scripts with subcommands.** `lr-project add | list | set | remove | memory | forget`, `lr-runs list | show | stop | pause | answer | dismiss`, and `lr-inbox`, with no `lr` dispatcher. Every other command has a script of its own. The code is in `packages/cli/src/project-cli.ts` and `runs-cli.ts`.
 2. **Exit codes as `lr-doctor` uses them.** 0 done, 1 refused (one line, `lr-<name>: <why>`, on stderr), 2 a bad argument, 130 Ctrl+C at a question.
 3. **Reads print text, or with `--json` what the code behind the app's pages returns.** That is `listRuns`, `readRun` and `readInbox`. `lr-project list --json` prints each project record with its resolved `settings`. Writes print `-- ` lines.
 4. **Every row prints on one line, through `printableLine`.** Agents in Trusted runs can write run folders and `projects.json`. Text from them can't drive the terminal, or start a line that looks like one of the commands' own `→ pnpm …` hints. JSON output keeps its own line breaks.
 5. **A project is named by its slug or its id.**
 6. **`add` registers software projects only**, the one type offered. A project is named after its repo folder unless `--name` gives a name.
-7. **`set` covers trust, the monthly budget and the check command.** It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A new budget keeps the alert and on-limit values it resolves to now.
+7. **`set` covers every setting a project has:** trust, the monthly budget and its alert and on-limit, the check command, memory, draft mode, escalation, the code maps, the sandbox limits, the hosts a sandbox may reach and the saved approvals. It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A setting of several fields keeps the fields you don't give at the values they have now.
 8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going in the runs folder it reads; that check moved from the route into `removeProject`.
 9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. `lr-run-flow` uses the same folder, so a run started from a terminal lands where the app and the other commands read. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
 10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. In `show` and `answer`, an ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers. A paused run's leftover ask files get no answer hint, because `answerAsk` would refuse an answer to them.
@@ -595,24 +592,20 @@ Minor findings from the branch's final review (2026-12-08), left for later:
 - **`add` expands only `~/`.** `~\code\app` (cmd.exe) and a bare `~` are taken as folder names; `expandHome` (`config.ts`) handles all three.
 - **Wrong advice when a run's host dies while you answer.** You get `answerAsk`'s "start it with --page"; the paused run's `--resume` hint would be right.
 - **`answer` waits for Slack's repaint** before it prints `-- answered`, although the answer is already written. When Slack is unreachable, that's up to 15 seconds. It could print first, then wait.
-- **`docs/Development.md` overstates `--json` for projects.** `lr-project list --json` prints project records with their `settings`, not what the projects route returns.
 - **Small duplications.**
   - `shown` in `runs-cli.ts` copies `arg` in `flow-run.ts`.
   - The live-status set is in `projects.ts`, `flow-logs.ts` and `inbox.ts`.
   - `openAsks` sorts an ask without a time as `NaN`, where the inbox ranks it.
 
-### Commands to add when needed
+### Known problems
 
-- **Skills library.** `lr-library list | add <git url> | check | remove <name>` over `listPlugins`, `previewPlugin` then `installPreview`, `checkUpdates` and `removePlugin` (`library.ts`). Without it, a flow that names a library skill fails on a machine set up without a browser.
-- **App settings.** `lr-settings show | set '<json>'` over `readAppSettings` and `updateAppSettings` (`app-settings.ts`), for *Runs at once*, the default trust, the approved OpenCode models and draft mode.
-- **Markdown backlog import.** `lr-import markdown <file> --project <project>` over `startBacklogImport` (`backlog-import.ts`). The command must wait on its importer run, as the page polls `GET /api/imports/<id>`. The guard against two imports at once, and the server's start-up sweep, already work across processes (the `imports.pid` column).
+The commands are built; the reference for them is in [[Running Agent Work#Command line]]. What is left:
+
 - **Removing a saved Jira token from a terminal.** `lr-import jira-login` saves a token and overwrites it, but nothing removes it; the Jira page's **Disconnect** does (`clearJiraCredential`, `jira.ts`).
 - **The hidden Jira token prompt and Ctrl+C on Windows.** `lr-import jira-login`'s masked prompt and Ctrl+C (during it, and during `lr-import jira`) have not been run there.
 - **The OAuth client secret in `.env.local`.** The app reads `ATLASSIAN_CLIENT_SECRET` from `.env.local`; `lr-import` does not load that file, so an OAuth import that has to refresh fails unless the secret is saved on the app's Jira page. The error now says so.
 - **A recycled pid can hold an import for up to an hour** (a `ponytail:` comment on `ownerGone`, `cli/src/storage.ts`). The guard tells a dead import from a live one by its pid, and gives up on any import older than `IMPORT_MAX_AGE_MS` (1 hour). If the owner died and another process took its pid, that process looks like the owner: the project's source cannot start a new import until the hour is up, and a start that reused the dead import waits that long. Store the process's start time next to the pid if an hour is too long.
-- **Dismissing a paused run.** `lr-runs dismiss` over `dismissRun` (`flow-logs.ts`) would take its gates out of the inbox, as the inbox page's **Dismiss** does.
-- **The project settings `lr-project set` leaves out.** Escalation, memory, knowledge, draft, limits, network hosts and saved approvals (`updateProject`, `projects.ts`).
-- **Project memory.** Listing and forgetting a project's memories (`readMemories`, `forgetMemory` and `forgetAll` in `memory.ts`).
+- **`lr-project remove --purge`.** Another session's branch, `feature/remove-project-purge`, lets the app's **Remove** also delete the project's run folders and knowledge maps. Once it lands, `lr-project remove` gets `--purge` to do the same (it passes `{ runsDir: deps.runsDir }`), and its `--yes` message, "its repo, runs and .lamproom.yaml stay", becomes conditional.
 
 ### Kept in the app
 

@@ -91,3 +91,6 @@ The reviewer declined to judge these, which stand as they are:
 - Gate decisions are not remembered (decision 4).
 - `mkfifo` on Docker Desktop for macOS: whether the bind mount passes a FIFO through was not checked; the fix holds either way.
 - `cut()` can split a surrogate pair at the 500th character, leaving half an emoji.
+
+> [!note] From a terminal
+> `pnpm lr-project set <project> --memory on|off|inherit` switches memory, `pnpm lr-project memory <project>` lists what runs saved, and `forget` removes one memory or all of them, from a terminal. All the commands are in [[Running Agent Work#Command line]].

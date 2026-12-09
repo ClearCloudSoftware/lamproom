@@ -86,6 +86,9 @@ This is how the code works today. The guard is per project and per source: a Jir
 - The app and the terminal must run on the same machine for the pid check to mean anything.
 - In the app, a second start that reused a running import closes the dialog and keeps what you typed (the backlog or the JQL), and the progress toast says that an import of this project was already running and yours was not started.
 
+> [!note] From a terminal
+> `pnpm lr-import markdown` and `pnpm lr-import jira` start the same import from a terminal, under the same one-at-a-time rule. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Intake And Import Index]]

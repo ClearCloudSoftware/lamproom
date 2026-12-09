@@ -64,6 +64,9 @@ Several tunables in the sources are environment variables or constants, not rows
 
 `max_recall_chars` (default 6,000) is the opposite case: it looks like a tuning constant but lives inside the memory block, `settings.memory.max_recall_chars` (PRD §7). See [[Memory Settings Block]].
 
+> [!note] From a terminal
+> `pnpm lr-settings show` lists the app's settings, and `pnpm lr-settings set '<json>'` changes them, from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Settings Data Model]]

@@ -62,6 +62,9 @@ The agent runs first on every markdown import, and the parser is its fallback (A
 - **Fallback:** the parser reads the text when the run can't start (the folder lock, the monthly cap), fails, pauses, runs over 10 minutes, or writes no readable list. The import's `note` column says which happened, and the progress toast shows it.
 - **Storage:** one `imports` row with source `markdown`, upserted into `tasks` like a Jira import, and polled at `GET /api/imports/<id>`.
 
+> [!note] From a terminal
+> `pnpm lr-import markdown <file> --project <project>` runs the importer agent from a terminal: it reads the file first and the parser if it can't. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Intake And Import Index]]

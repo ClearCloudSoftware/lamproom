@@ -73,6 +73,9 @@ Steps run without permission prompts by default, and that is allowed only inside
 - **About the code** (resource limits, the check command): the repo's `.lamproom.yaml`, so it travels with the code. Its schema has no key for trust, network or budget.
 - **About your judgement, money or this machine** (trust, budget, network hosts, escalation, memory, knowledge, draft mode): the project record's `overrides` in `projects.json`. A key that is present is overridden ([[Project Record]]).
 
+> [!note] From a terminal
+> `pnpm lr-project set <project> …` changes a project's trust, budget, memory, draft mode, escalation, code maps, sandbox limits, network hosts and saved approvals, and its check command, from a terminal, under the pages' rules. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Projects Open Questions]]: #16 and #23, which this note answers

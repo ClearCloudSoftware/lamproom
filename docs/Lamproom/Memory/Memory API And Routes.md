@@ -32,6 +32,9 @@ The only web surfaces that touch memory are the settings section (PRD §13), the
 
 No source proposes routes to list, edit or delete memories. See #18 and #19.
 
+> [!note] From a terminal
+> `pnpm lr-project memory` and `forget` call the same functions as the memory routes from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Memory In The UI]]

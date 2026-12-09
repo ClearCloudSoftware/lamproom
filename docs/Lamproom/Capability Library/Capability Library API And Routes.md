@@ -51,6 +51,9 @@ Derived from the decisions (D24); PRD §12 now lists the same routes. Everything
 - **No separate usage endpoint.** Used-by is part of the library response.
 - **Staging is cleaned up** when a preview is confirmed or abandoned.
 
+> [!note] From a terminal
+> `pnpm lr-library list | add | check | remove` calls the same functions as these routes from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Capability Library Decisions]]

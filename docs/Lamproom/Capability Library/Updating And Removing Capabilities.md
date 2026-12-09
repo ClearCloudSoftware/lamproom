@@ -70,6 +70,9 @@ Update `secret-scan` from 1.3 to 1.5 and every *new* task uses 1.5. A task alrea
 
 Deferred with bundle packs (D3). The designed rule: removing a [[Bundle Packs|bundle pack]] leaves behind anything a flow still draws on.
 
+> [!note] From a terminal
+> `pnpm lr-library check` finds updates, `add <git url>` of an installed plugin takes one, and `remove <name> --yes` removes a plugin, with the refusals the page gives. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Capability Library Decisions]]

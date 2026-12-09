@@ -49,6 +49,9 @@ Every control on the [[Capability Library Screen]].
 
 The field guide's walkthrough also takes `←` / `→` to step through it.
 
+> [!note] From a terminal
+> `pnpm lr-library list | add | check | remove` does the same from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Capability Library Decisions]]

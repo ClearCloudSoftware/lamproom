@@ -93,6 +93,9 @@ Light only, zero radius, IBM Plex Mono and Sans, hairlines rather than shadows (
 
 The drawio *Lamproom ideation* cards set the same goals: *"Most-used screen. Latency here costs money."*, *"Elapsed time legible at a glance without becoming the loudest thing on screen."*, *"Cards resolve calmly when answered from Slack."* and *"Empty state shows what's running / Not a shrug illustration."*
 
+> [!note] From a terminal
+> `pnpm lr-runs dismiss <run>` does what a paused card's **Dismiss** does, from a terminal: it takes the run's gates out of the inbox, and refuses a run that is not paused. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Human In The Loop Controls]]
