@@ -186,18 +186,19 @@ function columnFor(db: LamproomDb, t: TaskRow): StatusId {
 const taskIs = (projectId: string, sourceId: string, importKey: string) =>
   and(eq(tasksTable.projectId, projectId), eq(tasksTable.sourceId, sourceId), eq(tasksTable.importKey, importKey));
 
-/** A run started from the card: the task remembers its workspace and run, and is in progress. */
+/** A run started from the card: the task remembers its workspace and run, and is in progress. Returns how many rows changed (0: no such task). */
 export function linkTaskRun(
   db: LamproomDb,
   projectId: string,
   sourceId: string,
   importKey: string,
   link: { workspace: string; run: string },
-): void {
-  db.update(tasksTable)
-    .set({ workspace: link.workspace, run: link.run, status: 'in progress' })
+): number {
+  return db
+    .update(tasksTable)
+    .set({ workspace: link.workspace, run: link.run, status: 'in progress', updatedAt: new Date().toISOString() })
     .where(taskIs(projectId, sourceId, importKey))
-    .run();
+    .run().changes;
 }
 
 /**
@@ -219,7 +220,7 @@ export function settleTaskRuns(
     const status = runStatus(t.run!);
     if (status !== undefined && status !== 'done' && status !== 'failed' && status !== 'dismissed') continue;
     db.update(tasksTable)
-      .set({ status: 'ready-for-human' })
+      .set({ status: 'ready-for-human', updatedAt: new Date().toISOString() })
       .where(and(taskIs(projectId, t.sourceId, t.importKey), eq(tasksTable.status, 'in progress'), eq(tasksTable.run, t.run!)))
       .run();
   }
@@ -229,7 +230,7 @@ export function settleTaskRuns(
 export function finishWorkspaceTask(db: LamproomDb, projectId: string, workspace: string, pr?: string): number {
   return db
     .update(tasksTable)
-    .set({ status: 'done', ...(pr !== undefined && { pr }) })
+    .set({ status: 'done', updatedAt: new Date().toISOString(), ...(pr !== undefined && { pr }) })
     .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.workspace, workspace)))
     .run().changes;
 }

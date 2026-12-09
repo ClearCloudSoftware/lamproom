@@ -533,3 +533,26 @@ test('a re-import keeps the workspace, run and pull request, and the status of a
   upsertTask(db2, 'p', 's', task('k1', 'Edited'), new Date('2026-12-09T12:00:00Z'));
   assert.equal(getTask(db2, 'p', 's', 'k1')?.status, 'in progress');
 });
+
+test('linkTaskRun, settleTaskRuns and finishWorkspaceTask stamp updatedAt, and linkTaskRun counts the rows it changed', async () => {
+  const db = await freshDb();
+  const old = '2020-01-01T00:00:00.000Z';
+  upsertTask(db, 'p', 's', task('k1', 'T'), new Date(old));
+  assert.equal(linkTaskRun(db, 'p', 's', 'nope', { workspace: 'w', run: 'r' }), 0);
+  assert.equal(getTask(db, 'p', 's', 'k1')?.updatedAt, old);
+  assert.equal(linkTaskRun(db, 'p', 's', 'k1', { workspace: 'w', run: 'r' }), 1);
+  assert.notEqual(getTask(db, 'p', 's', 'k1')?.updatedAt, old);
+  db.run(sql`UPDATE tasks SET updated_at = ${old}`);
+  settleTaskRuns(db, 'p', () => 'done');
+  assert.notEqual(getTask(db, 'p', 's', 'k1')?.updatedAt, old);
+  db.run(sql`UPDATE tasks SET updated_at = ${old}`);
+  finishWorkspaceTask(db, 'p', 'w');
+  assert.notEqual(getTask(db, 'p', 's', 'k1')?.updatedAt, old);
+});
+
+test('finishWorkspaceTask moves a wontfix card linked to the workspace to done: landing finishes every card linked to it', async () => {
+  const db = await linked();
+  db.run(sql`UPDATE tasks SET status = 'wontfix' WHERE import_key = 'k1'`);
+  assert.equal(finishWorkspaceTask(db, 'p', 'ws-k1'), 1);
+  assert.equal(getTask(db, 'p', 's', 'k1')?.status, 'done');
+});

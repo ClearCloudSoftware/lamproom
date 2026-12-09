@@ -149,3 +149,7 @@ In a task workspace, Lamproom now commits each agent step's work on your machine
 ## F2
 
 A task now remembers the workspace and run it was started in and its pull request, and a re-import of the backlog keeps all three; nothing shows them yet. The board Start button and the card following its run come with later tasks.
+
+## F3
+
+The board can now start a run for a task or bug card and follow it: the start is accepted only for a task or bug in Backlog, Ready for agent or Ready for human, in the project's own folder, otherwise it is refused with a plain message and nothing starts. While the run is going the card stays In progress; when the run ends (done, failed, dismissed, or its folder gone) the card goes back to Ready for human the next time the board or a move reads it, and landing the card's workspace marks the card done (even one you had set to wontfix). A move into In progress by hand is refused with `Only a run puts a card in progress: press Start.` A card a run moves now sorts by that activity. The Start button itself comes with the next task.

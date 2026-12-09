@@ -2,7 +2,8 @@
  * GET /api/projects/<id>/tasks?source=<id>&limit=<n>&offset=<n>
  * DELETE /api/projects/<id>/tasks?source=<id>
  *
- * GET returns the stored ParsedTask rows for a project, newest-updated first.
+ * GET returns the stored ParsedTask rows for a project, newest-updated first, after settling cards whose run ended;
+ * a row with a run also carries `runStatus`.
  * Optional `source` filter; optional pagination via limit + offset (defaults
  * 100 / 0, hard cap 500).
  *
@@ -12,9 +13,10 @@
  */
 
 import { join } from 'node:path';
-import { deleteTasks, listTasks, openDb } from '../../../../../packages/cli/src/storage.ts';
+import { runStatus } from '../../../../../packages/cli/src/flow-logs.ts';
+import { deleteTasks, listTasks, openDb, settleTaskRuns } from '../../../../../packages/cli/src/storage.ts';
 import { readProjects } from '../../../../../packages/cli/src/projects.ts';
-import { dataDir, refused } from '../../../flows/local.ts';
+import { dataDir, refused, runsDir } from '../../../flows/local.ts';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -36,7 +38,12 @@ export async function GET(request: Request, { params }: Params) {
   const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
 
   const db = openDb(join(dataDir(), 'lamproom.db'));
-  const tasks = listTasks(db, id, { ...(sourceId !== undefined ? { sourceId } : {}), limit, offset });
+  // a card whose run ended goes back to ready-for-human before the board reads it; each row says how its run is doing
+  settleTaskRuns(db, id, (run) => runStatus(runsDir(), run));
+  const tasks = listTasks(db, id, { ...(sourceId !== undefined ? { sourceId } : {}), limit, offset }).map((t) => ({
+    ...t,
+    ...(t.run && { runStatus: runStatus(runsDir(), t.run) }),
+  }));
 
   return Response.json({ tasks, offset, limit });
 }
