@@ -175,7 +175,7 @@ The isolation is pinned in `flow.json`.
 
 These apply when the run works on your machine.
 
-- **What asks.** File edits and shell commands ask. On Claude these are `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash` and `Monitor`; on OpenCode, the `edit` and `bash` permissions. Anything else passes without asking.
+- **What asks.** File edits and shell commands ask. On Claude these are `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash` and `Monitor`; on OpenCode, the `edit` and `bash` permissions. Anything else passes without asking, a plugin's tool included: when a flow's `permissions.allow` names a plugin's tool, the flow's author said yes on purpose, and that tool runs without asking even if it writes files (decided 2026-12-09).
 - **What never asks.** Writes to the run's own output folder never ask, and neither do shell steps (the flow's or the project's check command).
 - **The question.** It reaches the terminal or the runs page like an agent's question, and the step's timeout clock stops while it waits. The prompt is `Edit <path>?` or `Run <command>?`, with three answers:
   - **Allow**
@@ -190,6 +190,7 @@ These apply when the run works on your machine.
   - `git` or a package manager followed by a flag;
   - git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool`; a rule saved earlier for one matches nothing.
 - **Saved rules.** A rule covers its prefix with plain words after it; a command with an option, or a word holding a quote, brace, glob or `~`, is asked each time. They live on the project record in `data/projects.json`, never in the repo. They are read fresh at every question and listed on the project's Sandbox settings page under **Allowed from now on**, each with a remove button.
+- **"Allow from now on" for every file edit, next to a saved command, is a back door, by decision (2026-12-09).** With both, an agent can edit `package.json`, a `Makefile` or `.husky/`, then run the saved command, so it can run anything the project's scripts run. Lamproom does not ask first for those files: Trusted means trusted. Only grant "every file edit" to a project you would let the agent run commands in anyway. A project's check command has the same reach with the edit rule alone, because shell steps never ask.
 - **When asking fails, the call is denied.** This covers a stopped step, an unreadable `projects.json`, and no one able to answer. The run log shows `-- <step>: denied <what>: no one could be asked`.
 - **An approval never grants more than the flow's own tool policy.** On Claude, a command the policy refuses may still be asked, then refused anyway.
 

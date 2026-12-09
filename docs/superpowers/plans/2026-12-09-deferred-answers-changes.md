@@ -69,3 +69,7 @@ Project memory now keeps your answers and the notes you write at manual steps fr
 ## C8
 
 A manual step marked **Not done** twice is now flagged to you like a check that fails the same way twice: the step it sends back to stops at a gate reading `<step> failed the same way twice`. What you write in the note doesn't matter.
+
+## C9
+
+The Trusted choice on a project's settings page now says that agents run as you and that a command you allow can do anything you can, including answering Lamproom's questions. The docs say the same: only a sandbox stops an agent from answering for you, and boxed runs can't. They also state that a Trusted agent may edit `package.json` or a `Makefile` without asking, and that a plugin's tool a flow allows by name runs without asking.

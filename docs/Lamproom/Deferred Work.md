@@ -45,17 +45,6 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 
 Everything Claude can't settle alone, in plain words, sorted on 2026-12-08. Answer by number and letter, like "1a 3b 13c", or say "all picks" to take every pick below. Each question links to its entry, which has the details. An answered question goes, and so does its entry once the answer is built.
 
-### 2. "Edit any file" plus one allowed command lets an agent run anything
-
-A project can let agents edit every file without asking, and also allow a saved command such as `pnpm test`. Together that's a back door: the agent rewrites what `pnpm test` does in `package.json`, then runs it.
-
-- **a.** Even with "every file edit" on, ask before an agent edits the files that commands read: `package.json`, `Makefile`, `.husky/`.
-- **b.** Only warn when both are switched on.
-- **c.** Accept it. Trusted means trusted.
-
-**Claude's pick: a.** It shuts the back door. The cost: a run stops to ask you when an agent wants to add a dependency. More: [[#Isolation enforcement]] (D-3).
-
-My Pick: C accept it
 ### 3. A run that pauses over the end of a month: which month pays?
 
 Today a run's whole bill goes to the month it started in. A run that paused on October 31 and resumes on November 2 is refused if October's budget is used up, even though it's November now. The Cost page also puts the whole bill on the run's first day.
@@ -110,15 +99,6 @@ More a reminder than a question. Before a packaged app or a published Docker ima
 
 My Pick: let's talk about this in more detail as later i want to also monetize this app somehow
 
-### 18. Plugin tools that write files don't ask first
-
-When a flow allows one of a plugin's tools by name, and that tool writes files, it runs without asking. Only the built-in edit and shell tools still ask.
-
-- **a.** Fine, the flow named the tool on purpose. Say so in the docs.
-- **b.** Ask before any tool that isn't on a known read-only list.
-
-**Claude's pick: a.** Whoever wrote the flow already said yes. More: [[#Isolation enforcement]].
-My Pick:  a
 ### 22. The SDLC flow only knows pnpm
 
 The SDLC flow's coding step may only run `pnpm` commands. A project that uses npm or yarn can't run its scripts from there.
@@ -149,8 +129,6 @@ Each of these goes past what was designed, so Claude builds it only on your yes.
   My Pick: Later
 - **Checking hand-offs for prompt injection:** look for planted instructions in what one step passes to the next.
   My Pick: Later
-- **Answers only through Lamproom itself:** so a run can't fake your answers. One command-line decision waits on it.
-  My Pick: yes
 - **A packaged desktop app** with Node built in, which also fixes the Windows `nvm` problem. Question 11 comes with it.
   My Pick: Later
 - **Sandboxes on Windows:** translate Windows paths for Docker, or tell Windows users to use WSL2.
@@ -229,11 +207,10 @@ From [[Isolation Enforcement Handoff]] (merged into dev 6b3d3a6).
 - **An agent can change the check that judges its next run.** A run in a task workspace reads `.lamproom.yaml` from the workspace, as the run starts (`flow-run.ts`, the second `loadFlow`, and `projectLimits(config.folder)`). Its agents may edit and commit that copy, so a later run of the same workspace uses their check command and sandbox limits; landing also carries the edit into the base branch, where a person sees it in the diff. Trust, network and budget are safe: they are on the project record. Read the file from the project's repo, at the base branch's commit, instead (found 2026-12-08).
 - **Lamproom's own git calls run no hooks.** Since 2026-12-09 `hostGit` sets `core.hooksPath` to an empty path (`packages/adapters/src/workspace/host-git.ts`, `NO_HOOKS`). A repo's pre-commit formatting, commit-msg checks (commitlint) and post-merge steps do not run when Lamproom lands a task, updates a workspace from its base branch, adds a worktree, or commits `.lamproom.yaml`; the flow's own checks have run by then. Git LFS's hooks (locks) stop too; its filters do not. Why: a repo that keeps its hooks in its work tree (husky's `.husky/_`) keeps them where a box can write, so a hook a box planted would run on this machine. Alex chose this on 2026-12-09 and wants it revisited later. Three ways to revisit: (1) point `core.hooksPath` at `<git dir>/hooks` instead of nowhere, which runs only hooks a person installed in the git dir (read-only to a box) and still ignores husky's work-tree `.husky/_`; (2) run hooks for Trusted projects only; (3) a per-project setting.
 - **Untrusted projects can't run on macOS.** They need Docker with gVisor's `runsc` runtime, which Docker Desktop doesn't offer. So `isolationFor` refuses them, and the doctor says "not available on macOS". This fails closed. Ways forward: a Docker that has `runsc`, such as a Colima VM with gVisor installed (Lamproom finds `runsc` in any Docker through `docker info`); a Linux host; or a VM-per-container runtime as a new ExecHost. Alex decided 2026-12-06 to keep refusing for now.
+- **A Trusted run's agent can answer for you.** It runs on this machine as you, so it has six ways in: it writes `answers/<id>.json` in the run folder (the run name is in its own output paths); it posts to the answer route with the key from `<data>/api-key`; it runs `lr-runs answer --answers`; it rewrites `state.json` (gate decisions and parked answers) from a process that outlives its step; it writes `lamproom.db` or `projects.json` directly; and it edits Lamproom's own code. Project memory lists the case of a choice question answered through the answer file. Only a sandbox stops it, and a box can't reach any of these. Building an answer broker was weighed and dropped (2026-12-09): it closes one way of six. The fence is the one way out, and it waits on Alex (see "Questions for Alex").
 
 The review's deferred findings, lower priority. Its full list is in the ledger.
 
-- **Plugin tools.** On Claude, a plugin's tool that writes files passes without asking. Only the listed edit and shell tools ask. This applies only to a tool the flow's `permissions.allow` already lets run.
-- **"Every file edit" plus a saved script prefix.** Waiting on D-3. Together, rules like "every file edit" and `pnpm test` let an agent run anything: it edits `package.json`, then runs the script. With a check step such as `pnpm test`, the edit rule alone is enough.
 - **`projects.json` locking.** The app, lr-run-flow (`addApproval`) and the knowledge scheduler all write it with no lock, so a rare simultaneous write could be lost. Closes when projects move to SQLite.
 
 ### Run folder trust
@@ -642,9 +619,9 @@ These are Claude's calls while building, open to Alex's review.
 8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going in the runs folder it reads; that check moved from the route into `removeProject`.
 9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
 10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. In `show` and `answer`, an ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers. A paused run's leftover ask files get no answer hint, because `answerAsk` would refuse an answer to them.
-11. **Answers go through the answer files**, through `answerInLamproom`, which the page's route also calls, so Slack's message says *Answered in Lamproom*. Gap 19 of the software-factory note (answers only through the host's broker) would change this.
+11. **Answers go through the answer files**, through `answerInLamproom`, which the page's route also calls, so Slack's message says *Answered in Lamproom*. No box can reach those files or the route's key. An agent on this machine reaches both, and it would reach any other channel the same way, since the key is in `<data>/api-key`. A broker in `lr-run-flow` would not change who can answer.
 12. **No `start` or `resume` in `lr-runs`.** `show`, `stop`, `pause`, `answer` and `lr-inbox` print `pnpm lr-run-flow --resume <run folder>`, quoted the way `lr-run-flow` quotes it.
-13. **A Trusted run's agent can answer its own gate.** `lr-runs answer --answers` is made for scripts and agents, and nothing tells an agent from a person. Such an agent could already write the answer file itself, so the command opens no new way in. A gate holds against a Trusted agent only once answers go through the host's broker (gap 19).
+13. **A Trusted run's agent can answer for you.** It runs on this machine as you, so it can answer any open question or gate on this machine, its own included: through the answer files, through the answer route with `<data>/api-key`, or with `lr-runs answer --answers`. No answer channel can tell it from you; a sandbox stops it (a Normal or Untrusted project, or a Trusted project's flow with `sandbox:`). The command opens no new way in.
 
 Known limits:
 
