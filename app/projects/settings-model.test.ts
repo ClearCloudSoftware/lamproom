@@ -72,3 +72,14 @@ test('the draft mode summary says what it does: every AI step on the free router
   assert.equal(describe('draft', true), 'on: every AI step on OpenRouter’s free router');
   assert.equal(describe('draft', false), 'off: steps use their own models');
 });
+
+test('warnings: on Windows a project that is not Trusted is refused, so it says so', () => {
+  const win = ctx({ os: 'win32' });
+  const text = 'Windows cannot run sandboxes yet, so every run of this project is refused; Trusted runs on this machine.';
+  const texts = (d: ReturnType<typeof fresh>, c: Ctx) => problems(d, c).warns.map((w) => w.text);
+  assert.ok(texts(fresh(), win).includes(text)); // Normal, inherited
+  const trusted = toggle(fresh(), 'trust', true, base);
+  trusted.v.trust = 'trusted';
+  assert.ok(!texts(trusted, win).includes(text));
+  assert.ok(!texts(fresh(), ctx()).includes(text)); // a Mac is not told
+});

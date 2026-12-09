@@ -132,6 +132,11 @@ export type InternalStep = 'repo-analyst' | 'backlog-importer';
 export interface InternalStepConfig { adapter: Harness; class: ModelClass; budgetUsd: number }
 /** A project's own values; a key present is overridden. In an override, `budget.capUsd` is a number above 0. */
 export type Overrides = Partial<Settings>;
+/**
+ * What a new project sets over its type on this OS. Windows has no sandbox yet (`isolation.ts` refuses every sandboxed run there),
+ * so a new project is Trusted there. Revisit when path translation or another sandbox lands (Deferred Work, Sandboxes on Windows).
+ */
+export const platformOverrides = (os: string): Overrides => (os === 'win32' ? { trust: 'trusted' } : {});
 
 export type ProjectTypeId = 'software' | 'research' | 'writing' | 'data';
 /** `flows`: the library flows a project of the type runs; `defaults`: what the type sets over the app's settings. */

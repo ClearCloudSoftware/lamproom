@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appSettingsFallback, appSettingsForRun, appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
 import type { ProviderModel } from '@lamproom/core';
-import { APP_DEFAULTS, APP_PORT, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
+import { APP_DEFAULTS, APP_PORT, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, platformOverrides, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-settings-')));
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
@@ -251,4 +251,10 @@ test('maxRuns defaults to 4 and takes 0 to 64', () => {
     assert.deepEqual(updateAppSettings(data, { maxRuns: bad as number }), { ok: false, status: 400, error: 'a whole number from 0 to 64; 0 for no limit' });
   }
   assert.equal(readAppSettings(data).maxRuns, 64);
+});
+
+test('platformOverrides: a new project is Trusted on Windows, which has no sandbox yet, and sets nothing elsewhere', () => {
+  assert.deepEqual(platformOverrides('win32'), { trust: 'trusted' });
+  assert.deepEqual(platformOverrides('darwin'), {});
+  assert.deepEqual(platformOverrides('linux'), {});
 });

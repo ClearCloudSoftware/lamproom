@@ -62,7 +62,7 @@ Before you run a flow, check that this machine has what your projects need. `lr-
 | Term | Meaning |
 |---|---|
 | Needed | Something your projects use now: a broken needed check is a `fail`, and runs that use it are refused or fail. |
-| Needed for new projects | Something only the trust level a new project gets would use (Normal today). A broken one is a `warn`, so a fresh clone with no projects is still ready. |
+| Needed for new projects | Something only the trust level a new project gets would use (Normal today, Trusted on Windows). A broken one is a `warn`, so a fresh clone with no projects is still ready. |
 | Optional | Something nothing uses yet, such as GitHub for the New Project wizard. A broken one is a `warn`, never a `fail`. |
 | Status | `ok`, `warn`, `fail`, or `skip`. `skip` means the check wasn't run, because it isn't needed or because something it depends on is down (no image check while Docker is down); the detail says which. |
 | Ready | No check is `fail`. Warnings don't change it. |
@@ -72,7 +72,7 @@ Before you run a flow, check that this machine has what your projects need. `lr-
 The doctor first works out what your setup needs, from what Lamproom already knows:
 
 - **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and a Claude token (`CLAUDE_CODE_OAUTH_TOKEN`, or one saved in Settings → Agents). An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
-- **The trust a new project gets.** What only that would need is a warning.
+- **The trust a new project gets.** What only that would need is a warning. On Windows a new project starts Trusted, because Windows has no sandbox yet, so the doctor does not ask for Docker for it.
 - **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped. In a project in draft mode, a flow with an AI step needs only OpenRouter, with OpenCode to reach it, since draft mode runs every AI step there; it needs neither Claude Code nor Ollama.
 
 Then it runs 16 checks, each through the function the runs or the Settings pages already use, each with a 30-second timeout:

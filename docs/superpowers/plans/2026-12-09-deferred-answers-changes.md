@@ -17,3 +17,7 @@ Quitting the desktop app while runs are going now shows a dialog that lists what
 ## B1
 
 Lamproom no longer makes a Scratch project the first time you open it. Add your own repo with **New project**, or `pnpm lr-project add <repo folder>`. A Scratch project already on your machine stays until you remove it, and its folder `<data>/scratch` stays on disk.
+
+## B2
+
+On Windows, a new project starts Trusted, because Windows has no sandbox yet; before, every run of a new project there was refused until you switched it. The wizard shows Trusted as the project's own setting, you can still pick Normal, and a Windows project that is not Trusted shows a warning on the Sandbox page. Projects that already exist keep the trust they have.

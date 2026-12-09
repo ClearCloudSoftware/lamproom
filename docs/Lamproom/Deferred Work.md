@@ -212,15 +212,6 @@ When a flow allows one of a plugin's tools by name, and that tool writes files, 
 
 **Claude's pick: a.** Whoever wrote the flow already said yes. More: [[#Isolation enforcement]].
 My Pick:  a
-### 21. On Windows, every new project starts out unable to run
-
-New projects start at Normal trust. Normal needs a sandbox, and Lamproom can't run sandboxes on Windows yet, so a new project refuses to run until you switch it to Trusted.
-
-- **a.** Keep Normal, and have the wizard on Windows explain this and offer Trusted.
-- **b.** Make new projects Trusted by default on Windows.
-
-**Claude's pick: a.** Trusting a project should be your choice, not a default. More: [[#Sandboxes on Windows]].
-My Pick: b but document this so we can revisit later and maybe use a different sandbox
 ### 22. The SDLC flow only knows pnpm
 
 The SDLC flow's coding step may only run `pnpm` commands. A project that uses npm or yarn can't run its scripts from there.
@@ -540,10 +531,10 @@ Nothing translates them (D-14 (a), native Windows). `isolationFor` (`packages/cl
 
 **Not built:** path translation (`C:\Users\a\repo` → `/c/Users/a/repo`, then every path above) is its own plan, built on the existing `ExecHost.mapPath` seam. Until then:
 
-- New projects default to Normal (`defaults.trust` in `packages/cli/src/settings.ts`; the New Project wizard and project settings only display it), so on Windows each new project refuses its runs until its trust is set to Trusted. Nothing defaults them to Trusted there.
+- New projects are Trusted by default on Windows (2026-12-09, Alex). Revisit when a sandbox works there, perhaps a different one: remove `platformOverrides` (`settings.ts`) and its callers, and decide what to do about projects created with the override.
 - The doctor (`packages/cli/src/doctor-needs.ts`) still asks for Docker, the box image and gVisor for Normal and Untrusted projects and for flows with `sandbox:`, though no box can start on Windows. It should say boxes aren't available there instead.
 
-**Confirm on Windows:** a Normal project's run stops at setup with the message above, and the same project set to Trusted runs on the host.
+**Confirm on Windows:** a new project starts Trusted and its run goes on the host, and a project set to Normal stops at setup with the message above.
 
 ### Smaller Windows gaps
 

@@ -575,3 +575,13 @@ test("network hosts: saved sorted and once each on the record; anything but a ho
   assert.equal(set.ok, false);
   assert.match((set as { error: string }).error, /\.lamproom\.yaml/);
 });
+
+test('createProject: a new project with no overrides starts Trusted on Windows; an explicit set is kept as given', () => {
+  const data = temp();
+  const lib = flows();
+  const make = (overrides: Project['overrides'] | undefined, os: string) => value(createProject(data, lib, { type: 'software', name: `P${Math.random()}`, repoPath: repo(), ...(overrides && { overrides }) }, new Date(), os));
+  assert.deepEqual(make(undefined, 'win32').overrides, { trust: 'trusted' });
+  assert.deepEqual(make(undefined, 'darwin').overrides, {});
+  assert.deepEqual(make({}, 'win32').overrides, {});
+  assert.deepEqual(make({ trust: 'normal' }, 'win32').overrides, { trust: 'normal' });
+});

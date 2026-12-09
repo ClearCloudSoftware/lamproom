@@ -55,7 +55,7 @@ The branch and its worktree are removed. The build log, with every ruling and ev
 
 ## Before you use it
 
-A **Normal** project, which is the default for a new Software project, now runs every step in a Docker box. Until the steps below are done, its runs are refused, with a message that names what is missing.
+A **Normal** project, which is the default for a new Software project (on Windows a new project starts Trusted, because Windows has no sandbox yet), now runs every step in a Docker box. Until the steps below are done, its runs are refused, with a message that names what is missing.
 
 1. **Docker running.** Otherwise the run is refused with `Docker is not running`.
 2. **A current `lamproom-cli` image.** Build it from the repo root:

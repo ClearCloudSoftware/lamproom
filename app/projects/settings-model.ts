@@ -126,6 +126,8 @@ export function problems(d: Draft, ctx: Ctx, mode: Mode = 'project') {
   if (trust === 'trusted') warns.push({ page: 'sandbox', text: `With no sandbox, agents in ${ctx.flows.join(' and ') || 'flows'} stop before each file edit and shell command until you allow it.` });
   if (trust === 'untrusted' && ctx.os !== 'linux')
     warns.push({ page: 'sandbox', text: `gVisor runs on Linux only; on this ${ctx.os === 'darwin' ? 'Mac' : 'machine'}, every run of this project is refused.` });
+  if (ctx.os === 'win32' && trust !== 'trusted')
+    warns.push({ page: 'sandbox', text: 'Windows cannot run sandboxes yet, so every run of this project is refused; Trusted runs on this machine.' });
   const kn = effective(d, ctx, 'knowledge', mode);
   if (!kn.serena && !kn.graphify && on('knowledge')) warns.push({ page: 'knowledge', text: 'With no maps, agents find their way by reading files, which costs more tokens on a large repo.' });
   return { errors, warns, ok: Object.keys(errors).length === 0 };

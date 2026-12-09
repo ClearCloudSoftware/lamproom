@@ -23,7 +23,7 @@ import { type AnalysisView, HOST, MAX_HOSTS } from './analysis.ts';
 import type { KnowledgeView } from './knowledge.ts';
 import type { RunStatus, RunSummary } from './flow-logs.ts';
 import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
-import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
+import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
 /** Where the repo came from: cloned from GitHub as `owner/name`, or a folder already on this machine. */
 export type Source = { kind: 'github'; repo: string } | { kind: 'local' };
@@ -185,7 +185,7 @@ const hasLimits = (l: Limits | undefined): l is Limits => !!l && (l.memoryMb !==
  * from `projectSlug`. Limits and a check command given are written to the repo's `.lamproom.yaml`, unless that file
  * does not pass.
  */
-export function createProject(dataDir: string, flowsDir: string, input: NewProject, now = new Date()): Result<Saved> {
+export function createProject(dataDir: string, flowsDir: string, input: NewProject, now = new Date(), os: string = process.platform): Result<Saved> {
   const name = input.name.trim();
   if (!name) return fail(400, 'name the project');
   const type = PROJECT_TYPES[input.type];
@@ -230,7 +230,7 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
     createdAt: now.toISOString(),
     type: type.id,
     source: input.source ?? { kind: 'local' },
-    overrides: input.overrides ?? {},
+    overrides: input.overrides ?? platformOverrides(os), // recorded here, not resolved by OS: existing projects never change
   };
   writeProjects(dataDir, [...projects, project]);
   return { ok: true, value: { ...project, ...(notCommitted && { notCommitted }) } };
