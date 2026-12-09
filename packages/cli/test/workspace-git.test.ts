@@ -297,3 +297,36 @@ test('snapshot of a folder outside git is undefined', (t) => {
   t.after(() => rmSync(base, { recursive: true, force: true }));
   assert.equal(snapshot(base, base, join(base, 'snap.index'), []), undefined);
 });
+
+test('snapshot of a task worktree holds its files and leaves the base repo\'s index alone; one of the base repo holds no worktree path or gitlink', async (t) => {
+  const { base, root } = setup();
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  await worktreeWorkspace(root).create({ id: 't1' });
+  const wt = join(root, '.lamproom', 'worktrees', 'task-t1');
+  writeFileSync(join(wt, 'in-task.txt'), 'task\n');
+  const realIndex = readFileSync(join(root, '.git', 'index'));
+  const snap = snapshot(root, wt, join(base, 'wt.index'), []);
+  assert.ok(snap && 'tree' in snap, JSON.stringify(snap));
+  assert.match(git(root, 'ls-tree', '-r', '--name-only', snap.tree), /in-task\.txt/);
+  assert.deepEqual(readFileSync(join(root, '.git', 'index')), realIndex);
+  // the base repo, with that worktree present
+  const top = snapshot(root, root, join(base, 'top.index'), []);
+  assert.ok(top && 'tree' in top, JSON.stringify(top));
+  assert.doesNotMatch(git(root, 'ls-tree', '-r', top.tree), /\.lamproom|160000/);
+});
+
+test('snapshot reads an exclude entry literally: o* leaves out o* only, not out/o', (t) => {
+  const { base, root } = setup();
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  mkdirSync(join(root, 'out'));
+  writeFileSync(join(root, 'out', 'o'), 'kept');
+  mkdirSync(join(root, 'we[ir]d'));
+  writeFileSync(join(root, 'we[ir]d', 'x'), 'gone');
+  mkdirSync(join(root, 'weid'));
+  writeFileSync(join(root, 'weid', 'y'), 'kept');
+  const snap = snapshot(root, root, join(base, 'snap.index'), ['o*', 'we[ir]d']);
+  assert.ok(snap && 'tree' in snap, JSON.stringify(snap));
+  const files = git(root, 'ls-tree', '-r', '--name-only', snap.tree).split('\n');
+  assert.ok(files.includes('out/o') && files.includes('weid/y'));
+  assert.ok(!files.includes('we[ir]d/x'));
+});

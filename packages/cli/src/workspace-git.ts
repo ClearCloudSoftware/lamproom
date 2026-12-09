@@ -383,12 +383,16 @@ export async function removeWorkspace(root: string, lockSub: string, id: string,
 /**
  * The files in `folder` as a git tree, for getting back what a step broke: `git restore --source=<tree> -- <file>`.
  * Tracked and untracked files go in; ignored ones, `.lamproom` and `exclude` (paths below `folder`) do not. It
- * works in its own index file, `index` (copied from the real one the first time, so git hashes only what changed),
+ * works in its own index file, `index` (copied from the real one the first time, so tracked files are not hashed again),
  * and writes a tree and its blobs, no commit and no ref: the real index, the stash and the refs stay as they were,
  * and git's gc prunes the unreferenced objects after `gc.pruneExpire` (two weeks by default). Hooks never run
  * (`hostGit`). `undefined`: `folder` is in no git repo.
  */
-// ponytail: spawnSync blocks the host while git walks the tree for untracked files; use an async spawn if launches stall.
+// ponytail: spawnSync blocks the host while git walks the tree; use an async spawn if launches stall. The first snapshot
+// with a given index file hashes every untracked, un-ignored file (measured: 6.4 s for 20,000 files); later ones with
+// the same file only the changed ones (0.38 s). A stale `<index>.lock` from a crash makes every later snapshot with
+// that index fail with `{ error }` until the lock is removed. When `folder` is a subfolder of the repo, the tree also
+// holds the rest of the repo as the real index has it.
 export function snapshot(repoPath: string, folder: string, index: string, exclude: string[]): { tree: string } | { error: string } | undefined {
   const dirs = repoGitDirs(repoPath, folder);
   if ('error' in dirs) return dirs.noRepo ? undefined : { error: dirs.error };
@@ -407,8 +411,12 @@ export function snapshot(repoPath: string, folder: string, index: string, exclud
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return { error: (e as Error).message }; // no index yet: start empty
     }
   }
-  // pathspecs use / on every OS
-  const skip = ['.lamproom', ...exclude].map((p) => `:(exclude)${p.split(sep).join('/')}`);
+  // Pathspecs use / on every OS. A path git already ignores (Lamproom adds `.lamproom` to info/exclude) is left out of
+  // the list: `add` skips it anyway, and an excluded pathspec that is wholly ignored makes `add` exit 1.
+  const skip = ['.lamproom', ...exclude]
+    .map((p) => p.split(sep).join('/'))
+    .filter((p) => 'error' in run(['check-ignore', '-q', '--', p], {}))
+    .map((p) => `:(exclude,literal)${p}`); // literal: a * or [ in a path is no glob
   const added = run(['add', '-A', '--', '.', ...skip]);
   if ('error' in added) return added;
   const tree = run(['write-tree']);

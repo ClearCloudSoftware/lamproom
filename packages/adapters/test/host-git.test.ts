@@ -197,3 +197,17 @@ hookTest("hostGit runs no hook from the repo's own core.hooksPath in the work tr
   assert.equal(r.status, 0, r.stderr);
   assert.equal(existsSync(s.marker), false);
 });
+
+test('hostGit passes a caller\'s env to that call only, and never lets it change the git dir', (t) => {
+  const s = setup(t);
+  const other = join(s.base, 'other');
+  mkdirSync(other);
+  git(other, 'init', '-q', '-b', 'main');
+  const r = hostGit(s.r, s.r, ['rev-parse', '--git-dir'], { env: { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other, LR_X: '1' } });
+  assert.ok(!('refused' in r));
+  assert.equal(realpathSync(r.stdout.trim()), realpathSync(join(s.r, '.git')));
+  const env = hostGit(s.r, s.r, ['var', 'GIT_AUTHOR_IDENT'], { env: { GIT_AUTHOR_NAME: 'Zed' } });
+  assert.ok(!('refused' in env) && env.stdout.startsWith('Zed '));
+  const after = hostGit(s.r, s.r, ['var', 'GIT_AUTHOR_IDENT']);
+  assert.ok(!('refused' in after) && !after.stdout.startsWith('Zed '));
+});
