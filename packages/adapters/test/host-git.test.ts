@@ -211,3 +211,21 @@ test('hostGit passes a caller\'s env to that call only, and never lets it change
   const after = hostGit(s.r, s.r, ['var', 'GIT_AUTHOR_IDENT']);
   assert.ok(!('refused' in after) && !after.stdout.startsWith('Zed '));
 });
+
+test("a task worktree whose .git file a box deleted is refused, never answered with the person's own repo", (t) => {
+  const s = setup(t);
+  mkdirSync(join(s.wt, 'src'));
+  const before = hostGit(s.r, s.wt, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  assert.ok(!('refused' in before) && before.stdout.trim() === 'lr/task-t1'); // a valid worktree still works
+  rmSync(join(s.wt, '.git'));
+  for (const cwd of [s.wt, join(s.wt, 'src')]) {
+    const dirs = repoGitDirs(s.r, cwd);
+    assert.ok('error' in dirs && /is not a git worktree/.test(dirs.error), JSON.stringify(dirs));
+    assert.ok('refused' in hostGit(s.r, cwd, ['status', '--porcelain']));
+  }
+  // the repo itself, a folder in it, and the folder that holds the worktrees still resolve to the repo
+  mkdirSync(join(s.r, 'src'));
+  assert.deepEqual(repoGitDirs(s.r, s.r), { gitDir: s.common, workTree: s.r });
+  assert.deepEqual(repoGitDirs(s.r, join(s.r, 'src')), { gitDir: s.common, workTree: s.r });
+  assert.deepEqual(repoGitDirs(s.r, join(s.r, '.lamproom', 'worktrees')), { gitDir: s.common, workTree: s.r });
+});

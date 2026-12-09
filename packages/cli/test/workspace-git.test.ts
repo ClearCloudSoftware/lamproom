@@ -345,4 +345,7 @@ test("commitStep commits all of a worktree's work but .lamproom, even when no ex
   assert.deepEqual(commitStep(s.root, ws.path, 'step: task\n\nLamproom-Run: r'), { committed: true });
   assert.equal(git(ws.path, 'show', '--name-only', '--format=%B', 'HEAD'), 'step: task\n\nLamproom-Run: r\n\n\nnew.txt'); // the message, then the files
   assert.deepEqual(commitStep(s.root, ws.path, 'again'), { committed: false });
+  writeFileSync(join(ws.path, 'more.txt'), 'm');
+  const nul = commitStep(s.root, ws.path, 'a\0b'); // a spawn that throws is an error, not a crash
+  assert.ok('error' in nul && /null bytes/.test(nul.error), JSON.stringify(nul));
 });

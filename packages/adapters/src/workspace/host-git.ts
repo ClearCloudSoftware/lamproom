@@ -47,7 +47,13 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   if (!kind.isDirectory()) return { error: `${top} is a file; Lamproom needs the repo's git dir at ${top}` };
   const common = top; // root is a real path and top no link, so this is the git dir's real path
   if (here === common || here.startsWith(common + sep)) return { error: `${cwd} is inside the repo's git dir` };
-  if (w === root) return { gitDir: common, workTree: root };
+  if (w === root) {
+    // A task worktree's own .git is a file in its top folder, which a box can delete: the walk then ends at the repo, whose
+    // git dir and work tree are the person's own. A folder under .lamproom/worktrees resolves to its worktree or is refused.
+    const worktrees = join(root, '.lamproom', 'worktrees');
+    if (here.startsWith(worktrees + sep)) return { error: `${cwd} is not a git worktree: it has no .git of its own (a sandboxed step may have deleted it), and Lamproom will not use ${root}'s instead; remove the folder and run the task again` };
+    return { gitDir: common, workTree: root };
+  }
   // A linked worktree's gitfile names its git dir in <common>/worktrees/, whose `gitdir` file, git's, names it back.
   try {
     const to = /^gitdir: (.+?)\s*$/.exec(readFileSync(join(w, '.git'), 'utf8'))?.[1];

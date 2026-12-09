@@ -510,6 +510,17 @@ function worktreeOf(repoPath: string, folder: string): string | undefined {
   return join(all, relative(all, folder).split(sep)[0]);
 }
 
+/**
+ * A step commit's subject: the step, and the task's first line, which is untrusted (a backlog file, Jira): control characters
+ * (a NUL would make the spawn throw) become `?`, leading `#`s of a markdown heading go, and it is cut at 100 characters.
+ * A task with nothing left to say gets `task <id>`, `wsDir` being `task-<id>`.
+ */
+function commitSubject(step: string, task: string, wsDir: string): string {
+  const first = printableLine(task.split(/\r?\n/).find((l) => l.trim()) ?? '').replace(/^[#\s]+/, '');
+  const line = [...first].slice(0, 100).join('').trim();
+  return `${step}: ${line || `task ${wsDir.replace(/^task-/, '')}`}`;
+}
+
 const NO_ONE = 'this project is Trusted, so agents ask before edits and shell commands, and no one can answer here; run it in a terminal or from the runs page';
 const NO_ONE_MANUAL = 'this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page';
 /** Why the run is refused when its agents would ask before edits and shell commands, or it has a manual step, and neither a terminal nor the page can answer. */
@@ -1495,8 +1506,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         // The host commits what an agent step left in a task worktree, before the next step starts from that tree. A stopped or parked step's
         // work stays for its rerun; a failed step's is committed, as the next step builds on it. Never in the person's own folder.
         if (wsRoot && step.kind === 'ai' && !end.parked && end.error !== STOPPED_BY_YOU) {
-          const subject = `${cmd.step}: ${step.run.spec.prompt.preamble.split('\n').find((l) => l.trim())?.trim() ?? 'task'}`;
-          const made = commitStep(d.repoPath, wsRoot, `${subject}\n\nLamproom-Run: ${basename(d.runDir)}`);
+          const made = commitStep(d.repoPath, wsRoot, `${commitSubject(cmd.step, step.run.spec.prompt.preamble, basename(wsRoot))}\n\nLamproom-Run: ${basename(d.runDir)}`);
           if ('error' in made) show(printableLine(`-- ${cmd.step}: Lamproom could not commit: ${made.error}`));
         }
         post({ type: 'run_ended', run: cmd.run, ...end });

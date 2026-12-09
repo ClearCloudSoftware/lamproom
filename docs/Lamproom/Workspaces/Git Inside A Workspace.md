@@ -39,16 +39,20 @@ No source says who runs `git commit` (the agent, the runner after each run, or a
 
 ### What Lamproom does
 
-Lamproom commits each agent step's work in a task workspace (a run started with `--workspace`), on your machine, whatever the project's trust level. The agent doesn't commit, and in a Normal or Untrusted box it couldn't: the box mounts the repo's git folder read-only. So "git works inside the container" is wrong there. Lamproom does it on the host.
+Lamproom commits each agent step's work in a task workspace, on your machine, whatever the project's trust level. The agent doesn't commit, and in a Normal or Untrusted box it couldn't: the box mounts the repo's git folder read-only. Lamproom does it on the host. A run is in a task workspace when it was started with `--workspace`, or with a `--folder` inside a task's worktree under `.lamproom/worktrees`.
 
-- **When.** An agent step's run ends, whether it passed or failed. A failed step's work is committed too, because the next step builds on that tree. A step that is stopped, interrupted (Ctrl+C, the budget) or parked on a question is not committed: its work stays in the workspace, and the rerun commits it. A step that changed nothing makes no commit.
-- **What.** The commit is on the task's branch, `lr/task-<id>`. Its subject is the step's name, a colon and the first line of the task, such as `implement: Add a login page`. Its body ends with `Lamproom-Run: <run folder name>`.
+- **When.** An agent step's run ends, whether it passed or failed. A failed step's work is committed too, because the next step builds on that tree. That includes a step the agent CLI cut off at its own budget, which counts as failed. A step that you stop, that Ctrl+C interrupts, that the flow's budget stops while it is running, or that parks on a question is not committed: its work stays in the workspace, and the rerun commits it. A step that changed nothing makes no commit.
+- **What.** The commit is on the task's branch, `lr/task-<id>`. Its subject is the step's name, a colon and the first line of the task, with any `#` heading marks and control characters removed and cut at 100 characters, such as `implement: Add a login page`. Its body ends with `Lamproom-Run: <run folder name>`.
 - **Steps running at once share a commit.** They work in the same worktree, so a step's commit takes everything there, including another running step's unfinished work.
+- **A shell step's leftovers ride along.** A check's build output or new test snapshots go into the next agent step's commit.
 - **Junk gets committed.** Lamproom commits every file the workspace's `.gitignore` doesn't ignore, such as build output. Keep `.gitignore` right.
+- **A cloned repo becomes an empty link.** If an agent runs `git clone` inside the workspace, the commit records it as a link to that repo (a gitlink), without its files. Landing with a fast-forward carries that link to your branch.
 - **Run artifacts are never committed.** Files in `.lamproom` stay out of every commit.
 - **Your own folder is never committed.** A run without `--workspace` works in your checkout, and Lamproom leaves your commits to you.
+- **A workspace without its own `.git` is refused.** If a step deletes the `.git` file in the worktree, Lamproom refuses to run git there. It never uses your checkout's git instead.
 - **Hooks don't run.** Lamproom's git calls ignore the repo's hooks.
-- **When git refuses**, for example when no name is set, the commit is signed and signing fails, or an `index.lock` is left, the run prints `-- <step>: Lamproom could not commit: <git's words>` and carries on. The work stays uncommitted in the workspace.
+- **These commits are unsigned.** A signing program that waits for you would freeze the run, so Lamproom doesn't sign step commits, whatever your git config says. Landing by squash or merge makes the commit on your branch, which your config signs. A fast-forward carries the unsigned commits across, and its rebase re-signs them only when the base has moved. A repo that requires signed commits should land by squash or merge.
+- **When git refuses**, for example when no name is set or an `index.lock` is left, the run prints `-- <step>: Lamproom could not commit: <git's words>` and carries on. The work stays uncommitted in the workspace.
 - **OpenSandbox runs aren't committed per step.** Their work comes back as `changes.patch`.
 
 ## Getting the work back

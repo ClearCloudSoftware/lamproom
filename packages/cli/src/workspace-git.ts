@@ -393,6 +393,14 @@ export async function removeWorkspace(root: string, lockSub: string, id: string,
  * (no name set, signing, an `index.lock`); the caller carries on.
  */
 export function commitStep(root: string, wsPath: string, message: string): { committed: boolean } | { error: string } {
+  try {
+    return commitIn(root, wsPath, message);
+  } catch (e) {
+    return { error: (e as Error).message }; // a spawn that throws (a NUL in the message): a commit never fails the step or the run
+  }
+}
+
+function commitIn(root: string, wsPath: string, message: string): { committed: boolean } | { error: string } {
   const fail = (g: Git) => ({ error: g.err || g.out.trim() || `git exited with ${g.code}` });
   // The glob form: a plain `:(exclude).lamproom` makes git refuse when `.lamproom` is in info/exclude, as it is. It also covers a run in a subfolder.
   const add = gitIn(root, wsPath, 'add', '-A', '--', '.', ':(exclude,glob)**/.lamproom/**');
@@ -401,7 +409,8 @@ export function commitStep(root: string, wsPath: string, message: string): { com
   const staged = gitIn(root, wsPath, 'diff', '--cached', '--quiet');
   if (staged.ok) return { committed: false };
   if (staged.code !== 1) return fail(staged);
-  const commit = gitIn(root, wsPath, 'commit', '-q', '-m', message);
+  // Unsigned: a signer that waits for a person (pinentry, an SSH agent prompt) would freeze the host's loop, and nothing bounds it.
+  const commit = gitIn(root, wsPath, 'commit', '--no-gpg-sign', '-q', '-m', message);
   return commit.ok ? { committed: true } : fail(commit);
 }
 

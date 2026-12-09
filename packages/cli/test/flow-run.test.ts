@@ -702,6 +702,7 @@ test('a step that changes nothing makes no commit', async () => {
   committer(proj);
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0, out.join('\n'));
   assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1'), ['one']);
+  assert.equal(out.some((l) => l.includes('could not commit')), false, out.join('\n'));
 });
 
 test("a run in the person's own folder commits nothing, in any tier", async (t) => {
@@ -765,16 +766,94 @@ test('when git refuses the commit, the run says so on one clean line and carries
   const s = setup(LINEAR);
   const proj = gitProj(s.base);
   committer(proj);
-  git(proj, 'config', 'commit.gpgsign', 'true'); // signing that fails, as for a person with no key set up
-  git(proj, 'config', 'gpg.program', 'false');
   writingInFolder(s.deps);
+  // an index.lock left by the agent's own git: git's refusal is several lines, with a hint
+  const make = s.deps.makeProvider!;
+  s.deps.makeProvider = (id) => {
+    const p = make(id);
+    return { ...p, launch: (spec) => (writeFileSync(join(proj, '.git', 'worktrees', 'task-t1', 'index.lock'), ''), p.launch(spec)) };
+  };
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.equal(s.state().status, 'done');
   const lines = s.out.filter((l) => l.startsWith('-- plan: Lamproom could not commit: '));
   assert.equal(lines.length, 1, s.out.join('\n'));
+  assert.match(lines[0], /index\.lock/);
   assert.doesNotMatch(lines[0], /[\n\r\x1b]/);
   assert.ok(s.out.some((l) => l.startsWith('-- build: Lamproom could not commit: ')), s.out.join('\n'));
   assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1'), ['one']);
+});
+
+test("a step's commit is unsigned, so a signer that fails or waits for a person never holds the run", async () => {
+  const s = setup(ONE_BUILD);
+  const proj = gitProj(s.base);
+  committer(proj);
+  git(proj, 'config', 'commit.gpgsign', 'true');
+  git(proj, 'config', 'gpg.program', 'false'); // a signer that fails; one that waits would hold the host's loop
+  writingInFolder(s.deps);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.equal(s.out.some((l) => l.includes('could not commit')), false, s.out.join('\n'));
+  assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1').slice(0, -1), [`build: Build it.\n\nLamproom-Run: ${STAMPED}`]);
+  assert.equal(git(wsPath(proj, 't1'), 'log', '-1', '--format=%G?').toString().trim(), 'N');
+});
+
+test("the commit's subject is the task's first line, cleaned: no control characters, no heading marks, at most 100 characters", async () => {
+  const cases: Array<[string, string, string]> = [
+    ['a heading', '# Add a login page\n\nmore', 'Add a login page'],
+    ['an empty first line', '\n  \nFix it\r\nsecond', 'Fix it'],
+    ['a NUL', 'Fix\0this', 'Fix?this'],
+    ['an ESC and a bare CR', 'Fix \x1b[31mred\x1b[0m\rnow', 'Fix ?[31mred?[0m?now'],
+    ['a long line', 'x'.repeat(300_000), 'x'.repeat(100)],
+    ['nothing but marks', '###', 'task t1'],
+  ];
+  for (const [name, task, subject] of cases) {
+    const s = setup(ONE_BUILD);
+    const proj = gitProj(s.base);
+    committer(proj);
+    writeFileSync(join(s.base, 'task.md'), task);
+    writingInFolder(s.deps);
+    assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, `${name}: ${s.out.join('\n')}`);
+    assert.equal(s.out.some((l) => l.includes('could not commit')), false, name);
+    assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1').slice(0, -1), [`build: ${subject}\n\nLamproom-Run: ${STAMPED}`], name);
+  }
+});
+
+/** A flow of SPLIT's shape whose step `a` is stopped; `writingInFolder` makes every step write its own file. */
+test("a step the page's Stop ends is not committed, and no refusal line is printed for it", { timeout: 10_000 }, async () => {
+  const s = setup(SPLIT, { a: ['hang'], b: ['slow'] });
+  const proj = gitProj(s.base);
+  committer(proj);
+  writingInFolder(s.deps);
+  s.deps.answer = deciding('fail').answer;
+  when(() => existsSync(join(s.runDir, 'state.json')) && s.state().runs.some((r) => r.step === 'a' && r.live && !r.queued), () => {
+    mkdirSync(join(s.runDir, 'stops'), { recursive: true });
+    writeFileSync(join(s.runDir, 'stops', String(s.state().runs.find((r) => r.step === 'a')!.id)), '');
+  });
+  await runFlow([...RUN, '--page', '--workspace', 't1', 'flow.yaml'], s.deps);
+  assert.equal(s.state().runs.find((r) => r.step === 'a')!.error, 'stopped by you', s.out.join('\n'));
+  const subjects = log(wsPath(proj, 't1'), 'lr/task-t1').map((m) => m.split('\n')[0]);
+  assert.equal(subjects.some((m) => m.startsWith('a: ')), false, subjects.join(' | ')); // its file may ride along in a branch's commit that ran at once
+  assert.ok(subjects.includes('b: Build it.'), subjects.join(' | '));
+  assert.equal(s.out.some((l) => l.includes('could not commit')), false, s.out.join('\n'));
+});
+
+test("a run the flow's budget stops while it is live is not committed", { timeout: 10_000 }, async () => {
+  const s = setup(SPLIT.replace('budget_usd: 0', 'budget_usd: 0.25'), { a: ['hang'], b: ['dear'] });
+  const proj = gitProj(s.base);
+  committer(proj);
+  // `a` leaves its file only as it is stopped, after `b`'s commit, so a commit of `a` would show
+  const make = s.deps.makeProvider!;
+  s.deps.makeProvider = (id) => {
+    const p = make(id);
+    return { ...p, launch: (spec) => {
+      const run = p.launch(spec);
+      return spec.prompt.template?.trim() === 'a' ? { ...run, stop: () => (writeFileSync(join(spec.cwd, 'made-by-a.txt'), 'x'), run.stop()) } : run;
+    } };
+  };
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.ok(s.out.some((l) => l.startsWith('-- the budget is spent')), s.out.join('\n'));
+  assert.match(porcelain(wsPath(proj, 't1')), /made-by-a\.txt/); // left for the rerun
+  const subjects = log(wsPath(proj, 't1'), 'lr/task-t1').map((m) => m.split('\n')[0]);
+  assert.equal(subjects.some((m) => m.startsWith('a: ')), false, subjects.join(' | '));
 });
 
 test('--workspace needs a git repository and a good id, and makes nothing for a flow that does not load', async () => {
