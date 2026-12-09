@@ -25,6 +25,7 @@ import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
 import { addMemories, forgetAll, readMemories, RECALL_HEAD } from '../src/memory.ts';
 import { renderPrompt } from '@lamproom/core';
+import { OWN_RUNS } from '../src/run.ts';
 import type { RunDeps } from '../src/run.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { APP_DEFAULTS, DRAFT_MODEL } from '../src/settings.ts';
@@ -1980,6 +1981,75 @@ test('LAMPROOM_RUNS_DIR names the folder run folders go in, as the runs page rea
   }
   assert.ok(existsSync(join(base, 'elsewhere', STAMPED, 'state.json')));
   assert.equal(existsSync(join(base, 'runs', STAMPED)), false);
+});
+
+test("deps.runsDir is where run folders go, wherever the command starts: printed whole, and in the resume hint", async () => {
+  const g = setup(GATE, { review: ['none'] });
+  const runsDir = join(mkdtempSync(join(tmpdir(), 'lr-app-')), 'runs'); // not under the folder the command starts in
+  g.deps.runsDir = runsDir;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], g.deps), 3);
+  assert.ok(existsSync(join(runsDir, STAMPED, 'state.json')));
+  assert.equal(existsSync(join(g.base, 'runs')), false);
+  assert.ok(g.out.includes(`-- run folder ${join(runsDir, STAMPED)}`), g.out.join('\n'));
+  assert.equal(g.out.at(-1), `-- continue with: pnpm lr-run-flow --resume ${join(runsDir, STAMPED)}`);
+  assert.equal(g.out.some((l) => l.startsWith('-- warning: LAMPROOM_RUNS_DIR')), false);
+});
+
+test('the absolute run folder a start prints resumes it, and the resume keeps printing it', { timeout: 10_000 }, async () => {
+  const s = setup(ONE_BUILD, { build: ['hang', 'pass'] });
+  const runsDir = join(mkdtempSync(join(tmpdir(), 'lr-app-')), 'runs');
+  const runDir = join(runsDir, STAMPED);
+  s.deps.runsDir = runsDir;
+  when(() => s.script.timeline.includes('start:build'), () => s.signals.emit('SIGINT'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 130);
+  assert.equal(s.out.at(-1), `-- continue with: pnpm lr-run-flow --resume ${runDir}`);
+  assert.equal(await runFlow(['--resume', runDir], s.deps), 0, s.out.join('\n'));
+});
+
+test("a runs folder given in deps that is inside the repo stays out of a snapshot", async () => {
+  const { base, out, deps } = setup(LINEAR);
+  const proj = gitProj(base);
+  deps.runsDir = join(proj, 'app-runs');
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.deepEqual(snapshotOf(join(proj, 'app-runs', STAMPED), '002-build.jsonl', proj).files, ['f.txt']);
+});
+
+test("the project's monthly cap counts the runs in deps.runsDir, the app's folder, and refuses a start", async () => {
+  const s = setup(CHAIN('0'));
+  capProject(s, 1, 'pause');
+  const runsDir = join(mkdtempSync(join(tmpdir(), 'lr-app-')), 'runs');
+  s.deps.runsDir = runsDir;
+  const dir = join(runsDir, '2026-10-01T08-00-00-other');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'other', folder: join(s.base, 'proj') } }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'done', runs: [{ costUsd: 1.05 }] }));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.deepEqual(s.err, [OVER]);
+  assert.equal(existsSync(join(runsDir, STAMPED)), false);
+});
+
+test('a named runs folder gets a warning line: the app counts only its own', async () => {
+  const named = setup(SHELL_ONLY);
+  process.env.LAMPROOM_RUNS_DIR = 'elsewhere';
+  try {
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], named.deps), 0);
+  } finally {
+    delete process.env.LAMPROOM_RUNS_DIR;
+  }
+  const dir = join(named.base, 'elsewhere');
+  assert.ok(named.out.includes(`-- warning: LAMPROOM_RUNS_DIR puts this run in ${dir}: the app lists it and counts its spend only if it reads that folder too, and the project budget here counts only the runs in it`), named.out.join('\n'));
+  assert.ok(named.out.indexOf(`-- run folder ${join('elsewhere', STAMPED)}`) + 1 === named.out.findIndex((l) => l.startsWith('-- warning: LAMPROOM_RUNS_DIR')));
+  const plain = setup(SHELL_ONLY);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], plain.deps), 0);
+  assert.equal(plain.out.some((l) => l.startsWith('-- warning: LAMPROOM_RUNS_DIR')), false);
+  const own = setup(SHELL_ONLY);
+  process.env.LAMPROOM_RUNS_DIR = OWN_RUNS;
+  try {
+    own.deps.runsDir = join(own.base, 'x'); // the warning follows the env, not where the test points
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], own.deps), 0);
+  } finally {
+    delete process.env.LAMPROOM_RUNS_DIR;
+  }
 });
 
 test('printed commands quote a path with a space', async () => {

@@ -81,3 +81,7 @@ A step's cost now counts on the day it was spent, not on the day its run started
 ## D2
 
 A run you resume in a new month is checked against that month's project budget, not the month it started in, and a refusal there tells you to raise the monthly cap or wait for the next month. What the run spent in an earlier month does not count against the new one. *Start anyway* still lasts until the run next pauses, even if the run crosses into a new month.
+
+## D3
+
+`pnpm lr-run-flow` now puts its runs in the app's runs folder, from whatever folder you start it, so the app lists them and counts their spend toward the project budget. When the run folder is outside the folder you started in, the command prints its whole path, and `--resume` takes that path from anywhere. To keep a run elsewhere, set `LAMPROOM_RUNS_DIR`; the command then warns that the app counts that run only if it reads that folder too.

@@ -49,6 +49,11 @@ export interface RunDeps {
    * The CLIs always pass it (`defaultDataDir()`); without it, as in tests, no model is checked.
    */
   dataDir?: string;
+  /**
+   * Where lr-run-flow puts its run folders. The CLIs pass `defaultRunsDir(cwd)`, so the app lists the runs and counts their
+   * spend; absent, as in tests: `LAMPROOM_RUNS_DIR` from `cwd`, else `runs/` in `cwd`.
+   */
+  runsDir?: string;
   /** How long lr-run-flow waits before each automatic retry of a transient failure; default: `INFRA_BACKOFF_MS`. */
   infraBackoffMs?: number[];
   /** How often a run waiting for a slot on this machine looks again, in ms; default 1000. */
@@ -63,6 +68,8 @@ export interface RunDeps {
 
 /** Lamproom's own data folder, `data/` at the repo root, wherever lr-run-flow is started from. */
 const OWN_DATA = fileURLToPath(new URL('../../../data', import.meta.url));
+/** Lamproom's own runs folder, `runs/` at the repo root: where the app lists runs and counts their spend. */
+export const OWN_RUNS = fileURLToPath(new URL('../../../runs', import.meta.url));
 /** Lamproom's data folder: LAMPROOM_DATA_DIR, else its own, as the app has it. */
 export const dataDirOf = (deps: Pick<RunDeps, 'cwd' | 'dataDir'>) => deps.dataDir ?? (process.env.LAMPROOM_DATA_DIR ? resolve(deps.cwd, process.env.LAMPROOM_DATA_DIR) : OWN_DATA);
 

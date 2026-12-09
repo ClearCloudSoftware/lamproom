@@ -613,7 +613,7 @@ The routes under `/api/library` are in [[Capability Library API And Routes]]. Th
 - **Built (2026-12-06):** the store, the `plugins` table, install, update and remove with their refusals, update checks, used-by, the `/library` page, the `/api/library` routes, the check of `/<plugin>:<skill>` in every runner, and the designer's Skill suggestions.
 - **Skills only.** There are no agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt`, and a step mounts only the plugin its `skill:` names.
 - **Old commit folders are never deleted.** Nothing removes a folder once an update leaves it behind.
-- **Used by is partial.** It sees only the flows folder and the app's runs folder, not recipes elsewhere on disk or runs that `lr-run-flow` started in other folders.
+- **Used by is partial.** It sees only the recipes in the flows folder, not recipes elsewhere on disk, and the runs in the app's runs folder, not runs in a folder `LAMPROOM_RUNS_DIR` names.
 - **One kind of URL.** Any git URL over https, ssh or `file:///`, at the remote's default branch. There's no branch, tag or subfolder, and a repository whose only skill is a `SKILL.md` at its root doesn't install.
 - **Plugin MCP servers don't start.** The Claude Code adapter sets `strictMcpConfig: true`, and OpenCode mounts only a plugin's `skills/` folder.
 - **Stand-in kept:** `lr-run-agent` and each agent step of `lr-run-flow` build their runs from the YAML. Their `plugins:` folders become `plugin_dir` packs, and their `skills:` folders are copied into a temporary plugin named `local`, so `/name` becomes `/local:name`.
@@ -776,7 +776,7 @@ The **Cost** page (`/costs`, in the rail's All projects scope) shows what your r
   A wasted step run that cost nothing (a shell step, or one that never launched) isn't listed.
 - **The burn rate** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run is live when its record says `live`, it isn't `queued`, and its run's host is alive (`running` or `waiting`). Shell steps aren't agents. A step run's cost at a moment is its last `usage` event's `costUsd` up to then, which OpenCode reports as it runs. Claude reports cost only with its result, so until then it is priced from tokens at list price by family (`packages/cli/src/live-cost.ts`, which the run page's footer uses too). Before any tokens, the cost is 0. A run waiting at a gate or a question adds nothing, so the rate falls to $0 when agents wait on you.
 - **OpenCode's own figure is taken as given**, including the $0 it reports for a model it can't price; the run warns about that as it ends.
-- **Only the app's `runs/` folder is read.** A run started elsewhere isn't counted.
+- **Only the app's `runs/` folder is read.** A run you put elsewhere with `LAMPROOM_RUNS_DIR` isn't counted. In Windows `cmd.exe`, set it as `set "LAMPROOM_RUNS_DIR=D:\runs"`, so no space lands in the value.
 
 ### Configure and use
 

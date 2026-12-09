@@ -18,7 +18,7 @@ pnpm lr-inbox                                    # what waits on you, each with 
 pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>]
 ```
 
-These commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM_RUNS_DIR`), so a terminal and the app can steer the same run. `--json` prints what the app's routes return; add `-s` (`pnpm -s`) to drop pnpm's banner. Exit 0 means done, 1 refused (with why), and 2 a bad argument. Only a run started with `--page`, as the app starts its runs, takes answers from another terminal.
+`lr-run-flow` and these commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM_RUNS_DIR`), so a terminal and the app can steer the same run. `--json` prints what the app's routes return; add `-s` (`pnpm -s`) to drop pnpm's banner. Exit 0 means done, 1 refused (with why), and 2 a bad argument. Only a run started with `--page`, as the app starts its runs, takes answers from another terminal.
 
 ## The flow designer
 

@@ -45,18 +45,6 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 
 Everything Claude can't settle alone, in plain words, sorted on 2026-12-08. Answer by number and letter, like "1a 3b 13c", or say "all picks" to take every pick below. Each question links to its entry, which has the details. An answered question goes, and so does its entry once the answer is built.
 
-### 5. Runs started from the terminal in another folder go missing
-
-`lr-run-flow` started from another folder keeps the run's records there. The app never sees that run: it's not on the runs page or in the inbox, and its money doesn't count toward the budget.
-
-- **a.** Keep it.
-- **b.** `lr-run-flow` writes to the app's runs folder unless you name another folder on purpose. A folder you name stays uncounted.
-- **c.** Keep a list of every runs folder ever used, and read them all.
-
-**Claude's pick: b.** It's simple, and it fixes three entries at once: the budget, the skills library's *Used by*, and removing a project. More: [[#Budget open questions]] item 3 (D-6).
-
-My Pick: b
-
 ### 10. When does draft mode end?
 
 Draft mode runs every AI step on free models, so trying Lamproom out costs nothing. It was always meant to be temporary.
@@ -241,12 +229,6 @@ From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open
 ## Project budget
 
 From [[Project Budget Handoff]]. Decision numbers refer to its *Decisions open to your review*. Its fourth open question, whether the analysis agent's cost counts, is answered: it does, since the analyst runs as an ordinary flow ([[Analysis Agent Handoff]]).
-
-### Budget open questions
-
-The final review set these aside as yours to decide.
-
-3. **Should runs outside the app's `runs/` folder count?** Waiting on D-6. A run started from the command line in another folder, without `LAMPROOM_RUNS_DIR`, writes its run folder elsewhere. The app's runs never see it, so they leave its spend out of the cap, and its own cap check misses the app's runs the same way. The runs page never lists it either. The runs folder layout predates this branch.
 
 ### Budget deferred findings
 
@@ -458,7 +440,7 @@ Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/
 1. **Old commit folders are never deleted.** An update keeps the folder it leaves, because a run may have mounted it. Delete one once no unfinished run's `flow.json` names it (`packages/cli/src/library.ts`).
 2. **The URL takes no branch, tag or subfolder.** Install takes the remote's default branch. A repository whose only skill is a `SKILL.md` at its root doesn't install (`packages/cli/src/library.ts`, `library-git.ts`).
 3. **Skills only (S1).** No agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt` ([[Capability Library Decisions]]).
-4. **Used by is partial.** It sees the recipes in the flows folder and the runs in the app's runs folder. Recipes elsewhere on disk, and runs that `lr-run-flow` started in other folders, aren't seen, so Remove can pass while one of them still names the plugin (`packages/cli/src/library.ts`, `usedBy` and `removePlugin`).
+4. **Used by is partial.** It sees the recipes in the flows folder and the runs in the app's runs folder. Recipes elsewhere on disk, and runs in a folder `LAMPROOM_RUNS_DIR` names, aren't seen, so Remove can pass while one of them still names the plugin (`packages/cli/src/library.ts`, `usedBy` and `removePlugin`).
 5. **A step mounts one plugin.** D14's `extra_plugin_ids` isn't built, so a step can't mount a second plugin beside the one its `skill:` names (`packages/cli/src/config.ts`).
 6. **No size limit on a clone.** A preview clones whatever the remote holds, one commit deep (`packages/cli/src/library-git.ts`).
 7. **A trailing slash makes a second plugin.** A URL is compared exactly after trimming, so `https://h/a/x/` and `https://h/a/x` of one repository count as two. The second gets a `409` instead of an update (`packages/cli/src/library.ts`).
@@ -593,7 +575,7 @@ These are Claude's calls while building, open to Alex's review.
 6. **`add` registers software projects only**, the one type offered. A project is named after its repo folder unless `--name` gives a name.
 7. **`set` covers trust, the monthly budget and the check command.** It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A new budget keeps the alert and on-limit values it resolves to now.
 8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going in the runs folder it reads; that check moved from the route into `removeProject`.
-9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
+9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. `lr-run-flow` uses the same folder, so a run started from a terminal lands where the app and the other commands read. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
 10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. In `show` and `answer`, an ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers. A paused run's leftover ask files get no answer hint, because `answerAsk` would refuse an answer to them.
 11. **Answers go through the answer files**, through `answerInLamproom`, which the page's route also calls, so Slack's message says *Answered in Lamproom*. No box can reach those files or the route's key, as long as no code on this machine runs something the box wrote (see "No scan for a planted `.git` after a run" under Isolation enforcement). An agent on this machine reaches both, and it would reach any other channel the same way, since the key is in `<data>/api-key`. A broker in `lr-run-flow` would not change who can answer.
 12. **No `start` or `resume` in `lr-runs`.** `show`, `stop`, `pause`, `answer` and `lr-inbox` print `pnpm lr-run-flow --resume <run folder>`, quoted the way `lr-run-flow` quotes it.
@@ -604,7 +586,7 @@ Known limits:
 - **Two processes write `escalations.json`.** `lr-runs answer` closes the ask's Slack record from its own process, while the app's escalation tick writes the same file. Each write reads the file, changes it and renames a new copy into place, with no lock. The file is never torn, but in the instant both write, one update can be lost. At worst, Slack says *No longer waiting* instead of *Answered in Lamproom*, or posts another waiting question twice.
 - **`LAMPROOM_DATA_DIR` and `LAMPROOM_FLOWS_DIR` resolve from the repo root**, as in `lr-doctor` and `lr-run-flow`, while `LAMPROOM_RUNS_DIR` resolves from where pnpm ran. A relative data folder given in a subfolder points into the repo root.
 - **`projects.json` has another writer.** `lr-project add`, `set` and `remove` read, change and rewrite it, with no lock, while the app's scheduler may do the same. The list of writers at `projects.ts:71` doesn't name them. A `set` that races a knowledge build can be lost after it printed success.
-- **`remove` sees only the runs in the folder it reads**, as the app's **Remove** does. A run that `lr-run-flow` keeps in another runs folder doesn't stop the removal.
+- **`remove` sees only the runs in the folder it reads**, as the app's **Remove** does. A run in a folder `LAMPROOM_RUNS_DIR` names doesn't stop the removal.
 - **Suggested commands quote paths for POSIX shells.** A path with a space prints in single quotes, as in `lr-run-flow`'s own hint. cmd.exe doesn't understand single quotes, so on Windows you quote such a path yourself.
 
 Minor findings from the branch's final review (2026-12-08), left for later:

@@ -41,7 +41,7 @@ import { openWorkspace } from './workspace.ts';
 import { snapshot } from './workspace-git.ts';
 import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, q, SERENA_PROJECT, serenaTool } from './knowledge.ts';
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
-import { dataDirOf, defaultProvider, stamp } from './run.ts';
+import { dataDirOf, defaultProvider, OWN_RUNS, stamp } from './run.ts';
 import type { RunDeps } from './run.ts';
 import { pinIntact, publish, writePin } from './pin.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
@@ -289,7 +289,8 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
     const runDir = join(runsDir, name);
-    const shown = relative(deps.cwd, runDir);
+    // Relative to where it was started when it is in there, else absolute: `--resume <shown>` then works from anywhere, and the page takes its basename.
+    const shown = inside(deps.cwd, runDir) ? relative(deps.cwd, runDir) : runDir;
     // A run folder inside `folder` is off limits to the agents' file tools; it is guarded before it is pinned.
     const realRun = realpathSync(runDir);
     const inFolder = inside(config.folder, realRun) ? relative(config.folder, realRun) : undefined;
@@ -337,6 +338,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
     print(`-- run folder ${shown}`);
+    if (process.env.LAMPROOM_RUNS_DIR && runsDir !== OWN_RUNS) print(`-- warning: LAMPROOM_RUNS_DIR puts this run in ${runsDir}: the app lists it and counts its spend only if it reads that folder too, and the project budget here counts only the runs in it`);
     print(isolated!.line);
     capped!.lines.forEach((l) => print(l));
     if (limitsLine) print(limitsLine);
@@ -486,8 +488,8 @@ const noOneAsks = (iso: Isolation, steps: FlowConfig['steps'], page: boolean, de
   return kinds.includes('manual') ? NO_ONE_MANUAL : iso.approvals && kinds.includes('ai') ? NO_ONE : undefined;
 };
 
-/** Where run folders go: LAMPROOM_RUNS_DIR, which the runs page sets, else runs/ where lr-run-flow starts. */
-const runsDirOf = (deps: RunDeps) => (process.env.LAMPROOM_RUNS_DIR ? resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR) : join(deps.cwd, 'runs'));
+/** Where run folders go: the CLI's `deps.runsDir` (the app's runs folder, or LAMPROOM_RUNS_DIR); without it, as in tests, LAMPROOM_RUNS_DIR, else runs/ where lr-run-flow starts. */
+const runsDirOf = (deps: RunDeps) => deps.runsDir ?? (process.env.LAMPROOM_RUNS_DIR ? resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR) : join(deps.cwd, 'runs'));
 
 
 /**

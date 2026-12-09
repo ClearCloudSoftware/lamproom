@@ -44,7 +44,7 @@ export async function startRun(runsDir: string, flowsDir: string, input: StartIn
   if (input.workspace) args.push('--workspace', input.workspace);
   if (input.overProjectBudget) args.push(OVER);
   args.push(join(flowsDir, `${input.flow}.yaml`));
-  const r = await launch(args, dirname(runsDir), dataDir, log, /^-- run folder (.+)$/m, waitMs, true);
+  const r = await launch(args, dirname(runsDir), dataDir, log, /^-- run folder (.+)$/m, waitMs, true, FLOW_MAIN, runsDir);
   // a start always ends named, refused, or given up on (`said` then says so)
   return 'said' in r ? refusedWith(r) : { ok: true, name: r.ready![1].trim().split(/[\\/]/).at(-1)! };
 }
@@ -68,13 +68,13 @@ export async function resumeRun(runDir: string, dataDir: string | undefined, bud
  * wait's end reads the log once more and takes a run folder named by then as started; else it stops lr-run-flow, and
  * `said` says so. A folder named as it stops is a stopped run, still returned as `ready` so its name is kept.
  */
-export async function launch(args: string[], cwd: string, dataDir: string | undefined, log: string, ready: RegExp, waitMs = WAIT_MS, stopOnTimeout = false, script = FLOW_MAIN): Promise<{ ready?: RegExpExecArray } | { said: string; code: number | null }> {
+export async function launch(args: string[], cwd: string, dataDir: string | undefined, log: string, ready: RegExp, waitMs = WAIT_MS, stopOnTimeout = false, script = FLOW_MAIN, runsDir?: string): Promise<{ ready?: RegExpExecArray } | { said: string; code: number | null }> {
   const out = openSync(log, 'a');
   const from = fstatSync(out).size; // an appended log holds earlier attempts' lines
-  // lr-run-flow makes its run folder in LAMPROOM_RUNS_DIR, which it inherits, else in runs/ where it starts. flow-main
-  // takes INIT_CWD over its cwd, and pnpm's (from `pnpm dev`) would be inherited: it is set to match. Its data folder
-  // is the app's, given whole, as it does not start where the app does.
-  const env = { ...process.env, INIT_CWD: cwd, ...(dataDir && { LAMPROOM_DATA_DIR: dataDir }) };
+  // lr-run-flow makes its run folder in LAMPROOM_RUNS_DIR, else in Lamproom's own runs/, wherever it starts. A start is
+  // given the folder the page reads, and passes it whole, so the run lands there. flow-main takes INIT_CWD over its cwd,
+  // and pnpm's (from `pnpm dev`) would be inherited: it is set to match. Its data folder is the app's, given whole too.
+  const env = { ...process.env, INIT_CWD: cwd, ...(dataDir && { LAMPROOM_DATA_DIR: dataDir }), ...(runsDir && { LAMPROOM_RUNS_DIR: runsDir }) };
   const child = spawn(process.execPath, [script, ...args], { cwd, env, detached: true, windowsHide: true, stdio: ['ignore', out, out] });
   closeSync(out);
   child.unref();
