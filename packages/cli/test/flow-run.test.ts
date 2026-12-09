@@ -569,7 +569,7 @@ test('every agent step in a git repo gets a snapshot: logged, in the launch line
   assert.ok(out.includes('-- check attempt 1 (shell)'), out.join('\n')); // a shell step gets none
   assert.equal(readFileSync(join(runDir, '003-check.jsonl'), 'utf8').includes('snapshot'), false);
   const hint = out.filter((l) => l.startsWith('-- snapshots: '));
-  assert.deepEqual(hint, [`-- snapshots: git restore --source=${plan.tree} -- <file> brings a file back as it was before that step`]);
+  assert.deepEqual(hint, ["-- snapshots: git restore --source=<snapshot> -- <file> brings a file back as it was before that step; each agent step's line ends with its snapshot"]);
   assert.equal(existsSync(join(runDir, 'snapshot.index')), false);
   assert.equal(execFileSync('git', ['stash', 'list'], { cwd: proj, encoding: 'utf8' }), '');
   assert.equal(out.some((l) => l.includes('no snapshot')), false);
@@ -582,6 +582,27 @@ test("a runs folder inside the repo is not in a snapshot, and neither is the run
   t.after(() => delete process.env.LAMPROOM_RUNS_DIR);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
   const run = join(proj, 'my-runs', readdirSync(join(proj, 'my-runs'))[0]);
+  assert.deepEqual(snapshotOf(run, '002-build.jsonl', proj).files, ['f.txt']);
+});
+
+test('a runs folder reached through a symlink to the repo is not in a snapshot either', async (t) => {
+  const { base, out, deps } = setup(LINEAR);
+  const proj = gitProj(base);
+  symlinkSync(proj, join(base, 'link'));
+  process.env.LAMPROOM_RUNS_DIR = join(base, 'link', 'my-runs');
+  t.after(() => delete process.env.LAMPROOM_RUNS_DIR);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const run = join(proj, 'my-runs', readdirSync(join(proj, 'my-runs'))[0]);
+  assert.deepEqual(snapshotOf(run, '002-build.jsonl', proj).files, ['f.txt']);
+});
+
+test("a runs folder that is the repo itself keeps the run's own folder out of a snapshot", async (t) => {
+  const { base, out, deps } = setup(LINEAR);
+  const proj = gitProj(base);
+  process.env.LAMPROOM_RUNS_DIR = proj;
+  t.after(() => delete process.env.LAMPROOM_RUNS_DIR);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const run = join(proj, readdirSync(proj).find((n) => n.startsWith('2026-'))!);
   assert.deepEqual(snapshotOf(run, '002-build.jsonl', proj).files, ['f.txt']);
 });
 

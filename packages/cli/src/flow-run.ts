@@ -1317,8 +1317,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     let saved: string | undefined;
     let notSaved: string | undefined;
     if (step.kind === 'ai' && !d.box) {
-      const within = relative(config.folder, dirname(d.runDir)); // the runs folder, kept out of the tree when it lies in the folder
-      const r = snapshot(d.repoPath, config.folder, join(d.runDir, 'snapshot.index'), within && inside(config.folder, dirname(d.runDir)) ? [within] : []);
+      // The run's folder, and the runs folder when it is a proper subfolder, stay out of the tree. Real paths, as config.folder is:
+      // a start through a symlink (macOS /tmp) would otherwise look outside the folder.
+      const realRun = realpathSync.native(d.runDir);
+      const out = [realRun, dirname(realRun)].filter((p) => p !== config.folder && inside(config.folder, p)).map((p) => relative(config.folder, p));
+      const r = snapshot(d.repoPath, config.folder, join(d.runDir, 'snapshot.index'), out);
       if (r && 'tree' in r) saved = r.tree;
       else if (r) notSaved = r.error;
     }
@@ -1326,7 +1329,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     if (notSaved !== undefined) show(`-- warning: ${cmd.step}: no snapshot: ${printableLine(notSaved)}`);
     if (saved && !hinted) {
       hinted = true;
-      show(`-- snapshots: git restore --source=${saved} -- <file> brings a file back as it was before that step`);
+      show("-- snapshots: git restore --source=<snapshot> -- <file> brings a file back as it was before that step; each agent step's line ends with its snapshot");
     }
     // timeout_minutes counts the run's own time: the clock stops while one of its questions waits for a person.
     const minutes = step.kind === 'manual' ? undefined : step.timeoutMinutes;
