@@ -151,13 +151,123 @@ test('a bad value is a usage error (exit 2) even for a project that does not exi
 test('set with none of its flags is "nothing to set"; each new flag alone is enough to set something', () => {
   const { d, slug, ov } = project();
   assert.equal(cli(['set', slug], d).err.split('\n')[0], 'lr-project: nothing to set');
-  for (const args of [['--memory', 'on'], ['--draft', 'on'], ['--escalation', 'inherit'], ['--knowledge', 'inherit'], ['--knowledge-serena', 'on'], ['--knowledge-graphify', 'on'], ['--knowledge-rebuild', 'daily'], ['--escalation-channel', '#a'], ['--escalation-nudge-min', '3']]) {
+  for (const args of [['--memory-mb', '512'], ['--cpus', 'none'], ['--allow-host', 'a.org'], ['--drop-host', 'a.org'], ['--allow-edits'], ['--revoke-edits'], ['--allow-shell', 'git log'], ['--revoke-shell', 'git log'], ['--clear-approvals'], ['--memory', 'on'], ['--draft', 'on'], ['--escalation', 'inherit'], ['--knowledge', 'inherit'], ['--knowledge-serena', 'on'], ['--knowledge-graphify', 'on'], ['--knowledge-rebuild', 'daily'], ['--escalation-channel', '#a'], ['--escalation-nudge-min', '3']]) {
     const r = cli(['set', slug, ...args], d);
     assert.equal(r.code, 0, `${args.join(' ')}: ${r.err}`);
   }
   assert.equal(cli(['set', slug, '--budget-usd', '9'], d).code, 0);
   for (const args of [['--budget-alert-at', '70'], ['--budget-on-limit', 'ask']]) assert.equal(cli(['set', slug, ...args], d).code, 0, args.join(' '));
   assert.deepEqual(ov().budget, { capUsd: 9, alertAt: 70, onLimit: 'ask' });
+});
+
+test('set the repo’s sandbox limits: written to its .lamproom.yaml, none removes one, the page’s rules apply', () => {
+  const { d, slug } = project({ memory: true });
+  const r = readProjects(d.dataDir)[0].repoPath;
+  const a = cli(['set', slug, '--memory-mb', '2048', '--cpus', '1.5'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.match(a.out, /^-- limits: 2048 MB · 1.5 CPUs \(this repo's \.lamproom\.yaml\)$/m);
+  assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'sandbox:\n  memory_mb: 2048\n  cpus: 1.5\n');
+  assert.equal(cli(['set', slug, '--memory-mb', 'none'], d).code, 0); // removes only that one
+  assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'sandbox:\n  cpus: 1.5\n');
+  assert.equal(cli(['set', slug, '--memory-mb', '512'], d).code, 0); // and the other stays when one is given
+  assert.match(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), /^sandbox:\n {2}cpus: 1.5\n {2}memory_mb: 512\n$/);
+  assert.match(cli(['set', slug, '--memory-mb', 'none', '--cpus', 'none'], d).out, /^-- limits: none /m);
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
+  assert.deepEqual(readProjects(d.dataDir)[0].overrides, { memory: true });
+  // a number the page refuses is a usage error with the page's words, before any project is looked up
+  const low = cli(['set', 'nope', '--memory-mb', '10'], d);
+  assert.deepEqual([low.code, low.err.split('\n')[0]], [2, 'lr-project: --memory-mb: a whole number of MB, 64 or more, or none']);
+  for (const args of [['--memory-mb', '63'], ['--memory-mb', '1.5'], ['--memory-mb', 'lots'], ['--cpus', '0'], ['--cpus', '-1'], ['--cpus', 'x']]) assert.equal(cli(['set', 'nope', ...args], d).code, 2, args.join(' '));
+  // a .lamproom.yaml that does not pass is a refusal that says why, and is left as it is
+  writeFileSync(join(r, '.lamproom.yaml'), 'sandbox: 5\n');
+  const broken = cli(['set', slug, '--cpus', '2'], d);
+  assert.equal(broken.code, 1);
+  assert.match(broken.err, /\.lamproom\.yaml does not pass, so its limits cannot be changed/);
+  assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'sandbox: 5\n');
+});
+
+test('set the hosts a sandbox may reach: lower case, one each, at most 20', () => {
+  const { d, slug, ov } = project({ memory: true });
+  const hosts = () => readProjects(d.dataDir)[0].networkHosts;
+  const a = cli(['set', slug, '--allow-host', 'PyPI.org', '--allow-host', 'pypi.org', '--allow-host', 'a.example.com'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(hosts(), ['a.example.com', 'pypi.org']);
+  assert.match(a.out, /^-- network hosts: a\.example\.com, pypi\.org \(2 of 20\)$/m);
+  assert.deepEqual(ov(), { memory: true });
+  const b = cli(['set', slug, '--drop-host', 'PYPI.org', '--drop-host', 'gone.org'], d);
+  assert.deepEqual(hosts(), ['a.example.com']);
+  assert.match(b.out, /^-- warning: gone\.org was not an allowed host$/m);
+  assert.match(cli(['set', slug, '--drop-host', 'a.example.com'], d).out, /^-- network hosts: none \(0 of 20\)$/m);
+  assert.deepEqual(hosts(), []);
+  // not a host name, a host both added and dropped, and a 21st host are refused; nothing is saved
+  assert.equal(cli(['set', 'nope', '--allow-host', 'bad'], d).code, 2);
+  const both = cli(['set', slug, '--allow-host', 'x.org', '--drop-host', 'X.org'], d);
+  assert.deepEqual([both.code, both.err.split('\n')[0]], [2, 'lr-project: --allow-host and --drop-host both name x.org']);
+  const many = Array.from({ length: 21 }, (_, i) => ['--allow-host', `h${i}.example.com`]).flat();
+  const over = cli(['set', slug, ...many], d);
+  assert.deepEqual([over.code, over.err.split('\n')[0]], [1, 'lr-project: network hosts: at most 20']);
+  assert.deepEqual(hosts(), []);
+});
+
+test('set the saved approvals: each rule is checked first, a rule is never saved twice', () => {
+  const { d, slug, ov } = project({ memory: true });
+  const rules = () => readProjects(d.dataDir)[0].approvals;
+  const a = cli(['set', slug, '--allow-edits', '--allow-shell', 'pnpm   test', '--allow-shell', 'git status'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(rules(), [{ kind: 'edit' }, { kind: 'shell', prefix: 'pnpm test' }, { kind: 'shell', prefix: 'git status' }]);
+  assert.match(a.out, /^-- approvals: every file edit; commands starting "pnpm test", without options; commands starting "git status", without options$/m);
+  assert.equal(cli(['set', slug, '--allow-edits', '--allow-shell', 'pnpm test'], d).code, 0);
+  assert.equal(rules()!.length, 3);
+  const b = cli(['set', slug, '--revoke-edits', '--revoke-shell', 'git status', '--revoke-shell', 'make'], d);
+  assert.deepEqual(rules(), [{ kind: 'shell', prefix: 'pnpm test' }]);
+  assert.match(b.out, /^-- warning: no saved rule for "make"$/m);
+  assert.match(cli(['set', slug, '--clear-approvals'], d).out, /^-- approvals: none$/m);
+  assert.deepEqual(rules(), []);
+  assert.deepEqual(ov(), { memory: true }); // the overrides stay in every case
+  // a rule the schema refuses is a usage error that names it and gives the schema's message; nothing is saved
+  for (const bad of ['bash -c x', 'sh', 'git -c core.x=y status', 'rm -rf ; ls', 'pnpm dlx x', '']) {
+    const r = cli(['set', slug, '--allow-shell', bad], d);
+    assert.equal(r.code, 2, bad);
+    assert.match(r.err.split('\n')[0], new RegExp(`^lr-project: --allow-shell: "${bad}" cannot be saved \\(.+\\); a rule is plain command words`), bad);
+  }
+  assert.deepEqual(rules(), []);
+  // flags that contradict each other
+  for (const args of [['--allow-edits', '--revoke-edits'], ['--allow-shell', 'git log', '--revoke-shell', 'git  log'], ['--clear-approvals', '--allow-edits'], ['--clear-approvals', '--revoke-shell', 'x']])
+    assert.equal(cli(['set', 'nope', ...args], d).code, 2, args.join(' '));
+  // a stored rule that no longer passes is dropped by the save, and the command says so
+  const stored = readProjects(d.dataDir);
+  stored[0].approvals = [{ kind: 'shell', prefix: 'bash' }, { kind: 'edit' }];
+  writeFileSync(join(d.dataDir, 'projects.json'), JSON.stringify(stored));
+  const dropped = cli(['set', slug, '--allow-shell', 'git log'], d);
+  assert.match(dropped.out, /^-- warning: dropped 1 saved rule that no longer pass$/m);
+  assert.deepEqual(rules(), [{ kind: 'edit' }, { kind: 'shell', prefix: 'git log' }]);
+});
+
+test('set --trust prints the page’s warnings for that tier on this machine', () => {
+  const { d, slug } = project();
+  const on = (os: string, ...args: string[]) => cli(['set', slug, ...args], { ...d, platform: os }).out;
+  const trusted = on('darwin', '--trust', 'trusted');
+  assert.match(trusted, /^-- warning: With no sandbox, agents in delivery and review-loop stop before each file edit and shell command until you allow it\.$/m);
+  assert.doesNotMatch(trusted, /gVisor|Windows/);
+  assert.match(on('darwin', '--trust', 'untrusted'), /^-- warning: gVisor runs on Linux only; on this Mac, every run of this project is refused\.$/m);
+  assert.match(on('freebsd', '--trust', 'untrusted'), /on this machine, every run/);
+  assert.doesNotMatch(on('linux', '--trust', 'untrusted'), /warning/);
+  assert.doesNotMatch(on('darwin', '--trust', 'normal'), /warning/);
+  // Windows: the page adds its own line for every tier but Trusted
+  const win = on('win32', '--trust', 'untrusted');
+  assert.match(win, /gVisor runs on Linux only; on this machine/);
+  assert.match(win, /^-- warning: Windows cannot run sandboxes yet, so every run of this project is refused; Trusted runs on this machine\.$/m);
+  assert.match(on('win32', '--trust', 'normal'), /Windows cannot run sandboxes yet/);
+  assert.doesNotMatch(on('win32', '--trust', 'trusted'), /Windows cannot run/);
+  assert.doesNotMatch(on('darwin', '--memory', 'on'), /warning/); // only when --trust is given
+});
+
+test('a hostile prefix or host cannot put a line of its own in the output', () => {
+  const { d, slug } = project();
+  const r = cli(['set', slug, '--revoke-shell', 'x\n→ pnpm evil', '--allow-shell', 'git log'], d);
+  assert.equal(r.code, 0, r.err);
+  assert.doesNotMatch(r.out, /^→/m);
+  assert.match(r.out, /^-- warning: no saved rule for "x → pnpm evil"$/m);
 });
 
 test('remove asks for --yes, and never removes a project with a run still going', () => {

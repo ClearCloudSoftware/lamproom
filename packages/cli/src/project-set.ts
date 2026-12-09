@@ -6,9 +6,13 @@
  * with the schema the page's save goes through. `parseFlags` checks the syntax and needs no project; `buildEdit`
  * merges the parsed flags into a project.
  */
+import type { ParseArgsOptionsConfig } from 'node:util';
 import { parseDecimal } from '../../core/src/hitl/question.ts';
+import { HOST, MAX_HOSTS } from './analysis.ts';
+import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
+import { type Limits, limitsError, projectSettings } from './project.ts';
 import type { Project, ProjectEdit } from './projects.ts';
-import { type AppSettings, type Budget, type From, type Knowledge, knowledgeText, NO_MAPS_WARNING, type Overrides, REBUILD, type Resolved, resolveSettings, type SettingKey, TRUST, type Trust } from './settings.ts';
+import { type AppSettings, type Budget, type From, gvisorWarning, type Knowledge, knowledgeText, NO_MAPS_WARNING, type Overrides, PROJECT_TYPES, REBUILD, type Resolved, resolveSettings, ruleText, type SettingKey, TRUST, type Trust, trustedWarning, WINDOWS_WARNING } from './settings.ts';
 
 export const FROM: Record<From, string> = { project: 'this project', type: 'its type', app: 'Lamproom settings' };
 export const trustLine = ({ value, from }: Resolved['trust']) => `-- trust: ${TRUST[value].label}, ${TRUST[value].tier} (${FROM[from]})`;
@@ -19,8 +23,16 @@ export const SET_FLAGS = [
   'memory', 'draft',
   'escalation', 'escalation-channel', 'escalation-nudge-min',
   'knowledge', 'knowledge-serena', 'knowledge-graphify', 'knowledge-rebuild',
+  'memory-mb', 'cpus', 'allow-host', 'drop-host',
+  'allow-edits', 'revoke-edits', 'allow-shell', 'revoke-shell', 'clear-approvals',
 ] as const;
 type Flag = (typeof SET_FLAGS)[number];
+const SWITCHES = new Set<Flag>(['allow-edits', 'revoke-edits', 'clear-approvals']);
+const REPEATED = new Set<Flag>(['allow-host', 'drop-host', 'allow-shell', 'revoke-shell']);
+/** `parseArgs`' option for each flag: a switch, a value that may be given again, or a value. */
+export const SET_OPTIONS: ParseArgsOptionsConfig = Object.fromEntries(
+  SET_FLAGS.map((f) => [f, SWITCHES.has(f) ? { type: 'boolean' } : REPEATED.has(f) ? { type: 'string', multiple: true } : { type: 'string' }]),
+);
 
 /** The flags as typed values. A group is `'inherit'` or the fields given; a field left out keeps what it resolves to. */
 export interface Flags {
@@ -31,6 +43,11 @@ export interface Flags {
   budget?: 'inherit' | { capUsd?: number; alertAt?: number; onLimit?: Budget['onLimit'] };
   escalation?: 'inherit' | { channel?: string; nudgeMin?: number };
   knowledge?: 'inherit' | { serena?: boolean; graphify?: boolean; rebuild?: Knowledge['rebuild'] };
+  /** The repo's limits; `null` is `none`: that one limit is removed. */
+  limits?: { memoryMb?: number | null; cpus?: number | null };
+  /** Lower case, as `updateProject` keeps them. */
+  hosts?: { allow: string[]; drop: string[] };
+  approvals?: { clear: boolean; allowEdits: boolean; revokeEdits: boolean; allowShell: string[]; revokeShell: string[] };
 }
 
 /** A whole number from `min` to `max`, as the pages take one; undefined for anything else. */
@@ -119,13 +136,51 @@ export function parseFlags(v: Record<string, unknown>): Flags | { error: string 
     }
     f.knowledge = k;
   }
+
+  const limits: NonNullable<Flags['limits']> = {};
+  for (const [flag, key] of [['memory-mb', 'memoryMb'], ['cpus', 'cpus']] as const) {
+    const x = s(flag);
+    if (x === undefined) continue;
+    if (x === 'none') {
+      limits[key] = null;
+      continue;
+    }
+    const n = parseDecimal(x) ?? NaN;
+    const bad = limitsError({ [key]: n }); // the page's own words and rules
+    if (bad) return { error: `--${flag}: ${bad}, or none` };
+    limits[key] = n;
+  }
+  if (Object.keys(limits).length) f.limits = limits;
+
+  const many = (k: Flag) => (v[k] as string[] | undefined) ?? [];
+  const allow = many('allow-host').map((h) => h.trim().toLowerCase());
+  const drop = many('drop-host').map((h) => h.trim().toLowerCase());
+  const badHost = allow.find((h) => !HOST.test(h));
+  if (badHost !== undefined) return { error: `--allow-host: ${badHost} is not a host name` };
+  const both = allow.find((h) => drop.includes(h));
+  if (both) return { error: `--allow-host and --drop-host both name ${both}` };
+  if (allow.length || drop.length) f.hosts = { allow, drop };
+
+  const prefix = (x: string) => x.trim().split(/\s+/).join(' '); // a rule's words are matched one space apart
+  const a = { clear: !!v['clear-approvals'], allowEdits: !!v['allow-edits'], revokeEdits: !!v['revoke-edits'], allowShell: many('allow-shell').map(prefix), revokeShell: many('revoke-shell').map(prefix) };
+  for (const p of a.allowShell) {
+    const r = ApprovalRuleSchema.safeParse({ kind: 'shell', prefix: p });
+    if (!r.success) return { error: `--allow-shell: "${p}" cannot be saved (${r.error.issues[0].message}); a rule is plain command words, with no options, paths, chaining, shells or programs that run what they are given` };
+  }
+  if (a.allowEdits && a.revokeEdits) return { error: '--allow-edits and --revoke-edits cannot go together' };
+  const same = a.allowShell.find((p) => a.revokeShell.includes(p));
+  if (same !== undefined) return { error: `--allow-shell and --revoke-shell both name "${same}"` };
+  // Which of the two comes first would change what is saved: clearing is the only change in its call.
+  if (a.clear && (a.allowEdits || a.revokeEdits || a.allowShell.length || a.revokeShell.length)) return { error: '--clear-approvals cannot go with another approvals flag' };
+  if (a.clear || a.allowEdits || a.revokeEdits || a.allowShell.length || a.revokeShell.length) f.approvals = a;
   return f;
 }
 
 /** `error`: a flag that cannot apply to this project (exit 2). `edit`: the one `updateProject` call. `lines`: what to print for the settings this call changed, as `-- name: value (where from)`. */
-export type Built = { edit: ProjectEdit; lines: string[] } | { error: string };
+export type Built = { edit: ProjectEdit; lines: string[] } | { error: string } | { refused: string };
 
-export function buildEdit(p: Project, app: AppSettings, f: Flags): Built {
+/** `os`: the machine's (`os.platform()`); the trust warnings depend on it, as on the page. */
+export function buildEdit(p: Project, app: AppSettings, f: Flags, os: string): Built {
   const now = resolveSettings(app, p.type, p.overrides);
   const ov: Overrides = { ...p.overrides };
   const touched = new Set<SettingKey>();
@@ -160,6 +215,44 @@ export function buildEdit(p: Project, app: AppSettings, f: Flags): Built {
   if (touched.size) edit.overrides = ov;
   if (f.checkCommand !== undefined) edit.checkCommand = f.checkCommand;
 
+  const extra: string[] = []; // what the lines below say about the limits, hosts and approvals
+  if (f.limits) {
+    const file = projectSettings(p.repoPath);
+    if (!file.ok) return { refused: `${p.repoPath}'s .lamproom.yaml does not pass, so its limits cannot be changed: ${file.errors.join('; ')}` };
+    const next: Limits = { ...file.settings.limits };
+    for (const key of ['memoryMb', 'cpus'] as const) {
+      const x = f.limits[key];
+      if (x === null) delete next[key];
+      else if (x !== undefined) next[key] = x;
+    }
+    edit.limits = next;
+    extra.push(`-- limits: ${[next.memoryMb && `${next.memoryMb} MB`, next.cpus && `${next.cpus} CPUs`].filter(Boolean).join(' · ') || 'none'} (this repo's .lamproom.yaml)`);
+  }
+
+  if (f.hosts) {
+    const have = p.networkHosts ?? [];
+    const lower = have.map((h) => h.toLowerCase());
+    for (const h of f.hosts.drop) if (!lower.includes(h)) extra.push(`-- warning: ${h} was not an allowed host`);
+    const next = [...new Set([...lower.filter((h) => !f.hosts!.drop.includes(h)), ...f.hosts.allow])].sort(); // as updateProject stores them
+    edit.networkHosts = next;
+    extra.push(`-- network hosts: ${next.join(', ') || 'none'} (${next.length} of ${MAX_HOSTS})`);
+  }
+
+  if (f.approvals) {
+    const a = f.approvals;
+    const kept = a.clear ? [] : (p.approvals ?? []).filter((r) => !(r.kind === 'edit' ? a.revokeEdits : a.revokeShell.includes(r.prefix)));
+    // updateProject drops a saved rule that no longer passes the schema: say so.
+    const dead = kept.filter((r) => !ApprovalRuleSchema.safeParse(r).success).length;
+    if (dead) extra.push(`-- warning: dropped ${dead} saved rule${dead === 1 ? '' : 's'} that no longer pass`);
+    const next: ApprovalRule[] = [...kept];
+    if (a.allowEdits && !next.some((r) => r.kind === 'edit')) next.push({ kind: 'edit' });
+    for (const prefix of a.allowShell) if (!next.some((r) => r.kind === 'shell' && r.prefix === prefix)) next.push({ kind: 'shell', prefix });
+    for (const prefix of a.revokeShell) if (!(p.approvals ?? []).some((r) => r.kind === 'shell' && r.prefix === prefix)) extra.push(`-- warning: no saved rule for "${prefix}"`);
+    if (a.revokeEdits && !(p.approvals ?? []).some((r) => r.kind === 'edit')) extra.push('-- warning: no saved rule for file edits');
+    edit.approvals = next;
+    extra.push(`-- approvals: ${next.map(ruleText).join('; ') || 'none'}`);
+  }
+
   // Worded from what is saved, so a setting that falls back shows where it falls back to.
   const after = resolveSettings(app, p.type, ov);
   const lines: string[] = [];
@@ -169,6 +262,14 @@ export function buildEdit(p: Project, app: AppSettings, f: Flags): Built {
   line('escalation', `${after.escalation.value.channel}, after ${after.escalation.value.nudgeMin} min`);
   line('knowledge', knowledgeText(after.knowledge.value));
   const kn = after.knowledge.value;
+  if (f.trust !== undefined) {
+    // The page's three warnings for a trust tier on this machine.
+    const t = after.trust.value;
+    if (t === 'trusted') lines.push(`-- warning: ${trustedWarning(Object.hasOwn(PROJECT_TYPES, p.type) ? PROJECT_TYPES[p.type].flows : [])}`);
+    if (t === 'untrusted' && os !== 'linux') lines.push(`-- warning: ${gvisorWarning(os)}`);
+    if (os === 'win32' && t !== 'trusted') lines.push(`-- warning: ${WINDOWS_WARNING}`);
+  }
+  lines.push(...extra);
   if (touched.has('knowledge') && after.knowledge.from === 'project' && !kn.serena && !kn.graphify) lines.push(`-- warning: ${NO_MAPS_WARNING}`);
   return { edit, lines };
 }

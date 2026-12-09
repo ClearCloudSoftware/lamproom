@@ -2,6 +2,7 @@
  * `lr-project`: registers a repo as a project, lists the projects, and sets or removes one from a terminal, over the
  * functions the app's project routes call (projects.ts). Exit 0 done, 1 refused (with why), 2 a bad argument.
  */
+import { platform } from 'node:os';
 import { basename, resolve } from 'node:path';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { readAppSettings } from './app-settings.ts';
@@ -10,10 +11,11 @@ import { cliKit, type Io, parse } from './cli-kit.ts';
 import { listRuns } from './flow-logs.ts';
 import { projectSettings } from './project.ts';
 import { createProject, readProjects, removeProject, repoRoot, updateProject } from './projects.ts';
-import { buildEdit, FROM, parseFlags, SET_FLAGS, trustLine } from './project-set.ts';
+import { buildEdit, FROM, parseFlags, SET_FLAGS, SET_OPTIONS, trustLine } from './project-set.ts';
 import { budgetText, resolveSettings, TRUST, type Trust } from './settings.ts';
 
-export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string }
+/** `platform`: the machine's, for the warnings `set --trust` gives; `os.platform()` when left out. */
+export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string; platform?: string }
 
 const USAGE = `usage: pnpm lr-project list [--json]
        pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
@@ -22,13 +24,20 @@ const USAGE = `usage: pnpm lr-project list [--json]
             [--memory on|off|inherit] [--draft on|off|inherit]
             [--escalation-channel <#channel>] [--escalation-nudge-min <1-120>] [--escalation inherit]
             [--knowledge-serena on|off] [--knowledge-graphify on|off] [--knowledge-rebuild push|daily|manual] [--knowledge inherit]
+            [--memory-mb <n>|none] [--cpus <n>|none]
+            [--allow-host <host>]... [--drop-host <host>]...
+            [--allow-edits] [--revoke-edits] [--allow-shell <prefix>]... [--revoke-shell <prefix>]... [--clear-approvals]
        pnpm lr-project remove <project> --yes
 <project>: its slug or id. An empty --check-command removes it. inherit drops the project's own value; a setting of
-several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.`;
+several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.
+--memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
+--drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files
+or run commands starting with <prefix> without asking; --revoke-edits, --revoke-shell and --clear-approvals take them
+away. --clear-approvals cannot go with another approvals flag.`;
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   list: { json: { type: 'boolean' } },
   add: { name: { type: 'string' }, trust: { type: 'string' }, 'check-command': { type: 'string' } },
-  set: Object.fromEntries(SET_FLAGS.map((f) => [f, { type: 'string' }])),
+  set: SET_OPTIONS,
   remove: { yes: { type: 'boolean' } },
 };
 
@@ -79,8 +88,9 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       return 0;
     }
     // set: one updateProject call; it replaces the whole set of overrides, so buildEdit puts the project's others back in.
-    const built = buildEdit(p, app, flags);
+    const built = buildEdit(p, app, flags, deps.platform ?? platform());
     if ('error' in built) return usage(built.error);
+    if ('refused' in built) return refused(built.refused);
     const r = updateProject(deps.dataDir, deps.flowsDir, p.id, built.edit);
     if (!r.ok) return refused(r.error);
     const s = resolveSettings(app, r.value.type, r.value.overrides);
