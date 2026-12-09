@@ -44,6 +44,13 @@ Migrations live in `packages/cli/drizzle/`, one `NNNN_<name>.sql` each, listed i
 
 | Migration | What it does |
 |---|---|
+| `0000_acoustic_warhawk` | Creates `imports` and `tasks`, with their indexes. |
+| `0001_import-note` | Adds `imports.note`. |
+| `0002_task-types` | Adds `tasks.type`, `tasks.parent_key` and `tasks.status`, and an index on the parent. |
+| `0003_memories` | Creates `memories`. |
+| `0004_run-queue` | Creates `run_queue`. |
+| `0005_flow-versions` | Creates `flow_versions`. |
+| `0006_plugins` | Creates `plugins`. |
 | `0007_import-owner` | Adds `imports.pid`, a nullable integer: the process running the import. Nothing is backfilled; an old `running` row has no pid, its owner counts as dead, and the next import of that project or the next app start fails it. See [[Import Job Lifecycle]]. |
 
 ## Gaps

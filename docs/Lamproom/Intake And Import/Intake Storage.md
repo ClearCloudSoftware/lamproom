@@ -26,9 +26,9 @@ The three worktree layouts disagree. See [[Task Workspace]], [[Workspaces Open Q
 
 ## The `imports` table (built)
 
-One row per import run in `imports`, in `data/lamproom.db`: `id`, `project_id`, `source_id`, `started_at`, `ended_at`, `state` (`running`, `done`, `failed`, `cancelled`), the counts `created`, `updated`, `skipped` and `pages`, `error`, and `note` (how the source was read, such as the parser standing in for the importer agent).
+One row per import run in `imports`, in `<data>/lamproom.db`: `id`, `project_id`, `source_id`, `started_at`, `ended_at`, `state` (`running`, `done`, `failed`, `cancelled`), the counts `created`, `updated`, `skipped` and `pages`, `error`, and `note` (how the source was read, such as the parser standing in for the importer agent).
 
-`pid` (integer, nullable) is the process running the import: the app server, or a terminal command. It makes the one-import-at-a-time guard work across processes. A row with no `pid` was written before the column existed; its owner counts as dead. See [[Import Job Lifecycle]].
+`pid` (integer, nullable) is the process running the import: the app server, or a terminal command. It makes the one-import-at-a-time guard work across processes. A row with no `pid` was written before the column existed; its owner counts as dead. So does an owner whose row started more than an hour ago. See [[Import Job Lifecycle]].
 
 No source copies the backlog file into the project repo or keeps it after import, and no column records it. As far as the sources go, only the parsed fields are stored, so there is no record of which file or version produced a task beyond its `import_key` (an inference from the schema).
 

@@ -235,7 +235,7 @@ export function recordImport(
   projectId: string,
   sourceId: string,
   startedAt: Date,
-  pid: number | null = null,
+  pid: number | null,
 ): ImportRow {
   const id = randomUUID();
   db.insert(importsTable)
@@ -260,14 +260,34 @@ export function recordImport(
   return row;
 }
 
+/** A `running` import older than this is gone, whatever its pid says: a loop gives up in 5 minutes (Jira) or 10 (markdown). */
+export const IMPORT_MAX_AGE_MS = 60 * 60 * 1000;
+
+/**
+ * Whether the import's owner is gone: no pid (a row from before the column), a pid no process has, or a row older than
+ * `IMPORT_MAX_AGE_MS`. The one test the claim, the start-up sweep and a waiting start all use.
+ *
+ * ponytail: a pid that another process took after a crash looks alive, so a dead import can hold its project's source
+ * for up to `IMPORT_MAX_AGE_MS`; store the process start time next to the pid if an hour is too long.
+ */
+const ownerGone = (row: ImportRow, now = Date.now()): boolean =>
+  row.pid === null || !alive(row.pid) || now - Date.parse(row.startedAt) > IMPORT_MAX_AGE_MS;
+
+/** Ends the running imports `ids` as failed. Only a row still `running` changes: an owner that finished a moment ago keeps its `done`. */
+function failRunning(db: LamproomDb, ids: string[], error: string): number {
+  if (ids.length === 0) return 0;
+  return db
+    .update(importsTable)
+    .set({ state: 'failed', endedAt: new Date().toISOString(), error })
+    .where(and(eq(importsTable.state, 'running'), inArray(importsTable.id, ids)))
+    .run().changes;
+}
+
 /**
  * Starts an import of `sourceId` into `projectId`, or says one is already running. One immediate transaction, so the
  * app and a terminal command (two processes on one database file) cannot both see no running row: a running row whose
- * `pid` is alive is returned as it is (`reused`); one whose pid is null or dead is failed, and a new row owned by `pid`
- * is inserted.
- *
- * ponytail: a pid that was recycled after a crash can look alive, so a dead import blocks until that pid exits; store
- * the process start time next to the pid if that bites.
+ * owner is alive is returned as it is (`reused`); running rows whose owner is gone are failed (`its process is gone`),
+ * and unless one was reused a new row owned by `pid` is inserted.
  */
 export function claimImport(
   db: LamproomDb,
@@ -278,21 +298,26 @@ export function claimImport(
 ): { row: ImportRow; reused: boolean } {
   return db.transaction(
     (tx) => {
-      const running = findRunningImport(tx, projectId, sourceId);
-      if (running !== undefined) {
-        if (running.pid !== null && alive(running.pid)) return { row: running, reused: true };
-        finishImport(tx, running.id, 'failed', { error: 'its process is gone' });
-      }
-      return { row: recordImport(tx, projectId, sourceId, startedAt, pid), reused: false };
+      const running = findRunningImports(tx, projectId, sourceId);
+      failRunning(tx, running.filter((r) => ownerGone(r)).map((r) => r.id), 'its process is gone');
+      const live = running.find((r) => !ownerGone(r));
+      return live !== undefined ? { row: live, reused: true } : { row: recordImport(tx, projectId, sourceId, startedAt, pid), reused: false };
     },
     { behavior: 'immediate' },
   );
 }
 
-/** Resolves with the import's row once it is no longer running (`undefined` if the row is gone). */
+/**
+ * Resolves with the import's row once it is no longer running (`undefined` if the row is gone). A running import whose
+ * owner has died is failed on the way (`its process is gone`), so a start that reused it does not wait for ever.
+ */
 export async function importEnded(db: LamproomDb, id: string, pollMs = 500): Promise<ImportRow | undefined> {
   for (;;) {
-    const row = getImport(db, id);
+    let row = getImport(db, id);
+    if (row?.state === 'running' && ownerGone(row)) {
+      failRunning(db, [id], 'its process is gone');
+      row = getImport(db, id);
+    }
     if (row?.state !== 'running') return row;
     await new Promise((r) => setTimeout(r, pollMs));
   }
@@ -335,34 +360,19 @@ export function finishImport(
 }
 
 /**
- * At server start: a `running` row whose owner is gone (a dead pid, or none: a row from before the column) ends as
- * failed. A live owner's import, such as a terminal command's, keeps running.
+ * At server start: a `running` row whose owner is gone (see `ownerGone`) ends as failed. A live owner's import, such as a
+ * terminal command's, keeps running.
  */
 export function failRunningImports(db: LamproomDb, why: string): number {
-  const gone = db
-    .select({ id: importsTable.id, pid: importsTable.pid })
-    .from(importsTable)
-    .where(eq(importsTable.state, 'running'))
-    .all()
-    .filter((r) => r.pid === null || !alive(r.pid))
-    .map((r) => r.id);
-  if (gone.length === 0) return 0;
-  return db
-    .update(importsTable)
-    .set({ state: 'failed', endedAt: new Date().toISOString(), error: why })
-    .where(and(eq(importsTable.state, 'running'), inArray(importsTable.id, gone)))
-    .run().changes;
+  const rows = db.select().from(importsTable).where(eq(importsTable.state, 'running')).all();
+  return failRunning(db, rows.filter((r) => ownerGone(r)).map((r) => r.id), why);
 }
 
 export function getImport(db: LamproomDb, id: string): ImportRow | undefined {
   return db.select().from(importsTable).where(eq(importsTable.id, id)).get();
 }
 
-export function findRunningImport(
-  db: LamproomDb,
-  projectId: string,
-  sourceId: string,
-): ImportRow | undefined {
+function findRunningImports(db: LamproomDb, projectId: string, sourceId: string): ImportRow[] {
   return db
     .select()
     .from(importsTable)
@@ -373,7 +383,21 @@ export function findRunningImport(
         eq(importsTable.state, 'running'),
       ),
     )
-    .get();
+    .orderBy(asc(importsTable.startedAt))
+    .all();
+}
+
+export function findRunningImport(
+  db: LamproomDb,
+  projectId: string,
+  sourceId: string,
+): ImportRow | undefined {
+  return findRunningImports(db, projectId, sourceId)[0];
+}
+
+/** The running import of `sourceId` in `projectId` whose owner is alive, if any: what a second start would reuse. */
+export function findLiveImport(db: LamproomDb, projectId: string, sourceId: string): ImportRow | undefined {
+  return findRunningImports(db, projectId, sourceId).find((r) => !ownerGone(r));
 }
 
 export function listImports(

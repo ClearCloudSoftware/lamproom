@@ -16,8 +16,9 @@
  * default is saved, and the only way to start otherwise.
  *
  * A second click while an import is still running is blocked at the UI
- * level (local importId state) and also at the server (runningImports
- * dedup map returns the first id).
+ * level (local importId state) and also at the server (the running row in
+ * the database returns the first id with `reused: true`; the toast then says
+ * yours was not started, and the query stays in the dialog).
  *
  * See docs/superpowers/plans/2026-11-19-task-storage-and-intake.md Task 6.
  */
@@ -49,12 +50,15 @@ export function ImportFromJira({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
   const [jql, setJql] = useState('');
   const [importId, setImportId] = useState<string | undefined>(undefined);
+  const [reused, setReused] = useState(false);
 
   const start = useMutation({
     mutationFn: (q: string) => startJiraImport(projectId, q),
     onSuccess: (r) => {
       setImportId(r.importId);
+      setReused(r.reused);
       setOpen(false);
+      if (!r.reused) setJql(savedDefault);
     },
   });
 
@@ -78,7 +82,7 @@ export function ImportFromJira({ projectId }: { projectId: string }) {
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (next) setJql(savedDefault);
+          if (next && jql === '') setJql(savedDefault);
         }}
       >
         <DialogTrigger asChild>
@@ -139,8 +143,10 @@ export function ImportFromJira({ projectId }: { projectId: string }) {
         <ImportToast
           importId={importId}
           label="Jira"
+          reused={reused}
           onClose={() => {
             setImportId(undefined);
+            setReused(false);
             void queryClient.invalidateQueries({ queryKey: ['project-tasks', projectId] });
           }}
         />
@@ -149,8 +155,11 @@ export function ImportFromJira({ projectId }: { projectId: string }) {
   );
 }
 
-/** The import's progress, polled until it ends; `label` names the source in the title. Also used by the markdown import. */
-export function ImportToast({ importId, label, onClose }: { importId: string; label: string; onClose: () => void }) {
+/**
+ * The import's progress, polled until it ends; `label` names the source in the title. Also used by the markdown import.
+ * `reused`: the server answered with an import that was already running, so the person's own was not started.
+ */
+export function ImportToast({ importId, label, reused = false, onClose }: { importId: string; label: string; reused?: boolean; onClose: () => void }) {
   const { slug } = useParams<{ slug: string }>();
   const q = useQuery(importQuery(importId));
   const row = q.data;
@@ -195,6 +204,11 @@ export function ImportToast({ importId, label, onClose }: { importId: string; la
       {row && (
         <p className="text-xs tabular-nums text-muted-foreground">
           {row.created} created · {row.updated} updated · {row.pages} {row.pages === 1 ? 'page' : 'pages'}
+        </p>
+      )}
+      {reused && (
+        <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">
+          An import of this project was already running{row?.pid != null ? ` (process ${row.pid})` : ''}; yours was not started. Import again when it ends.
         </p>
       )}
       {row?.note && <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">{row.note}</p>}

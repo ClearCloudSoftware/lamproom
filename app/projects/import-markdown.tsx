@@ -27,13 +27,15 @@ export function ImportMarkdown({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [importId, setImportId] = useState<string | undefined>(undefined);
+  const [reused, setReused] = useState(false);
 
   const start = useMutation({
     mutationFn: (content: string) => startMarkdownImport(projectId, content),
     onSuccess: (r) => {
       setImportId(r.importId);
+      setReused(r.reused);
       setOpen(false);
-      setText('');
+      if (!r.reused) setText(''); // an import that was already running took the request: the backlog stays for the next try
     },
   });
 
@@ -101,8 +103,10 @@ export function ImportMarkdown({ projectId }: { projectId: string }) {
         <ImportToast
           importId={importId}
           label="markdown"
+          reused={reused}
           onClose={() => {
             setImportId(undefined);
+            setReused(false);
             void queryClient.invalidateQueries({ queryKey: ['project-tasks', projectId] });
           }}
         />

@@ -160,7 +160,7 @@ test("removing a project removes its imported tasks and import history, not anot
   const now = new Date();
   const seed = (id: string) => {
     upsertTasks(db, id, 'src', [{ importKey: 'T-1', title: 'one', _hint: { titleSlug: 't-1' } }], now);
-    return recordImport(db, id, 'src', now).id;
+    return recordImport(db, id, 'src', now, null).id;
   };
   const [importA, importB] = [seed(a.id), seed(b.id)];
   assert.equal(removeProject(data, a.id, []).ok, true);

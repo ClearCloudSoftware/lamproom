@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentTasks, startBacklogImport, type RunLook } from '../src/backlog-import.ts';
 import type { Project } from '../src/projects.ts';
-import { getImport, listImports, listTasks, openDb } from '../src/storage.ts';
+import { eq } from 'drizzle-orm';
+import { importsTable } from '../src/schema.ts';
+import { getImport, listImports, listTasks, openDb, recordImport } from '../src/storage.ts';
 
 const BACKLOG = '## Backlog\n\n- **Filter list by status** — add a dropdown\n- **Export CSV**: from the table\n';
 
@@ -123,4 +125,16 @@ test('a second import of the same project while one runs is the first, not a new
   assert.equal(getImport(db, first.importId)?.state, 'done');
   assert.equal(listImports(db, 'p1').length, 1);
   await first.finished;
+});
+
+test('a reused import ends when the other import’s process dies, instead of waiting forever', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const other = recordImport(db, 'p1', 'markdown', new Date(), process.pid);
+  const r = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG }, { start: started, look: lookDone('[]'), pollMs: 1 });
+  assert.ok(r.ok && r.reused);
+  assert.equal(r.importId, other.id);
+  db.update(importsTable).set({ pid: 999999 }).where(eq(importsTable.id, other.id)).run(); // the owner dies
+  await r.finished;
+  assert.equal(getImport(db, other.id)?.state, 'failed');
+  assert.equal(getImport(db, other.id)?.error, 'its process is gone');
 });

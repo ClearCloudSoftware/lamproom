@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,10 @@ import {
   deleteTasks,
   failRunningImports,
   finishImport,
+  findLiveImport,
   findRunningImport,
+  IMPORT_MAX_AGE_MS,
+  importEnded,
   getImport,
   getTask,
   listImports,
@@ -138,7 +142,7 @@ test('deleteTasks clears a (project, source) pair but not others', async () => {
 
 test('recordImport and updateImportProgress tally counts', async () => {
   const db = await freshDb();
-  const row = recordImport(db, 'p', 'jira', new Date('2026-11-19T10:00:00Z'));
+  const row = recordImport(db, 'p', 'jira', new Date('2026-11-19T10:00:00Z'), null);
   assert.equal(row.state, 'running');
   assert.equal(row.created, 0);
 
@@ -154,7 +158,7 @@ test('recordImport and updateImportProgress tally counts', async () => {
 
 test('finishImport sets endedAt and state (done)', async () => {
   const db = await freshDb();
-  const row = recordImport(db, 'p', 'jira', new Date('2026-11-19T10:00:00Z'));
+  const row = recordImport(db, 'p', 'jira', new Date('2026-11-19T10:00:00Z'), null);
   finishImport(db, row.id, 'done');
   const after = getImport(db, row.id);
   assert.equal(after?.state, 'done');
@@ -164,7 +168,7 @@ test('finishImport sets endedAt and state (done)', async () => {
 
 test('finishImport state=failed carries the redacted error', async () => {
   const db = await freshDb();
-  const row = recordImport(db, 'p', 'jira', new Date());
+  const row = recordImport(db, 'p', 'jira', new Date(), null);
   finishImport(db, row.id, 'failed', { error: 'boom [redacted]' });
   const after = getImport(db, row.id);
   assert.equal(after?.state, 'failed');
@@ -173,8 +177,8 @@ test('finishImport state=failed carries the redacted error', async () => {
 
 test('an import a restart cut off ends as failed with the reason; finished ones keep theirs', async () => {
   const db = await freshDb();
-  const cut = recordImport(db, 'p', 'markdown', new Date());
-  const finished = recordImport(db, 'p', 'jira', new Date());
+  const cut = recordImport(db, 'p', 'markdown', new Date(), null);
+  const finished = recordImport(db, 'p', 'jira', new Date(), null);
   finishImport(db, finished.id, 'done');
   const why = 'Lamproom restarted during the import; import again';
   assert.equal(failRunningImports(db, why), 1);
@@ -218,7 +222,7 @@ test('failRunningImports leaves a live owner’s import alone and fails one whos
   const db = await freshDb();
   const live = recordImport(db, 'p', 'jira', new Date(), process.pid);
   const dead = recordImport(db, 'p', 'markdown', new Date(), 999999);
-  const none = recordImport(db, 'q', 'markdown', new Date());
+  const none = recordImport(db, 'q', 'markdown', new Date(), null);
   assert.equal(failRunningImports(db, 'gone'), 2);
   assert.equal(getImport(db, live.id)?.state, 'running');
   assert.equal(getImport(db, dead.id)?.state, 'failed');
@@ -252,10 +256,105 @@ process.stdin.once('data', () => process.exit(0));`;
   assert.equal(getImport(db, childId!)?.state, 'failed');
 });
 
+test('importEnded fails a running import whose owner is gone and returns it; one that ended on its own is left as it is', async () => {
+  const db = await freshDb();
+  const orphan = recordImport(db, 'p', 'jira', new Date(), 999999);
+  const row = await importEnded(db, orphan.id, 1);
+  assert.equal(row?.state, 'failed');
+  assert.equal(row?.error, 'its process is gone');
+  assert.equal(getImport(db, orphan.id)?.state, 'failed');
+  const mine = recordImport(db, 'p', 'markdown', new Date(), process.pid);
+  setTimeout(() => finishImport(db, mine.id, 'done'), 20);
+  assert.equal((await importEnded(db, mine.id, 1))?.state, 'done');
+  assert.equal(await importEnded(db, 'no-such-import', 1), undefined);
+});
+
+test('an import older than an hour is gone whatever its pid says (a recycled pid cannot hold a project)', async () => {
+  const db = await freshDb();
+  const old = new Date(Date.now() - IMPORT_MAX_AGE_MS - 60_000);
+  const stale = recordImport(db, 'p', 'jira', old, process.pid);
+  assert.equal(findLiveImport(db, 'p', 'jira'), undefined);
+  const r = claimImport(db, 'p', 'jira', new Date());
+  assert.equal(r.reused, false);
+  assert.equal(getImport(db, stale.id)?.error, 'its process is gone');
+  const young = recordImport(db, 'q', 'jira', new Date(Date.now() - IMPORT_MAX_AGE_MS + 60_000), process.pid);
+  assert.equal(findLiveImport(db, 'q', 'jira')?.id, young.id);
+  assert.equal(failRunningImports(db, 'gone'), 0);
+  const stale2 = recordImport(db, 'r', 'jira', old, process.pid);
+  assert.equal(failRunningImports(db, 'gone'), 1);
+  assert.equal(getImport(db, stale2.id)?.state, 'failed');
+  assert.equal(getImport(db, young.id)?.state, 'running');
+});
+
+test('findLiveImport finds only a running import whose owner is alive', async () => {
+  const db = await freshDb();
+  recordImport(db, 'p', 'jira', new Date(), 999999);
+  recordImport(db, 'p', 'jira', new Date(), null);
+  assert.equal(findLiveImport(db, 'p', 'jira'), undefined);
+  const live = recordImport(db, 'p', 'jira', new Date(), process.pid);
+  assert.equal(findLiveImport(db, 'p', 'jira')?.id, live.id);
+});
+
+test('old rows with several running imports for one source: claim reuses the live one and fails the dead ones', async () => {
+  const db = await freshDb();
+  const dead = recordImport(db, 'p', 'markdown', new Date(Date.now() - 2000), 999999);
+  const live = recordImport(db, 'p', 'markdown', new Date(Date.now() - 1000), process.pid);
+  const r = claimImport(db, 'p', 'markdown', new Date());
+  assert.deepEqual([r.reused, r.row.id], [true, live.id]);
+  assert.equal(getImport(db, dead.id)?.state, 'failed');
+  assert.equal(getImport(db, live.id)?.state, 'running');
+});
+
+test('old rows with several dead running imports: claim fails them all and leaves exactly one running', async () => {
+  const db = await freshDb();
+  const a = recordImport(db, 'p', 'markdown', new Date(Date.now() - 2000), 999999);
+  const b = recordImport(db, 'p', 'markdown', new Date(Date.now() - 1000), null);
+  const r = claimImport(db, 'p', 'markdown', new Date());
+  assert.equal(r.reused, false);
+  assert.equal(getImport(db, a.id)?.state, 'failed');
+  assert.equal(getImport(db, b.id)?.state, 'failed');
+  assert.deepEqual(listImports(db, 'p').filter((i) => i.state === 'running').map((i) => i.id), [r.row.id]);
+  assert.equal(claimImport(db, 'p', 'markdown', new Date()).reused, true);
+});
+
+/** A claimer in its own process: opens the database and says `ready`, claims at the moment it is sent, prints what it got, lives on until its stdin ends. */
+const claimer = (path: string) => `import { openDb } from ${JSON.stringify(new URL('../src/db.ts', import.meta.url).href)};
+import { claimImport } from ${JSON.stringify(new URL('../src/storage.ts', import.meta.url).href)};
+const db = openDb(${JSON.stringify(path)});
+console.log('ready');
+process.stdin.once('data', (start) => {
+  while (Date.now() < Number(start)); // all claim at the same moment
+  try { console.log('reused=' + claimImport(db, 'p', 'jira', new Date()).reused); } catch (e) { console.log('error=' + e.message); }
+});`;
+
+test('processes claiming one import at the same moment: exactly one starts it, the rest reuse it, none fails', { timeout: 60_000 }, async () => {
+  for (let round = 1; round <= 3; round++) {
+    const dir = await mkdtemp(join(tmpdir(), 'lr-'));
+    const path = join(dir, 'lamproom.db');
+    const db = openDb(path); // the database exists before any claim, as the app made it: the round races the claim, not the first open
+    const kids = Array.from({ length: 8 }, () => {
+      const c = spawn(process.execPath, ['--input-type=module', '-e', claimer(path)], { stdio: ['pipe', 'pipe', 'inherit'] });
+      const lines = createInterface({ input: c.stdout })[Symbol.asyncIterator]();
+      return { c, closed: new Promise((r) => c.on('close', r)), line: async () => (await lines.next()).value as string | undefined };
+    });
+    try {
+      assert.deepEqual(await Promise.all(kids.map((k) => k.line())), Array(8).fill('ready'), `round ${round}`);
+      const start = Date.now() + 100;
+      for (const k of kids) k.c.stdin.write(`${start}\n`);
+      const got = (await Promise.all(kids.map((k) => k.line()))).sort();
+      assert.deepEqual(got, ['reused=false', ...Array(7).fill('reused=true')], `round ${round}`);
+      assert.equal(listImports(db, 'p').filter((i) => i.state === 'running').length, 1, `round ${round}`);
+    } finally {
+      for (const k of kids) k.c.stdin.end(); // the winner holds the claim until every claimer has answered
+      await Promise.all(kids.map((k) => k.closed));
+    }
+  }
+});
+
 test('findRunningImport returns the single running row for a (project, source) pair', async () => {
   const db = await freshDb();
   assert.equal(findRunningImport(db, 'p', 'jira'), undefined);
-  const r1 = recordImport(db, 'p', 'jira', new Date());
+  const r1 = recordImport(db, 'p', 'jira', new Date(), null);
   assert.equal(findRunningImport(db, 'p', 'jira')?.id, r1.id);
   // other project / source do not collide
   assert.equal(findRunningImport(db, 'p', 'github'), undefined);
