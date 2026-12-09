@@ -38,6 +38,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#SDLC flow]]
 - [[#Command line]]
 - [[#App pages]]
+- [[#Deferred fixes review]]
 
 ## Run flow engine
 
@@ -576,3 +577,49 @@ Problems in the app's pages, and the routes behind them, that no one feature own
 2. **At 1280 px the run log shows only its first tab.** With the runs list and the side panel open, the log's tab strip shrinks to about 55 px beside its filter chips and scrolls sideways, so only the first tab shows; at 1900 px all four show. The strip's styles (`.lg-tabs`, `app/flows/flows.css`) predate `fix/deferred-batches-1-3`. Let the tabs wrap, or keep the strip's width and let the chips give way.
 3. **An unreadable prompt file empties the flow library.** The library checks every flow, and a check reads each step's prompt file (`loadFlow`, `packages/cli/src/flow-config.ts`), so one prompt file Lamproom may not read fails the whole list: GET `/api/flows` answers a 500 with no body, the library says "GET /api/flows answered HTTP 500 with no reason", and its footer counts 0 flows. Opening that prompt fails the same way (GET `/api/prompts`, `readPrompt` in `packages/cli/src/flow-files.ts`). Both predate `fix/deferred-batches-1-3`. Wrap both routes in `withReason` (`app/api/flows/local.ts`) so a failure says why, and have the check count an unreadable prompt as a problem of its flow, as it does a missing one, instead of failing the list.
 4. **The run routes' error wrapper would also catch Next's own throws.** `withReason` (`app/api/flows/local.ts`) answers any error a run route throws as a 500 with its message, and that would include the errors Next throws to steer a request: `notFound()`, `redirect()`, and a build's prerender stopped at request data. None reaches it today: no wrapped route calls `notFound()` or `redirect()`, and `next build` runs none of them, as each takes a run's name or, like GET `/api/runs`, shares its file with a POST, which Next never prerenders. Its build log is clean (checked 2026-12-09). Before a wrapped route can meet one, call `unstable_rethrow(e)` first in the catch, imported in a way both runners accept: `next/navigation` doesn't load in the app's tests, which run in plain Node (`next` has no `exports` map), and `next/navigation.js` fails `next build` ("Could not parse module … app-router-context.js").
+
+## Deferred fixes review
+
+What Alex should look at from `fix/deferred-batches-1-3` (2026-12-08/09): the rulings Claude made on his behalf while building and reviewing it, the checks no one has run, and what is worth knowing about how it was checked. Remove an item once it is reviewed or done. Rulings marked *(handoff)* are explained in full in [[Deferred Fixes Handoff#Calls made without asking]].
+
+### Rulings to review
+
+Each says what was decided, why, and what it costs if wrong, in the order they were made.
+
+1. **Task 23 stops only `lr-run-flow`'s own process, not its process tree, on every platform** *(handoff)*. The plan's constraints say a tree on Windows stops through `killTree`, but the point was to let a `git worktree add` it waits on finish. If wrong: on Windows, a start that goes quiet leaves its git or Docker child to finish on its own.
+2. **Task 22 gave Task 2's new stop call, for an OpenCode server still starting, the process-group stop too.** If wrong: a stop while OpenCode's server starts would leave that server's background children running.
+3. **Task 14: a `###` under a `##` that has its own text stays part of that task's body** *(handoff)*. The triage said to read `###` headings as tasks, but that would turn sections like *Notes* into tasks. If wrong: such a `###` task isn't split out; nothing is lost.
+4. **Task 2's Windows TEMP/TMP test fix went in with Task 5**, which edited the same test file for lint. If wrong: only that test's isolation on Windows.
+5. **From Task 4 on, each commit's co-author line names the model that wrote it**; Tasks 1–3 keep Opus 5.5, as history was not rewritten. If wrong: mixed attribution lines, cosmetic.
+6. **Lint keeps `argsIgnorePattern: '^_'`**, the repo's convention for parameters a stub must accept; the alternative is a `void` line per parameter. If wrong: lint lets any `_arg` through.
+7. **Task 9 removes `host.json` on the two early refusals without checking that it still holds this run's pid.** The plan asked for the check, but the run lock is held by this pid before the pin, so nothing else can have written it. If wrong: a refused run could delete another process's `host.json`, which needs a second process inside the lock.
+8. **Task 14: a `##` with no text but an id block (`{#id …}`) stays a task, and its `###` headings are tasks too** *(handoff)*. Dropping it would lose a board item and leave `parent=` pointing at nothing; the documented epic shape has no `###` and is unaffected. If wrong: a group heading someone tagged with an id shows up as an empty task, visible and deletable on the board.
+9. **Task 17's removal of the `data-open:`/`data-closed:` styles was reverted whole** *(handoff)*. They were in use: shadcn's variants match Radix's `data-state`. The entry that called them dead was removed as wrong, not as fixed. If wrong: nothing visible.
+10. **Task 21: the server's signal hook stops clones, then, if it is the only listener, removes itself and sends the signal again** *(handoff)*, so it never swallows Ctrl+C. If wrong: Ctrl+C on `pnpm dev` leaves a clone running, or a quit during startup leaves the server running.
+11. **Task 22: one shared registry for the process groups that must end with the server**: host agent CLIs and clones (`endWithProcess` and `endChildren`, `packages/adapters/src/exec/terminate.ts`). Only the server hooks SIGINT and SIGTERM, and `lr-run-flow` is never registered, as runs outlive the server. If wrong: a second registry appears, or a model-listing CLI is missed on Ctrl+C.
+12. **The handoff's Runs line says "on macOS and Linux"**, against the plan's wording, so the user guide's source stays true on Windows. If wrong: one slightly longer line.
+13. **Task 23's partial fix on Windows was accepted** *(handoff)*: the Deferred Work row now covers only the Windows remainder. If wrong: Windows users read a narrower promise than they get.
+14. **Task 23's tests wait up to 10 s instead of 3 s** *(handoff)*, because starting a process took up to 8 s under the full suite; both tests still fail against the old code. If wrong: a failing run takes 7 s longer.
+15. **The final review's 14 "drop" verdicts were accepted**: style, report-only, hidden by the exit hook, older than the branch, or harmless. If wrong: a small style or test-coverage gap stays.
+16. **The 14 items the final review declined to judge were taken as older than the branch or outside its tasks**; one, no time limit on the app's requests, was recorded ([[#App pages]] item 1). If wrong: an older gap stays unrecorded.
+17. **One round of fixes took all 22 findings of the final review**, two of them recorded instead (a quick retry picking up a worktree still being made, and a group heading with only an HTML comment), with the documentation pass and both browser findings (run routes say why they failed; the 1280 px tab strip, recorded). If wrong: a wider round to re-review.
+18. **The re-review's five small items and the "0 flows" finding went into one last commit with no further review round**: comments, wording and Deferred Work rows. If wrong: one small commit landed unreviewed.
+19. **`unstable_rethrow` was left out of the run routes' error wrapper** ([[#App pages]] item 4). A real `next build` showed no error, and neither import spelling works in both the app's tests and the build. If wrong: a later run route that calls `notFound()` or `redirect()`, or gets prerendered, answers a 500 instead of Next's own response.
+20. **The OpenCode model-listing bug found at the finish was fixed on this branch, not only recorded** *(handoff)*. Batch 1 is about a test suite that tells the truth, and the bug was real in the app; the fix had its own review. If wrong: one more small change outside the plan.
+21. **The OpenCode event stream's same weak link was recorded, not fixed** ([[#Run flow rough edges]]). OpenCode answers `/event` at once, so the window is tiny. If wrong: a stop in that instant waits up to five minutes.
+22. **The browser checks were written into the handoff by Claude alone** (`3c5ba03`, docs only, not reviewed), because the handoff said two fixes had not been seen in a browser when they had. If wrong: a wording slip in the record.
+
+### Checks no one has run
+
+1. **Windows, for Tasks 21–23**: clones and agent CLIs in process groups of their own, the server's signal hook, and a start the page gives up on. [[#How to check a Windows fix]] says how.
+2. **Ctrl+C in a real terminal with the real agent CLIs.** The checks sent SIGINT to the dev server's process group, with stand-ins for `gh` and `opencode`.
+3. **Quitting the desktop app while a clone runs.**
+4. **The tooltip's and the sheet's exit animations.** A headless browser has no hover, and a sheet's close was not seen.
+5. **Task 21's stop tried on `dev` for comparison**, to see the clone left running there.
+
+### Worth knowing
+
+- **The real `gh` ran once during the browser checks**, because the stand-in wasn't executable: `gh repo clone acme/widgets`, a repo that doesn't exist, so it only looked it up and failed. The same checks fetched OpenRouter's public model list, with no key, and stopped their knowledge-build runs before any AI step.
+- **Bugs older than the branch were recorded, not fixed**: the entries listed under [[Deferred Fixes Handoff#Left for later]], an unreadable prompt file emptying the flow library among them.
+- **The local triage note** (`docs/Lamproom/Deferred Work Triage.md`, uncommitted) still lists batches 1–3 as to do.
+- **The build's working folder is gone.** Its log, briefs and reports were deleted at the finish, as the process requires; the rulings above are the complete list from that log.

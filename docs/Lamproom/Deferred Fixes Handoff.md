@@ -12,7 +12,8 @@ running without you knowing. The plan is `docs/superpowers/plans/2026-12-08-defe
 
 This note is the record of what changed, written for the user guide that will come later: each fix as a person using
 Lamproom meets it, the calls made without asking, and how each was checked. Each fixed entry is gone from
-[[Deferred Work]]; what is left of an entry is still there.
+[[Deferred Work]]; what is left of an entry is still there. Every ruling made on Alex's behalf, the checks no one has
+run and what is worth knowing about the checks are listed for review in [[Deferred Work#Deferred fixes review]].
 
 ## What changed for you
 
@@ -188,3 +189,4 @@ Entries of [[Deferred Work]] this branch rewrote or added:
 - [[Deferred Work#App pages]]: *An unreadable prompt file empties the flow library* (added) (final re-review).
 - [[Deferred Work#App pages]]: *The run routes' error wrapper would also catch Next's own throws* (added) (final re-review).
 - [[Deferred Work#Run flow rough edges]]: *Stopping an OpenCode step can be lost while its event stream connects* (added) (finish).
+- [[Deferred Work#Deferred fixes review]]: the rulings to review, the checks no one has run, and what is worth knowing (added) (finish).
