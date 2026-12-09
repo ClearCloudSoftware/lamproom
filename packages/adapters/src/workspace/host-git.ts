@@ -71,14 +71,14 @@ const NO_HOOKS = process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hook
  * `refused` without running git when there is none it may use. Submodules are left alone: a box can replace theirs.
  * Hooks never run: `core.hooksPath` points at an empty path, because a repo that keeps its hooks in its work tree
  * (husky's `.husky/_`) keeps them where a box can write (see Deferred Work, "Lamproom's own git calls run no hooks").
- * `args` start with the subcommand; `buffer`: stdout as bytes.
+ * `args` start with the subcommand; `buffer`: stdout as bytes; `env`: more variables for this call only (`GIT_INDEX_FILE`).
  * `commit` with nothing staged prints a full status, which goes into submodules whatever the command line says (a
  * committed `.gitmodules` `ignore = none` wins, `--no-status` does not stop it): check something is staged first.
  */
 // ponytail: GIT_WORK_TREE is a path; a box swapping a folder for a link while git runs makes git read files elsewhere, never run config from there.
-export function hostGit(repoRoot: string, cwd: string, args: string[], opts?: { maxBuffer?: number }): SpawnSyncReturns<string> | { refused: string };
-export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; buffer: true }): SpawnSyncReturns<Buffer> | { refused: string };
-export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; buffer?: true } = {}): SpawnSyncReturns<string | Buffer> | { refused: string } {
+export function hostGit(repoRoot: string, cwd: string, args: string[], opts?: { maxBuffer?: number; env?: Record<string, string> }): SpawnSyncReturns<string> | { refused: string };
+export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; env?: Record<string, string>; buffer: true }): SpawnSyncReturns<Buffer> | { refused: string };
+export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; env?: Record<string, string>; buffer?: true } = {}): SpawnSyncReturns<string | Buffer> | { refused: string } {
   if (args[0]?.startsWith('-')) throw new Error(`hostGit: start with the subcommand, not ${args[0]}`); // so the submodule option lands after it
   const dirs = repoGitDirs(repoRoot, cwd);
   if ('error' in dirs) return { refused: dirs.error };
@@ -87,7 +87,7 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
   const subArgs = sub === 'status' || sub === 'diff' ? [sub, '--ignore-submodules=all', ...rest] : args;
   return spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', ...subArgs], {
     cwd,
-    env: { ...process.env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree },
+    env: { ...process.env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree, ...opts.env },
     encoding: opts.buffer ? 'buffer' : 'utf8',
     windowsHide: true,
     ...(opts.maxBuffer && { maxBuffer: opts.maxBuffer }),

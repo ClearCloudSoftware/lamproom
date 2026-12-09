@@ -3,8 +3,8 @@
  * the base branch, a task branch's commits and diffs, landing it, and removing it. Agents never run git here;
  * every command is one a person could type, and the pages show it.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { hostGit, repoGitDirs, TASK_ID, worktreeWorkspace } from '@lamproom/adapters';
 import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
@@ -378,4 +378,39 @@ export async function removeWorkspace(root: string, lockSub: string, id: string,
   } catch (e) {
     return { ok: false, code: 1, error: (e as Error).message };
   }
+}
+
+/**
+ * The files in `folder` as a git tree, for getting back what a step broke: `git restore --source=<tree> -- <file>`.
+ * Tracked and untracked files go in; ignored ones, `.lamproom` and `exclude` (paths below `folder`) do not. It
+ * works in its own index file, `index` (copied from the real one the first time, so git hashes only what changed),
+ * and writes a tree and its blobs, no commit and no ref: the real index, the stash and the refs stay as they were,
+ * and git's gc prunes the unreferenced objects after `gc.pruneExpire` (two weeks by default). Hooks never run
+ * (`hostGit`). `undefined`: `folder` is in no git repo.
+ */
+// ponytail: spawnSync blocks the host while git walks the tree for untracked files; use an async spawn if launches stall.
+export function snapshot(repoPath: string, folder: string, index: string, exclude: string[]): { tree: string } | { error: string } | undefined {
+  const dirs = repoGitDirs(repoPath, folder);
+  if ('error' in dirs) return dirs.noRepo ? undefined : { error: dirs.error };
+  const env = { GIT_INDEX_FILE: resolve(index) }; // absolute: git runs in `folder`, not where the caller is
+  const run = (args: string[], opts: { env?: Record<string, string> } = { env }): { error: string } | { out: string } => {
+    const r = hostGit(repoPath, folder, args, { maxBuffer: 64 * 1024 * 1024, ...opts });
+    if ('refused' in r) return { error: r.refused };
+    return r.error || r.status !== 0 ? { error: (r.stderr || r.error?.message || `git ${args[0]} failed`).trim() } : { out: r.stdout };
+  };
+  if (!existsSync(env.GIT_INDEX_FILE)) {
+    const real = run(['rev-parse', '--git-path', 'index'], {}); // the real index: no GIT_INDEX_FILE for this call
+    if ('error' in real) return real;
+    try {
+      copyFileSync(resolve(folder, real.out.trim()), env.GIT_INDEX_FILE);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return { error: (e as Error).message }; // no index yet: start empty
+    }
+  }
+  // pathspecs use / on every OS
+  const skip = ['.lamproom', ...exclude].map((p) => `:(exclude)${p.split(sep).join('/')}`);
+  const added = run(['add', '-A', '--', '.', ...skip]);
+  if ('error' in added) return added;
+  const tree = run(['write-tree']);
+  return 'error' in tree ? tree : { tree: tree.out.trim() };
 }

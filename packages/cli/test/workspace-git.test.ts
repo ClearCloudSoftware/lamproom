@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeWorkspace } from '@lamproom/adapters';
-import { diffOf, dryRun, land, listWorkspaces, openRepo, preview, removeWorkspace, review, updateFromBase } from '../src/workspace-git.ts';
+import { diffOf, dryRun, land, listWorkspaces, openRepo, preview, removeWorkspace, review, snapshot, updateFromBase } from '../src/workspace-git.ts';
 import type { Repo } from '../src/workspace-git.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -247,4 +247,53 @@ test('landing runs no hook: a post-merge hook that would write a marker does not
   assert.ok(done.ok, JSON.stringify(done));
   assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'Land t1');
   assert.equal(existsSync(marker), false);
+});
+
+test('snapshot records tracked and untracked files as a tree; git restore brings them back; the real index, stash and refs stay as they were', (t) => {
+  const { base, root } = setup();
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  writeFileSync(join(root, 'a.txt'), 'edited\n');
+  writeFileSync(join(root, 'new.txt'), 'fresh\n');
+  const before = { status: git(root, 'status', '--porcelain'), refs: git(root, 'for-each-ref'), index: readFileSync(join(root, '.git', 'index')) };
+  const snap = snapshot(root, root, join(base, 'snap.index'), []);
+  assert.ok(snap && 'tree' in snap, JSON.stringify(snap));
+  assert.match(snap.tree, /^[0-9a-f]{40,64}$/);
+  assert.equal(git(root, 'status', '--porcelain'), before.status);
+  assert.equal(git(root, 'for-each-ref'), before.refs);
+  assert.deepEqual(readFileSync(join(root, '.git', 'index')), before.index);
+  assert.equal(git(root, 'stash', 'list'), '');
+  git(root, 'checkout', '--', 'a.txt');
+  rmSync(join(root, 'new.txt'));
+  git(root, 'restore', `--source=${snap.tree}`, '--', 'a.txt', 'new.txt');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'edited\n');
+  assert.equal(readFileSync(join(root, 'new.txt'), 'utf8'), 'fresh\n');
+  // a second snapshot reuses the index file and sees what changed since
+  writeFileSync(join(root, 'later.txt'), 'x\n');
+  const again = snapshot(root, root, join(base, 'snap.index'), []);
+  assert.ok(again && 'tree' in again);
+  assert.match(git(root, 'ls-tree', '-r', '--name-only', again.tree), /later\.txt/);
+});
+
+test('snapshot leaves out ignored files, .lamproom and the paths it is told to exclude', (t) => {
+  const { base, root } = setup();
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  writeFileSync(join(root, '.gitignore'), '.env\n');
+  writeFileSync(join(root, '.env'), 'SECRET=1\n');
+  mkdirSync(join(root, '.lamproom'));
+  writeFileSync(join(root, '.lamproom', 'x.md'), 'x');
+  mkdirSync(join(root, 'out', 'runs'), { recursive: true });
+  writeFileSync(join(root, 'kept.txt'), 'k');
+  const own = join(root, 'out', 'runs', 'snapshot.index');
+  snapshot(root, root, own, [join('out', 'runs')]); // makes the index file in the repo; the next one must not take it in
+  const snap = snapshot(root, root, own, [join('out', 'runs')]);
+  assert.ok(snap && 'tree' in snap, JSON.stringify(snap));
+  const files = git(root, 'ls-tree', '-r', '--name-only', snap.tree).split('\n');
+  assert.ok(files.includes('kept.txt') && files.includes('a.txt'));
+  assert.deepEqual(files.filter((f) => /^\.env$|^\.lamproom|^out\//.test(f)), []);
+});
+
+test('snapshot of a folder outside git is undefined', (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-wsg-nogit-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  assert.equal(snapshot(base, base, join(base, 'snap.index'), []), undefined);
 });

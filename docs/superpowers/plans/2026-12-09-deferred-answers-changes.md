@@ -53,3 +53,7 @@ When a run ends (a pause too), Lamproom copies its artifacts into the run's own 
 ## C4
 
 When a run that picked up your answers fails and you press **Retry**, it carries on with the answers you already gave instead of asking again, and takes the note you type with it. The agent starts that retry afresh, with your answers as notes, rather than continuing the session that failed. If its earlier session is gone, the step starts over with your answers in the same way.
+
+## C5
+
+Lamproom can now record every file in a project folder, new ones too but not ignored ones, as a git snapshot without touching your staged changes, stash or branches. This is the building block for the snapshot taken before each agent step.
