@@ -104,7 +104,7 @@ test('a start that goes quiet is stopped, and what it waits on finishes', { time
 
 test('a start whose process cannot be spawned says why at once, without waiting out the quiet limit', { timeout: 30_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-start-fail-'));
-  // A folder that isn't there fails the spawn itself, as EAGAIN or ENOMEM would.
+  // A folder that isn't there makes the spawn emit 'error' (ENOENT) and no 'exit', as EAGAIN would.
   const r = await launch([], join(dir, 'gone'), undefined, join(dir, 'out.log'), /^-- run folder/m, 60_000, true);
   assert.ok('said' in r, JSON.stringify(r));
   assert.equal(r.code, null);

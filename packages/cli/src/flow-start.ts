@@ -81,7 +81,9 @@ export async function launch(args: string[], cwd: string, dataDir: string | unde
   let exited: number | null | undefined;
   let unstarted: string | undefined;
   child.on('exit', (code) => (exited = code));
-  child.on('error', (e) => (unstarted = e.message)); // it never started (EAGAIN, ENOMEM): no 'exit' follows
+  // It never started (ENOENT, EAGAIN): no 'exit' follows. Node throws some failures (ENOMEM) from spawn() instead; that
+  // rejects this call, and the app's run routes answer with its message.
+  child.on('error', (e) => (unstarted = e.message));
   const output = () => readFileSync(log).subarray(from);
   // Not Date.now(): a clock set forward would end a healthy start, and so would a laptop's sleep (performance.now()
   // stands still in sleep on macOS and Linux).
