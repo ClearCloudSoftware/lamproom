@@ -339,7 +339,7 @@ export interface ProjectView extends Project {
   problems: string[];
   runs: Partial<Record<RunStatus, number>>;
   weekSpendUsd: number;
-  /** What its runs started this calendar month have spent, against its monthly cap (`budget.ts`). */
+  /** What its runs spent this calendar month, each step run's cost in the month it was spent, against its monthly cap (`budget.ts`). */
   monthSpendUsd: number;
   /** Its latest repo analysis as it stands, read from `analysis.run`, or null when it has none (`analysis.ts`). */
   analysed: AnalysisView | null;
