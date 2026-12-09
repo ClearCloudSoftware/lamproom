@@ -159,3 +159,41 @@ test('a folder outside the repo, a repo whose .git is a file, and a folder in no
   git(join(plain, 'sub'), 'init', '-q');
   assert.deepEqual(repoGitDirs(plain, join(plain, 'sub')), { error: planted(join(plain, 'sub'), plain) });
 });
+
+// Shell-script hooks cannot run on Windows (no `#!/bin/sh`), so the hooks-off cases would pass there without proving anything.
+const hookTest = process.platform === 'win32' ? test.skip : test;
+
+/** A hook in `dir` that writes `marker` and fails, so a hook that runs shows twice: the marker, and a refused command. */
+function failingHook(dir: string, name: string, marker: string) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+}
+
+/** `commit` of a staged file through hostGit, in a repo that has an identity and no signing. */
+function stagedCommit(r: string) {
+  git(r, 'config', 'user.name', 't');
+  git(r, 'config', 'user.email', 't@t');
+  git(r, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(join(r, 'b.txt'), 'b\n');
+  git(r, 'add', 'b.txt');
+  return hostGit(r, r, ['commit', '-q', '-m', 'x']);
+}
+
+hookTest('hostGit runs no hook: a failing pre-commit in the git dir does not stop a commit', (t) => {
+  const s = setup(t);
+  failingHook(join(s.r, '.git', 'hooks'), 'pre-commit', s.marker);
+  const r = stagedCommit(s.r);
+  assert.ok(!('refused' in r));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(s.marker), false);
+});
+
+hookTest("hostGit runs no hook from the repo's own core.hooksPath in the work tree, as husky sets it up", (t) => {
+  const s = setup(t);
+  failingHook(join(s.r, '.husky', '_'), 'pre-commit', s.marker);
+  git(s.r, 'config', 'core.hooksPath', '.husky/_');
+  const r = stagedCommit(s.r);
+  assert.ok(!('refused' in r));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(s.marker), false);
+});

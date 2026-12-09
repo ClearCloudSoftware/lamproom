@@ -91,3 +91,13 @@ test("a worktree whose .git a box rewrote is refused, not picked up or cleaned w
   await assert.rejects(ws.create({ id: 't1' }), { message: planted });
   await assert.rejects(ws.destroy({ id: 't1' }), /does not point back/); // git's own check
 });
+
+// A shell-script hook cannot run on Windows, so there the test would pass without proving anything.
+test('adding a worktree runs no hook: a post-checkout hook that would write a marker does not run', { skip: process.platform === 'win32' }, async () => {
+  const r = repo();
+  const marker = join(r, '..', `HOOK-RAN-${Date.now()}`);
+  writeFileSync(join(r, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+  const h = await worktreeWorkspace(r).create({ id: 't1' });
+  assert.equal(git(h.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'lr/task-t1');
+  assert.equal(existsSync(marker), false);
+});

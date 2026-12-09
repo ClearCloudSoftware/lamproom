@@ -102,30 +102,49 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
 test("a commit git refuses is answered with git's reason, and the file stays uncommitted", () => {
   const data = temp();
   const lib = flows();
-  const hook = (r: string) => {
-    writeFileSync(join(r, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho refused by hook\nexit 1\n');
-    chmodSync(join(r, '.git', 'hooks', 'pre-commit'), 0o755);
+  // Git's refusal is provoked by signing: a signing program that prints `says` and fails. Hooks no longer run.
+  const refuse = (r: string, says: string) => {
+    const program = join(r, '.git', 'signer.sh');
+    writeFileSync(program, `#!/bin/sh\n${says}\nexit 1\n`);
+    chmodSync(program, 0o755);
+    git(r, 'config', 'commit.gpgsign', 'true');
+    git(r, 'config', 'gpg.program', program);
   };
   const r = repo();
   const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r }));
-  hook(r);
+  refuse(r, 'echo signer says no >&2');
   const saved = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm test' }));
-  assert.match(saved.notCommitted ?? '', /refused by hook/);
+  assert.match(saved.notCommitted ?? '', /signer says no/);
   assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'check_command: pnpm test\n'); // saved, not committed
   assert.ok(repoProblems({ repoPath: r, baseBranch: 'main' }).includes(NOT_COMMITTED));
   // Creating says it too.
   const r2 = repo();
-  hook(r2);
-  assert.match(value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: r2, checkCommand: 'make' })).notCommitted ?? '', /refused by hook/);
-  // A chatty hook: its last 2000 characters, marked as cut.
-  writeFileSync(join(r, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nyes chatty | head -n 1000\necho refused by hook\nexit 1\n');
+  refuse(r2, 'echo signer says no >&2');
+  assert.match(value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: r2, checkCommand: 'make' })).notCommitted ?? '', /signer says no/);
+  // A chatty signer: git's last 2000 characters, marked as cut.
+  refuse(r, `echo ${'x'.repeat(3000)} >&2`);
   const chatty = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm build' })).notCommitted ?? '';
   assert.equal(chatty.length, 2001);
-  assert.match(chatty, /^….*\nrefused by hook$/s);
+  assert.match(chatty, /^…x+\n.*\n.*$/s);
   // Once git accepts it, there is nothing to say.
-  rmSync(join(r, '.git', 'hooks', 'pre-commit'));
+  git(r, 'config', 'commit.gpgsign', 'false');
   assert.equal('notCommitted' in value(updateProject(data, lib, p.id, { checkCommand: 'pnpm lint' })), false);
   assert.equal('notCommitted' in value(updateProject(data, lib, p.id, { name: 'Api 2' })), false); // nothing to commit
+});
+
+test("a failing pre-commit hook does not stop a save: Lamproom's own commits run no hooks", () => {
+  const data = temp();
+  const lib = flows();
+  const r = repo();
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r }));
+  const marker = join(r, '..', `HOOK-RAN-${Date.now()}`);
+  const hook = join(r, '.git', 'hooks', 'pre-commit');
+  writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
+  chmodSync(hook, 0o755);
+  const saved = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm test' }));
+  assert.equal('notCommitted' in saved, false);
+  assert.equal(existsSync(marker), false);
+  assert.equal(git(r, 'status', '--porcelain', '--', '.lamproom.yaml').stdout, ''); // committed
 });
 
 test("removing a project removes its imported tasks and import history, not another project's", () => {

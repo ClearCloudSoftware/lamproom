@@ -151,8 +151,8 @@ const REASON_MAX = 2000; // characters of git's reason a save answers with
 /**
  * Commits `.lamproom.yaml` alone, as Lamproom just wrote it, when the base branch is checked out: a task worktree is
  * cut from that branch's last commit, so its runs see the check command and limits only once they are committed. On
- * another branch the file stays uncommitted and `repoProblems` says so. Returns git's reason when git refuses (a hook,
- * signing, no user name), cut to its last `REASON_MAX` characters: the file stays uncommitted then too.
+ * another branch the file stays uncommitted and `repoProblems` says so. Returns git's reason when git refuses
+ * (signing, no user name), cut to its last `REASON_MAX` characters: the file stays uncommitted then too.
  */
 function commitProjectFile(repo: string, base: string | null): string | undefined {
   const st = base && currentBranch(repo) === base ? gitOut(repo, 'status', '--porcelain=v1', '--untracked-files=normal', '--', PROJECT_FILE) : undefined;
@@ -164,7 +164,7 @@ function commitProjectFile(repo: string, base: string | null): string | undefine
     if ('refused' in r) return r.refused;
     if (r.status === 0) return undefined;
     const why = r.stderr?.trim() || r.stdout?.trim() || r.error?.message || `git ${args[0]} failed`;
-    return why.length > REASON_MAX ? `…${why.slice(-REASON_MAX)}` : why; // a chatty hook's last words say why it refused
+    return why.length > REASON_MAX ? `…${why.slice(-REASON_MAX)}` : why; // a chatty signing program's last words say why it refused
   };
   return run('add', '--', PROJECT_FILE) ?? run('commit', '-q', '-m', `${verb} ${PROJECT_FILE}, Lamproom's project settings`, '--', PROJECT_FILE);
 }

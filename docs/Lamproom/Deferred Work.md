@@ -232,15 +232,6 @@ When a flow allows one of a plugin's tools by name, and that tool writes files, 
 
 **Claude's pick: a.** Whoever wrote the flow already said yes. More: [[#Isolation enforcement]].
 My Pick:  a
-### 19. An agent could plant a git hook that runs on your real machine
-
-When Lamproom commits by itself (landing a task, saving project settings), git runs the repo's hooks. Some repos keep their hooks inside the project folder; husky does. An agent in a sandbox could write a hook there, and it would then run on your machine, outside the sandbox.
-
-- **a.** Turn hooks off for Lamproom's own commits.
-- **b.** Leave it.
-
-**Claude's pick: a.** The cost: a repo's pre-commit formatting won't run when Lamproom lands work, but the flow's own checks have run by then. More: [[#Isolation enforcement]].
-My Pick:  a but document this so we can revisit later
 ### 21. On Windows, every new project starts out unable to run
 
 New projects start at Normal trust. Normal needs a sandbox, and Lamproom can't run sandboxes on Windows yet, so a new project refuses to run until you switch it to Trusted.
@@ -359,7 +350,7 @@ From [[Isolation Enforcement Handoff]] (merged into dev 6b3d3a6).
 
 - **No scan for a planted `.git` after a run.** A `.git` a box planted or rewrote stays on disk, and git you run in that folder uses it and runs its config (a shell prompt that runs `git status`, an IDE's git extension, a `git commit` you type). Lamproom refuses such a folder, but it does not remove the `.git` or warn after a run. Build a scan after each run that warns about such entries.
 - **An agent can change the check that judges its next run.** A run in a task workspace reads `.lamproom.yaml` from the workspace, as the run starts (`flow-run.ts`, the second `loadFlow`, and `projectLimits(config.folder)`). Its agents may edit and commit that copy, so a later run of the same workspace uses their check command and sandbox limits; landing also carries the edit into the base branch, where a person sees it in the diff. Trust, network and budget are safe: they are on the project record. Read the file from the project's repo, at the base branch's commit, instead (found 2026-12-08).
-- **Lamproom's own commits run the repo's hooks.** Landing and the commit of `.lamproom.yaml` go through `hostGit`, which runs hooks because they live in the git dir a box can't write. A repo with `core.hooksPath` in its work tree (husky's `.husky/_`) keeps them where a run without a task workspace writes, so a hook a box planted would run on this machine at the next landing or settings save. Turn hooks off for Lamproom's own commits (`core.hooksPath` pointing at an empty folder, set in `hostGit`); it changes landing too, so it waits for Alex (found 2026-12-08).
+- **Lamproom's own git calls run no hooks.** Since 2026-12-09 `hostGit` sets `core.hooksPath` to an empty path (`packages/adapters/src/workspace/host-git.ts`, `NO_HOOKS`). A repo's pre-commit formatting, commit-msg checks (commitlint) and post-merge steps do not run when Lamproom lands a task, updates a workspace from its base branch, adds a worktree, or commits `.lamproom.yaml`; the flow's own checks have run by then. Git LFS's hooks (locks) stop too; its filters do not. Why: a repo that keeps its hooks in its work tree (husky's `.husky/_`) keeps them where a box can write, so a hook a box planted would run on this machine. Alex chose this on 2026-12-09 and wants it revisited later. Three ways to revisit: (1) point `core.hooksPath` at `<git dir>/hooks` instead of nowhere, which runs only hooks a person installed in the git dir (read-only to a box) and still ignores husky's work-tree `.husky/_`; (2) run hooks for Trusted projects only; (3) a per-project setting.
 - **Untrusted projects can't run on macOS.** They need Docker with gVisor's `runsc` runtime, which Docker Desktop doesn't offer. So `isolationFor` refuses them, and the doctor says "not available on macOS". This fails closed. Ways forward: a Docker that has `runsc`, such as a Colima VM with gVisor installed (Lamproom finds `runsc` in any Docker through `docker info`); a Linux host; or a VM-per-container runtime as a new ExecHost. Alex decided 2026-12-06 to keep refusing for now.
 
 The review's deferred findings, lower priority. Its full list is in the ledger.

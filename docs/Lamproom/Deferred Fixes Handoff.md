@@ -41,7 +41,7 @@ run and what is worth knowing about the checks are listed for review in [[Deferr
 
 ### Projects
 
-- When git refuses to commit `.lamproom.yaml` (a hook, signing, no user name), the save shows git's reason, cut to its last 2,000 characters when a hook says more, on the page where you saved (project settings, the analysis proposals, the new-project wizard, `pnpm lr-project`).
+- When git refuses to commit `.lamproom.yaml` (signing, no user name), the save shows git's reason, cut to its last 2,000 characters when it says more, on the page where you saved (project settings, the analysis proposals, the new-project wizard, `pnpm lr-project`).
 - Removing a project also removes its imported tasks and import history.
 - Quitting Lamproom, or stopping `pnpm dev`, now also stops a clone that is still running.
 
@@ -158,7 +158,7 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
   - The model, Jira and run log tabs move with the arrow keys, Home and End.
   - Dropdowns and dialogs animate in and out; a sheet's overlay animates in.
   - `/inbox`: a parked card and the counts, a card hiding at once, the *needs an answer* title, number answers 0 and 2.5, a blank optional answer, and Dismiss.
-  - The *not committed* notice (a git hook's refusal) on General, the sandbox settings, accepting an analysis and the wizard's finish; it survives a re-render.
+  - The *not committed* notice (git's refusal: signing, no user name) on General, the sandbox settings, accepting an analysis and the wizard's finish; it survives a re-render.
   - SIGINT to the dev server's process group (what Ctrl+C sends) ended a stand-in `gh` clone, a stand-in `opencode` model listing and what they started, within 1 second.
   - After the final review's fixes: a failed answer on `/inbox` shows its reason (a permission error naming the file), and the prompt editor shows the file's text once a failed load recovers, keeping a typed draft.
   - Not seen: a tooltip's animation (a headless browser has no hover), a sheet's exit animation, and Task 21's stop tried on `dev` for comparison.

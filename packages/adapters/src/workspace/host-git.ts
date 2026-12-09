@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
 export type GitDirs = { gitDir: string; workTree: string } | { error: string; noRepo?: true };
@@ -61,10 +62,16 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   }
 }
 
+/** Where git looks for hooks: nowhere. `-c` outranks the repo's own `core.hooksPath`. */
+// ponytail: a folder never created, so no hook file is there; a same-user process could create it. Plain /dev/null on win32 would rely on how Git for Windows reads it.
+const NO_HOOKS = process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hooks') : '/dev/null';
+
 /**
  * `git <args>` in `cwd`, in the repo at `repoRoot`, with the git dir `repoGitDirs` found, never one git discovers;
  * `refused` without running git when there is none it may use. Submodules are left alone: a box can replace theirs.
- * The repo's own hooks still run, from its read-only git dir. `args` start with the subcommand; `buffer`: stdout as bytes.
+ * Hooks never run: `core.hooksPath` points at an empty path, because a repo that keeps its hooks in its work tree
+ * (husky's `.husky/_`) keeps them where a box can write (see Deferred Work, "Lamproom's own git calls run no hooks").
+ * `args` start with the subcommand; `buffer`: stdout as bytes.
  * `commit` with nothing staged prints a full status, which goes into submodules whatever the command line says (a
  * committed `.gitmodules` `ignore = none` wins, `--no-status` does not stop it): check something is staged first.
  */
@@ -78,7 +85,7 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
   // The config only sets a default, which a .gitmodules the box wrote overrides (`ignore = none`); the option does not.
   const [sub, ...rest] = args;
   const subArgs = sub === 'status' || sub === 'diff' ? [sub, '--ignore-submodules=all', ...rest] : args;
-  return spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', ...subArgs], {
+  return spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', ...subArgs], {
     cwd,
     env: { ...process.env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree },
     encoding: opts.buffer ? 'buffer' : 'utf8',

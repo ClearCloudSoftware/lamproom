@@ -233,3 +233,18 @@ test("a squash whose changes cancel out is not committed: git's status after a f
   assert.equal(existsSync(marker), false);
   assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'lib', 'nothing was committed');
 });
+
+// A shell-script hook cannot run on Windows, so there the test would pass without proving anything.
+test('landing runs no hook: a post-merge hook that would write a marker does not run', { skip: process.platform === 'win32' }, async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await worktreeWorkspace(s.root).create({ id: 't1' });
+  s.commit(join(s.root, '.lamproom', 'worktrees', 'task-t1'), 'b.txt', 'b\n', 'branch edit');
+  const marker = join(s.base, 'HOOK-RAN');
+  const hook = join(s.root, '.git', 'hooks', 'post-merge');
+  writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+  const done = land(s.root, 't1', 'merge', 'Land t1', s.runs, s.data);
+  assert.ok(done.ok, JSON.stringify(done));
+  assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'Land t1');
+  assert.equal(existsSync(marker), false);
+});
