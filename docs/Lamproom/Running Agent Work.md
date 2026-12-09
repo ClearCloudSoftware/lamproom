@@ -73,7 +73,7 @@ The doctor first works out what your setup needs, from what Lamproom already kno
 
 - **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and a Claude token (`CLAUDE_CODE_OAUTH_TOKEN`, or one saved in Settings → Agents). An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
 - **The trust a new project gets.** What only that would need is a warning.
-- **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped.
+- **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped. In a project in draft mode, a flow with an AI step needs only OpenRouter, with OpenCode to reach it, since draft mode runs every AI step there; it needs neither Claude Code nor Ollama.
 
 Then it runs 16 checks, each through the function the runs or the Settings pages already use, each with a 30-second timeout:
 
