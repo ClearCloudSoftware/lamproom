@@ -587,6 +587,7 @@ Known limits:
 - **`LAMPROOM_DATA_DIR` and `LAMPROOM_FLOWS_DIR` resolve from the repo root**, as in `lr-doctor` and `lr-run-flow`, while `LAMPROOM_RUNS_DIR` resolves from where pnpm ran. A relative data folder given in a subfolder points into the repo root.
 - **`projects.json` has another writer.** `lr-project add`, `set` and `remove` read, change and rewrite it, with no lock, while the app's scheduler may do the same. The list of writers at `projects.ts:71` doesn't name them. A `set` that races a knowledge build can be lost after it printed success.
 - **`remove` sees only the runs in the folder it reads**, as the app's **Remove** does. A run in a folder `LAMPROOM_RUNS_DIR` names doesn't stop the removal.
+- **The app and the commands can disagree on the runs folder.** The app reads `<its working folder>/runs` (`runsDir()` in `app/api/flows/local.ts`), the commands read `runs/` in Lamproom's own folder (`defaultRunsDir`). They are the same only while the server starts at the repo root, as `pnpm dev` and the desktop app do. Fix: `runsDir()` uses `defaultRunsDir(process.cwd())`. Until then, a run the app starts in a folder other than Lamproom's own `runs/` prints the `LAMPROOM_RUNS_DIR` warning in its start log, though the app does read that folder.
 - **Suggested commands quote paths for POSIX shells.** A path with a space prints in single quotes, as in `lr-run-flow`'s own hint. cmd.exe doesn't understand single quotes, so on Windows you quote such a path yourself.
 
 Minor findings from the branch's final review (2026-12-08), left for later:

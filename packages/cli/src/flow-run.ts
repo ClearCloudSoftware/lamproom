@@ -338,7 +338,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
     print(`-- run folder ${shown}`);
-    if (process.env.LAMPROOM_RUNS_DIR && runsDir !== OWN_RUNS) print(`-- warning: LAMPROOM_RUNS_DIR puts this run in ${runsDir}: the app lists it and counts its spend only if it reads that folder too, and the project budget here counts only the runs in it`);
+    if (process.env.LAMPROOM_RUNS_DIR && resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR) !== OWN_RUNS) print(`-- warning: LAMPROOM_RUNS_DIR puts this run in ${runsDir}: the app lists it and counts its spend only if it reads that folder too, and the project budget here counts only the runs in it`);
     print(isolated!.line);
     capped!.lines.forEach((l) => print(l));
     if (limitsLine) print(limitsLine);

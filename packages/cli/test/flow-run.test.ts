@@ -2050,6 +2050,7 @@ test('a named runs folder gets a warning line: the app counts only its own', asy
   } finally {
     delete process.env.LAMPROOM_RUNS_DIR;
   }
+  assert.equal(own.out.some((l) => l.startsWith('-- warning: LAMPROOM_RUNS_DIR')), false, own.out.join('\n'));
 });
 
 test('printed commands quote a path with a space', async () => {
