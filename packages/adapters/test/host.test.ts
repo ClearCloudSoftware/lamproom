@@ -187,8 +187,10 @@ describe('hostExecHost', { skip: process.platform === 'win32' && 'needs sh, slee
   }
 
   test("a host CLI's background command ends when the CLI is stopped", async (t) => {
-    const { child, bg } = await cli(t, 'wait');
-    terminate(child, 200, true);
+    // The CLI ignores SIGTERM, so it doesn't exit, and its SIGKILL comes only after 5 s: within 2 s, only the stop's
+    // SIGTERM to the whole group can have ended the sleep.
+    const { child, bg } = await cli(t, "trap '' TERM; wait");
+    terminate(child, 5000, true);
     await within2s(() => !alive(bg), 'the background sleep is still running');
   });
 

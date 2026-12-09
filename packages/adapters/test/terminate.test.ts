@@ -68,35 +68,53 @@ test('on Windows a group stop is still taskkill /T', async (t) => {
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /**
  * A node process that calls `endChildrenOnSignals()`, tracks a detached shell whose `sleep 30` is in its group, and
- * prints that sleep's pid. `next` stands in for Next's own SIGTERM handler: it exits 143.
+ * prints the shell's pid (its group's id) and that sleep's. With `next`, a SIGTERM handler of its own stands in for
+ * Next's: it prints `handled` and would exit only after 5 s, and the process is killed (SIGKILL) as soon as it has
+ * printed, as `next dev` kills its server shortly after the signal. A killed process runs no exit hook, so then only
+ * the signal hook can have ended the sleep.
  */
 async function signalled(sig: NodeJS.Signals, next: boolean) {
   const script = `
     import { endChildrenOnSignals, endWithProcess } from ${JSON.stringify(new URL('../src/exec/terminate.ts', import.meta.url).href)};
     import { spawn } from 'node:child_process';
     endChildrenOnSignals();
-    ${next ? "process.on('SIGTERM', () => process.exit(143));" : ''}
+    ${next ? "process.on('SIGTERM', () => { process.stdout.write('handled\\n'); setTimeout(() => process.exit(143), 5000); });" : ''}
     const child = spawn('sh', ['-c', 'sleep 30 & echo $!; sleep 30'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
     endWithProcess(child);
-    child.stdout.on('data', (d) => process.stdout.write(d));
+    child.stdout.once('data', (d) => process.stdout.write(child.pid + ' ' + d));
     setInterval(() => {}, 1000);
   `;
   const proc = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => proc.once('close', (code, signal) => r({ code, signal })));
-  let sleeper = 0;
+  let out = '';
+  proc.stdout.on('data', (d) => (out += d));
+  /** What `re` matches in the output, once it does; fails saying `what` after 10 s. */
+  const printed = async (re: RegExp, what: string) => {
+    for (const end = Date.now() + 10_000; !re.test(out); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) assert.fail(what);
+    return re.exec(out)!;
+  };
+  let group = 0;
   try {
-    sleeper = await new Promise<number>((res, rej) => {
-      proc.stdout.once('data', (d) => res(Number(String(d).trim())));
-      proc.once('error', rej);
-      setTimeout(() => rej(new Error('the script never printed the sleep pid')), 10_000).unref();
-    });
+    const [, shell, sleep] = await printed(/^(\d+) (\d+)\n/, 'the script never printed its pids');
+    group = Number(shell);
+    const sleeper = Number(sleep);
     assert.ok(alive(sleeper));
     proc.kill(sig);
+    if (next) {
+      await printed(/^handled$/m, 'the handler never ran');
+      proc.kill('SIGKILL');
+    }
     const result = await closed;
     for (const end = Date.now() + 2000; alive(sleeper) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
     return { ...result, gone: !alive(sleeper) };
   } finally {
-    if (sleeper && alive(sleeper)) process.kill(sleeper, 'SIGKILL');
+    if (group > 0) {
+      try {
+        process.kill(-group, 'SIGKILL'); // the shell, its sleeps: the whole group, should a check have failed
+      } catch {
+        // gone already
+      }
+    }
     proc.kill('SIGKILL');
   }
 }
@@ -109,8 +127,8 @@ test('SIGTERM to a process whose only listener is the hook ends its children, th
   assert.equal(r.gone, true);
 });
 
-test('SIGTERM to a process with a handler of its own ends its children, and the handler still runs', posix, async () => {
-  const r = await signalled('SIGTERM', true);
-  assert.equal(r.code, 143);
+test('SIGTERM to a process with a slow handler of its own ends its children though it is killed before it exits, and the handler still runs', posix, async () => {
+  const r = await signalled('SIGTERM', true); // `signalled` waits for the handler's line before the SIGKILL
+  assert.equal(r.signal, 'SIGKILL'); // killed, as next dev kills its server: no exit hook ran
   assert.equal(r.gone, true);
 });

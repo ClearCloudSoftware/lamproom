@@ -344,12 +344,12 @@ test('a flow with a manual step and no one to answer is refused before it starts
   assert.deepEqual(err, ['flow.yaml: this flow has a manual step, and no one can answer here; run it in a terminal or from the runs page']);
 });
 
-test('--max-runs does not count a manual step', { timeout: 10_000 }, async () => {
+test('--max-runs does not count a manual step', { timeout: 30_000 }, async () => {
   // sign-off and lint start together once build is done; sign-off is first in line
   const { out, deps, script } = setup(MANUAL.replace('edges:\n', '  lint: { prompt: prompts/lint.md }\nedges:\n  - { from: build, to: lint }\n'));
   let seen: string[] = [];
   deps.answer = async () => {
-    for (let i = 0; i < 200 && !script.timeline.includes('start:lint'); i++) await delay(10); // the person takes a while: until lint starts, or about 2 s
+    for (let i = 0; i < 1000 && !script.timeline.includes('start:lint'); i++) await delay(10); // the person takes a while: until lint starts, or 10 s or more on a busy machine
     seen = [...script.timeline];
     return { done: 'pass', note: 'signed' };
   };
@@ -2015,8 +2015,10 @@ async function pausedNormal(t: { after: (fn: () => void) => void }) {
 
 test('a boxed run resumes in the box it started in, with Docker checked again', { timeout: 10_000 }, async (t) => {
   const s = await pausedNormal(t);
+  const before = s.out.length;
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.err.join('\n'));
   assert.deepEqual(s.fd.calls, ['notReady:lamproom:cli', 'notReady:lamproom:cli']);
+  assert.deepEqual(s.out.slice(before, before + 2), ['-- checking Docker', `-- resuming ${RUN_DIR}`]); // the resume says it checks Docker, once, first
   assert.equal(s.script.specs.at(-1)?.exec?.profile?.tier, 'container');
 });
 

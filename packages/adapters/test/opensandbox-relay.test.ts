@@ -159,7 +159,7 @@ async function tunnelled() {
 test('a shim connection in the box reaches the host broker', async () => {
   const { boxSock, broker, tunnel } = await tunnelled();
   try {
-    assert.deepEqual(await askBroker(boxSock, { questions: [q] }), { answers: { a: 'yes 1' } });
+    assert.deepEqual(await within(askBroker(boxSock, { questions: [q] }), 'the answer'), { answers: { a: 'yes 1' } });
   } finally {
     tunnel.close();
     await broker.close();
@@ -170,7 +170,7 @@ test('three requests in a row each get their answer', async () => {
   const { boxSock, broker, tunnel } = await tunnelled();
   try {
     const got = [];
-    for (let i = 0; i < 3; i++) got.push(await askBroker(boxSock, { questions: [q] }));
+    for (let i = 0; i < 3; i++) got.push(await within(askBroker(boxSock, { questions: [q] }), `answer ${i + 1}`));
     assert.deepEqual(got, [{ answers: { a: 'yes 1' } }, { answers: { a: 'yes 2' } }, { answers: { a: 'yes 3' } }]);
   } finally {
     tunnel.close();

@@ -33,14 +33,15 @@ test('a start that names no run folder in time is stopped: no run outlives it', 
 });
 
 /**
- * A stand-in for lr-run-flow in a folder of its own: it runs `code`, then writes its pid to `pid`. `start` launches it
- * with a quiet limit; `end` kills it and what it started.
+ * A stand-in for lr-run-flow in a folder of its own: it runs `code`, then writes its pid to `pid`, whole (a temp file
+ * renamed): an empty file would read as pid 0, and a signal to 0 reaches this test's own process group. `start`
+ * launches it with a quiet limit; `end` kills it and what it started.
  */
 const fake = (code: string) => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-start-fake-'));
   const script = join(dir, 'fake.mjs');
   const log = join(dir, 'out.log');
-  writeFileSync(script, `import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\n${code}\nwriteFileSync('pid', String(process.pid));\n`);
+  writeFileSync(script, `import { spawn } from 'node:child_process';\nimport { renameSync, writeFileSync } from 'node:fs';\n${code}\nwriteFileSync('pid.tmp', String(process.pid));\nrenameSync('pid.tmp', 'pid');\n`);
   const pid = () => Number(readFileSync(join(dir, 'pid'), 'utf8'));
   const start = async (quietMs: number) => {
     const started = launch([], dir, undefined, log, /^-- run folder (.+)$/m, quietMs, true, script);
@@ -57,7 +58,8 @@ const fake = (code: string) => {
   };
   const end = () => {
     try {
-      process.kill(process.platform === 'win32' ? pid() : -pid(), 'SIGKILL');
+      const p = pid();
+      if (p > 0) process.kill(process.platform === 'win32' ? p : -p, 'SIGKILL');
     } catch {
       // gone already, or never started
     }
@@ -95,6 +97,7 @@ test('a start that goes quiet is stopped, and what it waits on finishes', { time
   const r = await f.start(300);
   assert.deepEqual(r, { said: `lr-run-flow named no run folder and was stopped after 0.3 s with no new output; its output is in ${f.log}`, code: null });
   const pid = f.pid();
+  assert.ok(pid > 0, `the fake wrote no pid: ${pid}`);
   assert.ok(await until(() => !alive(pid)), `the fake (pid ${pid}) is still running`);
   assert.ok(await until(() => existsSync(join(f.dir, 'done'))), 'what the fake waited on was cut off');
 });

@@ -37,9 +37,10 @@ const flows = () => {
   writeFileSync(join(dir, 'delivery.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
   return dir;
 };
-const until = async (done: () => boolean, ms = 30_000) => {
+/** Resolves once `done()` holds; fails saying `what` after `ms`. */
+const until = async (done: () => boolean, ms = 30_000, what = 'timed out') => {
   for (const end = Date.now() + ms; !done(); ) {
-    if (Date.now() > end) assert.fail('timed out');
+    if (Date.now() > end) assert.fail(what);
     await new Promise((r) => setTimeout(r, 20));
   }
 };
@@ -167,11 +168,18 @@ test('endChildren ends a running clone and what it started', { skip: process.pla
   try {
     await until(() => existsSync(join(dir, 'gh')) && pids('gh') !== '');
     ids = [Number(pids('child')), Number(pids('gh'))];
-    assert.ok(ids.every(alive));
+    assert.ok(ids.every((p) => p > 0 && alive(p)));
     endChildren();
-    await until(() => ids.every((p) => !alive(p)), 2000);
+    await until(() => ids.every((p) => !alive(p)), 2000, 'endChildren left the clone running');
   } finally {
-    for (const p of ids) if (alive(p)) process.kill(p, 'SIGKILL');
+    // gh leads the clone's group: it and both its sleeps, should a check have failed
+    if (ids[1] > 0) {
+      try {
+        process.kill(-ids[1], 'SIGKILL');
+      } catch {
+        // gone already
+      }
+    }
     await finished(job);
   }
   assert.equal(cloneJob(job.id)!.phase, 'failed');
