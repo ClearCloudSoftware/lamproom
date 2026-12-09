@@ -29,3 +29,7 @@ The new-project wizard now finishes as soon as the clone is registered. The code
 ## B4
 
 The repo analyst now runs for $0 when you have approved a local (Ollama) model or a free OpenRouter model: it uses the first approved local one, else the first approved free one. If none is approved, it runs on Claude as before, up to its budget. A free or local run that cannot start stays stopped; it never switches to a paid model. If you set the analyst to OpenCode yourself, your choice is kept. The new-project wizard can also skip the analysis.
+
+## B5
+
+The new-project wizard's review step shows what the analysis will cost next to a checkbox, *analyse the repo after cloning*, ticked by default. If you have approved a local or free model, it says the analysis is free and names the model; if not, it says the analysis costs up to the analyst's budget and links to where you approve a free model first. Unticked, the clone skips the analysis, and the project page has an **Analyse** button. The project page and Internal steps settings say the same.

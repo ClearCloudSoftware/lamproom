@@ -101,18 +101,6 @@ My Pick: a
 
 My Pick: b
 
-### 6. Every new project spends up to 50 cents without asking
-
-When you clone a repo into a new project, an AI reads it right away. That costs up to $0.50 each time.
-
-- **a.** Keep it automatic.
-- **b.** A checkbox in the wizard, ticked by default, that shows the price.
-- **c.** Off unless you tick it.
-
-**Claude's pick: b.** You still get the analysis, but you see the price and can skip it. More: [[#Analysis agent]] (D-8).
-
-My Pick: b but if free model classes have been approved or ollama models ... it should use those if there are none approved, mention this to the user so he could first go approve free models to use and then create the project
-
 ### 7. Agents working on a task don't get the maps
 
 Lamproom builds two maps of each repo, a knowledge graph and a code index, so agents can find their way around. But most real work happens in a task's own copy of the repo (a worktree), and agents there get neither map.
@@ -355,7 +343,6 @@ From [[Analysis Agent Handoff]]. Decision numbers refer to its *Decisions open t
 The final review declined to judge these. I left each as it is.
 
 1. **Whether the analyst's skill files can be reached inside a box.** The skill folder lives in the app, outside the repo, but the run copies it into the step's temp folder (`withAsking` in `run.ts`, since `6732849`), and every box gets that folder. What is left is one real run in each tier; a draft-mode run costs $0 and needs the OpenRouter key.
-2. **The cost of an automatic analysis after every clone.** Waiting on D-8. Up to $0.50 each by default, set at `/settings/internal`. That is the mockup's design; see decision 2.
 
 ## Knowledge assets
 

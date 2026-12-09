@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { analysisAccepted } from '../../packages/cli/src/analysis.ts';
 import { appSettingsQuery, projectsQuery, startAnalysis, updateProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
+import { analysisPrice } from './settings-model.ts';
 import { NotCommitted, Warn } from './settings-pages.tsx';
 
 const small = 'text-[11px] text-muted-foreground';
@@ -60,11 +61,11 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
 
   let body;
   if (!a) {
-    const budget = app.data?.app.internal['repo-analyst'].budgetUsd;
+    const price = app.data && analysisPrice(app.data.app, p.settings.draft.value);
     body = (
       <div className="flex flex-wrap items-center gap-3">
         {again('Analyse')}
-        <span className={small}>reads the repo and proposes its check command and network hosts{budget ? `; about ${usd(budget)} at most` : ''}</span>
+        <span className={small}>reads the repo and proposes its check command and network hosts{price ? `; ${price.text}` : ''}</span>
       </div>
     );
   } else if (a.status === 'running') {

@@ -104,6 +104,9 @@ function Step({ id, view }: { id: InternalStep; view: AppView }) {
             </Link>
           </span>
         </p>
+        {id === 'repo-analyst' && (
+          <p className="m-0 font-sans text-xs text-muted-foreground">While a local or free OpenCode model is approved, the repo analyst runs on it instead of the class above. Set runs on to OpenCode to choose yourself.</p>
+        )}
         <ErrorLine error={save.error} />
         <div>
           <Button size="sm" disabled={!dirty || Object.keys(errors).length > 0 || save.isPending} onClick={() => save.mutate()}>

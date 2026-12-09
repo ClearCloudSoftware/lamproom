@@ -41,9 +41,11 @@ export interface WizardState {
   dest: 'default' | 'custom';
   custom: string;
   makeDefault: boolean;
+  /** Analyse the repo once it is cloned; ticked unless the user skips it. */
+  analyse: boolean;
   job?: string;
 }
-const FRESH: WizardState = { step: 0, reached: 0, sub: 0, dest: 'default', custom: '', makeDefault: false };
+const FRESH: WizardState = { step: 0, reached: 0, sub: 0, dest: 'default', custom: '', makeDefault: false, analyse: true };
 // ponytail: the wizard's state outlives the dialog in this module, so a clone in flight is there when it reopens; a reload forgets it
 let kept: WizardState | undefined;
 

@@ -4,7 +4,7 @@
  * checks the same rules again (`packages/cli/src/settings.ts`, `project.ts`).
  */
 import type { Limits } from '../../packages/cli/src/project.ts';
-import { type AppSettings, type From, type Knowledge, type Overrides, platformOverrides, type ProjectTypeId, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustText } from '../../packages/cli/src/settings.ts';
+import { type AppSettings, freeAnalystModel, type From, HARNESSES, type Knowledge, type Overrides, platformOverrides, type ProjectTypeId, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustText } from '../../packages/cli/src/settings.ts';
 
 export type PageId = 'overview' | 'sandbox' | 'network' | 'budget' | 'escalation' | 'memory' | 'knowledge' | 'draft';
 /** `key`: the setting the page's override switch sets; `errs`: the fields whose errors belong to it. */
@@ -188,4 +188,18 @@ export function note(d: Draft, k: SettingKey | undefined): string {
     memory: () => (v.memory ? 'on' : 'off'),
     draft: () => (v.draft ? 'on' : 'off'),
   }[k]();
+}
+
+/**
+ * What the repo analysis costs, in the words the wizard shows. Draft mode and an approved local or free model make it
+ * free (`startAnalysis` picks the same model); otherwise it is the analyst's budget, and on Claude Code `hint` asks
+ * the wizard to point at where a free model is approved.
+ */
+export function analysisPrice(app: AppSettings, draft: boolean): { text: string; free: boolean; hint?: 'approve' } {
+  if (draft) return { text: 'free, runs on the free router (draft mode)', free: true };
+  const cfg = app.internal['repo-analyst'];
+  const free = cfg.adapter === 'claude-code' ? freeAnalystModel(app.opencodeModels) : null;
+  if (free) return { text: `free, runs on ${free.id}${free.local ? ' on this machine' : ' (the provider may keep the code)'}`, free: true };
+  const text = `up to $${cfg.budgetUsd.toFixed(2)} on ${HARNESSES[cfg.adapter].name} (${cfg.class})`;
+  return cfg.adapter === 'claude-code' ? { text, free: false, hint: 'approve' } : { text, free: false };
 }
