@@ -27,6 +27,15 @@ The sections below come from the sources, which gave workspaces no screen of the
 >   - if the branch already has an open pull request, Lamproom pushes the new commits and says it **updated** that one. Only the commits go: the title and description you edited are not applied to it, so change those on GitHub;
 >   - when it works, the page links the pull request (it opens in a new tab), and the task's card on the board is marked **done** with that link. The workspace stays until the pull request merges: the Clean up step offers no Clean up button for it.
 >
+> - **A task that builds on another.** A task workspace can start from another task's branch (see [[Git Worktree Adapter]]). The new branch tracks the first task's branch. The two are a stack. Land and Update follow it:
+>   - **Land** is refused until the first task has landed: `builds on lr/task-<A>, which hasn't landed; land it first`.
+>   - Once the first task has landed, Land is refused until you update the second one: `lr/task-<A> landed; update this branch first`. A first task that landed from a pull request merged on GitHub counts too, once you pull it.
+>   - **Update**, while the first task hasn't landed, replays the second task on the first task's branch, so new commits there reach it. The second task stays on the stack.
+>   - **Update**, once the first task has landed, replays only the second task's own commits on the base, and takes it off the stack. Then it lands like any other task, and Clean up deletes its branch.
+>   - If the first task's branch is gone, Land says `lr/task-<A> is gone; update this branch first`. Update replays the whole branch on the base, which carries the first task's commits if they never landed, and takes it off the stack.
+>   - If Update hits a conflict, it undoes itself: the workspace is as it was, and the answer names the files.
+>   - **Pull request:** a pull request for the second task goes into the first task's branch while the first task's own pull request is open, so it shows only the second task's commits. Otherwise it goes into the base.
+>
 > `pnpm lr-workspace list | diff | update | land | clean` does the same from a terminal, over the same functions and checks. All the commands are in [[Running Agent Work#Command line]]. The host-side code is `packages/cli/src/workspace-git.ts`. Every action shows the git or CLI command that does the same thing. This answers [[Git Inside A Workspace]]'s open question of who merges: you do, from the Land page.
 
 ## Task detail

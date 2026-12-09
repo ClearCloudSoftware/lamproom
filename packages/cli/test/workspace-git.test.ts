@@ -1197,3 +1197,146 @@ for (const [why, stored, fromEnv] of [['saved in jira.json', 'CLIENT-SECRET-XYZ'
     assert.ok(fetchCalls[0].startsWith('https://auth.atlassian.com/'), fetchCalls[0]);
   });
 }
+
+/** Stacked tasks: `a` has a commit, `b` is cut from it (so it tracks lr/task-a) with one of its own. Git config is the test's own. */
+async function stack(t: { after: (fn: () => void) => void }) {
+  const before = Object.fromEntries(Object.keys(NO_GLOBAL_GIT).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, NO_GLOBAL_GIT);
+  const s = setup();
+  t.after(() => {
+    for (const [k, v] of Object.entries(before)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    cleanup(s);
+  });
+  const ws = worktreeWorkspace(s.root);
+  const at = (id: string) => join(s.root, '.lamproom', 'worktrees', `task-${id}`);
+  await ws.create({ id: 'a' });
+  s.commit(at('a'), 'a1.txt', 'a1\n', 'a one');
+  await ws.create({ id: 'b' }, { from: 'a' });
+  s.commit(at('b'), 'b.txt', 'b\n', 'b one');
+  const rowB = () => listWorkspaces(s.repo(), s.runs).find((r) => r.id === 'b')!;
+  const landB = () => land(s.root, 'b', 'merge', 'Land b', s.runs, s.data);
+  const upstreamB = () => spawnSync('git', ['config', '--get', 'branch.lr/task-b.merge'], { cwd: s.root, encoding: 'utf8' }).stdout.trim();
+  return { ...s, ws, at, rowB, landB, upstreamB };
+}
+
+test('a stacked task cannot land while the task it builds on has not landed', async (t) => {
+  const s = await stack(t);
+  assert.equal(s.rowB().on, 'lr/task-a');
+  const refused = s.landB();
+  assert.deepEqual(refused, { ok: false, error: "builds on lr/task-a, which hasn't landed; land it first" });
+  assert.deepEqual(dryRun(s.root, 'b', s.runs, s.data).checks!.filter((c) => !c.ok).map((c) => c.text), ["builds on lr/task-a, which hasn't landed; land it first"]);
+  assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'start');
+});
+
+test('after the task it builds on squash-lands, Update moves only the stacked task\'s own commit onto main and clears the stack; it then lands and clean up deletes it', async (t) => {
+  const s = await stack(t);
+  const a = land(s.root, 'a', 'squash', 'Land a', s.runs, s.data);
+  assert.ok(a.ok, JSON.stringify(a));
+  assert.equal(git(s.root, 'config', '--get', 'branch.lr/task-a.lamproomLanded'), git(s.root, 'rev-parse', 'HEAD'), 'the land is recorded');
+  assert.deepEqual(s.landB(), { ok: false, error: 'lr/task-a landed; update this branch first' });
+  const u = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.ok(u.ok, JSON.stringify(u));
+  assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one', 'a one is not carried again');
+  assert.equal(git(s.root, 'merge-base', 'main', 'lr/task-b'), git(s.root, 'rev-parse', 'main'));
+  assert.equal(s.upstreamB(), '', 'the stack is cleared');
+  assert.equal(s.rowB().on, undefined);
+  const b = s.landB();
+  assert.ok(b.ok, JSON.stringify(b));
+  assert.deepEqual(await removeWorkspace(s.root, '', 'b', false, s.runs), { ok: true });
+  assert.equal(git(s.root, 'branch', '--list', 'lr/task-b'), '');
+});
+
+test('a land made outside Lamproom counts too, and one that the base later edits the same lines of still counts', async (t) => {
+  const s = await stack(t);
+  // squash-merged by hand: no record in git config, so the merge check answers
+  git(s.root, 'merge', '--squash', 'lr/task-a');
+  git(s.root, 'commit', '-qm', 'a by hand');
+  assert.deepEqual(s.landB(), { ok: false, error: 'lr/task-a landed; update this branch first' });
+  // a task that changes a line, lands through Lamproom, and then the base changes that line again
+  await s.ws.create({ id: 'c' });
+  s.commit(s.at('c'), 'a.txt', 'one\nC-TWO\nthree\n', 'c two');
+  await s.ws.create({ id: 'd' }, { from: 'c' });
+  s.commit(s.at('d'), 'd.txt', 'd\n', 'd one');
+  assert.ok(land(s.root, 'c', 'squash', 'Land c', s.runs, s.data).ok);
+  s.commit(s.root, 'a.txt', 'one\nMAIN-TWO\nthree\n', 'main edits the same line');
+  assert.equal(dryRun(s.root, 'c', s.runs, s.data).ok, false, 'a merge check alone would now say c has not landed');
+  const d = land(s.root, 'd', 'merge', 'Land d', s.runs, s.data);
+  assert.deepEqual(d, { ok: false, error: 'lr/task-c landed; update this branch first' });
+  const u = updateFromBase(s.root, 'd', s.runs, s.data);
+  assert.ok(u.ok, JSON.stringify(u));
+  assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-d'), 'd one');
+});
+
+test('Update on a task whose parent has not landed brings in the parent\'s new commits and keeps the stack', async (t) => {
+  const s = await stack(t);
+  s.commit(s.at('a'), 'a2.txt', 'a2\n', 'a two');
+  assert.equal(s.rowB().behind, 0);
+  const u = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.ok(u.ok, JSON.stringify(u));
+  assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one\na two\na one');
+  assert.ok(existsSync(join(s.at('b'), 'a2.txt')));
+  assert.equal(s.upstreamB(), 'refs/heads/lr/task-a', 'still on a');
+  // a rewritten parent is followed too
+  git(s.at('a'), 'commit', '-q', '--amend', '-m', 'a two, reworded');
+  assert.ok(updateFromBase(s.root, 'b', s.runs, s.data).ok);
+  assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one\na two, reworded\na one');
+});
+
+test('when the parent branch is gone, the stacked task says so, and Update replays it on main (carrying the parent\'s commits) and clears the stack', async (t) => {
+  const s = await stack(t);
+  git(s.root, 'worktree', 'remove', '--force', s.at('a'));
+  git(s.root, 'branch', '-D', 'lr/task-a');
+  assert.equal(s.upstreamB(), 'refs/heads/lr/task-a', 'git still names the deleted branch');
+  assert.deepEqual([s.rowB().on, s.rowB().onGone], ['lr/task-a', true]);
+  assert.deepEqual(s.landB(), { ok: false, error: 'lr/task-a is gone; update this branch first' });
+  const u = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.ok(u.ok, JSON.stringify(u));
+  assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one\na one');
+  assert.equal(s.upstreamB(), '');
+  assert.equal(s.rowB().on, undefined);
+});
+
+test('a conflict during a stacked Update leaves the worktree as it was, and the stack too', async (t) => {
+  const s = await stack(t);
+  const settled = (before: string) => {
+    assert.equal(git(s.at('b'), 'rev-parse', 'HEAD'), before, 'the failed rebase was undone');
+    assert.equal(git(s.at('b'), 'status', '--porcelain'), '');
+    assert.equal(spawnSync('git', ['rev-parse', '--verify', '--quiet', 'REBASE_HEAD'], { cwd: s.at('b') }).status, 1, 'no rebase left half-way');
+    assert.equal(s.upstreamB(), 'refs/heads/lr/task-a', 'still on a');
+  };
+  // parent not landed: a new commit on a collides with b's
+  s.commit(s.at('b'), 'a.txt', 'one\nB-TWO\nthree\n', 'b edits two');
+  s.commit(s.at('a'), 'a.txt', 'one\nA-TWO\nthree\n', 'a edits two');
+  let before = git(s.at('b'), 'rev-parse', 'HEAD');
+  const u = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.deepEqual([u.ok, !u.ok && u.conflicts, !u.ok && /nothing was changed/.test(u.error)], [false, ['a.txt'], true]);
+  settled(before);
+  // parent landed: main moved the same line, so b's own commit collides with it
+  assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
+  s.commit(s.root, 'a.txt', 'one\nMAIN-TWO\nthree\n', 'main edits two');
+  before = git(s.at('b'), 'rev-parse', 'HEAD');
+  const v = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.deepEqual([v.ok, !v.ok && v.conflicts, !v.ok && /nothing was changed/.test(v.error)], [false, ['a.txt'], true]);
+  settled(before);
+});
+
+test("open PR targets the parent's branch while the parent's pull request is open, and the project's base otherwise", unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  await withEnv(NO_GLOBAL_GIT, async () => {
+    await worktreeWorkspace(s.root).create({ id: 't2' }, { from: 't1' });
+    s.commit(join(s.root, '.lamproom', 'worktrees', 'task-t2'), 'c.txt', 'c\n', 'add c');
+    const log = join(s.base, 'gh.log');
+    const create = `echo "$*" >> '${log}'; echo ${PR}`;
+    const open = (parent: string) => gh({ 'pr list * --head lr/task-t1 *': parent, 'pr list * --head lr/task-t2 *': "echo '[]'", 'pr create *': create });
+    assert.deepEqual(await s.openRaw({}, open(OWN('https://github.com/o/r/pull/3')), 't2'), { ok: true, url: PR, updated: false });
+    assert.match(readFileSync(log, 'utf8'), /^pr create --repo o\/r --base lr\/task-t1 --head lr\/task-t2 /);
+    rmSync(log);
+    // the parent has no open pull request (or only a fork's): the base
+    assert.ok((await s.openRaw({}, open("echo '[]'"), 't2')).ok);
+    assert.match(readFileSync(log, 'utf8'), /^pr create --repo o\/r --base main --head lr\/task-t2 /);
+  });
+});
