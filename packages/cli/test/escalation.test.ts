@@ -73,7 +73,7 @@ test('an ask is posted once it has waited nudgeMin, once', () =>
     assert.equal(p.body.unfurl_links, false);
     assert.equal(p.body.unfurl_media, false);
     assert.match(texts(p.body.blocks), /Scratch · run 2026-11-15T10-00-00-delivery · review/);
-    assert.match(texts(p.body.blocks), /http:\/\/localhost:3000\/runs\?run=/);
+    assert.match(texts(p.body.blocks), /http:\/\/127\.0\.0\.1:5267\/runs\?run=/);
     await escalationTick(data, runs, { now: AT + 6 * MIN, base: slack.base, log });
     assert.equal(posts(slack).length, 1);
     const e = readEscalations(data).asks[`${RUN}/1700-0`];
@@ -336,7 +336,7 @@ test('the budget is posted once at the alert and once at the cap, each month', (
     await escalationTick(data, runs, { now: now + 2 * MIN, base: slack.base, log });
     await escalationTick(data, runs, { now: now + 3 * MIN, base: slack.base, log });
     assert.equal(posts(slack).length, 2);
-    assert.match(texts(posts(slack)[1].body.blocks), /Scratch has spent \$10\.50 of its \$10\.00 for November 2026; new runs ask first, and Start anyway is on the runs page: http:\/\/localhost:3000\/runs/);
+    assert.match(texts(posts(slack)[1].body.blocks), /Scratch has spent \$10\.50 of its \$10\.00 for November 2026; new runs ask first, and Start anyway is on the runs page: http:\/\/127\.0\.0\.1:5267\/runs/);
     makeRun(runs, '2026-12-01T11-00-00-delivery', repo, { status: 'done', asks: [], costUsd: 9 });
     await escalationTick(data, runs, { now: new Date(2026, 11, 1, 12).getTime(), base: slack.base, log });
     assert.equal(posts(slack).length, 3);

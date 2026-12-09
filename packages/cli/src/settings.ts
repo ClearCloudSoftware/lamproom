@@ -194,10 +194,12 @@ export const INTERNAL_STEPS: Record<InternalStep, { name: string; text: string; 
 
 const claudeCell = (model: string, effort: Effort): Record<Harness, ClassCell | null> => ({ 'claude-code': { model, effort }, opencode: null });
 
+export const APP_PORT = 5267;
+
 export const APP_DEFAULTS: AppSettings = {
   projectsFolder: null,
   maxRuns: 4,
-  address: 'http://localhost:3000',
+  address: `http://127.0.0.1:${APP_PORT}`,
   trust: 'normal',
   budget: { capUsd: null, alertAt: 80, onLimit: 'pause' },
   escalation: { channel: '#lamproom', nudgeMin: 5 },
@@ -227,7 +229,7 @@ const CAP = 'a dollar amount above 0';
 const ALERT = 'alert at 1 to 100 percent';
 const CHANNEL = 'a Slack channel, like #billing-alerts';
 const NUDGE = '1 to 120 minutes';
-export const ADDRESS = 'a web address, like http://localhost:3000';
+export const ADDRESS = `a web address, like http://127.0.0.1:${APP_PORT}`;
 export const ADDRESS_RE = /^https?:\/\/[^\s/]+(\/\S*)?$/;
 export const MAX_RUNS = 'a whole number from 0 to 64; 0 for no limit';
 export const FOLDER = 'a folder path: absolute, or starting with ~/';

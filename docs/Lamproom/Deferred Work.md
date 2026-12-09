@@ -241,15 +241,6 @@ When Lamproom commits by itself (landing a task, saving project settings), git r
 
 **Claude's pick: a.** The cost: a repo's pre-commit formatting won't run when Lamproom lands work, but the flow's own checks have run by then. More: [[#Isolation enforcement]].
 My Pick:  a but document this so we can revisit later
-### 20. A link can open the wrong app
-
-Lamproom's default address is `http://localhost:3000`, but the server only listens on `127.0.0.1`. If another app holds port 3000, a Slack *Open in Lamproom* link can open that app instead.
-
-- **a.** Change the default to `http://127.0.0.1:3000`, and update saved settings that still hold the old default.
-- **b.** Leave it.
-
-**Claude's pick: a.** It's the address the server really uses. More: [[#Slack escalation]].
-My Pick: change the port number to an uncommon portnumber
 ### 21. On Windows, every new project starts out unable to run
 
 New projects start at Normal trust. Normal needs a sandbox, and Lamproom can't run sandboxes on Windows yet, so a new project refuses to run until you switch it to Trusted.
@@ -459,7 +450,6 @@ From [[Slack Escalation Handoff]].
 - **Two Lamproom servers on one data folder can both post.** The `globalThis` guard is per process, and each server records an ask as tried before it posts, so the other skips it for 60 s (`RETRY_MS`). A double post needs both servers' passes to read `escalations.json` before either records the ask (its read-modify-write in `update` isn't atomic), or a post that takes longer than the 60 s wait. The same holds for imports: at start each server fails every `running` import in the shared `lamproom.db`, so a second server starting mid-import ends the first one's import as failed.
 - **Answers from Slack need the server's socket.** While it reconnects, a click or a submission is delivered again by Slack on the next connection, or lost after Slack's retries.
 - **`escalations.json` keeps a secret-looking ask's prompt text for a week**, because the Slack repaint needs it. `looksSecret` knows only a few secret shapes. `askModal` still uses `stepOf` and is safe only because `escalation.ts` refuses secret asks before it builds one.
-- **The default Lamproom address is `http://localhost:3000`** (`packages/cli/src/settings.ts`), but the server listens on 127.0.0.1 only. When another app holds port 3000 over IPv6, a Slack "Open in Lamproom" link reaches that app instead. The startup link moved to 127.0.0.1 on 2026-12-08; changing this default would change saved settings, so it waits for Alex.
 - **Agents' questions in runs started without `--page`** (a terminal-only `pnpm lr-run-flow`) have no asks file and never escalate.
 
 ## Machine doctor
@@ -890,6 +880,9 @@ Each says what was decided, why, and what it costs if wrong, in the order they w
 3. **Quitting the desktop app while a clone runs.**
 4. **The tooltip's and the sheet's exit animations.** A headless browser has no hover, and a sheet's close was not seen.
 5. **Task 21's stop tried on `dev` for comparison**, to see the clone left running there.
+6. **Jira sign-in on port 5267**, after someone adds `http://127.0.0.1:5267/api/jira/auth/callback` to the Atlassian console.
+7. **That Windows reserves no range holding 5267.** Run `netsh interface ipv4 show excludedportrange protocol=tcp`.
+8. **A saved Slack address of `http://localhost:3000` or `http://127.0.0.1:3000`** (the old default) reads as `http://127.0.0.1:5267` without rewriting `settings.json`; check the Slack page shows the new address.
 
 ### Worth knowing
 

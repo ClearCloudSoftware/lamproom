@@ -105,9 +105,12 @@ export function appSettingsForRun(dataDir: string): { refused?: string; invalid?
   return l.unparsed ? { refused: l.problem } : { invalid: l.invalid };
 }
 
-/** The app's settings: the defaults, with what `settings.json` sets over them. A file that does not parse reads as the defaults, and a key that does not pass as its default alone; `appSettingsProblem` says why. */
+/** The app's settings: the defaults, with what `settings.json` sets over them. A saved address that is the old default (`http://localhost:3000` or `http://127.0.0.1:3000`) reads as the new default. A file that does not parse reads as the defaults, and a key that does not pass as its default alone; `appSettingsProblem` says why. */
 export function readAppSettings(dataDir: string): AppSettings {
-  return { ...APP_DEFAULTS, ...load(dataDir).data };
+  const s = { ...APP_DEFAULTS, ...load(dataDir).data };
+  // The old default address (port 3000) is read as the new one; the file is not rewritten, the next save of the field is.
+  if (/^http:\/\/(localhost|127\.0\.0\.1):3000\/?$/.test(s.address)) s.address = APP_DEFAULTS.address;
+  return s;
 }
 
 /** Sets the keys given over the file's own object (what it holds that Lamproom does not know stays); a key holding an object is replaced whole. 400 with the first rule broken, 409 when the file does not parse. */

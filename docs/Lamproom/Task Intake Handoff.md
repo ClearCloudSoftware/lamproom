@@ -39,7 +39,7 @@ pnpm install            # pnpm 10.23 (pinned via packageManager)
 ```powershell
 # Dev loop
 cd code\lamproom
-pnpm dev                # Next.js on http://localhost:3000
+pnpm dev                # Next.js on http://127.0.0.1:5267
 pnpm typecheck:packages # type-check the workspace packages
 pnpm test:packages      # Node's test runner, no live network
 pnpm lint
@@ -72,7 +72,7 @@ the TLS module.
    [developer.atlassian.com/console/myapps](https://developer.atlassian.com/console/myapps).
    Grant these scopes: `read:jira-work`, `read:jira-user`,
    `read:jira:agent-interface`, `search:jira:agent-interface`, `offline_access`.
-   Set the callback URL to `http://localhost:3000/api/jira/auth/callback`.
+   Set the callback URL to `http://127.0.0.1:5267/api/jira/auth/callback`. Register this exact string: Atlassian compares it whole, port and host included, so `localhost` needs its own entry.
    Copy the **Client ID** and **Client Secret**.
 
 2. **Pin the Client ID** — currently hard-coded as `ATLASSIAN_CLIENT_ID` in
@@ -80,7 +80,7 @@ the TLS module.
    not UI-settable yet.
 
 3. **Start the dev server** — `pnpm dev`. Open
-   `http://localhost:3000/settings/connections/tasks/jira`.
+   `http://127.0.0.1:5267/settings/connections/tasks/jira`.
 
 4. **Paste the Client Secret** into the "OAuth client secret" field and save.
    It writes to `data/jira.json` (mode 0600) and is never returned to the UI

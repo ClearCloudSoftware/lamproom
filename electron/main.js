@@ -27,7 +27,7 @@ const listenOn = (port) =>
         s.close(() => resolve(got));
       });
   });
-const pickPort = async () => (await listenOn(Number(process.env.LAMPROOM_PORT ?? 3210))) ?? (await listenOn(0));
+const pickPort = async () => (await listenOn(Number(process.env.LAMPROOM_PORT ?? 5267))) ?? (await listenOn(0));
 
 const fail = (message) => {
   dialog.showErrorBox('Lamproom could not start', message);

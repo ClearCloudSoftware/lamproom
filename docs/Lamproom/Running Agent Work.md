@@ -213,7 +213,7 @@ A valid flow prints `-- flow ok: 2 steps, starting at implement`. Errors print a
 
 To edit a flow on the **Flow Design** screen, follow these steps:
 
-1. Run `pnpm dev`, and then open `http://localhost:3000/flows`.
+1. Run `pnpm dev`, and then open `http://127.0.0.1:5267/flows`.
 2. In the library, select a flow, or enter a name and click **New flow**. A new file holds only `budget_usd: 0`.
 3. To draw a route, drag from a step's right edge to another step. To change its condition, click its label; an `always` route shows its label only while you have it selected. To remove the selected step or route, press `Delete`.
 4. To edit a step, select it and use the inspector. A step is an agent, a shell command or a person (**Runs**). An agent step has **Class**, **Permissions** and **Skills** groups beside its model and prompt. To edit the flow's **Budget**, **Starts at** (`entry`), `defaults` (with **Class**) and **Sandbox**, click the empty canvas.
