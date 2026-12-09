@@ -2400,6 +2400,14 @@ function spentRun(s: ReturnType<typeof setup>, name: string, usd: number) {
 }
 const OVER = 'project proj has spent $1.05 of its $1.00 for October 2026; raise its monthly cap in the project settings, or wait for November 2026';
 
+test("each step run's record carries the time its cost was spent, from the run's own clock", async () => {
+  const s = setup(CHAIN('0'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  const runs = (JSON.parse(readFileSync(join(s.runDir, 'state.json'), 'utf8')) as FlowState).runs;
+  assert.ok(runs.length > 0);
+  for (const r of runs) assert.equal(r.costAt, new Date(2026, 9, 18, 9, 5, 7).toISOString());
+});
+
 test('a project over its monthly cap refuses a new run (pause), and makes no run folder', async () => {
   const s = setup(CHAIN('0'));
   capProject(s, 1, 'pause');

@@ -1285,9 +1285,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     }
   };
   const feed = (event: FlowEvent) => {
-    const r = advance(config.flow, state, event);
+    const at = now().toISOString();
+    const r = advance(config.flow, state, event.type === 'run_ended' ? { ...event, at } : event); // the host's clock: the engine stays pure; this is the day the cost counts on
     mkdirSync(d.runDir, { recursive: true });
-    appendFileSync(join(d.runDir, 'flow.jsonl'), JSON.stringify({ at: now().toISOString(), event, commands: r.commands }) + '\n');
+    appendFileSync(join(d.runDir, 'flow.jsonl'), JSON.stringify({ at, event, commands: r.commands }) + '\n');
     state = r.state; // after the log line, so a crash never saves a transition flow.jsonl lacks
     save();
     for (const c of r.commands) act(c);

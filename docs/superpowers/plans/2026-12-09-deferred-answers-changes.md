@@ -73,3 +73,7 @@ A manual step marked **Not done** twice is now flagged to you like a check that 
 ## C9
 
 The Trusted choice on a project's settings page now says that agents run as you and that a command you allow can do anything you can, including answering Lamproom's questions. The docs say the same: only a sandbox stops an agent from answering for you, and boxed runs can't. They also state that a Trusted agent may edit `package.json` or a `Makefile` without asking, and that a plugin's tool a flow allows by name runs without asking.
+
+## D1
+
+A step's cost now counts on the day it was spent, not on the day its run started. The Costs page spreads a run that ran over several days across those days, and a project's week figure and month spend use the same days. A run from before this update, or a step with no recorded time, still counts on the day its run started.

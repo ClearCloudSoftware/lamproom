@@ -15,8 +15,8 @@ test('runs are listed newest first, and each step log is read line by line, a ha
   }
   mkdirSync(join(runs, 'not-a-run'));
   assert.deepEqual(listRuns(runs), [
-    { name: '2026-10-27T11-00-00-delivery', flow: 'delivery', status: 'paused', folder: '/repo', spentUsd: 0, inbox: 0 }, // no state, no host: it never got going
-    { name: '2026-10-27T10-00-00-delivery', flow: 'delivery', status: 'done', folder: '/repo', spentUsd: 0.75, inbox: 0 }, // a run with no reported cost adds nothing
+    { name: '2026-10-27T11-00-00-delivery', flow: 'delivery', status: 'paused', folder: '/repo', spentUsd: 0, spentByDay: {}, inbox: 0 }, // no state, no host: it never got going
+    { name: '2026-10-27T10-00-00-delivery', flow: 'delivery', status: 'done', folder: '/repo', spentUsd: 0.75, spentByDay: { '2026-10-27': 0.75 }, inbox: 0 }, // a run with no reported cost adds nothing
   ]);
 
   const dir = join(runs, '2026-10-27T10-00-00-delivery');
@@ -579,4 +579,31 @@ test('liveRuns keeps running and waiting runs and drops done, failed and paused 
   make('d-failed', 999999, 'failed');
   make('e-paused', 999999, 'running');
   assert.deepEqual(liveRuns(runs).map((r) => [r.name, r.status]).sort(), [['a-running', 'running'], ['b-waiting', 'waiting']]);
+});
+
+test('listRuns splits a run\'s spend by the local day of each record\'s costAt; a bad or missing costAt lands on the start day and never throws', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const name = '2026-10-31T12-00-00-delivery';
+  mkdirSync(join(runs, name));
+  writeFileSync(join(runs, name, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/repo' } }));
+  const at = (m: number, d: number) => new Date(2026, m, d, 12).toISOString(); // noon local: the same local day in any zone
+  writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', runs: [
+    { costUsd: 0.4, costAt: at(9, 31) }, { costUsd: 0.6, costAt: at(10, 2) }, { costUsd: 0.1 }, { costUsd: 0.2, costAt: null }, { costUsd: 0.3, costAt: 5 },
+    { costUsd: 0.05, costAt: 'soon' }, { costUsd: 0.07, costAt: { a: 1 } }, { costUsd: -1, costAt: at(10, 3) }, { costUsd: null, costAt: at(10, 3) },
+  ] }));
+  const [run] = listRuns(runs);
+  assert.deepEqual(Object.keys(run.spentByDay).sort(), ['2026-10-31', '2026-11-02']);
+  assert.equal(run.spentByDay['2026-11-02'], 0.6);
+  assert.equal(run.spentByDay['2026-10-31'].toFixed(2), '1.12');
+  assert.equal(run.spentUsd.toFixed(2), '1.72');
+});
+
+test('listRuns: a cost with no day (no costAt, a folder name with no time) stays out of every day', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  mkdirSync(join(runs, 'scratch'));
+  writeFileSync(join(runs, 'scratch', 'flow.json'), JSON.stringify({ version: 1, config: { name: 'x', folder: '/repo' } }));
+  writeFileSync(join(runs, 'scratch', 'state.json'), JSON.stringify({ status: 'done', runs: [{ costUsd: 1 }, { costUsd: 2, costAt: new Date(2026, 10, 2, 12).toISOString() }] }));
+  const [run] = listRuns(runs);
+  assert.deepEqual(run.spentByDay, { '2026-11-02': 2 });
+  assert.equal(run.spentUsd, 3);
 });

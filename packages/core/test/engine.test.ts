@@ -226,6 +226,17 @@ test('a stopped run reporting late only updates its cost', () => {
   assert.deepEqual([r.commands, r.state.runs[2].costUsd, r.state.runs[2].outcome], [[], 0.7, undefined]);
 });
 
+test('run_ended with a time records when the cost was set, a late cost updates it, and with none the record has no costAt', () => {
+  const f = flow(['a', step('b', { approval: true }), 'c'], [e('a', 'b'), e('a', 'c')]);
+  const { state } = play(f, [{ end: 'a' }, { end: 'b' }, { type: 'decide', step: 'b', decision: 'fail' }]);
+  assert.equal(state.runs[0].costAt, undefined);
+  const late = advance(f, state, { type: 'run_ended', run: 3, costUsd: 0.7, at: '2026-11-02T10:00:00.000Z' });
+  assert.deepEqual([late.state.runs[2].costUsd, late.state.runs[2].costAt], [0.7, '2026-11-02T10:00:00.000Z']);
+  const g = flow(['a'], []);
+  const ended = advance(g, play(g, []).state, { type: 'run_ended', run: 1, costUsd: 0.1, at: '2026-10-31T09:00:00.000Z' }).state;
+  assert.deepEqual([ended.runs[0].costUsd, ended.runs[0].costAt], [0.1, '2026-10-31T09:00:00.000Z']);
+});
+
 test('a step named like an object property (constructor) runs like any other', () => {
   assert.deepEqual(play(flow(['a', 'constructor'], [e('a', 'constructor')]), [{ end: 'a' }, { end: 'constructor' }]).log, ['run:a:1', 'run:constructor:1', 'end:done']);
 });

@@ -9,6 +9,7 @@ import type { Question } from '../../core/src/hitl/question.ts';
 import { hostGit } from '@lamproom/adapters';
 import { z } from 'zod';
 import { type PageAsk, QuestionsSchema } from './ask/page.ts';
+import { costTime, dayOf, startOf } from './budget.ts';
 import { isDir, isFile, readPlain } from './config.ts';
 import type { FlowConfig } from './flow-config.ts';
 import { findProject } from './isolation.ts';
@@ -21,8 +22,8 @@ import { findProject } from './isolation.ts';
 export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** The recipe version a run started on: its file's path and the version number (flow-versions.ts); absent when none was recorded. */
 export interface RunRecipe { path: string; version: number }
-/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `inbox`: the cards the run puts in the inbox (`inboxOf`). */
-export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; inbox: number; recipe?: RunRecipe }
+/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `spentByDay`: the same by the local day each cost was spent on (`'2026-12-06'`), positive sums only (`costTime`, `budget.ts`); `inbox`: the cards the run puts in the inbox (`inboxOf`). */
+export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; spentByDay: Record<string, number>; inbox: number; recipe?: RunRecipe }
 
 /** `recipe` of a run's pin, read for the pages; undefined for a run from before versions, or one whose database failed. */
 function recipeOf(pin: { config?: { yamlPath?: string }; recipe?: { version?: unknown } } | undefined): RunRecipe | undefined {
@@ -56,13 +57,21 @@ export function listRuns(runsDir: string): RunSummary[] {
     .reverse()
     .map((name) => {
       const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string; yamlPath?: string }; recipe?: { version?: unknown } } | undefined;
-      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
-      const spentUsd = (Array.isArray(state?.runs) ? state.runs : []).reduce((n, r) => n + countedCost(r?.costUsd), 0); // a box can write state.json: any shape
+      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown; costAt?: unknown }[] } | undefined;
+      const start = startOf(name);
+      let spentUsd = 0;
+      const spentByDay: Record<string, number> = {};
+      for (const r of Array.isArray(state?.runs) ? state.runs : []) { // a box can write state.json: any shape
+        const cost = countedCost(r?.costUsd);
+        const day = cost > 0 ? dayOf(costTime(r?.costAt, start)) : '';
+        spentUsd += cost;
+        if (day) spentByDay[day] = (spentByDay[day] ?? 0) + cost; // no day (a folder name with no time, no costAt) stays out of every day, as it stays out of every month
+      }
       const status = statusOf(join(runsDir, name));
       // A dismissed paused run counts 0 either way: it is not read again on every poll.
       const waiting = status === 'waiting' || (status === 'paused' && !isDismissed(join(runsDir, name))) ? inboxOf(runsDir, name) : undefined;
       const inbox = waiting ? waiting.asks.length + waiting.steps.length : 0;
-      return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, inbox, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
+      return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, spentByDay, inbox, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
     });
 }
 

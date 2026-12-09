@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { dayOf, startOf } from '../src/budget.ts';
 import type { RunSummary } from '../src/flow-logs.ts';
 import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
@@ -30,6 +31,9 @@ const flows = () => {
 };
 const NOT_COMMITTED = ".lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits";
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
+
+/** A run's spend as booked before costs carried a time: all on its start day. */
+const onStart = (name: string, usd: number) => (usd > 0 ? { [dayOf(startOf(name))]: usd } : {});
 
 test('a project is a git repo: its top folder is stored, and a path that is not one is refused with why', () => {
   const r = repo();
@@ -184,7 +188,7 @@ test('a project with a run still going is not removed; paused, ended and other r
   const data = temp();
   const r = repo();
   const p = value(createProject(data, flows(), { type: 'software', name: 'Web', repoPath: r }));
-  const run = (status: RunSummary['status'], folder = r): RunSummary => ({ name: `2026-12-08T10-00-00-${status}`, flow: 'delivery', status, folder, spentUsd: 0, inbox: 0 });
+  const run = (status: RunSummary['status'], folder = r): RunSummary => ({ name: `2026-12-08T10-00-00-${status}`, flow: 'delivery', status, folder, spentUsd: 0, spentByDay: {}, inbox: 0 });
   assert.deepEqual(removeProject(data, p.id, [run('running'), run('waiting', join(r, 'sub'))]), { ok: false, status: 409, error: '2 of its runs are still going; stop them first' });
   assert.deepEqual(removeProject(data, p.id, [run('queued')]), { ok: false, status: 409, error: '1 of its runs is still going; stop it first' });
   assert.ok(readProjects(data).some((x) => x.id === p.id));
@@ -204,7 +208,7 @@ test("a card counts the runs in the project's repo by status, and what the last 
   const r = repo();
   const p = value(createProject(data, flows(), { type: 'software', name: 'Api', repoPath: r }));
   const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
-  const run = (name: string, folder: string, status: RunSummary['status'], spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder, status, spentUsd, inbox: 0 });
+  const run = (name: string, folder: string, status: RunSummary['status'], spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder, status, spentUsd, spentByDay: onStart(name, spentUsd), inbox: 0 });
   const [view] = viewProjects([p], [
     run('2026-11-12T09-00-00-delivery', r, 'running', 1.5),
     run('2026-11-10T09-00-00-delivery', join(r, 'packages/web'), 'done', 2), // a folder inside the repo is the project's
@@ -219,7 +223,7 @@ test("the last seven days are the same seven calendar days as the Cost page's", 
   const r = repo();
   const p = value(createProject(temp(), flows(), { type: 'software', name: 'Api', repoPath: r }));
   const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
-  const run = (name: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder: r, status: 'done', spentUsd, inbox: 0 });
+  const run = (name: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder: r, status: 'done', spentUsd, spentByDay: onStart(name, spentUsd), inbox: 0 });
   const [view] = viewProjects([p], [
     run('2026-11-06T00-30-00-delivery', 1), // six calendar days ago, early: inside, though more than 6 x 24 h + 11 h ago
     run('2026-11-05T23-30-00-delivery', 10), // seven calendar days ago, late: outside, though under 168 h ago
@@ -232,7 +236,7 @@ test("a nested project's runs count only for it", () => {
   const outer = fake('outer', join(tmpdir(), 'lr-no-such', 'outer'));
   const inner = fake('inner', join(outer.repoPath, 'vendor', 'lib')); // neither folder exists
   const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
-  const runs: RunSummary[] = [{ name: '2026-11-10T09-00-00-delivery', flow: 'delivery', folder: inner.repoPath, status: 'done', spentUsd: 3, inbox: 0 }];
+  const runs: RunSummary[] = [{ name: '2026-11-10T09-00-00-delivery', flow: 'delivery', folder: inner.repoPath, status: 'done', spentUsd: 3, spentByDay: { '2026-11-10': 3 }, inbox: 0 }];
   const [o, i] = viewProjects([outer, inner], runs, temp(), APP_DEFAULTS, now);
   assert.deepEqual(o.runs, {});
   assert.equal(o.weekSpendUsd, 0);
@@ -473,7 +477,7 @@ test("a project's spend in a month: its runs started that month, its worktrees' 
   mkdirSync(inner, { recursive: true });
   const p = (id: string, repoPath: string) => ({ id, repoPath }) as Project;
   const projects = [p('outer', outer), p('inner', inner)];
-  const run = (name: string, folder: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', status: 'done', folder, spentUsd, inbox: 0 });
+  const run = (name: string, folder: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', status: 'done', folder, spentUsd, spentByDay: onStart(name, spentUsd), inbox: 0 });
   const runs = [
     run('2026-11-02T10-00-00-delivery', outer, 3),
     run('2026-11-20T09-30-00-delivery', join(outer, '.lamproom', 'worktrees', 't1'), 2),
@@ -490,13 +494,27 @@ test("a project's spend in a month: its runs started that month, its worktrees' 
   assert.equal(ownerOf(projects, temp()), undefined);
 });
 
+test('projectSpendUsd counts each day a run spent on in that day\'s month, and the week figure uses those days', () => {
+  const r = repo();
+  const data = temp();
+  const lib = flows();
+  const proj = value(createProject(data, lib, { name: 'p', repoPath: r, type: 'software' }));
+  const runs: RunSummary[] = [{ name: '2026-10-31T10-00-00-delivery', flow: 'delivery', status: 'done', folder: r, spentUsd: 1, spentByDay: { '2026-10-31': 0.4, '2026-11-02': 0.6 }, inbox: 0 }];
+  const projects = [{ id: 'p', repoPath: r }];
+  assert.equal(projectSpendUsd(runs, projects, 'p', '2026-10'), 0.4);
+  assert.equal(projectSpendUsd(runs, projects, 'p', '2026-11'), 0.6);
+  assert.equal(projectSpendUsd(runs, projects, 'p', '2026-11', runs[0].name), 0);
+  assert.equal(viewProjects([proj], runs, lib, APP_DEFAULTS, new Date(2026, 10, 3, 12).getTime())[0].weekSpendUsd, 1);
+  assert.equal(viewProjects([proj], runs, lib, APP_DEFAULTS, new Date(2026, 10, 7, 12).getTime())[0].weekSpendUsd, 0.6); // 31 Oct is out of the last seven days
+});
+
 test("a project's month spend is on its view, with a problem line at the alert and once the cap is spent", () => {
   const r = repo();
   const data = temp();
   const lib = flows();
   const proj = value(createProject(data, lib, { name: 'p', repoPath: r, type: 'software', overrides: { budget: { capUsd: 10, alertAt: 80, onLimit: 'pause' } } }));
   const now = new Date(2026, 10, 13, 12).getTime();
-  const runs = (usd: number): RunSummary[] => [{ name: '2026-11-02T10-00-00-delivery', flow: 'delivery', status: 'done', folder: r, spentUsd: usd, inbox: 0 }];
+  const runs = (usd: number): RunSummary[] => [{ name: '2026-11-02T10-00-00-delivery', flow: 'delivery', status: 'done', folder: r, spentUsd: usd, spentByDay: { '2026-11-02': usd }, inbox: 0 }];
   const view = (usd: number, onLimit: 'pause' | 'ask' = 'pause') => viewProjects([{ ...proj, overrides: { budget: { capUsd: 10, alertAt: 80, onLimit } } }], runs(usd), lib, APP_DEFAULTS, now)[0];
   assert.equal(view(9).monthSpendUsd, 9);
   assert.ok(view(9).problems.includes('spent 90% of its $10.00 for November 2026'), JSON.stringify(view(9).problems));

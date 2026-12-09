@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
-import { budgetState, dayOf, monthName, monthOf, windowDays } from './budget.ts';
+import { budgetState, monthName, monthOf, startOf, windowDays } from './budget.ts';
 import { expandHome, isDir, isFile, writeJsonFile } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
@@ -24,6 +24,8 @@ import type { KnowledgeView } from './knowledge.ts';
 import type { RunStatus, RunSummary } from './flow-logs.ts';
 import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
+
+export { startOf };
 
 /** Where the repo came from: cloned from GitHub as `owner/name`, or a folder already on this machine. */
 export type Source = { kind: 'github'; repo: string } | { kind: 'local' };
@@ -350,12 +352,6 @@ const unread = (run: string): AnalysisView => ({ run, status: 'failed', spentUsd
 /** Until a caller passes `knowledgeView`, likewise. */
 const unbuilt = (p: Project, kn: Knowledge): KnowledgeView => (!kn.graphify && !kn.serena ? { status: 'off' } : p.knowledgeBuild ? { status: 'failed', error: 'not read' } : { status: 'never' });
 
-/** A run folder's name starts with its local start time, `2026-11-12T13-32-04`. */
-export const startOf = (run: string) => {
-  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)-(\d\d)/.exec(run);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : NaN;
-};
-
 /** `path` with its links resolved, or as given when it no longer exists. */
 export const realOr = (path: string) => {
   try {
@@ -369,13 +365,17 @@ export const realOr = (path: string) => {
 export const runOwner = <P extends Pick<Project, 'repoPath'>>(projects: P[], folder: string) => ownerOf(projects, realOr(folder));
 
 /**
- * What the project `projectId`'s runs that started in `month` (`'2026-11'`, `budget.ts`) have spent, the run named
- * `except` left out. A run counts toward the innermost project holding its folder (`ownerOf`).
+ * What the project `projectId`'s runs spent in `month` (`'2026-11'`, `budget.ts`), each step run's cost in the month it
+ * was spent, the run named `except` left out. A run counts toward the innermost project holding its folder (`ownerOf`).
  */
 export function projectSpendUsd(runs: RunSummary[], projects: Pick<Project, 'id' | 'repoPath'>[], projectId: string, month: string, except?: string): number {
   return runs
-    .filter((r) => r.name !== except && monthOf(startOf(r.name)) === month && runOwner(projects, r.folder)?.id === projectId)
-    .reduce((n, r) => n + r.spentUsd, 0);
+    .flatMap((r) => {
+      if (r.name === except) return [];
+      const spent = Object.entries(r.spentByDay).reduce((n, [day, usd]) => (day.startsWith(`${month}-`) ? n + usd : n), 0);
+      return spent > 0 && runOwner(projects, r.folder)?.id === projectId ? [spent] : []; // the owner is looked up (a realpath) only for a run that spent in the month
+    })
+    .reduce((n, usd) => n + usd, 0);
 }
 
 /**
@@ -417,14 +417,14 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
  * a knowledge build (`knowledgeView`): they are passed in, because importing them here would loop back through
  * `flow-logs.ts` and `isolation.ts` to this module.
  */
-// ponytail: "this week" is the last seven calendar days, as on the Cost page, and a run's whole cost counts on the day it started (Projects OQ 11)
+// ponytail: "this week" is the last seven calendar days, as on the Cost page, and each step run's cost counts on the day it was spent
 export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt): ProjectView[] {
-  const week = new Set(windowDays(7, now));
+  const week = windowDays(7, now);
   return projects.map((p) => {
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
     const counts: ProjectView['runs'] = {};
     for (const r of mine) counts[r.status] = (counts[r.status] ?? 0) + 1;
-    const weekSpendUsd = mine.filter((r) => week.has(dayOf(startOf(r.name)))).reduce((n, r) => n + r.spentUsd, 0);
+    const weekSpendUsd = mine.reduce((n, r) => week.reduce((m, d) => m + (r.spentByDay[d] ?? 0), n), 0);
     const month = monthOf(now);
     const monthSpendUsd = projectSpendUsd(runs, projects, p.id, month);
     const resolved = resolveSettings(app, p.type, p.overrides);
