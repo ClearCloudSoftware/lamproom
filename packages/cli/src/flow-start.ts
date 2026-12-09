@@ -79,10 +79,15 @@ export async function launch(args: string[], cwd: string, dataDir: string | unde
   closeSync(out);
   child.unref();
   let exited: number | null | undefined;
+  let unstarted: string | undefined;
   child.on('exit', (code) => (exited = code));
+  child.on('error', (e) => (unstarted = e.message)); // it never started (EAGAIN, ENOMEM): no 'exit' follows
   const output = () => readFileSync(log).subarray(from);
-  for (let seen = 0, since = Date.now(); Date.now() - since < waitMs; ) {
+  // Not Date.now(): a clock set forward would end a healthy start, and so would a laptop's sleep (performance.now()
+  // stands still in sleep on macOS and Linux).
+  for (let seen = 0, since = performance.now(); performance.now() - since < waitMs; ) {
     await new Promise((r) => setTimeout(r, 150));
+    if (unstarted !== undefined) return { said: `lr-run-flow could not start: ${unstarted}`, code: null };
     const bytes = output();
     const text = bytes.toString('utf8');
     const m = ready.exec(text);
@@ -90,7 +95,7 @@ export async function launch(args: string[], cwd: string, dataDir: string | unde
     if (exited !== undefined) return { said: text.trim() || `lr-run-flow exited with ${exited}`, code: exited };
     if (bytes.length > seen) {
       seen = bytes.length;
-      since = Date.now();
+      since = performance.now();
     }
   }
   if (!stopOnTimeout) return {};

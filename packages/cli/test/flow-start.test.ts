@@ -102,6 +102,15 @@ test('a start that goes quiet is stopped, and what it waits on finishes', { time
   assert.ok(await until(() => existsSync(join(f.dir, 'done'))), 'what the fake waited on was cut off');
 });
 
+test('a start whose process cannot be spawned says why at once, without waiting out the quiet limit', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-start-fail-'));
+  // A folder that isn't there fails the spawn itself, as EAGAIN or ENOMEM would.
+  const r = await launch([], join(dir, 'gone'), undefined, join(dir, 'out.log'), /^-- run folder/m, 60_000, true);
+  assert.ok('said' in r, JSON.stringify(r));
+  assert.equal(r.code, null);
+  assert.match(r.said, /^lr-run-flow could not start: .*ENOENT/);
+});
+
 test('a run started from the page is named as soon as lr-run-flow makes its folder', { timeout: 30_000 }, async () => {
   const p = project();
   const r = await startRun(p.runs, p.flows, { flow: 'quick', folder: p.folder, task: 'do it' }, p.data);

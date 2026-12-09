@@ -210,6 +210,7 @@ test('an artifact over 4 MB is read to 4 MB and says it is cut', () => {
   mkdirSync(arts);
   writeFileSync(join(arts, 'big.md'), 'x'.repeat(ARTIFACT_MAX_BYTES + 10));
   writeFileSync(join(arts, 'exact.md'), 'y'.repeat(ARTIFACT_MAX_BYTES));
+  writeFileSync(join(arts, 'latin.md'), Buffer.alloc(2 * 1024 * 1024, 0xe9)); // Latin-1 é: not UTF-8, so each byte reads as a 3-byte U+FFFD
   const config = { name: 'delivery', folder: '/w', budgetUsd: 5, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
   writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: arts }));
   const big = readArtifact(runs, '2026-12-09T10-00-00-delivery', 'big')!;
@@ -218,6 +219,9 @@ test('an artifact over 4 MB is read to 4 MB and says it is cut', () => {
   const exact = readArtifact(runs, '2026-12-09T10-00-00-delivery', 'exact')!;
   assert.equal(exact.cut, false);
   assert.equal(exact.text.length, ARTIFACT_MAX_BYTES);
+  const latin = readArtifact(runs, '2026-12-09T10-00-00-delivery', 'latin')!; // 2 MB on disk, read whole: not cut
+  assert.equal(latin.cut, false);
+  assert.equal(latin.text.length, 2 * 1024 * 1024);
 });
 
 test("a run's cost counts only when it is a positive finite number", () => {

@@ -84,7 +84,7 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
     const resume = `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
     if (cmd === 'answer') {
       const open = openAsks(brief);
-      const stuck = brief.status === 'paused' ? `; continue it with: ${resume}, which asks its gates again` : !brief.page && brief.status !== 'done' && brief.status !== 'failed' ? '; it takes answers only in the terminal it runs in' : '';
+      const stuck = brief.status === 'paused' ? `; continue it with: ${resume}, which asks its gates and questions again` : !brief.page && brief.status !== 'done' && brief.status !== 'failed' ? '; it takes answers only in the terminal it runs in' : '';
       if (!open.length) return refused(`nothing to answer in ${name}: it is ${brief.status}${stuck}`);
       const id = pos[1];
       const ask = id === undefined ? open[0] : open.find((a) => a.id === id);

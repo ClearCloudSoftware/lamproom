@@ -148,7 +148,7 @@ test('Ctrl+C answers nothing; a run with nothing open says why', async () => {
   assert.deepEqual([quit.code, existsSync(join(dir, 'answers', '1700-0.json'))], [130, false]);
   makeRun(runs, 'r2', { pid: 999999 }); // its host is gone: paused, nothing open
   const paused = await cli(['answer', 'r2'], deps(runs));
-  assert.match(paused.err, new RegExp(`^lr-runs: nothing to answer in r2: it is paused; continue it with: pnpm lr-run-flow --resume ${join(runs, 'r2')}, which asks its gates again$`, 'm'));
+  assert.match(paused.err, new RegExp(`^lr-runs: nothing to answer in r2: it is paused; continue it with: pnpm lr-run-flow --resume ${join(runs, 'r2')}, which asks its gates and questions again$`, 'm'));
   makeRun(runs, 'r3', { page: false }); // a terminal's own run: alive, without --page
   assert.match((await cli(['answer', 'r3'], deps(runs))).err, /^lr-runs: nothing to answer in r3: it is running; it takes answers only in the terminal it runs in$/m);
 });

@@ -360,7 +360,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       opened?.lines.forEach((l) => print(l));
     } catch (e) {
       printErr(`${yaml}: sandbox: cannot start the egress proxy: ${(e as Error).message}`);
-      rmSync(hostFile, { force: true });
+      rmSync(hostFile, { force: true }); // ponytail: only this process has written it so far, so no pid check
       return 2;
     }
     return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(capped!.cap && { project: capped!.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
@@ -646,9 +646,8 @@ function takeLock(path: string): { refused: string } | { stale?: { pid: unknown;
  * and no `result`. A pid is signalled only while its process is the one the log recorded, by its start time:
  * the pid may be another process's by now. A group (a check's, or an agent's on this machine) is signalled even when
  * its shell or CLI has gone, but not on Windows: there no start time is known, and a tree kill of a reused pid would
- * end someone else's process.
+ * end someone else's process. `stopped` counts runs: a whole process group is one.
  */
-/** `stopped` counts runs: a whole process group is one. */
 export async function stopLeftovers(runDir: string, platform: NodeJS.Platform = process.platform): Promise<{ stopped: number; unsure: string[] }> {
   const targets: { pid: number; group: boolean }[] = [];
   const unsure: string[] = [];

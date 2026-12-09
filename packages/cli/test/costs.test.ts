@@ -147,8 +147,11 @@ test('spendOf: a wasted row carries the infra retry it was; a first try has none
   mkRun(runs, '2026-12-06T09-00-00-delivery', { runs: [
     { id: 1, step: 'implement', attempt: 1, costUsd: 0.5, wasted: true, error: 'rate limited' },
     { id: 2, step: 'implement', attempt: 1, costUsd: 0.25, wasted: true, error: 'rate limited', retry: 2 },
+    { id: 3, step: 'implement', attempt: 1, costUsd: 0.125, wasted: true, error: 'rate limited', retry: 'two' }, // an agent wrote it: still counted, without a label
   ] });
-  assert.deepEqual(spendOf(runs, listRuns(runs), [], 7, now).wasted.map((w) => w.retry), [undefined, 2]);
+  const s = spendOf(runs, listRuns(runs), [], 7, now);
+  assert.deepEqual(s.wasted.map((w) => w.retry), [undefined, 2, undefined]);
+  assert.equal(s.days.at(-1)?.wastedUsd, 0.875);
 });
 
 test('costView: sends the 50 costliest wasted rows and how many it left out', () => {

@@ -117,6 +117,11 @@ test("a commit git refuses is answered with git's reason, and the file stays unc
   const r2 = repo();
   hook(r2);
   assert.match(value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: r2, checkCommand: 'make' })).notCommitted ?? '', /refused by hook/);
+  // A chatty hook: its last 2000 characters, marked as cut.
+  writeFileSync(join(r, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nyes chatty | head -n 1000\necho refused by hook\nexit 1\n');
+  const chatty = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm build' })).notCommitted ?? '';
+  assert.equal(chatty.length, 2001);
+  assert.match(chatty, /^….*\nrefused by hook$/s);
   // Once git accepts it, there is nothing to say.
   rmSync(join(r, '.git', 'hooks', 'pre-commit'));
   assert.equal('notCommitted' in value(updateProject(data, lib, p.id, { checkCommand: 'pnpm lint' })), false);

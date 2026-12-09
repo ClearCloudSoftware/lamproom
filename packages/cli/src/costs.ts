@@ -22,7 +22,8 @@ export interface WastedRun { run: string; id: number; flow: string; startedAt: n
 /** `unpriced`: step runs whose `costUsd` is null (stopped before their result), counted as $0. */
 export interface Spend { days: CostDay[]; unpriced: number; wasted: WastedRun[] }
 
-const Entry = z.object({ id: z.number(), step: z.string(), attempt: z.number(), retry: z.number().optional(), wasted: z.boolean().default(false), error: z.string().optional(), costUsd: z.unknown() });
+// A `retry` that isn't a number reads as none: the record and its cost still count.
+const Entry = z.object({ id: z.number(), step: z.string(), attempt: z.number(), retry: z.number().optional().catch(undefined), wasted: z.boolean().default(false), error: z.string().optional(), costUsd: z.unknown() });
 /** A run's step-run records from its `state.json`; a malformed one is skipped, a `runs` that isn't a list is empty. */
 const entriesOf = (dir: string) => {
   const runs = (json(join(dir, 'state.json')) as { runs?: unknown } | undefined)?.runs;

@@ -24,5 +24,5 @@ test('an ask names its step: the agent heading, else the gate prompt', () => {
 
 test('parseDecimal takes plain decimals only', () => {
   assert.deepEqual(['0', '-2.5', '+3', '.5', ' 7 ', '2.'].map(parseDecimal), [0, -2.5, 3, 0.5, 7, 2]);
-  for (const bad of ['0x10', '1e3', '0b1', 'Infinity', '', '  ', '12abc']) assert.equal(parseDecimal(bad), undefined, bad);
+  for (const bad of ['0x10', '1e3', '0b1', 'Infinity', '', '  ', '12abc', '9'.repeat(400)]) assert.equal(parseDecimal(bad), undefined, bad);
 });

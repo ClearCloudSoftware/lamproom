@@ -59,7 +59,8 @@ export function listRuns(runsDir: string): RunSummary[] {
       const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
       const spentUsd = (Array.isArray(state?.runs) ? state.runs : []).reduce((n, r) => n + countedCost(r?.costUsd), 0); // a box can write state.json: any shape
       const status = statusOf(join(runsDir, name));
-      const waiting = status === 'waiting' || status === 'paused' ? inboxOf(runsDir, name) : undefined;
+      // A dismissed paused run counts 0 either way: it is not read again on every poll.
+      const waiting = status === 'waiting' || (status === 'paused' && !isDismissed(join(runsDir, name))) ? inboxOf(runsDir, name) : undefined;
       const inbox = waiting ? waiting.asks.length + waiting.steps.length : 0;
       return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, inbox, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
     });
@@ -373,10 +374,10 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
 export function readArtifact(runsDir: string, name: string, type: string): { text: string; cut: boolean } | undefined {
   const pin = pinOf(runsDir, name);
   const a = pin && artifactsOf(pin)?.find((x) => x.type === type);
-  const text = a && readPlain(a.file, ARTIFACT_MAX_BYTES + 1); // one byte more than shown: that byte is how a longer file is known
-  if (text === undefined) return undefined;
-  const bytes = Buffer.from(text);
-  return bytes.length > ARTIFACT_MAX_BYTES ? { text: bytes.subarray(0, ARTIFACT_MAX_BYTES).toString(), cut: true } : { text, cut: false };
+  if (!a) return undefined;
+  const text = readPlain(a.file, ARTIFACT_MAX_BYTES);
+  // The size on disk, not the text's: a byte that isn't UTF-8 reads as a 3-byte U+FFFD.
+  return text === undefined ? undefined : { text, cut: (lstatSync(a.file, { throwIfNoEntry: false })?.size ?? 0) > ARTIFACT_MAX_BYTES };
 }
 
 /**
