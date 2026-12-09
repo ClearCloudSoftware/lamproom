@@ -557,6 +557,7 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 7. **OpenSandbox runs' work is not committed per step.** Lamproom commits an agent step's work in a task workspace on the host, but an OpenSandbox run's work comes back as `changes.patch` when the run ends, so nothing is committed for it (`packages/cli/src/flow-run.ts`, `drive`).
 8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
 9. **A run started by hand isn't linked to its card.** A run started from **New run** in a task's workspace is not linked to the task, so the card doesn't follow it. Only Start on the card links.
+10. **A pushed task branch holds unsigned commits.** Lamproom makes each step's commit with `--no-gpg-sign`, so a signer that waits for a person can't freeze a run. A pull request opened from a task branch therefore has unsigned commits, and a repo that requires signed commits rejects it. Fixing it means signing with a key that never asks (or re-signing at push time).
 
 ## Command line
 

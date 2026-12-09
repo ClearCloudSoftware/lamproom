@@ -84,7 +84,7 @@ export function hostGitCommand(repoRoot: string, cwd: string, args: string[], en
   const [sub, ...rest] = args;
   const subArgs = sub === 'status' || sub === 'diff' ? [sub, '--ignore-submodules=all', ...rest] : args;
   return {
-    argv: ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', ...subArgs],
+    argv: ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', '-c', 'submodule.recurse=false', '-c', 'push.recurseSubmodules=no', ...subArgs],
     env: { ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }, // the pinned dirs win over a caller's env
   };
 }
@@ -114,18 +114,20 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
 }
 
 /**
- * `hostGit` without blocking the server, for a call that waits on the network (a push). `timeoutMs` ends it: `error`
- * then says so. A non-zero exit is a `status`, not an `error`; `error` is only for git not running or not finishing.
+ * `hostGit` without blocking the server, for a call that waits on the network (a push). `timeoutMs` ends the wait: `error`
+ * then says so. Only git is signalled: a transport it started (ssh, git-remote-http) can outlive the call, so the caller
+ * bounds those itself (ssh `ConnectTimeout`, `ServerAliveInterval`; `http.lowSpeedTime`). A non-zero exit is a `status`, not an `error`; `error` is only for git not running or not finishing.
  */
 export function hostGitAsync(repoRoot: string, cwd: string, args: string[], opts: { timeoutMs: number; env?: Record<string, string>; maxBuffer?: number }): Promise<{ status: number | null; stdout: string; stderr: string; error?: Error } | { refused: string }> {
   const c = hostGitCommand(repoRoot, cwd, args, opts.env);
   if ('refused' in c) return Promise.resolve(c);
   return new Promise((done) =>
     execFile('git', c.argv, { cwd, env: c.env, encoding: 'utf8', timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+      const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
       if (!e) return done({ status: 0, stdout, stderr });
       if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${opts.timeoutMs / 1000} s`) });
       if (typeof e.code === 'number') return done({ status: e.code, stdout, stderr });
+      if (e.signal) return done({ status: null, stdout, stderr }); // a death by a signal is a null status, as in spawnSync
       done({ status: null, stdout, stderr, error: e });
     }),
   );

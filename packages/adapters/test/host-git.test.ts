@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostGit, hostGitAsync, repoGitDirs } from '../src/workspace/host-git.ts';
@@ -247,6 +247,11 @@ test('hostGitAsync keeps every protection hostGit has: the pinned dirs, no hooks
   assert.equal(await run(['config', '--get', 'core.hooksPath']), process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hooks') : '/dev/null');
   assert.equal(await run(['config', '--get', 'diff.ignoreSubmodules']), 'all');
   assert.equal(await run(['config', '--get', 'status.submoduleSummary']), 'false');
+  // a submodule is never entered, whatever the person's own config says: not by a push, a checkout or a merge
+  const wants = join(s.base, 'recurse.gitconfig');
+  writeFileSync(wants, '[submodule]\n\trecurse = true\n[push]\n\trecurseSubmodules = on-demand\n');
+  assert.equal(await run(['config', '--get', 'submodule.recurse'], { GIT_CONFIG_GLOBAL: wants }), 'false');
+  assert.equal(await run(['config', '--get', 'push.recurseSubmodules'], { GIT_CONFIG_GLOBAL: wants }), 'no');
   await run(['status', '--porcelain']);
   assert.equal(existsSync(s.marker), false);
   assert.ok((await run(['var', 'GIT_AUTHOR_IDENT'], { GIT_AUTHOR_NAME: 'Zed' })).startsWith('Zed '));
@@ -264,13 +269,31 @@ test('hostGitAsync does not block, reports a non-zero exit as a status, and a ti
   assert.ok(!('refused' in bad) && bad.status !== 0 && !bad.error, JSON.stringify(bad));
   // a push whose ssh never answers
   const ssh = join(s.base, 'slow-ssh');
-  writeFileSync(ssh, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
+  const pidFile = join(s.base, 'sleeper.pid');
+  writeFileSync(ssh, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 5\n`, { mode: 0o755 });
   const started = Date.now();
   let ticks = 0;
   const timer = setInterval(() => ticks++, 20);
-  const r = await hostGitAsync(s.r, s.r, ['push', '--no-verify', 'ssh://git@localhost/x.git', 'main'], { timeoutMs: 300, env: { GIT_SSH_COMMAND: ssh } });
+  const r = await hostGitAsync(s.r, s.r, ['push', '--no-verify', 'ssh://git@localhost/x.git', 'main'], { timeoutMs: 1500, env: { GIT_SSH_COMMAND: ssh } });
   clearInterval(timer);
-  assert.ok(!('refused' in r) && r.status === null && /timed out after 0\.3 s/.test(r.error?.message ?? ''), JSON.stringify(r));
+  assert.ok(!('refused' in r) && r.status === null && /timed out after 1\.5 s/.test(r.error?.message ?? ''), JSON.stringify(r));
   assert.ok(Date.now() - started < 4000, 'it was cut off, not waited out');
   assert.ok(ticks > 5, 'the event loop kept running while git waited');
+  // Only git is signalled on a timeout: the ssh it started can outlive the call (a real push bounds it with ssh options). Stop this one.
+  if (!existsSync(pidFile)) return; // git was stopped before it started ssh (a busy machine): nothing to clean up
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+  for (let i = 0; i < 100; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  assert.fail(`the sleeper ${pid} is still alive`);
 });

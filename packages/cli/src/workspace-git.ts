@@ -11,7 +11,7 @@ import { readAppSettings } from './app-settings.ts';
 import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import type { RunStatus } from './flow-logs.ts';
-import { ghPrCreate, ghPrFind, slugOk } from './github.ts';
+import { ghPrCreate, ghPrFind, ghStatusAsync, slugOk } from './github.ts';
 import { findProject } from './isolation.ts';
 import { landMessage } from './land-message.ts';
 import { heldBy } from './lock.ts';
@@ -374,9 +374,12 @@ const scrub = (text: string) => printableLine(text.replace(/(\w+:\/\/)[^\s/]*@/g
 /** The end of what a command printed: where it says why it stopped. */
 const tail = (text: string) => scrub(text.trim().split('\n').filter(Boolean).slice(-6).join('\n'));
 
-/** `owner/repo` of a github.com remote, over https or ssh; undefined for any other host however it is spelled (`github.com.evil.example`, `evil.example/github.com/o/r`). */
+/**
+ * `owner/repo` of a github.com remote, over https or ssh (`git@github.com:o/r`, `ssh://git@github.com[:22]/o/r`,
+ * `git+ssh://…`); undefined for any other host however it is spelled (`github.com.evil.example`, `evil.example/github.com/o/r`).
+ */
 export function githubSlug(url: string): string | undefined {
-  let path = /^[\w.-]+@github\.com:([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url)?.[1]; // git@github.com:o/r.git
+  let path = /^[\w.-]+@github\.com:([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(url)?.[1]; // git@github.com:o/r.git
   if (path === undefined) {
     let u: URL;
     try {
@@ -384,15 +387,18 @@ export function githubSlug(url: string): string | undefined {
     } catch {
       return undefined;
     }
-    if ((u.protocol !== 'https:' && u.protocol !== 'ssh:') || u.hostname !== 'github.com' || u.port) return undefined;
+    const ssh = u.protocol === 'ssh:' || u.protocol === 'git+ssh:' || u.protocol === 'ssh+git:';
+    if ((u.protocol !== 'https:' && !ssh) || u.hostname.toLowerCase() !== 'github.com' || (u.port && !(ssh && u.port === '22'))) return undefined;
     path = u.pathname.replace(/^\/+/, '').replace(/\/$/, '').replace(/\.git$/, '');
   }
   return slugOk(path) ? path : undefined;
 }
 
 /**
- * The ssh command a push uses: the person's own (`GIT_SSH_COMMAND`, else the repo's `core.sshCommand`) or `ssh`, never
- * asking for a password. undefined when they use `GIT_SSH`, a program whose options Lamproom cannot add to.
+ * The ssh command a push uses: the person's own (`GIT_SSH_COMMAND`, else the repo's `core.sshCommand`) or `ssh`, with
+ * options that stop it asking for a password and bound a connection that goes quiet (the push's own limit only ends
+ * git, not the ssh it started). Appended after theirs, so an option they set wins. undefined, leaving the setting as it
+ * is, for `GIT_SSH` (a program whose options cannot be added to) and for an ssh that is not OpenSSH (plink takes no `-o`).
  */
 function sshCommand(root: string): string | undefined {
   let own = process.env.GIT_SSH_COMMAND ?? '';
@@ -400,8 +406,12 @@ function sshCommand(root: string): string | undefined {
     const c = hostGit(root, root, ['config', '--get', 'core.sshCommand']);
     own = 'refused' in c || c.status !== 0 ? '' : c.stdout.trim();
   }
-  return !own && process.env.GIT_SSH ? undefined : `${own || 'ssh'} -o BatchMode=yes`;
+  if (!own) return process.env.GIT_SSH ? undefined : `ssh ${SSH_OPTIONS}`;
+  const program = /^(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(own);
+  const name = (program?.[1] ?? program?.[2] ?? program?.[3] ?? '').split(/[\\/]/).pop()?.toLowerCase();
+  return name === 'ssh' || name === 'ssh.exe' ? `${own} ${SSH_OPTIONS}` : undefined;
 }
+const SSH_OPTIONS = '-o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15';
 
 type Opened = { ok: true; url: string; updated: boolean } | { ok: false; error: string };
 
@@ -436,30 +446,64 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   const origin = git(repo.root, 'config', '--get', 'remote.origin.url').out.trim();
   const slug = project.source.kind === 'github' ? project.source.repo : githubSlug(origin);
   if (!slug) return fail('Open PR needs a GitHub origin');
-  // The branch must not go to one repo while the pull request opens on another. A non-GitHub origin (a mirror) is left alone.
+  if (!slugOk(slug)) return fail(`${slug} is not a GitHub repository name`); // before anything is pushed
+  // The branch must not go to one repo while the pull request opens on another: not by origin's url, and not by a
+  // pushurl or a pushInsteadOf, which send the push elsewhere. A non-GitHub address (a mirror) is left alone.
   const originSlug = githubSlug(origin);
   if (originSlug && originSlug.toLowerCase() !== slug.toLowerCase()) return fail(`origin is ${originSlug}, but this project is ${slug}`);
+  const pushUrls = lines(git(repo.root, 'remote', 'get-url', '--push', '--all', 'origin').out);
+  for (const url of pushUrls) {
+    const there = githubSlug(url);
+    if (there && there.toLowerCase() !== slug.toLowerCase()) return fail(`origin pushes to ${there}, but this project is ${slug}`);
+  }
 
   const branch = row.branch;
   if (!opts.allowGithubChanges) {
-    const d = git(repo.root, 'diff', '--name-only', '-z', '--no-renames', `${repo.base}...${branch}`, '--');
-    if (!d.ok) return fail(`git diff: ${tail(d.err)}`);
-    const files = d.out.split('\0').filter((f) => f.startsWith('.github/'));
+    // Plumbing over the trees, so a submodule (gitlink) under .github/ is listed, not skipped; no rename detection, so a
+    // move out of .github/ lists its old path too.
+    const mb = git(repo.root, 'merge-base', repo.base, branch);
+    if (!mb.ok) return fail(`git merge-base: ${tail(mb.err)}`);
+    const d = git(repo.root, 'diff-tree', '-r', '--name-only', '-z', '--no-renames', mb.out.trim(), branch);
+    if (!d.ok) return fail(`git diff-tree: ${tail(d.err)}`);
+    const files = d.out.split('\0').filter((f) => f === '.github' || f.startsWith('.github/'));
     if (files.length) return fail(`${branch} changes ${files.length} file(s) under .github/, and GitHub runs workflows from the pushed branch's own files, with the repo's secrets; review them, then allow it: ${files.slice(0, 20).map(scrub).join(', ')}${files.length > 20 ? `, and ${files.length - 20} more` : ''}`);
   }
 
+  // gh must be there and signed in before anything is pushed: a push starts CI, and the pull request comes after it.
+  const login = await ghStatusAsync(gh);
+  if (login.state === 'missing') return fail('the GitHub CLI (gh) is not installed; install it, then open the pull request');
+  if (login.state === 'signed-out') return fail('gh is not signed in to github.com; run: gh auth login');
+  if (login.state === 'rejected') return fail(`GitHub refused gh's login (${login.message}); run: gh auth login`);
+  if (login.state === 'error') return fail(login.message);
+
   const ssh = sshCommand(repo.root);
   const ref = `refs/heads/${branch}`;
-  const push = await hostGitAsync(repo.root, repo.root, ['push', '--no-verify', '--force-with-lease', 'origin', `${ref}:${ref}`], {
-    env: { GIT_TERMINAL_PROMPT: '0', ...(ssh && { GIT_SSH_COMMAND: ssh }) },
+  // The lease stops a push over commits someone else pushed since this machine last looked; `--force-if-includes` also
+  // stops it when a fetch (an editor's) brought them in, unless the branch includes them (a rebase does). The branch only,
+  // never submodules (hostGitCommand's config says so for every host git call too). No prompt of any kind: an empty
+  // GIT_ASKPASS outranks core.askPass and SSH_ASKPASS in git, and GCM_INTERACTIVE keeps Git Credential Manager's window
+  // shut. A transfer that stalls is cut by git itself (low speed), as an ssh that goes quiet is by its options.
+  const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  const push = await hostGitAsync(repo.root, repo.root, ['push', '--no-verify', '--no-recurse-submodules', '--force-with-lease', '--force-if-includes', 'origin', `${ref}:${ref}`], {
+    env: {
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_ASKPASS: '',
+      GCM_INTERACTIVE: 'never',
+      ...(ssh && { GIT_SSH_COMMAND: ssh }),
+      GIT_CONFIG_COUNT: String(n + 2),
+      [`GIT_CONFIG_KEY_${n}`]: 'http.lowSpeedLimit',
+      [`GIT_CONFIG_VALUE_${n}`]: '1000',
+      [`GIT_CONFIG_KEY_${n + 1}`]: 'http.lowSpeedTime',
+      [`GIT_CONFIG_VALUE_${n + 1}`]: '30',
+    },
     timeoutMs: 120_000,
   });
   if ('refused' in push) return fail(push.refused);
   if (push.error) return fail(`git push ${push.error.message.startsWith('timed out') ? '' : 'failed: '}${push.error.message}`);
   if (push.status !== 0) {
     const text = push.stderr || push.stdout;
-    const noLogin = /terminal prompts disabled|could not read (Username|Password)|Authentication failed/i.test(text) && /^https:/i.test(origin);
-    return fail(`git push: ${tail(text) || `exited ${push.status}`}${noLogin ? '; this https remote has no saved login, run: gh auth setup-git' : ''}`);
+    const noLogin = /terminal prompts disabled|could not read (Username|Password)|Authentication failed/i.test(text) && [origin, ...pushUrls].some((u) => /^https:/i.test(u));
+    return fail(`git push: ${tail(text) || `exited ${push.status}`}${noLogin ? '; git has no login for this https remote, or GitHub refused the one it has; run: gh auth setup-git' : ''}`);
   }
 
   const found = await ghPrFind(slug, branch, gh);

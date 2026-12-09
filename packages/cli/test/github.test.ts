@@ -157,13 +157,23 @@ test('pr create: on failure the last line gh wrote, and the folder is still remo
 });
 
 test('pr find: the open pull request, none, or why gh could not say; a name that could be a flag never reaches gh', unix, async () => {
-  const list = (out: string) => fakeGh({ 'pr list --repo o/r --head lr/task-t1 --state open --json url': out });
-  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(`echo '[{"url":"${PR}"}]'`)), { ok: true, url: PR });
+  const list = (out: string) => fakeGh({ 'pr list --repo o/r --head lr/task-t1 --state open --json url,isCrossRepository': out });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(`echo '[{"url":"${PR}","isCrossRepository":false}]'`)), { ok: true, url: PR });
+  // gh matches the branch name only: a fork's pull request from a branch of the same name comes first, and is not the task's
+  const FORK = 'https://github.com/o/r/pull/99';
+  const mixed = `echo '[{"url":"${FORK}","isCrossRepository":true},{"url":"${PR}","isCrossRepository":false}]'`;
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(mixed)), { ok: true, url: PR });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(`echo '[{"url":"${FORK}","isCrossRepository":true}]'`)), { ok: true });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(`echo '[{"url":"${PR}"}]'`)), { ok: true }, 'a row that does not say it is the repo\'s own is not taken');
   assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list("echo '[]'")), { ok: true });
   assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list('echo nope')), { ok: false, error: 'gh pr list: its answer was not JSON' });
-  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(`echo '[{"url":"https://evil.example/x"}]'`)), { ok: false, error: 'gh pr list: its answer was not a github.com pull request address' });
+  assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list(`echo '[{"url":"https://evil.example/x","isCrossRepository":false}]'`)), { ok: false, error: 'gh pr list: its answer was not a github.com pull request address' });
   assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list('echo "HTTP 401: Bad credentials" >&2; exit 1')), { ok: false, error: 'gh pr list: HTTP 401: Bad credentials' });
   assert.deepEqual(await ghPrFind('o/r', 'lr/task-t1', list('exec sleep 5'), 200), { ok: false, error: 'gh pr list: timed out after 0.2 s' });
   assert.deepEqual(await ghPrFind('--web/x', 'lr/task-t1', list('exit 1')), { ok: false, error: 'not a GitHub repository name: --web/x' });
   assert.deepEqual(await ghPrCreate({ ...pr, slug: 'o' }, list('exit 1')), { ok: false, error: 'not a GitHub repository name: o' });
+  assert.deepEqual(await ghPrFind('o/..', 'lr/task-t1', list('exit 1')), { ok: false, error: 'not a GitHub repository name: o/..' });
+  // an organization's own `.github` repo is a repo like any other
+  const dot = fakeGh({ 'pr list --repo o/.github *': "echo '[]'" });
+  assert.deepEqual(await ghPrFind('o/.github', 'lr/task-t1', dot), { ok: true });
 });

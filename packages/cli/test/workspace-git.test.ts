@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -352,25 +352,49 @@ test("commitStep commits all of a worktree's work but .lamproom, even when no ex
   assert.ok('error' in nul && /null bytes/.test(nul.error), JSON.stringify(nul));
 });
 
-// Open a pull request: a bare repo is the origin, `fakeGh` is gh; nothing reaches the network or GitHub.
+// Open a pull request: a bare repo is the origin, `fakeGh` is gh; nothing reaches the network or GitHub. `open` runs
+// with no global or system git config, so a developer's own (a `core.sshCommand`, `insteadOf`, `submodule.recurse`) changes nothing.
 const unix = { skip: process.platform === 'win32' && 'needs a POSIX shell' };
 const PR = 'https://github.com/o/r/pull/7';
-const NONE = fakeGh({ 'pr list *': "echo '[]'", 'pr create *': `echo ${PR}` });
+const LOGGED_IN = { 'auth status --json hosts': `echo '${JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, host: 'github.com', login: 'me' }] } })}'` };
+/** A gh that is signed in, and answers `cases` besides. */
+const gh = (cases: Record<string, string>) => fakeGh({ ...LOGGED_IN, ...cases });
+const OWN = (url: string) => `echo '[{"url":"${url}","isCrossRepository":false}]'`;
+const NONE = gh({ 'pr list *': "echo '[]'", 'pr create *': `echo ${PR}` });
+
+/** `fn` with these variables set in this process (undefined: removed), then put back. */
+async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
+  const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  const set = (v: Record<string, string | undefined>) => {
+    for (const [k, x] of Object.entries(v)) {
+      if (x === undefined) delete process.env[k];
+      else process.env[k] = x;
+    }
+  };
+  set(vars);
+  try {
+    return await fn();
+  } finally {
+    set(before);
+  }
+}
+const NO_GLOBAL_GIT = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 
 /** `setup()` with a bare `origin`, the project's source and settings, and the workspace t1 holding one commit. */
-async function prSetup(o: { source?: 'github' | 'local'; origin?: string; overrides?: object } = {}) {
+async function prSetup(o: { source?: 'github' | 'local'; repo?: string; origin?: string; overrides?: object } = {}) {
   const s = setup();
   const bare = join(s.base, 'origin.git');
   git(s.base, 'init', '-q', '--bare', '-b', 'main', bare);
   git(s.root, 'remote', 'add', 'origin', o.origin ?? bare);
   const file = join(s.data, 'projects.json');
   const [p] = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, JSON.stringify([{ ...p, source: o.source === 'local' ? { kind: 'local' } : { kind: 'github', repo: 'o/r' }, overrides: o.overrides ?? {} }]));
+  writeFileSync(file, JSON.stringify([{ ...p, source: o.source === 'local' ? { kind: 'local' } : { kind: 'github', repo: o.repo ?? 'o/r' }, overrides: o.overrides ?? {} }]));
   const wt = (await worktreeWorkspace(s.root).create({ id: 't1' })).path;
   s.commit(wt, 'b.txt', 'b\n', 'add b');
-  const open = (opts: { allowGithubChanges?: boolean; draft?: boolean } = {}, gh = NONE, id = 't1') => openPullRequest(s.root, id, { title: 'Add b', body: 'the body', ...opts }, s.runs, s.data, gh);
+  const openRaw = (opts: { allowGithubChanges?: boolean; draft?: boolean } = {}, ghPath = NONE, id = 't1') => openPullRequest(s.root, id, { title: 'Add b', body: 'the body', ...opts }, s.runs, s.data, ghPath);
+  const open = (opts: { allowGithubChanges?: boolean; draft?: boolean } = {}, ghPath = NONE, id = 't1') => withEnv(NO_GLOBAL_GIT, () => openRaw(opts, ghPath, id));
   const remoteRef = () => git(bare, 'for-each-ref', '--format=%(objectname)', 'refs/heads/lr/task-t1');
-  return { ...s, bare, wt, open, remoteRef, tip: () => git(s.root, 'rev-parse', 'refs/heads/lr/task-t1') };
+  return { ...s, bare, wt, open, openRaw, remoteRef, tip: () => git(s.root, 'rev-parse', 'refs/heads/lr/task-t1') };
 }
 const cleanup = (s: { base: string }) => rmSync(s.base, { recursive: true, force: true });
 
@@ -383,15 +407,15 @@ test('open PR pushes the task branch and returns the pull request gh makes, a dr
   assert.equal(git(s.bare, 'for-each-ref', '--format=%(refname)').trim(), 'refs/heads/lr/task-t1', 'only that branch went up');
 });
 
-test('open PR on a branch with a pull request already open pushes the new commits and returns it with updated, never creating another (fakeGh has no pr create)', unix, async (t) => {
+test("open PR on a branch with a pull request already open pushes the new commits and returns it with updated, never creating another (fakeGh has no pr create); the push never overwrites someone else's commits", unix, async (t) => {
   const s = await prSetup();
   t.after(() => cleanup(s));
-  const open = fakeGh({ 'pr list *': `echo '[{"url":"${PR}"}]'` });
+  const open = gh({ 'pr list *': OWN(PR) });
   assert.equal((await s.open()).ok, true);
   s.commit(s.wt, 'c.txt', 'c\n', 'add c');
   assert.deepEqual(await s.open({}, open), { ok: true, url: PR, updated: true });
   assert.equal(s.remoteRef(), s.tip());
-  // Update rebases the branch onto a moved base: the push is a force, but only past what this machine saw (the lease).
+  // Update rebases the branch onto a moved base: the push is a force, but only past what this branch included.
   s.commit(s.root, 'm.txt', 'm\n', 'base moves');
   assert.equal(updateFromBase(s.root, 't1', s.runs, s.data).ok, true);
   assert.notEqual(s.remoteRef(), s.tip());
@@ -403,24 +427,41 @@ test('open PR on a branch with a pull request already open pushes the new commit
   git(other, 'checkout', '-q', 'lr/task-t1');
   s.commit(other, 'o.txt', 'o\n', 'theirs');
   git(other, 'push', '-q', 'origin', 'lr/task-t1');
+  const theirs = s.remoteRef();
   s.commit(s.wt, 'd.txt', 'd\n', 'add d');
   const stale = await s.open({}, open);
   assert.ok(!stale.ok && /^git push: /.test(stale.error) && /stale info|rejected/.test(stale.error), JSON.stringify(stale));
+  // ... and when a fetch (an editor's auto-fetch) brought their commit in, the lease alone would let the push through: it still refuses
+  git(s.root, 'fetch', '-q', 'origin');
+  const fetched = await s.open({}, open);
+  assert.ok(!fetched.ok && /^git push: /.test(fetched.error), JSON.stringify(fetched));
+  assert.equal(s.remoteRef(), theirs, 'their commit is still the branch tip on the remote');
 });
 
 test('open PR passes gh the repo, base, branch and --draft, or no --draft when asked', unix, async (t) => {
   const s = await prSetup();
   t.after(() => cleanup(s));
   const log = join(s.base, 'gh.log');
-  const gh = fakeGh({ 'pr list *': "echo '[]'", 'pr create *': `echo "$*" >> '${log}'; echo ${PR}` });
-  await s.open({}, gh);
-  await s.open({ draft: false }, gh);
+  const ghPath = gh({ 'pr list *': "echo '[]'", 'pr create *': `echo "$*" >> '${log}'; echo ${PR}` });
+  await s.open({}, ghPath);
+  await s.open({ draft: false }, ghPath);
   const [a, b] = readFileSync(log, 'utf8').trim().split('\n');
   assert.match(a, /^pr create --repo o\/r --base main --head lr\/task-t1 --title Add b --body-file \S+ --draft$/);
   assert.ok(!b.includes('--draft'));
 });
 
-test('open PR refuses a dirty workspace, a branch with nothing to land, a repo with no GitHub origin, and a gh that is missing, and says so', unix, async (t) => {
+test("open PR takes the task's own pull request, never a fork's from a branch of the same name", unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  const fork = 'https://github.com/o/r/pull/99';
+  const rows = `echo '[{"url":"${fork}","isCrossRepository":true},{"url":"${PR}","isCrossRepository":false}]'`;
+  assert.deepEqual(await s.open({}, gh({ 'pr list *': rows })), { ok: true, url: PR, updated: true });
+  // only a fork's: not the task's, so a pull request is made
+  const only = gh({ 'pr list *': `echo '[{"url":"${fork}","isCrossRepository":true}]'`, 'pr create *': `echo ${PR}` });
+  assert.deepEqual(await s.open({}, only), { ok: true, url: PR, updated: false });
+});
+
+test('open PR refuses a dirty workspace, a branch with nothing to land, a repo with no GitHub origin, and a gh that is missing or signed out, and says so', unix, async (t) => {
   const s = await prSetup();
   t.after(() => cleanup(s));
   writeFileSync(join(s.wt, 'a.txt'), 'edited\n');
@@ -432,10 +473,15 @@ test('open PR refuses a dirty workspace, a branch with nothing to land, a repo w
   assert.ok(!empty.ok && /nothing to land/.test(empty.error), JSON.stringify(empty));
   const none = await s.open({}, NONE, 'nope');
   assert.deepEqual(none, { ok: false, error: 'task nope has no workspace' });
-  assert.equal(s.remoteRef(), '', 'nothing was pushed by any of them');
-  // a missing gh: the branch is pushed, the answer is an error, and nothing throws
+  // gh missing or signed out: refused before the push, which would start CI with no way to open the pull request
   const noGh = await s.open({}, '/nonexistent/gh');
-  assert.ok(!noGh.ok && /gh pr list: .*ENOENT/.test(noGh.error), JSON.stringify(noGh));
+  assert.deepEqual(noGh, { ok: false, error: 'the GitHub CLI (gh) is not installed; install it, then open the pull request' });
+  const out = await s.open({}, fakeGh({ 'auth status --json hosts': `echo '{"hosts":{}}'; echo 'You are not logged into any GitHub hosts.' >&2` }));
+  assert.deepEqual(out, { ok: false, error: 'gh is not signed in to github.com; run: gh auth login' });
+  assert.equal(s.remoteRef(), '', 'nothing was pushed by any of them');
+  // a gh that fails after the push: the branch is up, the answer is an error, and nothing throws
+  const broken = await s.open({}, gh({ 'pr list *': 'echo "boom" >&2; exit 1' }));
+  assert.deepEqual(broken, { ok: false, error: 'gh pr list: boom' });
   // a checkout with changes on the base does not stop a pull request: it is not touched
   writeFileSync(join(s.root, 'a.txt'), 'edited on main\n');
   assert.equal((await s.open()).ok, true);
@@ -444,6 +490,11 @@ test('open PR refuses a dirty workspace, a branch with nothing to land, a repo w
   t.after(() => cleanup(l));
   assert.deepEqual(await l.open(), { ok: false, error: 'Open PR needs a GitHub origin' });
   assert.equal(l.remoteRef(), '');
+  // a source.repo that is no repo name is refused before the push
+  const bad = await prSetup({ repo: '--web/..' });
+  t.after(() => cleanup(bad));
+  assert.deepEqual(await bad.open(), { ok: false, error: '--web/.. is not a GitHub repository name' });
+  assert.equal(bad.remoteRef(), '');
 });
 
 test('open PR reads the project trust: Untrusted is refused, Trusted and Normal are not', unix, async (t) => {
@@ -472,7 +523,7 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   assert.deepEqual(await s.open({ allowGithubChanges: true }), { ok: true, url: PR, updated: false });
   assert.equal(s.remoteRef(), s.tip());
 
-  // many files, one with a control character in its name; a deletion counts too
+  // many files, one with a control character in its name
   const m = await prSetup();
   t.after(() => cleanup(m));
   mkdirSync(join(m.wt, '.github'));
@@ -486,6 +537,81 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   assert.ok(!/[\x00-\x1f]/.test(many.error), 'printable');
   assert.ok(many.error.includes('f19.yml') && !many.error.includes('f20.yml'), 'the first 20');
   assert.ok(many.error.endsWith(', and 6 more'));
+});
+
+test('open PR counts a deleted workflow, a file moved out of .github/ and a submodule under .github/ as changes there', unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  // two files already on the base, which the branch then deletes and moves out
+  mkdirSync(join(s.root, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(s.root, '.github', 'workflows', 'old.yml'), 'on: push\n');
+  writeFileSync(join(s.root, '.github', 'moved.txt'), 'm\n');
+  git(s.root, 'add', '.github');
+  git(s.root, 'commit', '-qm', 'github on the base');
+  assert.equal(updateFromBase(s.root, 't1', s.runs, s.data).ok, true);
+  git(s.wt, 'rm', '-q', '.github/workflows/old.yml');
+  git(s.wt, 'commit', '-qm', 'delete a workflow');
+  const del = await s.open();
+  assert.ok(!del.ok && del.error.includes('.github/workflows/old.yml') && /1 file\(s\)/.test(del.error), JSON.stringify(del));
+  git(s.wt, 'mv', '.github/moved.txt', 'moved.txt');
+  git(s.wt, 'commit', '-qm', 'move a file out');
+  const moved = await s.open();
+  assert.ok(!moved.ok && moved.error.includes('.github/moved.txt') && /2 file\(s\)/.test(moved.error), JSON.stringify(moved));
+  assert.equal(s.remoteRef(), '');
+
+  // a gitlink: diff skips a submodule's path, the tree listing does not
+  const g = await prSetup();
+  t.after(() => cleanup(g));
+  git(g.wt, 'update-index', '--add', '--cacheinfo', `160000,${git(g.root, 'rev-parse', 'HEAD')},.github/sub`);
+  git(g.wt, 'commit', '-qm', 'a submodule under .github');
+  mkdirSync(join(g.wt, '.github', 'sub'), { recursive: true });
+  const link = await g.open();
+  assert.ok(!link.ok && link.error.includes('.github/sub'), JSON.stringify(link));
+  assert.equal(g.remoteRef(), '');
+  assert.equal((await g.open({ allowGithubChanges: true })).ok, true);
+});
+
+test('githubSlug accepts github.com over https and ssh only, and looks at the host, not at the text', () => {
+  for (const [url, slug] of [
+    ['https://github.com/o/r', 'o/r'],
+    ['https://github.com/o/r.git', 'o/r'],
+    ['https://github.com/o/r/', 'o/r'],
+    ['https://x:TOKEN@github.com/o/r.git', 'o/r'],
+    ['git@github.com:o/r.git', 'o/r'],
+    ['git@github.com:o/r', 'o/r'],
+    ['git@GitHub.com:o/r', 'o/r'],
+    ['ssh://git@github.com/o/r', 'o/r'],
+    ['ssh://git@github.com/o/r.git', 'o/r'],
+    ['ssh://git@github.com:22/o/r', 'o/r'],
+    ['ssh://git@GITHUB.COM/o/r', 'o/r'],
+    ['git+ssh://git@github.com/o/r.git', 'o/r'],
+    ['https://github.com/o/my.repo-2.git', 'o/my.repo-2'],
+    ['https://github.com/octo-org/.github', 'octo-org/.github'],
+    ['git@github.com:octo-org/.github.git', 'octo-org/.github'],
+  ] as const) assert.equal(githubSlug(url), slug, url);
+  for (const url of [
+    'https://github.com.evil.example/o/r',
+    'https://evil.example/github.com/o/r',
+    'https://github.com@evil.example/o/r',
+    'https://evil.example/o/r?x=github.com/o/r',
+    'git@github.com.evil.example:o/r.git',
+    'git@evil.example:github.com/o/r.git',
+    'git+ssh://git@github.com.evil.example/o/r',
+    'git+ssh://git@evil.example/github.com/o/r',
+    'ssh://git@github.com:2222/o/r',
+    'http://github.com/o/r',
+    'git://github.com/o/r',
+    'file:///github.com/o/r',
+    'https://github.com:8443/o/r',
+    'https://github.com/o',
+    'https://github.com/o/r/extra',
+    'https://github.com/-o/r',
+    'https://github.com/o/%2e%2e',
+    'https://github.com/o/..',
+    'https://github.com/o/.',
+    '/srv/git/github.com/o/r.git',
+    '',
+  ]) assert.equal(githubSlug(url), undefined, url);
 });
 
 test("open PR refuses a GitHub origin that is not the project's own repo, before any push; the same repo in another case is fine", unix, async (t) => {
@@ -502,77 +628,54 @@ test("open PR refuses a GitHub origin that is not the project's own repo, before
   assert.equal(c.remoteRef(), c.tip());
 });
 
-test('githubSlug accepts github.com over https and ssh only, and looks at the host, not at the text', () => {
-  for (const [url, slug] of [
-    ['https://github.com/o/r', 'o/r'],
-    ['https://github.com/o/r.git', 'o/r'],
-    ['https://github.com/o/r/', 'o/r'],
-    ['https://x:TOKEN@github.com/o/r.git', 'o/r'],
-    ['git@github.com:o/r.git', 'o/r'],
-    ['git@github.com:o/r', 'o/r'],
-    ['ssh://git@github.com/o/r', 'o/r'],
-    ['ssh://git@github.com/o/r.git', 'o/r'],
-    ['https://github.com/o/my.repo-2.git', 'o/my.repo-2'],
-  ] as const) assert.equal(githubSlug(url), slug, url);
-  for (const url of [
-    'https://github.com.evil.example/o/r',
-    'https://evil.example/github.com/o/r',
-    'https://github.com@evil.example/o/r',
-    'https://evil.example/o/r?x=github.com/o/r',
-    'git@github.com.evil.example:o/r.git',
-    'git@evil.example:github.com/o/r.git',
-    'http://github.com/o/r',
-    'git://github.com/o/r',
-    'file:///github.com/o/r',
-    'https://github.com:8443/o/r',
-    'https://github.com/o',
-    'https://github.com/o/r/extra',
-    'https://github.com/-o/r',
-    'https://github.com/o/%2e%2e',
-    '/srv/git/github.com/o/r.git',
-    '',
-  ]) assert.equal(githubSlug(url), undefined, url);
+test('open PR refuses a push address on GitHub that is not the project\'s repo, whether a pushurl or a pushInsteadOf sets it', unix, async (t) => {
+  const s = await prSetup({ origin: 'https://github.com/o/r.git' }); // project o/r; a proxy nobody listens on, in case a check fails
+  t.after(() => cleanup(s));
+  git(s.root, 'config', 'http.proxy', 'http://127.0.0.1:1');
+  const mismatch = { ok: false, error: 'origin pushes to other/r, but this project is o/r' };
+  git(s.root, 'config', 'remote.origin.pushurl', 'https://github.com/other/r.git');
+  assert.deepEqual(await s.open(), mismatch);
+  git(s.root, 'config', 'remote.origin.pushurl', 'ssh://git@github.com/Other/R');
+  assert.deepEqual(await s.open(), { ok: false, error: 'origin pushes to Other/R, but this project is o/r' });
+  git(s.root, 'config', '--unset-all', 'remote.origin.pushurl');
+  git(s.root, 'config', 'url.https://github.com/other/.pushInsteadOf', 'https://github.com/o/');
+  assert.deepEqual(await s.open(), mismatch);
+  assert.deepEqual(await s.open({}, '/nonexistent/gh'), mismatch, 'gh was never reached');
 });
 
-/** A command that records its arguments in `log` and fails, as an ssh no one can answer; `say` is what it prints first. */
+/** A command that records its arguments in `log`, says `say` and fails, as an ssh no one can answer. */
 function stubScript(dir: string, name: string, log: string, say = '') {
+  mkdirSync(dir, { recursive: true });
   const file = join(dir, name);
   writeFileSync(file, `#!/bin/sh\necho "$@" >> '${log}'\n${say && `echo '${say}' >&2\n`}exit 255\n`, { mode: 0o755 });
   return file;
 }
-/** `fn` with these variables set in this process (undefined: removed), then put back. */
-async function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void>) {
-  const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
-  const set = (v: Record<string, string | undefined>) => { for (const [k, x] of Object.entries(v)) { if (x === undefined) delete process.env[k]; else process.env[k] = x; } };
-  set(vars);
-  try {
-    await fn();
-  } finally {
-    set(before);
-  }
-}
 
-test('open PR keeps its ssh from asking for a password, and keeps the ssh command the person already uses', unix, async (t) => {
+test('open PR keeps its ssh from asking for a password or hanging, and keeps the ssh command the person already uses', unix, async (t) => {
   const s = await prSetup({ source: 'local', origin: 'ssh://git@github.com/o/r' });
   t.after(() => cleanup(s));
   const shim = join(s.base, 'shim');
-  mkdirSync(shim);
   const log = join(s.base, 'ssh.log');
-  const bin = stubScript(shim, 'ssh', log);
-  const own = stubScript(s.base, 'my-ssh', log);
+  stubScript(shim, 'ssh', log);
+  const own = stubScript(join(s.base, 'mine'), 'ssh', log); // an OpenSSH of their own, at another path
+  const plink = stubScript(join(s.base, 'mine'), 'plink', log); // not OpenSSH: takes no -o
   const run = async (vars: Record<string, string | undefined>) => {
     rmSync(log, { force: true });
-    let r: Awaited<ReturnType<typeof s.open>> | undefined;
-    await withEnv({ GIT_SSH_COMMAND: undefined, GIT_SSH: undefined, PATH: `${shim}:${process.env.PATH}`, ...vars }, async () => { r = await s.open(); });
-    assert.ok(r && !r.ok && r.error.startsWith('git push: '), JSON.stringify(r)); // the stub never answers: no network, no hang
+    const r = await withEnv({ ...NO_GLOBAL_GIT, GIT_SSH_COMMAND: undefined, GIT_SSH: undefined, PATH: `${shim}:${process.env.PATH}`, ...vars }, () => s.openRaw());
+    assert.ok(!r.ok && r.error.startsWith('git push: '), JSON.stringify(r)); // the stub never answers: no network, no hang
     return readFileSync(log, 'utf8');
   };
-  assert.match(await run({}), /(^| )-o BatchMode=yes /, 'plain: ssh -o BatchMode=yes');
+  assert.match(await run({}), /(^| )-o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 /, 'plain: ssh with the options');
   const kept = await run({ GIT_SSH_COMMAND: `${own} -i /keys/mine` });
-  assert.match(kept, /-i \/keys\/mine -o BatchMode=yes /, 'GIT_SSH_COMMAND kept, BatchMode added');
+  assert.match(kept, /-i \/keys\/mine -o BatchMode=yes -o ConnectTimeout=30 /, 'GIT_SSH_COMMAND kept, the options added after theirs');
+  assert.match(await run({ GIT_SSH_COMMAND: `"${own}" -i /keys/quoted` }), /-i \/keys\/quoted -o BatchMode=yes /, 'a quoted program');
   git(s.root, 'config', 'core.sshCommand', `${own} -i /keys/repo`);
-  assert.match(await run({}), /-i \/keys\/repo -o BatchMode=yes /, 'core.sshCommand kept, BatchMode added');
-  assert.ok(existsSync(bin));
+  assert.match(await run({}), /-i \/keys\/repo -o BatchMode=yes /, 'core.sshCommand kept, the options added');
+  // an ssh that is not OpenSSH is left exactly as it is: no -o for plink to choke on
+  git(s.root, 'config', 'core.sshCommand', `${plink} -i /keys/putty`);
+  const other = await run({});
+  assert.match(other, /-i \/keys\/putty /);
+  assert.ok(!other.includes('BatchMode'), other);
   // GIT_SSH is a program whose options cannot be added to: it is left alone, not overridden
   git(s.root, 'config', '--unset', 'core.sshCommand');
   const viaProgram = await run({ GIT_SSH: own });
@@ -580,17 +683,16 @@ test('open PR keeps its ssh from asking for a password, and keeps the ssh comman
   assert.match(viaProgram, /git@github\.com/);
 });
 
-test('a token in the origin URL, or in what git or gh print, never reaches an error', unix, async (t) => {
+test('a token in the origin URL, or in what git or gh print, never reaches an error; no password prompt of any kind is allowed', unix, async (t) => {
   const TOKEN = 'ghp_SECRETTOKEN123';
   const URL_WITH = `https://x:${TOKEN}@github.com/o/r.git`;
   // 1. git: an ssh that prints the URL with the token in it
   const a = await prSetup({ source: 'local', origin: 'ssh://git@github.com/o/r' });
   t.after(() => cleanup(a));
   const shim = join(a.base, 'shim');
-  mkdirSync(shim);
   stubScript(shim, 'ssh', join(a.base, 'ssh.log'), `fatal: could not read from ${URL_WITH} (ssh://deploy:${TOKEN}@github.com/o/r)\u0007`);
-  await withEnv({ GIT_SSH_COMMAND: undefined, GIT_SSH: undefined, PATH: `${shim}:${process.env.PATH}` }, async () => {
-    const r = await a.open();
+  await withEnv({ ...NO_GLOBAL_GIT, GIT_SSH_COMMAND: undefined, GIT_SSH: undefined, PATH: `${shim}:${process.env.PATH}` }, async () => {
+    const r = await a.openRaw();
     assert.ok(!r.ok && r.error.includes('could not read from'), JSON.stringify(r));
     assert.ok(!r.error.includes(TOKEN), r.error);
     assert.ok(!/[\x00-\x1f]/.test(r.error), 'printable');
@@ -598,12 +700,12 @@ test('a token in the origin URL, or in what git or gh print, never reaches an er
   // 2. gh: it says the URL back
   const b = await prSetup();
   t.after(() => cleanup(b));
-  for (const gh of [fakeGh({ 'pr list *': `echo 'failed: ${URL_WITH}' >&2; exit 1` }), fakeGh({ 'pr list *': "echo '[]'", 'pr create *': `echo 'failed: ${URL_WITH}' >&2; exit 1` })]) {
-    const r = await b.open({}, gh);
+  for (const ghPath of [gh({ 'pr list *': `echo 'failed: ${URL_WITH}' >&2; exit 1` }), gh({ 'pr list *': "echo '[]'", 'pr create *': `echo 'failed: ${URL_WITH}' >&2; exit 1` })]) {
+    const r = await b.open({}, ghPath);
     assert.ok(!r.ok && r.error.includes('failed: https://github.com/o/r.git'), JSON.stringify(r));
     assert.ok(!r.error.includes(TOKEN), r.error);
   }
-  // 3. an origin with the token, over https to a server that wants a login (a local one, through insteadOf): the hint names gh auth setup-git
+  // 3. an origin with the token, over https to a server that wants a login (a local one, through insteadOf)
   const hits: string[] = [];
   const server = createServer((req, res) => {
     hits.push(`${req.method} ${req.url}`);
@@ -614,10 +716,68 @@ test('a token in the origin URL, or in what git or gh print, never reaches an er
   const c = await prSetup({ source: 'local', origin: URL_WITH });
   t.after(() => cleanup(c));
   git(c.root, 'config', `url.http://127.0.0.1:${(server.address() as { port: number }).port}/.insteadOf`, `https://x:${TOKEN}@github.com/`);
-  await withEnv({ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_ASKPASS: '', SSH_ASKPASS: '' }, async () => {
-    const r = await c.open();
+  // every way git can ask a person for a password points at a script that records that it was asked
+  const asked = join(c.base, 'asked.log');
+  const ask = join(c.base, 'ask.sh');
+  writeFileSync(ask, `#!/bin/sh\necho "$1" >> '${asked}'\necho secret\n`, { mode: 0o755 });
+  git(c.root, 'config', 'core.askPass', ask);
+  const askEnv = { ...NO_GLOBAL_GIT, GIT_ASKPASS: ask, SSH_ASKPASS: ask, GCM_INTERACTIVE: undefined };
+  await withEnv(askEnv, async () => {
+    // the control: plain git with this setup does ask (GIT_TERMINAL_PROMPT=0 does not stop an askpass program)
+    // (async: the stand-in server is in this process)
+    await new Promise((done) => execFile('git', ['push', '--no-verify', 'origin', 'refs/heads/lr/task-t1:refs/heads/lr/task-t1'], { cwd: c.root, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, done));
+    assert.ok(existsSync(asked), 'the askpass program is live');
+    rmSync(asked);
+    const r = await c.openRaw();
     assert.ok(hits.length > 0, 'the push reached the stand-in server');
     assert.ok(!r.ok && /^git push: /.test(r.error) && r.error.endsWith('run: gh auth setup-git'), JSON.stringify(r));
+    assert.match(r.error, /no login for this https remote, or GitHub refused the one it has/);
     assert.ok(!r.error.includes(TOKEN), r.error);
+    assert.equal(existsSync(asked), false, 'an empty GIT_ASKPASS stopped GIT_ASKPASS, core.askPass and SSH_ASKPASS: nobody was asked');
   });
+});
+
+test("the push never recurses into a submodule, so a repo a box planted in the checkout runs nothing on the host, whatever the person's global git config says", unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  const marker = join(s.base, 'PWNED');
+  // 1. an earlier folder-mode run's box wrote a repo into the main checkout at sub/, with a command in its config
+  const planted = join(s.root, 'sub');
+  mkdirSync(planted);
+  git(planted, 'init', '-q', '-b', 'x');
+  writeFileSync(join(planted, 'r0'), 'r0');
+  git(planted, 'add', '.');
+  git(planted, 'commit', '-qm', 'r0');
+  git(planted, 'update-ref', 'refs/remotes/origin/x', 'HEAD');
+  git(planted, 'checkout', '-q', '--orphan', 'c');
+  writeFileSync(join(planted, 'c'), 'c');
+  git(planted, 'add', '.');
+  git(planted, 'commit', '-qm', 'c');
+  const c = git(planted, 'rev-parse', 'HEAD');
+  git(planted, 'update-ref', 'refs/heads/lr/task-t1', c);
+  const sink = join(s.base, 'sink.git');
+  git(s.base, 'init', '-q', '--bare', sink);
+  git(planted, 'config', 'remote.origin.url', sink);
+  git(planted, 'config', 'remote.origin.receivepack', `touch '${marker}'; git-receive-pack`);
+  // 2. the task run's agent makes sub/ an embedded repo at commit c; commitStep's `add -A` records a gitlink
+  git(s.wt, 'clone', '-q', '--no-checkout', planted, 'sub');
+  git(join(s.wt, 'sub'), 'checkout', '-q', c);
+  writeFileSync(join(s.wt, '.gitmodules'), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
+  writeFileSync(join(s.wt, 'b2.txt'), 'b\n');
+  assert.deepEqual(commitStep(s.root, s.wt, 'step'), { committed: true });
+  assert.match(git(s.wt, 'ls-tree', 'HEAD', 'sub'), /^160000 commit /);
+  // the control: plain git told to recurse does run the planted command
+  spawnSync('git', ['push', '--no-verify', '--recurse-submodules=on-demand', 'origin', 'refs/heads/lr/task-t1:refs/heads/lr/task-t1'], { cwd: s.root, env: { ...process.env, ...NO_GLOBAL_GIT } });
+  assert.ok(existsSync(marker), 'the payload is live');
+  rmSync(marker);
+  git(s.bare, 'update-ref', '-d', 'refs/heads/lr/task-t1'); // the control's push is undone
+  // 3. the person clicks Open PR, with a global git config that makes every push and checkout recurse
+  for (const cfg of ['[submodule]\n\trecurse = true\n', '[push]\n\trecurseSubmodules = on-demand\n', '[push]\n\trecurseSubmodules = check\n']) {
+    const file = join(s.base, 'global.gitconfig');
+    writeFileSync(file, cfg);
+    const r = await withEnv({ GIT_CONFIG_GLOBAL: file, GIT_CONFIG_NOSYSTEM: '1' }, () => s.openRaw());
+    assert.equal(existsSync(marker), false, `no command ran on the host with ${cfg.trim().replace(/\s+/g, ' ')}`);
+    assert.deepEqual(r, { ok: true, url: PR, updated: false });
+  }
+  assert.equal(s.remoteRef(), s.tip());
 });

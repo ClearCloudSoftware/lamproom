@@ -32,7 +32,7 @@ type Ran = { status: number | null; stdout: string; stderr: string; error?: Erro
 /** Runs `gh` without blocking the server: a non-zero exit is a status, not an error. */
 const runAsync = (gh: string, args: string[], timeout = 30_000, cwd?: string): Promise<Ran> =>
   new Promise((done) =>
-    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV(), windowsHide: true, cwd },(err, stdout, stderr) => {
+    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV(), windowsHide: true, cwd }, (err, stdout, stderr) => {
       const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
       if (!e) return done({ status: 0, stdout, stderr });
       if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${timeout / 1000} s`) });
@@ -116,16 +116,19 @@ export async function ghSwitch(login: string, gh = 'gh'): Promise<{ ok: true } |
   return r.error || r.status !== 0 ? { ok: false, error: why(r) } : { ok: true };
 }
 
-/** `owner/repo` as GitHub names them: letters, digits, `.`, `_` and `-`, never starting with a symbol, so it is never read as a flag. */
-export const slugOk = (slug: string) => /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9_][\w.-]*$/.test(slug);
+/** `owner/repo` as GitHub names them: an owner of letters, digits and `-`, never starting with a symbol (so it is never read as a flag), and a repo of letters, digits, `.`, `_` and `-`, which may start with a dot (an organization's `.github`) but is never `.` or `..`. */
+export const slugOk = (slug: string) => /^[A-Za-z0-9][\w.-]*\/(?!\.{1,2}$)[\w.-]+$/.test(slug);
 const badSlug = (slug: string) => `not a GitHub repository name: ${slug}`;
 /** A pull request's address on github.com: all Lamproom accepts as what gh answered. */
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 
-/** The open pull request from `head` in `slug`, if any: its address. */
+/**
+ * The open pull request from `head` in `slug` that is the repo's own, if any: its address. gh matches the branch name
+ * only, so a fork's pull request from a branch of the same name comes back too (`isCrossRepository`); it is not the task's.
+ */
 export async function ghPrFind(slug: string, head: string, gh = 'gh', timeoutMs = 30_000): Promise<{ ok: true; url?: string } | { ok: false; error: string }> {
   if (!slugOk(slug)) return { ok: false, error: badSlug(slug) };
-  const r = await runAsync(gh, ['pr', 'list', '--repo', slug, '--head', head, '--state', 'open', '--json', 'url'], timeoutMs);
+  const r = await runAsync(gh, ['pr', 'list', '--repo', slug, '--head', head, '--state', 'open', '--json', 'url,isCrossRepository'], timeoutMs);
   if (r.error || r.status !== 0) return { ok: false, error: `gh pr list: ${why(r)}` };
   let rows: unknown;
   try {
@@ -134,7 +137,8 @@ export async function ghPrFind(slug: string, head: string, gh = 'gh', timeoutMs 
     return { ok: false, error: 'gh pr list: its answer was not JSON' };
   }
   if (!Array.isArray(rows)) return { ok: false, error: 'gh pr list: its answer was not a list' };
-  const url = (rows[0] as { url?: unknown } | undefined)?.url;
+  const own = (rows as Array<{ url?: unknown; isCrossRepository?: unknown }>).find((row) => row?.isCrossRepository === false);
+  const url = own?.url;
   if (url === undefined) return { ok: true };
   return typeof url === 'string' && PR_URL.test(url) ? { ok: true, url } : { ok: false, error: 'gh pr list: its answer was not a github.com pull request address' };
 }
@@ -158,6 +162,10 @@ export async function ghPrCreate(a: { slug: string; base: string; head: string; 
   } catch (e) {
     return { ok: false, error: `gh pr create: ${(e as Error).message}` };
   } finally {
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    try {
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // a folder Windows will not let go of must not replace what gh did; the system's temp cleanup gets it
+    }
   }
 }
