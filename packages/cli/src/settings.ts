@@ -171,6 +171,24 @@ export const TRUST: Record<Trust, { label: string; tier: string; text: string }>
 };
 export const trustText = (t: Trust) => `${TRUST[t].label}: ${TRUST[t].tier}`;
 
+// The words the pages and `lr-project set` say about a project's settings; one copy, so they cannot drift.
+export const ON_LIMIT = { pause: 'pause new runs', ask: 'ask me first' } as const;
+export const REBUILD = { push: 'when the base branch moves', daily: 'once a day', manual: 'only when I ask' } as const;
+export const KNOWLEDGE = {
+  serena: { name: 'Serena', what: 'a symbol index: agents find definitions and references by symbol, read-only', cost: 'local, no AI calls, free', via: 'an MCP server every agent step can call' },
+  graphify: { name: 'graphify', what: 'a graph of the modules, calls and imports, parsed from the code, with a report of its main parts', cost: 'local, no AI calls, free', via: 'graphify-out/, readable by every step' },
+} as const;
+export const knowledgeText = (kn: Knowledge) => {
+  const on = (['serena', 'graphify'] as const).filter((id) => kn[id]).map((id) => KNOWLEDGE[id].name);
+  return on.length ? `${on.join(' and ')}, rebuilt ${REBUILD[kn.rebuild]}` : 'none';
+};
+export const budgetText = (b: Budget) => (b.capUsd ? `$${b.capUsd} a month · alert at ${b.alertAt}% · then ${ON_LIMIT[b.onLimit]}` : 'no cap: only each flow’s own budget');
+/** What follows from a trust tier, or from knowledge with no maps, on a machine: `os` is the machine's (`AppView.machine.os`); `flows` are the project type's. */
+export const trustedWarning = (flows: string[]) => `With no sandbox, agents in ${flows.join(' and ') || 'flows'} stop before each file edit and shell command until you allow it.`;
+export const gvisorWarning = (os: string) => `gVisor runs on Linux only; on this ${os === 'darwin' ? 'Mac' : 'machine'}, every run of this project is refused.`;
+export const WINDOWS_WARNING = 'Windows cannot run sandboxes yet, so every run of this project is refused; Trusted runs on this machine.';
+export const NO_MAPS_WARNING = 'With no maps, agents find their way by reading files, which costs more tokens on a large repo.';
+
 export const DEFAULT_PROJECTS_FOLDER = '~/Lamproom/projects';
 
 /** Each harness as the pages name it. `login`: whose credentials it runs on; Lamproom keeps only an OpenRouter key. */

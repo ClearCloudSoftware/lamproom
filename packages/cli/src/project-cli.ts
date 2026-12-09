@@ -10,8 +10,8 @@ import { cliKit, type Io, parse } from './cli-kit.ts';
 import { listRuns } from './flow-logs.ts';
 import { projectSettings } from './project.ts';
 import { createProject, readProjects, removeProject, repoRoot, updateProject } from './projects.ts';
-import { budgetText, buildEdit, FROM, SET_FLAGS, trustLine } from './project-set.ts';
-import { resolveSettings, TRUST, type Trust } from './settings.ts';
+import { buildEdit, FROM, parseFlags, SET_FLAGS, trustLine } from './project-set.ts';
+import { budgetText, resolveSettings, TRUST, type Trust } from './settings.ts';
 
 export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string }
 
@@ -41,6 +41,8 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
   const trust = v.trust as string | undefined;
   if (trust !== undefined && !(Object.hasOwn(TRUST, trust) || (cmd === 'set' && trust === 'inherit'))) return usage(`--trust: trusted, normal, untrusted${cmd === 'set' ? ' or inherit' : ''}`);
   if (cmd === 'set' && SET_FLAGS.every((f) => v[f] === undefined)) return usage('nothing to set');
+  const flags = cmd === 'set' ? parseFlags(v) : {};
+  if ('error' in flags) return usage(flags.error); // bad syntax is a usage error whatever the project
 
   try {
     const app = readAppSettings(deps.dataDir);
@@ -77,7 +79,7 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       return 0;
     }
     // set: one updateProject call; it replaces the whole set of overrides, so buildEdit puts the project's others back in.
-    const built = buildEdit(p, app, v);
+    const built = buildEdit(p, app, flags);
     if ('error' in built) return usage(built.error);
     const r = updateProject(deps.dataDir, deps.flowsDir, p.id, built.edit);
     if (!r.ok) return refused(r.error);

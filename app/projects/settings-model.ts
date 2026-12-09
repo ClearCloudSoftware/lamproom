@@ -4,7 +4,7 @@
  * checks the same rules again (`packages/cli/src/settings.ts`, `project.ts`).
  */
 import type { Limits } from '../../packages/cli/src/project.ts';
-import { type AppSettings, freeAnalystModel, type From, HARNESSES, type Knowledge, type Overrides, platformOverrides, type ProjectTypeId, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustText } from '../../packages/cli/src/settings.ts';
+import { type AppSettings, budgetText, freeAnalystModel, type From, gvisorWarning, HARNESSES, type Knowledge, KNOWLEDGE, knowledgeText, NO_MAPS_WARNING, ON_LIMIT, type Overrides, platformOverrides, type ProjectTypeId, REBUILD, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustedWarning, trustText, WINDOWS_WARNING } from '../../packages/cli/src/settings.ts';
 
 export type PageId = 'overview' | 'sandbox' | 'network' | 'budget' | 'escalation' | 'memory' | 'knowledge' | 'draft';
 /** `key`: the setting the page's override switch sets; `errs`: the fields whose errors belong to it. */
@@ -21,12 +21,8 @@ export const SETTING_PAGES: SettingPageDef[] = [
   { id: 'draft', title: 'Draft mode', key: 'draft', intro: 'Every AI step runs on OpenCode with OpenRouter’s free router, so trying flows out on this project costs nothing.' },
 ];
 
-export const ON_LIMIT = { pause: 'pause new runs', ask: 'ask me first' } as const;
-export const REBUILD = { push: 'when the base branch moves', daily: 'once a day', manual: 'only when I ask' } as const;
-export const KNOWLEDGE = {
-  serena: { name: 'Serena', what: 'a symbol index: agents find definitions and references by symbol, read-only', cost: 'local, no AI calls, free', via: 'an MCP server every agent step can call' },
-  graphify: { name: 'graphify', what: 'a graph of the modules, calls and imports, parsed from the code, with a report of its main parts', cost: 'local, no AI calls, free', via: 'graphify-out/, readable by every step' },
-} as const;
+// The words these pages and `lr-project set` share live in settings.ts; the pages import them from here.
+export { KNOWLEDGE, knowledgeText, ON_LIMIT, REBUILD };
 
 /** What a field holds as typed. */
 export interface Values {
@@ -126,20 +122,16 @@ export function problems(d: Draft, ctx: Ctx, mode: Mode = 'project') {
 
   const warns: { page: PageId; text: string; caution?: true }[] = [];
   const trust = effective(d, ctx, 'trust', mode);
-  if (trust === 'trusted') warns.push({ page: 'sandbox', text: `With no sandbox, agents in ${ctx.flows.join(' and ') || 'flows'} stop before each file edit and shell command until you allow it.` });
+  if (trust === 'trusted') warns.push({ page: 'sandbox', text: trustedWarning(ctx.flows) });
   if (trust === 'untrusted' && ctx.os !== 'linux')
-    warns.push({ page: 'sandbox', text: `gVisor runs on Linux only; on this ${ctx.os === 'darwin' ? 'Mac' : 'machine'}, every run of this project is refused.` });
+    warns.push({ page: 'sandbox', text: gvisorWarning(ctx.os) });
   if (ctx.os === 'win32' && trust !== 'trusted')
-    warns.push({ page: 'sandbox', text: 'Windows cannot run sandboxes yet, so every run of this project is refused; Trusted runs on this machine.' });
+    warns.push({ page: 'sandbox', text: WINDOWS_WARNING });
   const kn = effective(d, ctx, 'knowledge', mode);
-  if (!kn.serena && !kn.graphify && on('knowledge')) warns.push({ page: 'knowledge', text: 'With no maps, agents find their way by reading files, which costs more tokens on a large repo.' });
+  if (!kn.serena && !kn.graphify && on('knowledge')) warns.push({ page: 'knowledge', text: NO_MAPS_WARNING });
   return { errors, warns, ok: Object.keys(errors).length === 0 };
 }
 
-export const knowledgeText = (kn: Knowledge) => {
-  const on = (['serena', 'graphify'] as const).filter((id) => kn[id]).map((id) => KNOWLEDGE[id].name);
-  return on.length ? `${on.join(' and ')}, rebuilt ${REBUILD[kn.rebuild]}` : 'none';
-};
 export const limitsText = (v: Values) => [v.memMb.trim() && `${v.memMb.trim()} MB`, v.cpus.trim() && `${v.cpus.trim()} CPUs`].filter(Boolean).join(' · ');
 
 /** One setting's value in words. */
@@ -150,7 +142,7 @@ export function describe<K extends SettingKey>(k: K, value: Settings[K]): string
       return trustText(x as Trust);
     case 'budget': {
       const b = x as Settings['budget'];
-      return b.capUsd ? `$${b.capUsd} a month · alert at ${b.alertAt}% · then ${ON_LIMIT[b.onLimit]}` : 'no cap: only each flow’s own budget';
+      return budgetText(b);
     }
     case 'escalation': {
       const e = x as Settings['escalation'];

@@ -53,7 +53,7 @@ test('set changes only what it names: the other overrides stay, and inherit drop
   assert.deepEqual(readProjects(d.dataDir)[0].overrides, { memory: true, escalation: { channel: '#web', nudgeMin: 10 }, trust: 'trusted', budget: { capUsd: 50, alertAt: 80, onLimit: 'pause' } });
   const back = cli(['set', p.id, '--trust', 'inherit', '--budget-usd', 'inherit'], d);
   assert.match(back.out, /^-- trust: Normal, container \(its type\)$/m);
-  assert.match(back.out, /^-- budget: no cap \(Lamproom settings\)$/m);
+  assert.match(back.out, /^-- budget: no cap: only each flow’s own budget \(Lamproom settings\)$/m);
   assert.deepEqual(readProjects(d.dataDir)[0].overrides, { memory: true, escalation: { channel: '#web', nudgeMin: 10 } });
   assert.equal(cli(['set', p.slug, '--check-command', 'pnpm test'], d).code, 0);
   assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'check_command: pnpm test\n');
@@ -101,8 +101,12 @@ test('set knowledge keeps the other two fields at their resolved values', () => 
   assert.match(a.out, /^-- knowledge: graphify, rebuilt when the base branch moves \(this project\)$/m);
   const both = cli(['set', slug, '--knowledge-graphify', 'off', '--knowledge-rebuild', 'daily'], d);
   assert.deepEqual(ov().knowledge, { serena: false, graphify: false, rebuild: 'daily' });
-  assert.match(both.out, /^-- warning: with no maps, agents read files instead, which costs more tokens on a large repo$/m);
+  assert.match(both.out, /^-- warning: With no maps, agents find their way by reading files, which costs more tokens on a large repo\.$/m);
+  // a project that already has both maps off hears nothing about it when something else is set
+  assert.doesNotMatch(cli(['set', slug, '--memory', 'on'], d).out, /warning/);
+  assert.doesNotMatch(cli(['set', slug, '--budget-usd', '20'], d).out, /warning/);
   assert.equal(cli(['set', slug, '--knowledge', 'inherit'], d).code, 0);
+  assert.equal(cli(['set', slug, '--budget-usd', 'inherit', '--memory', 'inherit'], d).code, 0);
   assert.deepEqual(ov(), {});
   for (const args of [['--knowledge-serena', 'maybe'], ['--knowledge-rebuild', 'hourly'], ['--knowledge', 'inherit', '--knowledge-rebuild', 'push'], ['--knowledge', 'off']])
     assert.equal(cli(['set', slug, ...args], d).code, 2, args.join(' '));
@@ -125,7 +129,9 @@ test('set the budget alert and what happens at the limit; they need a cap', () =
   const { d, slug, ov } = project();
   const none = cli(['set', slug, '--budget-alert-at', '50'], d);
   assert.deepEqual([none.code, none.err.split('\n')[0]], [2, 'lr-project: --budget-alert-at and --budget-on-limit: this project has no monthly cap; give --budget-usd too']);
-  assert.equal(cli(['set', slug, '--budget-usd', '20', '--budget-alert-at', '50', '--budget-on-limit', 'ask'], d).code, 0);
+  const capped = cli(['set', slug, '--budget-usd', '20', '--budget-alert-at', '50', '--budget-on-limit', 'ask'], d);
+  assert.equal(capped.code, 0);
+  assert.match(capped.out, /^-- budget: \$20 a month · alert at 50% · then ask me first \(this project\)$/m); // the page's wording
   assert.deepEqual(ov().budget, { capUsd: 20, alertAt: 50, onLimit: 'ask' });
   assert.equal(cli(['set', slug, '--budget-alert-at', '90'], d).code, 0);
   assert.deepEqual(ov().budget, { capUsd: 20, alertAt: 90, onLimit: 'ask' });
@@ -133,6 +139,13 @@ test('set the budget alert and what happens at the limit; they need a cap', () =
     assert.equal(cli(['set', slug, ...args], d).code, 2, args.join(' '));
   assert.equal(cli(['set', slug, '--budget-usd', 'inherit'], d).code, 0);
   assert.deepEqual(ov(), {});
+});
+
+test('a bad value is a usage error (exit 2) even for a project that does not exist', () => {
+  const { d } = project();
+  for (const args of [['--budget-usd', '0'], ['--budget-alert-at', '101'], ['--budget-on-limit', 'stop'], ['--memory', 'yes'], ['--escalation-nudge-min', 'soon'], ['--escalation', 'on'], ['--knowledge-rebuild', 'hourly'], ['--budget-usd', 'inherit', '--budget-on-limit', 'ask']])
+    assert.equal(cli(['set', 'nope', ...args], d).code, 2, args.join(' '));
+  assert.equal(cli(['set', 'nope', '--memory', 'on'], d).code, 1); // a good value for no project is a refusal
 });
 
 test('set with none of its flags is "nothing to set"; each new flag alone is enough to set something', () => {
