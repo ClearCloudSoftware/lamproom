@@ -5,11 +5,12 @@
  */
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { printable } from './ask/terminal.ts';
+import { TASK_ID } from '@lamproom/adapters';
 import { cliKit, type Io, parse } from './cli-kit.ts';
 import { toAbs } from './config.ts';
 import { readProjects } from './projects.ts';
 import { shown } from './runs-cli.ts';
-import { branchOf, diffOf, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
+import { branchOf, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
 
 export interface WorkspaceDeps { cwd: string; dataDir: string; runsDir: string }
 
@@ -36,6 +37,7 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
   if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
+  if (cmd !== 'list' && !TASK_ID.test(pos[0])) return usage(`task id ${JSON.stringify(pos[0])}: ${ID_RULE}`);
   if (v.folder !== undefined && v.project !== undefined) return usage('give --folder or --project, not both');
   const strategy = v.strategy as string | undefined;
   if (cmd === 'land' && (strategy === undefined || !STRATEGIES.includes(strategy))) return usage('--strategy merge, squash or ff is required');
@@ -58,7 +60,7 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
     // repoOf, not openRepo: removing a workspace needs no checked-out branch.
     const repo = repoOf(input, deps.dataDir);
     if ('error' in repo) return refused(repo.error);
-    const r = await removeWorkspace(repo.root, repo.sub, pos[0], !!v.force);
+    const r = await removeWorkspace(repo.root, repo.sub, pos[0], !!v.force, deps.runsDir);
     if (!r.ok) return refused(r.error);
     out(`-- removed the workspace of task ${pos[0]}`);
     if (r.branchKept) out(`-- kept branch ${r.branchKept}: it has commits not merged into HEAD; delete it with git branch -D ${r.branchKept}`);

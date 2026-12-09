@@ -40,5 +40,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 async function clean(folder: string, id: string, force: boolean) {
   const repo = openRepo(folder, dataDir());
   if ('error' in repo) return { ok: false as const, error: repo.error };
-  return removeWorkspace(repo.root, repo.sub, id, force);
+  return removeWorkspace(repo.root, repo.sub, id, force, runsDir());
 }

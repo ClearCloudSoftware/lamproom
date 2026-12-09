@@ -192,10 +192,12 @@ test('clean refuses while a run holds the worktree, and uncommitted work without
   let r = await s.run('clean', 't1');
   assert.equal(r.code, 1);
   assert.deepEqual(r.err, [`lr-workspace: a lr-run-flow (pid ${process.pid}) is working in ${path}; let it finish or stop it first`]);
+  assert.deepEqual(r.out, []); // a refusal prints nothing on stdout
   rmSync(join(path, '.lamproom', 'lock'));
   r = await s.run('clean', 't1');
   assert.equal(r.code, 1);
   assert.match(r.err[0], /pass --force to throw them away$/);
+  assert.deepEqual(r.out, []);
   assert.ok(existsSync(path));
   r = await s.run('clean', 't1', '--force');
   assert.deepEqual([r.code, r.out, r.err], [0, ['-- removed the workspace of task t1'], []]);
@@ -203,7 +205,6 @@ test('clean refuses while a run holds the worktree, and uncommitted work without
   assert.equal(git(s.root, 'branch', '--list', 'lr/task-t1'), '');
   r = await s.run('clean', 't1');
   assert.deepEqual([r.code, r.err], [1, ['lr-workspace: task t1 has no workspace']]);
-  assert.equal((await s.run('clean', 'bad id')).code, 1); // refused by the task id rule
 });
 
 test('clean keeps an unmerged branch and says how to delete it', async (t) => {
@@ -255,4 +256,59 @@ test('landMessage lists the commits oldest first', async (t) => {
   const rv = review(s.root, 'm1', s.runs, s.data);
   assert.ok(!('error' in rv));
   assert.equal(landMessage(rv as Exclude<typeof rv, { error: string }>), 'Land m1\n\n- first\n- second\n\nLamproom-Task: m1');
+});
+
+test('a malformed task id is a bad argument (exit 2) for every subcommand that takes one', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  for (const args of [['diff', 'bad id'], ['update', '../x'], ['land', 'bad id', '--strategy', 'merge'], ['land', '.x', '--strategy', 'merge', '--dry-run'], ['clean', 'bad id']]) {
+    const r = await s.run(...args);
+    assert.deepEqual([r.code, r.err[0], r.out], [2, `lr-workspace: task id ${JSON.stringify(args[1])}: use letters, digits, - and _, starting with a letter or digit`, []], args.join(' '));
+  }
+});
+
+test('clean --project refuses while a live run works in a subfolder of the workspace', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('t1');
+  const path = s.at('t1');
+  // where `lr-run-flow --folder <repo>/web --workspace t1` keeps its lock, and its run folder
+  mkdirSync(join(path, 'web', '.lamproom'), { recursive: true });
+  writeFileSync(join(path, 'web', '.lamproom', 'lock'), JSON.stringify({ pid: process.pid }));
+  const run = join(s.runs, '20261209-100000-flow');
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'flow', folder: join(path, 'web') } }));
+  writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'running' }));
+  writeFileSync(join(run, 'host.json'), JSON.stringify({ pid: process.pid, page: false }));
+  for (const where of [['--project', 'repo'], ['--folder', '.']]) {
+    const r = await s.run('clean', 't1', ...where);
+    assert.equal(r.code, 1, where.join(' '));
+    assert.match(r.err[0], /^lr-workspace: a run \(20261209-100000-flow\) is working in .*task-t1/);
+    assert.deepEqual(r.out, []);
+    assert.ok(existsSync(path), 'the workspace is still there');
+  }
+  // the run ended: the workspace can go
+  writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'done' }));
+  rmSync(join(path, 'web', '.lamproom', 'lock'));
+  const done = await s.run('clean', 't1', '--project', 'repo');
+  assert.deepEqual([done.code, done.out], [0, ['-- removed the workspace of task t1']]);
+});
+
+test('land refuses a broken workspace, and --dry-run shows the failed check', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('b1');
+  s.commit(s.at('b1'), 'b.txt', 'b\n', 'add b');
+  git(s.at('b1'), 'switch', '-q', '-c', 'other'); // the worktree is on another branch than lr/task-b1
+  const head = git(s.root, 'rev-parse', 'HEAD');
+  for (const strategy of ['merge', 'ff']) {
+    const r = await s.run('land', 'b1', '--strategy', strategy);
+    assert.equal(r.code, 1, strategy);
+    assert.match(r.err[0], /the worktree is on other, not lr\/task-b1; fix it with: git -C .* switch lr\/task-b1/);
+    assert.deepEqual(r.out, []);
+  }
+  assert.equal(git(s.root, 'rev-parse', 'HEAD'), head);
+  const d = await s.run('land', 'b1', '--strategy', 'merge', '--dry-run');
+  assert.equal(d.code, 1);
+  assert.ok(d.out.some((l) => l.startsWith('no  ') && l.includes('the worktree is on other')), d.out.join('\n'));
 });

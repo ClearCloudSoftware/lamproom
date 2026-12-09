@@ -270,6 +270,7 @@ export function preflight(repo: Repo, row: WorkspaceRow): Array<{ ok: boolean; t
   const changed = lines(git(repo.root, 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).lamproom').out).length;
   return [
     { ok: changed === 0, text: changed ? `${repo.root} has ${changed} uncommitted change(s) on ${repo.base}; commit or stash them first` : `${repo.root} is on ${repo.base}, nothing uncommitted` },
+    { ok: row.state !== 'broken', text: row.state === 'broken' ? `${row.problem}; fix it with: ${row.fix}` : 'the workspace is a healthy worktree' },
     { ok: row.state !== 'running', text: row.state === 'running' ? 'a run is working in the workspace; let it finish first' : 'no lr-run-flow holds the workspace' },
     { ok: row.state !== 'dirty', text: row.state === 'dirty' ? `${row.uncommitted.length} uncommitted file(s) in the workspace would not land; commit them in the workspace first` : 'nothing uncommitted in the workspace' },
     { ok: row.ahead > 0, text: row.ahead ? `${row.ahead} commit(s) to land` : `nothing to land: ${row.branch} has no commits ${repo.base} lacks` },
@@ -365,15 +366,18 @@ export function updateFromBase(input: string, id: string, runsDir: string, dataD
 }
 
 /**
- * Removes a task's worktree, and its branch when that is merged. Refuses while a run holds it, and uncommitted
- * work unless `force`. `lockSub`: where the run's folder sits in the repo, for the lock of a run in a subfolder.
+ * Removes a task's worktree, and its branch when that is merged. Refuses while a run holds it (its lock, or a live
+ * run in `runsDir` whose folder is in the worktree, as `list` counts it), and uncommitted work unless `force`.
+ * `lockSub`: where the run's folder sits in the repo, for the lock of a run in a subfolder.
  */
-// ponytail: only the lock of a run in `lockSub` is seen, and a run starting after this check still loses its folder.
-export async function removeWorkspace(root: string, lockSub: string, id: string, force: boolean): Promise<{ ok: true; branchKept?: string } | { ok: false; error: string }> {
+// ponytail: a run starting after this check still loses its folder.
+export async function removeWorkspace(root: string, lockSub: string, id: string, force: boolean, runsDir: string): Promise<{ ok: true; branchKept?: string } | { ok: false; error: string }> {
   if (!TASK_ID.test(id)) return { ok: false, error: `task id ${JSON.stringify(id)}: ${ID_RULE}` };
   const path = join(root, '.lamproom', 'worktrees', `task-${id}`);
   const pid = heldBy(join(path, lockSub, '.lamproom', 'lock')) ?? heldBy(join(path, '.lamproom', 'lock'));
   if (pid !== undefined) return { ok: false, error: `a lr-run-flow (pid ${pid}) is working in ${path}; let it finish or stop it first` };
+  const live = runFolders(runsDir).find((r) => LIVE.has(r.status) && owns({ repoPath: path }, r.folder));
+  if (live) return { ok: false, error: `a run (${live.name}) is working in ${path}; let it finish or stop it first` };
   try {
     const { branchKept } = await worktreeWorkspace(root).destroy({ id }, { force });
     return { ok: true, ...(branchKept && { branchKept }) };

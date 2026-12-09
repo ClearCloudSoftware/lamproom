@@ -139,7 +139,7 @@ test('a dry run finds the conflict; update from main undoes itself on one; landi
   const ok = land(s.root, 't1', 'merge', 'Land t1\n\nLamproom-Task: t1', s.runs, s.data);
   assert.ok(ok.ok, JSON.stringify(ok));
   assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'Land t1');
-  assert.deepEqual(await removeWorkspace(s.root, '', 't1', false), { ok: true });
+  assert.deepEqual(await removeWorkspace(s.root, '', 't1', false, s.runs), { ok: true });
   assert.equal(git(s.root, 'branch', '--list', 'lr/task-t1'), '');
 });
 
@@ -156,7 +156,7 @@ test('squash lands one commit and clean up keeps the branch; rebase-then-fast-fo
   const sq = land(s.root, 'sq', 'squash', 'Squash sq', s.runs, s.data);
   assert.ok(sq.ok && sq.note?.includes('keeps lr/task-sq'), JSON.stringify(sq));
   assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'Squash sq');
-  assert.deepEqual(await removeWorkspace(s.root, '', 'sq', false), { ok: true, branchKept: 'lr/task-sq' });
+  assert.deepEqual(await removeWorkspace(s.root, '', 'sq', false, s.runs), { ok: true, branchKept: 'lr/task-sq' });
   const ff = land(s.root, 'ff', 'ff', '', s.runs, s.data);
   assert.ok(ff.ok, JSON.stringify(ff));
   assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'ff one');
