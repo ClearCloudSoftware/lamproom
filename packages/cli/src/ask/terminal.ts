@@ -2,7 +2,7 @@
  * Asks a batch of questions in the terminal: arrow keys (or option numbers,
  * or the first letters) for choices, typing for text and numbers.
  */
-import { checkbox, confirm, input, select } from '@inquirer/prompts';
+import { checkbox, confirm, input, password, select } from '@inquirer/prompts';
 import type { AnswerValue, Answers, Question } from '@lamproom/core';
 import { parseDecimal } from '../../../core/src/hitl/question.ts';
 import type { Answerer } from './broker.ts';
@@ -12,9 +12,11 @@ export interface Prompts {
   checkbox: typeof checkbox;
   input: typeof input;
   confirm: typeof confirm;
+  /** For a secret: ask with `mask: true`, so the typed text shows as `*`. */
+  password: typeof password;
 }
 /** The real prompts; tests pass stand-ins. */
-export const defaultPrompts: Prompts = { select, checkbox, input, confirm };
+export const defaultPrompts: Prompts = { select, checkbox, input, confirm, password };
 
 /**
  * `text` as a terminal may show it. Agents, checks and boxes choose some of what Lamproom prints, so their control

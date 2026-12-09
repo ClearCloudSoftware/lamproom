@@ -17,6 +17,8 @@ pnpm lr-project list | set <project> … | remove <project> --yes
 pnpm lr-inbox                                    # what waits on you, each with the command that answers it
 pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>]
 pnpm lr-import markdown <file> --project <p>     # import a backlog file; --json prints the import row
+pnpm lr-import jira-login --base-url https://<site>.atlassian.net --email <email>   # save a Jira API token (LAMPROOM_JIRA_TOKEN or a hidden prompt)
+pnpm lr-import jira --project <p> [--jql <query>]   # import Jira issues
 pnpm lr-workspace list | diff <id> | update <id> | land <id> --strategy merge|squash|ff | clean <id>   # task workspaces
 ```
 

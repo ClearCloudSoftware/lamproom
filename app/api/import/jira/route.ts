@@ -14,22 +14,10 @@
 
 import { join } from 'node:path';
 import { z } from 'zod';
-import {
-  JiraTaskSource,
-  McpClient,
-  redactJiraTokens,
-} from '../../../../packages/adapters/src/index.ts';
 import { findLiveImport, openDb } from '../../../../packages/cli/src/storage.ts';
 import { startIntake } from '../../../../packages/cli/src/intake.ts';
 import { readProjects } from '../../../../packages/cli/src/projects.ts';
-import {
-  buildJiraTransport,
-  collectJiraTokens,
-  ensureFreshCredential,
-  makeRefreshOAuthFn,
-  readJiraSettings,
-  staticResolver,
-} from '../../jira/_lib.ts';
+import { ensureFreshCredential, jiraImportSource, readJiraSettings } from '../../../../packages/cli/src/jira-import.ts';
 import { dataDir, refused } from '../../flows/local.ts';
 
 const Query = z.object({ project: z.string().min(1), jql: z.string().optional() });
@@ -53,7 +41,7 @@ export async function POST(request: Request) {
     return Response.json({ error: `project not found: ${projectId}` }, { status: 404 });
   }
 
-  const settings = readJiraSettings();
+  const settings = readJiraSettings(dataDir());
   if (settings.credential === undefined) {
     return Response.json({ error: 'no Jira credentials configured' }, { status: 400 });
   }
@@ -74,24 +62,19 @@ export async function POST(request: Request) {
   // though the source itself has a working refresh function.
   let fresh: { cred: typeof settings.credential; settings: typeof settings };
   try {
-    const r = await ensureFreshCredential(settings);
+    const r = await ensureFreshCredential(dataDir(), settings);
     fresh = { cred: r.cred, settings: r.settings };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return Response.json({ error: `Jira token refresh failed: ${message}` }, { status: 401 });
   }
-  const cred = fresh.cred!;
-  const mcpClient = new McpClient(buildJiraTransport(cred));
-
-  const source = new JiraTaskSource({
-    resolver: staticResolver(cred),
-    defaultJql,
-    mcpClient,
-    refreshOAuthFn: makeRefreshOAuthFn(fresh.settings),
-  });
-
-  const tokens = collectJiraTokens(cred);
-  const redact = (msg: string) => redactJiraTokens(msg, ...tokens);
+  let built: ReturnType<typeof jiraImportSource>;
+  try {
+    built = jiraImportSource(dataDir(), { cred: fresh.cred!, settings: fresh.settings }, defaultJql);
+  } catch (err) {
+    return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
+  const { source, redact } = built;
 
   const { importId, finished, reused } = startIntake(db, {
     projectId,

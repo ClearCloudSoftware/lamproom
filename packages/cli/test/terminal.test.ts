@@ -14,7 +14,7 @@ function fakePrompts(reply: (call: Call) => unknown) {
     calls.push({ kind, config });
     return reply({ kind, config });
   }) as never; // each of the three prompts has its own type; the fake answers all of them alike
-  const prompts: Prompts = { select: make('select'), checkbox: make('checkbox'), input: make('input'), confirm: (async () => true) as never };
+  const prompts: Prompts = { select: make('select'), checkbox: make('checkbox'), input: make('input'), confirm: (async () => true) as never, password: (async () => '') as never };
   return { calls, prompts };
 }
 
@@ -121,6 +121,7 @@ test('the prompts get the abort signal', async () => {
     checkbox: (async () => []) as never,
     input: (async () => '') as never,
     confirm: (async () => true) as never,
+    password: (async () => '') as never,
   };
   await terminalAnswerer(prompts, () => {})([yn()], signal);
   assert.equal(seen[0], signal);

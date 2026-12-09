@@ -110,7 +110,6 @@ Monorepo under the repo root with pnpm workspaces:
 │   │   ├── import/jira/                 POST: kick off an import
 │   │   ├── imports/[id]/                GET:  one import row (polled)
 │   │   ├── jira/                        OAuth flow + credentials + preview
-│   │   │   ├── _lib.ts                  shared helpers (transport, secret, refresh)
 │   │   │   ├── auth/{start,callback,status}/
 │   │   │   ├── credentials/             POST: save API-token credential
 │   │   │   ├── oauth-secret/            PUT/DELETE: client secret storage
@@ -256,6 +255,6 @@ Short list; the full deferred work lives in
 - **Rovo MCP is blocked for third-party OAuth apps.** `rest-transport.ts`
   hits Jira REST directly and masquerades as the Rovo envelope the adapter
   expects. When Rovo opens to third parties, swap `restTransport` for
-  `httpTransport` in `app/api/jira/_lib.ts` — nothing else changes.
+  `httpTransport` in `buildJiraTransport` (`packages/cli/src/jira-import.ts`, shared with `lr-import jira`) — nothing else changes.
 - **The kanban board is read-only.** No drag-and-drop, no column config, no
   filter by source. Plan 3 covers the next iteration.
