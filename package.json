@@ -23,6 +23,7 @@
     "lr-runs": "node packages/cli/src/runs-main.ts",
     "lr-inbox": "node packages/cli/src/inbox-main.ts",
     "lr-settings": "node packages/cli/src/settings-main.ts",
+    "lr-library": "node packages/cli/src/library-main.ts",
     "test:app": "node --test \"app/**/*.test.ts\" \"electron/*.test.js\"",
     "electron": "electron .",
     "electron:dev": "electron . --dev"
