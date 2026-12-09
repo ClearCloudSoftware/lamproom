@@ -5,7 +5,7 @@
  * A route sends a listed `METHOD path` on to a model API with the real credential, which no box holds; a forward
  * reaches a port on this machine; inbound reaches a server in a box of this run.
  */
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -21,6 +21,7 @@ export interface Route {
   /**
    * A priced route meters: its body must name a model with a price here (else 403), and each 2xx answer's usage becomes
    * a `spend` event. It also sends the body on as parsed and re-serialized, so the check and the call see the same fields.
+   * A call's path must begin `/s/<run>-<tag>` (see `tagOf`): the proxy strips it, then judges the rest as any path.
    */
   prices?: Prices;
   /** What a body may not hold: these top-level `keys`, or a `tools[]` entry whose `type` starts with one of `tools`. */
@@ -43,7 +44,21 @@ export interface ProxyDeps {
   connect: (ip: string, port: number) => Socket;
   request: typeof import('node:https').request;
 }
-export interface Proxy { allow(hosts: string[]): void; forward(port: number, at?: number): Promise<void>; unforward(port: number): Promise<void>; close(): Promise<void> }
+export interface Proxy {
+  allow(hosts: string[]): void;
+  forward(port: number, at?: number): Promise<void>;
+  unforward(port: number): Promise<void>;
+  /** The key the tags on priced routes are made with (`tagOf`), set once; until then every priced call is refused. It stays in this process's memory. */
+  key(key: string): void;
+  /** The run's budget is spent: from now on every priced call gets 402, before its body is read. */
+  spent(): void;
+  close(): Promise<void>;
+}
+
+/** The tag a step run's calls carry in their path: 8 hex characters of an HMAC-SHA256 of the run id. Made by run-proxy.ts, checked here. */
+export const tagOf = (key: string, run: number) => createHmac('sha256', key).update(String(run)).digest('hex').slice(0, 8);
+/** `/s/<run>-<tag>` then the path proper (a run id has no leading zero), so `/s/3-ab12cd34/v1/messages` is the call `/v1/messages` of step run 3. */
+const TAGGED = /^\/s\/(0|[1-9]\d{0,8})-([0-9a-f]{8})(\/.*)$/;
 
 const norm = (host: string) => host.toLowerCase().replace(/\.$/, '');
 
@@ -273,14 +288,17 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
   }
 
   let metered = 0;
+  let tagKey: string | undefined;
+  let budgetSpent = false;
 
   // A route: a listed request goes on to its upstream with the real credential and none of the box's.
   async function onRoute(route: Route, upstream: URL, req: http.IncomingMessage, res: http.ServerResponse) {
     const host = upstream.host;
     const method = req.method ?? '';
-    const target = req.url ?? '';
+    let target = req.url ?? '';
     const q = target.indexOf('?');
-    const path = q < 0 ? target : target.slice(0, q);
+    let path = q < 0 ? target : target.slice(0, q);
+    let run: number | undefined; // the step run a priced call's tag names
     let model: string | undefined;
     let priced: string | undefined; // the model the body names, whole, when this route prices it
     let fallbackNames: string[] = []; // OpenRouter's fallback `models`, all approved: the call may be billed at any of them
@@ -291,11 +309,22 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       called(403);
     };
 
+    const prices = route.prices;
+    if (prices) {
+      // The tag comes off first and the rest of the path is judged as any path is, so the prefix opens no way round the list.
+      const tag = TAGGED.exec(path);
+      // Equal-length buffers: the tag is 8 hex characters by the pattern, as tagOf's is.
+      if (!tag || !tagKey || !timingSafeEqual(Buffer.from(tag[2]), Buffer.from(tagOf(tagKey, Number(tag[1]))))) return deny('the call carries no tag of this run');
+      run = Number(tag[1]);
+      target = target.slice(path.length - tag[3].length);
+      path = tag[3];
+    }
     if (!routeAllows(route.allow, method, path)) return deny(`${method} ${path} is not on this route's list`);
     const secret = env[route.credential];
     if (!secret) return answer(res, 502, `${route.credential} is not set on this machine`), called(502);
-    const prices = route.prices;
     if (prices) {
+      // Refusals that need no body come first: a spent run's call never takes a slot or has its body read.
+      if (budgetSpent) return answer(res, 402, "this run's budget is spent", { 'x-should-retry': 'false' }), called(402);
       if (metered >= METERED_MAX) return answer(res, 429, 'too many model calls at once', { 'retry-after': '1' }), called(429);
       metered++;
       // 'close' ends every call: it finished, the box hung up, upstream failed, or the handler threw.
@@ -387,7 +416,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
             const named = [sent, ...fallbackNames].flatMap((m) => priceOf(prices, m) ?? []);
             const price = own ?? (u ? named.sort((a, b) => usdOf(u, b) - usdOf(u, a))[0] : undefined);
             emit({
-              kind: 'spend', host, path, 'gen_ai.request.model': model!,
+              kind: 'spend', ...(run === undefined ? {} : { run }), host, path, 'gen_ai.request.model': model!,
               'gen_ai.usage.input_tokens': u?.input ?? 0, 'gen_ai.usage.output_tokens': u?.output ?? 0, cacheRead: u?.cacheRead ?? 0, cacheWrite: u?.cacheWrite ?? 0,
               usd: u && price ? usdOf(u, price) : 0,
               ...(up.complete ? {} : { cut: true as const }),
@@ -466,6 +495,11 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
 
   const proxy: Proxy = {
     allow: (hosts) => void egress.push(...hosts),
+    key: (key) => {
+      if (tagKey) throw new Error('the tag key is already set');
+      tagKey = key;
+    },
+    spent: () => void (budgetSpent = true),
     forward,
     unforward,
     close: async () => {

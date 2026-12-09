@@ -72,9 +72,10 @@ export interface ExecContext {
   now(): Date;
   /**
    * Where steps run; absent, on this machine. `online` for agents, which reach their model APIs; `tmpDir` and
-   * `mounts` (read-only) are host folders the process sees at the same paths.
+   * `mounts` (read-only) are host folders the process sees at the same paths. `run`: the step run the box is for;
+   * behind a docker run's egress proxy its model calls carry that run's tag, so the proxy counts their spend against it.
    */
-  sandbox?(o: { online?: boolean; tmpDir?: string; mounts?: string[] }): ExecHost;
+  sandbox?(o: { online?: boolean; tmpDir?: string; mounts?: string[]; run?: number }): ExecHost;
   /**
    * runtime: opensandbox, where the box does not share this disk: brings these files back from it.
    * Its presence means the box holds Lamproom's own code and reaches lr-run-flow only through a tunnel.

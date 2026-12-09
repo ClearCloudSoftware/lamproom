@@ -89,3 +89,7 @@ A run you resume in a new month is checked against that month's project budget, 
 ## D5
 
 A boxed run now refuses a model call whose model has no price, with a message that names the model, instead of letting it through uncounted. Claude models are priced by family (haiku, sonnet, opus), and OpenRouter models by the price saved when you approved them. A run's boxes together can have at most 16 model calls going at once; the next one is told to retry. The box's calls are now counted per model call in the run's `egress.jsonl`; they don't yet count toward a run's budget.
+
+## D6
+
+In a boxed run, each step's model calls now carry that step's tag in the address they go to, and the proxy counts their spend per step in `egress.jsonl`. A call with no valid tag is refused. Once a run's budget is spent, the proxy refuses every further model call with a "budget is spent" message that the agents do not retry. A step run in a box fails at its first call if Claude Code does not accept the tagged address; that check needs one live Docker run, which has not been done.

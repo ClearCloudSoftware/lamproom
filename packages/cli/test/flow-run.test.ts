@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, FlowState, NormalizedEvent, Question, RunResult, RunSpec } from '@lamproom/core';
 import { CREDENTIALS, DOCKER_HOST_NAME, dockerArgs, hostExecHost, ReplayProvider } from '@lamproom/adapters';
-import type { Box, BoxProxy, ProxyEvent, RunProxyOptions } from '@lamproom/adapters';
+import type { Box, BoxProxy, ProxyEvent, RunProxy, RunProxyOptions } from '@lamproom/adapters';
 import { askBroker } from '@lamproom/ask-user';
 import { processStart } from '../src/flow-exec.ts';
 import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
@@ -1641,6 +1641,10 @@ function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[]; exit?: string
         boxPrefix: 'lr-box-test-',
         env: {},
         routes: {},
+        routesFor: () => ({}),
+        envFor: () => ({}),
+        spent: async () => void calls.push('spent'),
+        flush: async () => void calls.push('flush'),
         inbound: { url: 'http://127.0.0.1:1', token: 't' },
         missing: o.missing ?? [],
         allow: async (hosts) => void calls.push(`allow:${hosts.join(',')}`),
@@ -1910,6 +1914,24 @@ test('sandboxFor with a proxy: an agent box never names the real credentials; a 
   const check = box({});
   assert.deepEqual([check.profile?.env, check.profile?.egressAllow, check.hostName, check.expose], [[], [], DOCKER_HOST_NAME, undefined]);
   assert.ok(dockerArgs(check.profile!, 'sh', [], '/w', []).join(' ').includes('--network none'));
+});
+
+test("sandboxFor with a proxy: the box of step run 2 gets that run's env and routes; a box with no run, the run-less ones", () => {
+  const proxy: BoxProxy & Pick<RunProxy, 'envFor' | 'routesFor'> = {
+    network: 'lr-net-t',
+    hostName: 'lr-proxy-t',
+    boxPrefix: 'lr-box-t-',
+    env: { ANTHROPIC_BASE_URL: 'http://lr-proxy-t:8081' },
+    routes: { 'api.anthropic.com': 'http://lr-proxy-t:8081' },
+    envFor: (run) => ({ ANTHROPIC_BASE_URL: `http://lr-proxy-t:8081/s/${run}-tag` }),
+    routesFor: (run) => ({ 'api.anthropic.com': `http://lr-proxy-t:8081/s/${run}-tag` }),
+    inbound: { url: 'http://127.0.0.1:1', token: 't' },
+    forward: async () => async () => {},
+  };
+  const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', '/runs', proxy);
+  assert.deepEqual(box({ online: true, run: 2 }).routes, { 'api.anthropic.com': 'http://lr-proxy-t:8081/s/2-tag' });
+  assert.deepEqual(box({ online: true, run: 5 }).routes, { 'api.anthropic.com': 'http://lr-proxy-t:8081/s/5-tag' });
+  assert.deepEqual(box({ online: true }).routes, proxy.routes);
 });
 
 test("a docker box never sees Lamproom's data folder, where its API key and secrets are, even inside a mount", () => {

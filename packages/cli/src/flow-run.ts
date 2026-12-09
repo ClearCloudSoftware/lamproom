@@ -983,13 +983,14 @@ const BOX_SECONDS = 86_400;
  * brings them in (a project on Lamproom's own repo holds both): the data folder holds the API key and `secrets.json`, the
  * runs folder every run's logs, questions and answers, and a paused run's `flow.json`. A box needs nothing from either.
  * With the run's `proxy`, an agent box joins its network, reaches only `sb.egress` and the model APIs through it, and
- * gets the credentials' fakes in place of their names; a check box stays offline either way.
+ * gets the credentials' fakes in place of their names; a check box stays offline either way. A box made for a step run
+ * (`run`) gets that run's tagged `envFor` and `routesFor`.
  */
-export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy, makeHost = dockerExecHost, maps?: string): NonNullable<ExecContext['sandbox']> => {
+export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy & Partial<Pick<RunProxy, 'envFor' | 'routesFor'>>, makeHost = dockerExecHost, maps?: string): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
   const hide = [...new Set([dataDir, runsDir].flatMap((p) => [p, existsSync(p) ? realpathSync.native(p) : p]))]; // native: on-disk case, as mounts are
-  return ({ online, tmpDir, mounts = [] }) => makeHost(
+  return ({ online, tmpDir, mounts = [], run }) => makeHost(
     {
       tier: sb.gvisor ? 'gvisor' : 'container',
       image: sb.image,
@@ -1000,7 +1001,8 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
       env: online ? sb.env.filter((k) => !proxy || !Object.hasOwn(CREDENTIALS, k)) : [], // names: the exec host reads the values, so the step log holds none
     },
-    { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy }) },
+    // The box of step run `run` gets that run's env and routes: its model calls carry its tag, which the proxy counts them under.
+    { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy: run === undefined || !proxy.envFor || !proxy.routesFor ? proxy : { ...proxy, env: proxy.envFor(run), routes: proxy.routesFor(run) } }) },
   );
 };
 
@@ -1401,7 +1403,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const answer = asker ? ask : noTerminal;
     const iso = config.isolation;
     const approve = iso?.approvals && step.kind === 'ai' ? approver({ dataDir: d.dataDir, projectId: iso.projectId, folder: config.folder, ask: answer, show, step: cmd.step }) : undefined;
-    const runCtx: ExecContext = { ...ctx, answer, ...(approve && { approve }) };
+    const runCtx: ExecContext = { ...ctx, answer, ...(approve && { approve }), ...(ctx.sandbox && { sandbox: (o) => ctx.sandbox!({ ...o, run: cmd.run }) }) };
     // ponytail: parallel runs may each spend all that is left; the ceiling is checked again as each one ends.
     const mayStill = Math.min(budget > 0 ? budget - sumCost(state.runs) : Infinity, projectLeft());
     const capUsd = mayStill === Infinity ? undefined : mayStill;

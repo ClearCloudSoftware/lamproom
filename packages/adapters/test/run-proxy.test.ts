@@ -73,6 +73,20 @@ test('the main process says ready, answers each op with its id, and exits 0 when
   assert.equal(await p.exited, 0);
 });
 
+test('the ops key, spent and flush are answered ok, and a key must be a non-empty string, set once', async () => {
+  const p = await mainProcess();
+  p.send({ id: 1, op: 'key', key: 'k'.repeat(64) });
+  p.send({ id: 2, op: 'spent' });
+  p.send({ id: 3, op: 'flush' });
+  p.send({ id: 4, op: 'key', key: 'again' });
+  p.send({ id: 5, op: 'key', key: '' });
+  p.send({ id: 6, op: 'key' });
+  for (const id of [1, 2, 3]) assert.deepEqual(await p.reply(id), { id, ok: true });
+  for (const id of [4, 5, 6]) assert.equal((await p.reply(id)).ok, false, `line ${id}`);
+  p.child.stdin.end();
+  assert.equal(await p.exited, 0);
+});
+
 test('a bad control line gets ok:false and the proxy keeps running', async () => {
   const p = await mainProcess();
   p.send('not json');
@@ -245,6 +259,32 @@ test("a box's env and routes name the proxy and the fakes; an unset credential i
   await rp.close();
   assert.equal(docker(['ps', '-aq', '--filter', `name=${rp.hostName}`]), '');
   assert.equal(docker(['network', 'ls', '-q', '--filter', `name=${rp.network}`]), '');
+});
+
+test("a step run's env and routes carry its tag, the key is in no env and no argv, and spent() and flush() are answered", { skip: noDocker }, async (t) => {
+  const saved = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  t.after(() => (saved === undefined ? delete process.env.CLAUDE_CODE_OAUTH_TOKEN : (process.env.CLAUDE_CODE_OAUTH_TOKEN = saved)));
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = 'real-probe-value';
+  const rp = await open({ credentials: ['CLAUDE_CODE_OAUTH_TOKEN', 'OPENROUTER_API_KEY'] });
+  try {
+    const h = rp.hostName;
+    const tag = /^\/s\/3-([0-9a-f]{8})$/.exec(new URL(rp.routesFor(3)['api.anthropic.com']).pathname)?.[1];
+    assert.ok(tag, 'a tag of 8 hex characters');
+    assert.deepEqual(rp.routesFor(3), { 'api.anthropic.com': `http://${h}:8081/s/3-${tag}`, 'openrouter.ai': `http://${h}:8082/s/3-${tag}` });
+    assert.equal(rp.envFor(3).ANTHROPIC_BASE_URL, `http://${h}:8081/s/3-${tag}`);
+    assert.deepEqual({ ...rp.envFor(3), ANTHROPIC_BASE_URL: rp.env.ANTHROPIC_BASE_URL }, rp.env);
+    // each run has its own tag, the same run the same one, and the untagged env and routes are unchanged
+    assert.notEqual(rp.routesFor(4)['api.anthropic.com'], rp.routesFor(3)['api.anthropic.com']);
+    assert.deepEqual(rp.routesFor(3), rp.routesFor(3));
+    assert.equal(rp.env.ANTHROPIC_BASE_URL, `http://${h}:8081`);
+    // neither the tag nor the HMAC key it comes from is in the proxy container's config (env and argv): the key reaches it over stdin
+    assert.ok(!docker(['inspect', '--format', '{{json .Config}}', h]).includes(tag), 'no tag in the container config');
+    await rp.flush();
+    await rp.spent();
+    await rp.flush();
+  } finally {
+    await rp.close();
+  }
 });
 
 test('the proxy runs with no capabilities, a read-only root, no new privileges and the sandbox user; its Anthropic route checks bodies', { skip: noDocker }, async () => {

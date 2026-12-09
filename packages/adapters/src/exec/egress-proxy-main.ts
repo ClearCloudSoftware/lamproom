@@ -3,6 +3,8 @@
  * only files beside it. Env: LAMPROOM_PROXY_CONFIG (a ProxyConfig),
  * LAMPROOM_PROXY_TOKEN, and the credentials by name.
  * stdin lines: {"id":1,"op":"allow","hosts":["x"]} | {"id":2,"op":"forward","port":51234} | {"id":3,"op":"unforward","port":51234}
+ * | {"id":4,"op":"key","key":"…"} (the key the tags are made with, once, kept in memory only: it is on no env or command line)
+ * | {"id":5,"op":"spent"} (the budget is spent: priced calls get 402) | {"id":6,"op":"flush"} (its reply follows every event line written before it).
  * stdout lines: each ProxyEvent, and the replies {"id":1,"ok":true} or {"id":1,"ok":false,"error":"…"}.
  * It exits 0 when stdin ends, which Docker passes on when the run or its docker client dies: the proxy goes with it.
  * Silence is no sign of death: a run paused with Ctrl+Z, or busy, sends nothing, and its proxy must still be there.
@@ -37,16 +39,20 @@ try {
 const isPort = (p: unknown) => Number.isInteger(p) && (p as number) > 0 && (p as number) < 65536;
 
 async function handle(line: string) {
-  let msg: { id?: unknown; op?: unknown; hosts?: unknown; port?: unknown };
+  let msg: { id?: unknown; op?: unknown; hosts?: unknown; port?: unknown; key?: unknown };
   try {
     msg = JSON.parse(line) ?? {};
   } catch {
     return out({ ok: false, error: 'not a JSON line' });
   }
-  const { id, op, hosts, port } = msg;
+  const { id, op, hosts, port, key } = msg;
   try {
     if (op === 'allow' && Array.isArray(hosts) && hosts.every((h) => typeof h === 'string')) proxy.allow(hosts);
-    else if ((op === 'forward' || op === 'unforward') && isPort(port)) await proxy[op](port as number);
+    else if (op === 'key' && typeof key === 'string' && key) proxy.key(key);
+    else if (op === 'spent') proxy.spent();
+    else if (op === 'flush') {
+      // nothing to do: events and replies share stdout in order, so this reply is behind every event written before it
+    } else if ((op === 'forward' || op === 'unforward') && isPort(port)) await proxy[op](port as number);
     else throw new Error('not a control line');
     out({ id, ok: true });
   } catch (e) {
