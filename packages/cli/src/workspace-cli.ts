@@ -131,7 +131,7 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   }
   const r = land(input, id, strategy as Strategy, message, deps.runsDir, deps.dataDir);
   if (!r.ok) return fail(r.error, r.conflicts);
-  const notes = afterLand(deps.dataDir, input, id, repo); // the cards are done, their backlog boxes ticked
+  const notes = await afterLand(deps.dataDir, input, id, repo, r.head); // the cards are done, their backlog boxes ticked, their Jira issues told
   if (v.json) {
     io.out(printable(JSON.stringify({ ok: true, base: repo.base, head: r.head, ...(r.note && { note: r.note }), notes }, null, 2)));
     return 0;

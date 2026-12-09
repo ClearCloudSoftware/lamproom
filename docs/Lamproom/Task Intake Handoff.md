@@ -70,8 +70,10 @@ the TLS module.
 
 1. **Register an OAuth 2.0 app** at
    [developer.atlassian.com/console/myapps](https://developer.atlassian.com/console/myapps).
-   Grant these scopes: `read:jira-work`, `read:jira-user`,
+   Grant these scopes: `read:jira-work`, `write:jira-work`, `read:jira-user`,
    `read:jira:agent-interface`, `search:jira:agent-interface`, `offline_access`.
+   `write:jira-work` is what lets Lamproom comment on an issue (see
+   [Jira comments](#jira-comments-when-a-task-lands-or-opens-a-pull-request)).
    Set the callback URL to `http://127.0.0.1:5267/api/jira/auth/callback`. Register this exact string: Atlassian compares it whole, port and host included, so `localhost` needs its own entry.
    Copy the **Client ID** and **Client Secret**.
 
@@ -177,6 +179,22 @@ pnpm test:packages                                       # verifies openDb runs 
 
 Commit the generated SQL alongside the schema change. Migrations run
 automatically on first `openDb(path)` for a given DB file.
+
+### Jira comments when a task lands or opens a pull request
+
+When a task imported from Jira lands, or a new pull request opens for it, Lamproom adds one comment to the task's Jira issue:
+
+- On a land: `Lamproom landed lr/task-<id> in <base> at <sha>`. The sha is the commit the land made (the merge or squash commit, or the branch's tip for a fast-forward), not the later `backlog: tick` commit.
+- On a pull request: `Lamproom opened <url>`, with the address as a link. Pushing more commits to a pull request that is already open adds no comment.
+
+This is the same whether you land from the Land page or with `pnpm lr-workspace land`. A task from a markdown backlog gets no Jira comment.
+
+A comment that can't be made never stops the land or the pull request. The Land page shows it as a note, and `lr-workspace land` prints it as a `--` line (or in `notes` with `--json`): Jira is not connected, Jira did not answer in 10 seconds, or Jira refused the comment.
+
+To allow comments:
+
+- **OAuth connection:** the Atlassian app must allow `write:jira-work` (in the developer console, under the app's permissions). Then connect Jira again on the Jira settings page, because a connection made before this update was granted read access only. A comment on such a connection is refused with a 401 or 403, and the note says to connect again.
+- **API-token connection:** nothing to change, but the Jira user must be allowed to comment on the issue.
 
 ### Rotate the Atlassian OAuth client secret
 

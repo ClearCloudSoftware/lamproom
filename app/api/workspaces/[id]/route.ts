@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { afterLand, finishCards } from '../../../../packages/cli/src/backlog-tick.ts';
+import { afterLand, afterPullRequest } from '../../../../packages/cli/src/backlog-tick.ts';
 import { dryRun, land, openPullRequest, openRepo, removeWorkspace, review, updateFromBase } from '../../../../packages/cli/src/workspace-git.ts';
 import { body, dataDir, refused, runsDir } from '../../flows/local.ts';
 
@@ -37,17 +37,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { title, body: text, draft, allowGithubChanges } = a;
     const opened = await openPullRequest(a.folder, id, { title, body: text, draft, allowGithubChanges }, runsDir(), dataDir());
     if (!opened.ok) return Response.json(opened, { status: 422 });
-    finishCards(dataDir(), a.folder, id, opened.url); // a database error is logged; the pull request stands
-    return Response.json({ ok: true, url: opened.url, updated: opened.updated, notes: opened.notes ?? [] });
+    // The cards are done; a new pull request is told to Jira. A database error is logged and a failed comment is a note: the pull request stands.
+    const jira = await afterPullRequest(dataDir(), a.folder, id, opened.url, opened.updated);
+    return Response.json({ ok: true, url: opened.url, updated: opened.updated, notes: [...(opened.notes ?? []), ...jira] });
   }
   const r =
     a.action === 'update' ? updateFromBase(a.folder, id, runsDir(), dataDir())
     : a.action === 'land' ? land(a.folder, id, a.strategy, a.message, runsDir(), dataDir())
     : await clean(a.folder, id, !!a.force);
   if (a.action === 'land' && r.ok) {
-    // The cards are done and their backlog boxes ticked on the base; a skipped tick is a note, the land stands.
+    // The cards are done, their backlog boxes ticked on the base and their Jira issues told; a skipped tick or a failed comment is a note, the land stands.
     const repo = openRepo(a.folder, dataDir());
-    const notes = 'error' in repo ? [] : afterLand(dataDir(), a.folder, id, repo);
+    const notes = 'error' in repo ? [] : await afterLand(dataDir(), a.folder, id, repo, 'head' in r ? r.head : undefined);
     return Response.json({ ...r, notes });
   }
   return Response.json(r, { status: r.ok ? 200 : 422 });

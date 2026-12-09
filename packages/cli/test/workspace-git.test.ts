@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { worktreeWorkspace } from '@lamproom/adapters';
 import { createServer } from 'node:http';
 import { parseMarkdown } from '@lamproom/adapters';
-import { afterLand, tickBacklog } from '../src/backlog-tick.ts';
+import { afterLand, afterPullRequest, tickBacklog } from '../src/backlog-tick.ts';
 import { commitRepoFile } from '../src/projects.ts';
 import { getTask, linkTaskRun, openDb, tasksOfWorkspace, upsertTasks } from '../src/storage.ts';
 import { fakeGh } from './fake-gh.ts';
@@ -1060,4 +1060,96 @@ test('open PR leaves a backlog under .github/ unticked, with a note, unless the 
   const allowed = await s.open({ allowGithubChanges: true }, gh({ 'pr list *': OWN(PR) }));
   assert.deepEqual(allowed, { ok: true, url: PR, updated: true });
   assert.equal(readFileSync(join(s.wt, '.github', 'BACKLOG.md'), 'utf8'), TICKED_B);
+});
+
+// Jira: a land or a new pull request comments on the Jira card's issue; a failed comment is a note, never a failure.
+const TOKEN = 'TOK-SECRET-1';
+
+/** A Jira card (KAN-7) linked to workspace t1 next to the markdown card, and a saved API-token connection. */
+function jiraCard(s: { data: string }, connected = true) {
+  const db = openDb(join(s.data, 'lamproom.db'));
+  const [task] = parseMarkdown(BACKLOG, 'jira');
+  upsertTasks(db, 'p', 'jira', [{ ...task, importKey: 'kan-7', extras: { issueKey: 'KAN-7' } }], new Date());
+  linkTaskRun(db, 'p', 'jira', 'kan-7', { workspace: 't1', run: 'r2' });
+  if (connected) writeFileSync(join(s.data, 'jira.json'), JSON.stringify({ credential: { kind: 'atlassian_api_token', baseUrl: 'https://acme.atlassian.net', email: 'a@acme.com', token: TOKEN } }));
+  return db;
+}
+/** A transport that records each call and answers with `fail` (a status, or an error to throw) or success. */
+function commenter(fail?: { status: number } | Error) {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const transport = () => ({
+    callTool: async (name: string, args: Record<string, unknown>) => {
+      calls.push({ name, args });
+      if (fail instanceof Error) throw fail;
+      if (fail) throw Object.assign(new Error(`jira REST comment returned ${fail.status}`), { status: fail.status });
+      return {};
+    },
+    listTools: async () => [],
+    close: async () => {},
+  });
+  return { calls, jira: { transport } };
+}
+
+test('a land comments where the task landed on the Jira card’s issue, with the land’s own commit, not the tick’s', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  jiraCard(s);
+  const landed = await s.landIt();
+  assert.ok(landed.ok);
+  const { calls, jira } = commenter();
+  const notes = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo(), landed.head, jira));
+  assert.deepEqual(notes, []);
+  assert.equal(calls.length, 1, 'only the Jira card comments, not the markdown card');
+  assert.equal(calls[0].name, 'addCommentToJiraIssue');
+  assert.deepEqual(calls[0].args, { issueKey: 'KAN-7', text: `Lamproom landed lr/task-t1 in main at ${landed.head!.slice(0, 7)}` });
+  assert.notEqual(landed.head, git(s.root, 'rev-parse', '--short', 'HEAD'), 'the backlog tick came after');
+  assert.equal(s.backlog(), TICKED_B);
+});
+
+for (const [why, fail, want] of [
+  ['a 403', { status: 403 }, /Jira KAN-7 was not commented on: Jira refused \(403\)\. Connect Jira again to allow comments \(OAuth\), or check that the Jira user may comment \(API token\)/],
+  ['a 401', { status: 401 }, /refused \(401\)/],
+  ['a network error', new Error(`fetch failed for ${TOKEN}`), /^Jira KAN-7 was not commented on: fetch failed for \[redacted\]$/],
+] as const) {
+  test(`a land of a Jira card still lands, with a note, when the comment fails: ${why}`, async (t) => {
+    const s = await landSetup();
+    t.after(() => cleanup(s));
+    const db = jiraCard(s);
+    const before = git(s.root, 'rev-parse', 'HEAD');
+    const landed = await s.landIt();
+    assert.ok(landed.ok);
+    const notes = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo(), landed.head, commenter(fail).jira));
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], want);
+    assert.ok(!notes[0].includes(TOKEN));
+    assert.notEqual(git(s.root, 'rev-parse', 'HEAD'), before, 'the land stands');
+    assert.equal(s.backlog(), TICKED_B, 'and the backlog is ticked');
+    assert.equal(getTask(db, 'p', 'jira', 'kan-7')?.status, 'done');
+  });
+}
+
+test('a land with no Jira connection, or one that does not answer in time, lands with a note', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  jiraCard(s, false);
+  const landed = await s.landIt();
+  assert.ok(landed.ok);
+  const none = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo(), landed.head, commenter().jira));
+  assert.deepEqual(none, ['Jira KAN-7 was not commented on: Jira is not connected']);
+  writeFileSync(join(s.data, 'jira.json'), JSON.stringify({ credential: { kind: 'atlassian_api_token', baseUrl: 'https://acme.atlassian.net', email: 'a@acme.com', token: TOKEN } }));
+  const slow = { transport: () => ({ callTool: () => new Promise<never>(() => {}), listTools: async () => [], close: async () => {} }), timeoutMs: 50 };
+  const late = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo(), landed.head, slow));
+  assert.equal(late.at(-1), 'Jira KAN-7 was not commented on: Jira did not answer in time'); // after the tick's own note, the box being ticked already
+});
+
+test('a new pull request comments its address, as a link, on the Jira issue; a push to one already open comments nothing', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  jiraCard(s);
+  const { calls, jira } = commenter();
+  const url = 'https://github.com/o/r/pull/7';
+  assert.deepEqual(await afterPullRequest(s.data, s.root, 't1', url, true, jira), []);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await afterPullRequest(s.data, s.root, 't1', url, false, jira), []);
+  assert.deepEqual(calls.map((c) => c.args), [{ issueKey: 'KAN-7', text: 'Lamproom opened ', url }]);
 });
