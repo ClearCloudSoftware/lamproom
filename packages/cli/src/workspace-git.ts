@@ -436,6 +436,9 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   const origin = git(repo.root, 'config', '--get', 'remote.origin.url').out.trim();
   const slug = project.source.kind === 'github' ? project.source.repo : githubSlug(origin);
   if (!slug) return fail('Open PR needs a GitHub origin');
+  // The branch must not go to one repo while the pull request opens on another. A non-GitHub origin (a mirror) is left alone.
+  const originSlug = githubSlug(origin);
+  if (originSlug && originSlug.toLowerCase() !== slug.toLowerCase()) return fail(`origin is ${originSlug}, but this project is ${slug}`);
 
   const branch = row.branch;
   if (!opts.allowGithubChanges) {

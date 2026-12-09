@@ -488,6 +488,20 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   assert.ok(many.error.endsWith(', and 6 more'));
 });
 
+test("open PR refuses a GitHub origin that is not the project's own repo, before any push; the same repo in another case is fine", unix, async (t) => {
+  const s = await prSetup({ origin: 'https://github.com/other/r.git' }); // project o/r
+  t.after(() => cleanup(s));
+  git(s.root, 'config', `url.${s.bare}.insteadOf`, 'https://github.com/other/r.git'); // were it pushed, it would land in the bare repo, not the network
+  assert.deepEqual(await s.open(), { ok: false, error: 'origin is other/r, but this project is o/r' });
+  assert.equal(s.remoteRef(), '', 'nothing was pushed');
+  assert.deepEqual(await s.open({}, '/nonexistent/gh'), { ok: false, error: 'origin is other/r, but this project is o/r' }, 'gh was never reached either');
+  const c = await prSetup({ origin: 'git@github.com:O/R.git' });
+  t.after(() => cleanup(c));
+  git(c.root, 'config', `url.${c.bare}.insteadOf`, 'git@github.com:O/R.git'); // the push goes to the bare repo, not the network
+  assert.deepEqual(await c.open(), { ok: true, url: PR, updated: false });
+  assert.equal(c.remoteRef(), c.tip());
+});
+
 test('githubSlug accepts github.com over https and ssh only, and looks at the host, not at the text', () => {
   for (const [url, slug] of [
     ['https://github.com/o/r', 'o/r'],
