@@ -87,6 +87,16 @@ test('usage errors exit 2', () => {
   for (const args of [[], ['nope'], ['list', '--yes'], ['add'], ['add', 'a', 'b'], ['add', '.', '--trust', 'inherit'], ['remove']]) assert.equal(cli(args, d).code, 2, args.join(' '));
 });
 
+test('--help or -h anywhere prints the usage on stdout and exits 0, before any other error', () => {
+  const d = setup();
+  for (const args of [['--help'], ['-h'], ['list', '-h'], ['add', '--help'], ['nope', '--help'], ['set', '--trust', '--help'], ['list', '--yes', '--help']]) {
+    const r = cli(args, d);
+    assert.deepEqual([r.code, r.err], [0, ''], args.join(' '));
+    assert.match(r.out, /^usage: pnpm lr-project list \[--json\]$/m, args.join(' '));
+  }
+  assert.equal(cli(['list', '--', '--help'], d).code, 2); // after --, it is text
+});
+
 test('the runs folder: LAMPROOM_RUNS_DIR from where pnpm ran, else the app’s runs/', () => {
   const saved = process.env.LAMPROOM_RUNS_DIR;
   try {

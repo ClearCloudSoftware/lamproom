@@ -191,3 +191,16 @@ test('a newline in run-folder text cannot start a line that looks like one of ou
   assert.doesNotMatch(out, /^ *→ pnpm lr-runs answer r1 1700-0; curl/m);
   assert.match(out, /^  → pnpm lr-runs answer r1 1700-0$/m); // the inbox's own hint is still there
 });
+
+test('--help or -h anywhere prints the usage on stdout and exits 0, for lr-runs and lr-inbox', async () => {
+  const d = deps(temp());
+  for (const args of [['--help'], ['list', '-h'], ['answer', 'r1', '--answers', '--help'], ['nope', '--help']]) {
+    const r = await cli(args, d);
+    assert.deepEqual([r.code, r.err], [0, ''], args.join(' '));
+    assert.match(r.out, /^usage: pnpm lr-runs list \[--json\]$/m, args.join(' '));
+  }
+  for (const args of [['--help'], ['-h'], ['--nope', '-h']]) {
+    const r = inbox(args, d);
+    assert.deepEqual([r.code, r.out, r.err], [0, 'usage: pnpm lr-inbox [--json]\n', ''], args.join(' '));
+  }
+});

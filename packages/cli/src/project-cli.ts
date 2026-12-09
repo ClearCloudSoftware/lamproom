@@ -3,10 +3,11 @@
  * functions the app's project routes call (projects.ts). Exit 0 done, 1 refused (with why), 2 a bad argument.
  */
 import { basename, resolve } from 'node:path';
-import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import type { ParseArgsOptionsConfig } from 'node:util';
 import { parseDecimal } from '../../core/src/hitl/question.ts';
 import { readAppSettings } from './app-settings.ts';
-import { printable, printableLine } from './ask/terminal.ts';
+import { printable } from './ask/terminal.ts';
+import { cliKit, type Io, parse } from './cli-kit.ts';
 import { listRuns } from './flow-logs.ts';
 import { projectSettings } from './project.ts';
 import { createProject, readProjects, removeProject, repoRoot, updateProject } from './projects.ts';
@@ -28,28 +29,11 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
 const FROM: Record<From, string> = { project: 'this project', type: 'its type', app: 'Lamproom settings' };
 const trustLine = ({ value, from }: Resolved['trust']) => `-- trust: ${TRUST[value].label}, ${TRUST[value].tier} (${FROM[from]})`;
 
-export function projectCli(args: string[], io: { out: (line: string) => void; err: (line: string) => void }, deps: ProjectDeps): number {
-  // One line per call: names, folders and settings come from projects.json, which a Trusted run's agent can write.
-  const out = (s: string) => io.out(printableLine(s));
-  const err = (s: string) => io.err(printableLine(s));
-  const usage = (why?: string) => {
-    if (why) err(`lr-project: ${why}`);
-    io.err(USAGE);
-    return 2;
-  };
-  const refused = (why: string) => {
-    err(`lr-project: ${why}`);
-    return 1;
-  };
-  const [cmd = '', ...rest] = args;
-  if (!Object.hasOwn(OPTIONS, cmd)) return usage();
-  let v: Record<string, unknown>;
-  let pos: string[];
-  try {
-    ({ values: v, positionals: pos } = parseArgs({ args: rest, options: OPTIONS[cmd], allowPositionals: true, strict: true }));
-  } catch (e) {
-    return usage((e as Error).message);
-  }
+export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
+  const { out, usage, refused, help } = cliKit('lr-project', USAGE, io);
+  const parsed = parse(args, OPTIONS, usage, help);
+  if (typeof parsed === 'number') return parsed;
+  const { cmd, v, pos } = parsed;
   if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
   const [trust, budget, check] = [v.trust, v['budget-usd'], v['check-command']] as (string | undefined)[];
   if (trust !== undefined && !(Object.hasOwn(TRUST, trust) || (cmd === 'set' && trust === 'inherit'))) return usage(`--trust: trusted, normal, untrusted${cmd === 'set' ? ' or inherit' : ''}`);

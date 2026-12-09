@@ -97,3 +97,7 @@ In a boxed run, each step's model calls now carry that step's tag in the address
 ## D7
 
 A Docker run now counts what its agents' model calls cost as they are spent, and once the budget (or the project's cap) is spent, the proxy refuses their model calls and the run stops and pauses. The call that crosses the line still finishes, as does one call for each other step running at the same time, and an agent waiting on a question may spend a little to save its place. A step's cost is the higher of what the proxy counted and what its agent reported. This does not cover Trusted runs, OpenSandbox runs, Ollama, or a box with a real key of its own. An OpenCode step in Docker no longer warns that its model has no price, because the proxy counts it at the price saved when you approved the model.
+
+## E1
+
+Every `lr-` command answers `--help` (or `-h`) with its usage lines and exits 0, wherever you type it in the command, even next to a mistake. Before, `--help` was reported as an unknown option.
