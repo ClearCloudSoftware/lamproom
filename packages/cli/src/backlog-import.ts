@@ -20,7 +20,7 @@ import { readArtifact, readRun, type RunStatus } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { internalFlowText } from './internal-steps.ts';
 import { owns, type Project } from './projects.ts';
-import { finishImport, recordImport, updateImportProgress, upsertTasks } from './storage.ts';
+import { claimImport, finishImport, importEnded, updateImportProgress, upsertTasks } from './storage.ts';
 
 /** A backlog larger than this is not one a person keeps by hand. */
 export const MAX_BACKLOG_BYTES = 256 * 1024;
@@ -45,7 +45,7 @@ export interface ImportDeps {
 }
 
 export type BacklogImportStarted =
-  | { ok: true; importId: string; finished: Promise<void> }
+  | { ok: true; importId: string; finished: Promise<void>; reused: boolean }
   | { ok: false; status: 400; error: string };
 
 const bad = (error: string) => ({ ok: false as const, status: 400 as const, error });
@@ -133,7 +133,10 @@ export async function startBacklogImport(
   const text = read.text;
   if (!text.trim()) return bad('the backlog is empty');
 
-  const importId = recordImport(db, project.id, SOURCE, new Date()).id;
+  const claim = claimImport(db, project.id, SOURCE, new Date());
+  const importId = claim.row.id;
+  // Another process (the app or a terminal) is importing this project's backlog: this is that import.
+  if (claim.reused) return { ok: true, importId, finished: importEnded(db, importId, pollMs).then(() => undefined), reused: true };
 
   const save = (tasks: ParsedTask[], note?: string) => {
     const { created, updated } = upsertTasks(db, project.id, SOURCE, tasks, new Date());
@@ -147,7 +150,7 @@ export async function startBacklogImport(
   };
 
   // ponytail: the run is watched from this server's memory, so a restart mid-run drops it; the next server start
-  // marks the row failed (`failRunningImports`), and the user imports again.
+  // marks the row failed (`failRunningImports`) if this process is gone, and the user imports again.
   const finished = (async () => {
     try {
       const dir = join(dataDir, 'internal');
@@ -174,5 +177,5 @@ export async function startBacklogImport(
       finishImport(db, importId, 'failed', { error: (e as Error).message });
     }
   })();
-  return { ok: true, importId, finished };
+  return { ok: true, importId, finished, reused: false };
 }

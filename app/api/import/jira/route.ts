@@ -7,8 +7,9 @@
  * GET /api/imports/<id> until `state !== 'running'`.
  *
  * Concurrency: a second POST for the same (project, source) pair while the
- * first is still running returns the first's importId. No doubled work, no
- * doubled rows.
+ * first is still running (here or in a terminal) returns the first's importId
+ * with `reused: true`. No doubled work, no doubled rows; the guard is the
+ * running row in the database (`claimImport`).
  */
 
 import { join } from 'node:path';
@@ -29,7 +30,6 @@ import {
   readJiraSettings,
   staticResolver,
 } from '../../jira/_lib.ts';
-import { runningImports, runningKey } from '../../jira/local.ts';
 import { dataDir, refused } from '../../flows/local.ts';
 
 const Query = z.object({ project: z.string().min(1), jql: z.string().optional() });
@@ -63,12 +63,6 @@ export async function POST(request: Request) {
     return Response.json({ error: 'no JQL provided and no default saved' }, { status: 400 });
   }
 
-  const key = runningKey(projectId, 'jira');
-  const existing = runningImports.get(key);
-  if (existing !== undefined) {
-    return Response.json({ importId: existing.importId, reused: true });
-  }
-
   // Refresh OAuth BEFORE building the transport — the REST transport bakes
   // the bearer at construction, so a stale access token would 401 even
   // though the source itself has a working refresh function.
@@ -94,7 +88,7 @@ export async function POST(request: Request) {
   const tokens = collectJiraTokens(cred);
   const redact = (msg: string) => redactJiraTokens(msg, ...tokens);
 
-  const { importId, finished } = startIntake(db, {
+  const { importId, finished, reused } = startIntake(db, {
     projectId,
     sourceId: 'jira',
     source,
@@ -102,18 +96,12 @@ export async function POST(request: Request) {
     redactFn: redact,
   });
 
-  // Register in the running map; drop when the loop ends. We hold a .catch
-  // so an unexpected error doesn't surface as an unhandled rejection in dev.
-  const guarded = finished
-    .catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error('[import/jira] intake loop threw unexpectedly:', redact(message));
-    })
-    .finally(() => {
-      runningImports.delete(key);
-    });
+  // The claim in the database (startIntake) is the guard: a second start, from here or a terminal, gets the running
+  // import back with reused: true. We hold a .catch so an unexpected error doesn't surface as an unhandled rejection in dev.
+  finished.catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[import/jira] intake loop threw unexpectedly:', redact(message));
+  });
 
-  runningImports.set(key, { importId, promise: guarded });
-
-  return Response.json({ importId, reused: false });
+  return Response.json({ importId, reused });
 }

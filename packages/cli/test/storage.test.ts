@@ -17,9 +17,11 @@ import {
   findRunningImport,
   getImport,
   getTask,
+  listImports,
   listTasks,
   moveTask,
   openDb,
+  claimImport,
   recordImport,
   updateImportProgress,
   upsertTask,
@@ -181,6 +183,73 @@ test('an import a restart cut off ends as failed with the reason; finished ones 
   assert.ok(getImport(db, cut.id)?.endedAt);
   assert.equal(getImport(db, finished.id)?.state, 'done');
   assert.equal(failRunningImports(db, why), 0);
+});
+
+test('claimImport reuses a running import whose owner is alive, and inserts nothing', async () => {
+  const db = await freshDb();
+  const first = claimImport(db, 'p', 'jira', new Date());
+  assert.equal(first.reused, false);
+  assert.equal(first.row.pid, process.pid);
+  const second = claimImport(db, 'p', 'jira', new Date());
+  assert.equal(second.reused, true);
+  assert.equal(second.row.id, first.row.id);
+  assert.equal(listImports(db, 'p').length, 1);
+  // another source or project is its own claim
+  assert.equal(claimImport(db, 'p', 'markdown', new Date()).reused, false);
+  assert.equal(claimImport(db, 'q', 'jira', new Date()).reused, false);
+});
+
+test('claimImport fails a running import whose owner is gone (a dead pid, or none) and starts a new one', async () => {
+  const db = await freshDb();
+  for (const pid of [999999, null]) {
+    const old = recordImport(db, 'p', 'jira', new Date(), pid);
+    const r = claimImport(db, 'p', 'jira', new Date());
+    assert.equal(r.reused, false);
+    assert.notEqual(r.row.id, old.id);
+    assert.equal(getImport(db, old.id)?.state, 'failed');
+    assert.equal(getImport(db, old.id)?.error, 'its process is gone');
+    assert.ok(getImport(db, old.id)?.endedAt);
+    assert.equal(findRunningImport(db, 'p', 'jira')?.id, r.row.id);
+    finishImport(db, r.row.id, 'done');
+  }
+});
+
+test('failRunningImports leaves a live owner’s import alone and fails one whose owner is dead or unknown', async () => {
+  const db = await freshDb();
+  const live = recordImport(db, 'p', 'jira', new Date(), process.pid);
+  const dead = recordImport(db, 'p', 'markdown', new Date(), 999999);
+  const none = recordImport(db, 'q', 'markdown', new Date());
+  assert.equal(failRunningImports(db, 'gone'), 2);
+  assert.equal(getImport(db, live.id)?.state, 'running');
+  assert.equal(getImport(db, dead.id)?.state, 'failed');
+  assert.equal(getImport(db, none.id)?.error, 'gone');
+});
+
+test('two processes on one database: a claim held by a live child is reused, and replaced once the child is gone', { timeout: 30_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'lr-'));
+  const path = join(dir, 'lamproom.db');
+  const db = openDb(path);
+  const code = `import { openDb } from ${JSON.stringify(new URL('../src/db.ts', import.meta.url).href)};
+import { claimImport } from ${JSON.stringify(new URL('../src/storage.ts', import.meta.url).href)};
+const r = claimImport(openDb(${JSON.stringify(path)}), 'p', 'jira', new Date());
+console.log(r.row.id + ' ' + r.reused);
+process.stdin.once('data', () => process.exit(0));`;
+  const c = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let err = '';
+  c.stderr.on('data', (b) => (err += b));
+  const closed = new Promise<void>((ok) => c.on('close', () => ok()));
+  const [childId, childReused] = (await new Promise<string>((ok) => c.stdout.once('data', (b) => ok(String(b).trim())))).split(' ');
+  assert.equal(childReused, 'false', err);
+  const mine = claimImport(db, 'p', 'jira', new Date());
+  assert.equal(mine.reused, true);
+  assert.equal(mine.row.id, childId);
+  assert.equal(mine.row.pid, c.pid);
+  assert.equal(listImports(db, 'p').length, 1);
+  c.stdin.end('go');
+  await closed;
+  const after = claimImport(db, 'p', 'jira', new Date());
+  assert.equal(after.reused, false);
+  assert.equal(getImport(db, childId!)?.state, 'failed');
 });
 
 test('findRunningImport returns the single running row for a (project, source) pair', async () => {

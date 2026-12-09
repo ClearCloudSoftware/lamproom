@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentTasks, startBacklogImport, type RunLook } from '../src/backlog-import.ts';
 import type { Project } from '../src/projects.ts';
-import { getImport, listTasks, openDb } from '../src/storage.ts';
+import { getImport, listImports, listTasks, openDb } from '../src/storage.ts';
 
 const BACKLOG = '## Backlog\n\n- **Filter list by status** — add a dropdown\n- **Export CSV**: from the table\n';
 
@@ -103,4 +103,24 @@ test('agentTasks keeps type and parent; parent only when the backlog has it, typ
     ['bic', 'story', 'intl'],
     ['minor-units', undefined, undefined],
   ]);
+});
+
+test('a second import of the same project while one runs is the first, not a new row', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const out = JSON.stringify([{ title: 'Log out everywhere' }]);
+  let release!: () => void;
+  const gate = new Promise<void>((ok) => (release = ok));
+  let polls = 0;
+  const look: RunLook = () => (++polls < 3 ? { status: 'running' } : { status: 'done', output: out });
+  const first = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG }, { start: started, look: (r) => (release(), look(r)), pollMs: 1 });
+  assert.ok(first.ok && first.reused === false);
+  await gate;
+  const second = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG }, { start: started, look: lookDone(out), pollMs: 1 });
+  assert.ok(second.ok);
+  assert.equal(second.reused, true);
+  assert.equal(second.importId, first.importId);
+  await second.finished; // settles when the first import ends
+  assert.equal(getImport(db, first.importId)?.state, 'done');
+  assert.equal(listImports(db, 'p1').length, 1);
+  await first.finished;
 });

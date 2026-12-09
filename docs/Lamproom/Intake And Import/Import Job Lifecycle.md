@@ -71,6 +71,21 @@ No source gives the rest of the payload. **Proposal:** `{ projectId, path, clean
 - Agent path fails → *"fall back to the parser on any failure and **report which path ran**"* (backlog 7.3).
 - The job itself fails → not specified. Whether the temp file is deleted before a retry, so the retry has nothing to read, is not stated ([[Intake And Import Open Questions]] #11).
 
+## One import at a time (built)
+
+This is how the code works today, whatever the sections above say about a job queue.
+
+- A project has at most one running import per source (`jira`, `markdown`). The guard is the `imports` table in `lamproom.db`, not the server's memory, so the app and a terminal command (two processes on one database file) see the same state.
+- Starting an import claims it (`claimImport`, one immediate SQLite transaction, so two starts cannot both see "nothing running"):
+  - A `running` row whose owner is alive is returned as it is, and nothing is inserted. The Jira route and the markdown route answer `{ importId, reused: true }`; the page shows that import's progress instead of a second one.
+  - A `running` row whose owner is gone is marked `failed` with the error `its process is gone`, and a new row is inserted.
+  - Otherwise a new `running` row is inserted with the starting process's pid in `imports.pid`.
+- The owner is alive when `process.kill(pid, 0)` finds the process (on Windows too). A row with no pid, such as one written before the `pid` column existed, counts as dead.
+- A second start that reused a running import waits for that row to leave `running`, then reports its counts and error.
+- When the app server starts, it fails the `running` rows whose owner is dead (`failRunningImports`, with `Lamproom restarted during the import; import again`). A row whose owner is alive, such as a terminal import running when the app starts, is left alone.
+- A pid that another process took after a crash can look alive, so a dead import can block its project until that pid exits. Storing the process start time next to the pid would fix it; nothing does yet.
+- The app and the terminal must run on the same machine for the pid check to mean anything.
+
 ## Related
 
 - [[Intake And Import Index]]

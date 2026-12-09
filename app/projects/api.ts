@@ -98,6 +98,8 @@ export interface ImportRow {
   error: string | null;
   /** How the import read its source, e.g. the markdown parser standing in for the importer agent. */
   note: string | null;
+  /** The process running the import (the app or a terminal command); null on rows from before it was kept. */
+  pid: number | null;
 }
 
 export type { AppSettings, CloneJob, GhRepo, GhStatus, Project, ProjectView, Saved };
@@ -195,7 +197,7 @@ export const startJiraImport = (projectId: string, jql?: string) => {
 
 /** Import a markdown backlog (pasted or uploaded text) into a project; returns the id so the UI can poll `importQuery`. */
 export const startMarkdownImport = (projectId: string, content: string) =>
-  call<{ importId: string }>(`/api/import/markdown?${new URLSearchParams({ project: projectId }).toString()}`, { method: 'POST', body: JSON.stringify({ content }) });
+  call<{ importId: string; reused: boolean }>(`/api/import/markdown?${new URLSearchParams({ project: projectId }).toString()}`, { method: 'POST', body: JSON.stringify({ content }) });
 
 /** One import row, polled every 1.5s while running; the poll stops once state leaves 'running'. */
 export const importQuery = (importId: string) =>

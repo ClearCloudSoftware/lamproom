@@ -67,6 +67,8 @@ export const importsTable = sqliteTable(
     error: text('error'),
     /** How the import read its source when that is worth saying, e.g. the markdown parser standing in for the importer agent. */
     note: text('note'),
+    /** The process running the import (the app server or a terminal command). Null on rows from before this column: its owner counts as dead. */
+    pid: integer('pid'),
   },
   (t) => [index('imports_by_project').on(t.projectId, t.startedAt)],
 );

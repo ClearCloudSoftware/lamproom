@@ -14,10 +14,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { canMove, columnOf } from '@lamproom/core';
 import type { ParsedTask, StatusId } from '@lamproom/core';
 import type { LamproomDb } from './db.ts';
+import { alive } from './lock.ts';
 import {
   importsTable,
   tasksTable,
@@ -234,6 +235,7 @@ export function recordImport(
   projectId: string,
   sourceId: string,
   startedAt: Date,
+  pid: number | null = null,
 ): ImportRow {
   const id = randomUUID();
   db.insert(importsTable)
@@ -250,11 +252,50 @@ export function recordImport(
       pages: 0,
       error: null,
       note: null,
+      pid,
     })
     .run();
   const row = getImport(db, id);
   if (row === undefined) throw new Error('recordImport: failed to read back the row just written');
   return row;
+}
+
+/**
+ * Starts an import of `sourceId` into `projectId`, or says one is already running. One immediate transaction, so the
+ * app and a terminal command (two processes on one database file) cannot both see no running row: a running row whose
+ * `pid` is alive is returned as it is (`reused`); one whose pid is null or dead is failed, and a new row owned by `pid`
+ * is inserted.
+ *
+ * ponytail: a pid that was recycled after a crash can look alive, so a dead import blocks until that pid exits; store
+ * the process start time next to the pid if that bites.
+ */
+export function claimImport(
+  db: LamproomDb,
+  projectId: string,
+  sourceId: string,
+  startedAt: Date,
+  pid: number = process.pid,
+): { row: ImportRow; reused: boolean } {
+  return db.transaction(
+    (tx) => {
+      const running = findRunningImport(tx, projectId, sourceId);
+      if (running !== undefined) {
+        if (running.pid !== null && alive(running.pid)) return { row: running, reused: true };
+        finishImport(tx, running.id, 'failed', { error: 'its process is gone' });
+      }
+      return { row: recordImport(tx, projectId, sourceId, startedAt, pid), reused: false };
+    },
+    { behavior: 'immediate' },
+  );
+}
+
+/** Resolves with the import's row once it is no longer running (`undefined` if the row is gone). */
+export async function importEnded(db: LamproomDb, id: string, pollMs = 500): Promise<ImportRow | undefined> {
+  for (;;) {
+    const row = getImport(db, id);
+    if (row?.state !== 'running') return row;
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
 }
 
 export interface ImportDelta {
@@ -293,12 +334,23 @@ export function finishImport(
     .run();
 }
 
-/** At server start: a run the last server watched in memory is gone, so its `running` row ends as failed. */
+/**
+ * At server start: a `running` row whose owner is gone (a dead pid, or none: a row from before the column) ends as
+ * failed. A live owner's import, such as a terminal command's, keeps running.
+ */
 export function failRunningImports(db: LamproomDb, why: string): number {
+  const gone = db
+    .select({ id: importsTable.id, pid: importsTable.pid })
+    .from(importsTable)
+    .where(eq(importsTable.state, 'running'))
+    .all()
+    .filter((r) => r.pid === null || !alive(r.pid))
+    .map((r) => r.id);
+  if (gone.length === 0) return 0;
   return db
     .update(importsTable)
     .set({ state: 'failed', endedAt: new Date().toISOString(), error: why })
-    .where(eq(importsTable.state, 'running'))
+    .where(and(eq(importsTable.state, 'running'), inArray(importsTable.id, gone)))
     .run().changes;
 }
 

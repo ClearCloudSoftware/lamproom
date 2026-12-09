@@ -1,0 +1,1 @@
+ALTER TABLE `imports` ADD `pid` integer;
