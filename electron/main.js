@@ -1,12 +1,13 @@
 // Lamproom's desktop shell: starts the Next server with the system `node` and opens a window onto it.
 // The server keeps the system node so `flow-start`'s `spawn(process.execPath, …)` still runs lr-run-flow with it.
-import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, powerMonitor, session, shell } from 'electron';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fullPath } from './path.js';
+import { describeRuns, liveRuns } from './quit.js';
 
 // Before anything spawns: the server, and every run it starts, inherit this PATH.
 process.env.PATH = fullPath();
@@ -78,8 +79,36 @@ function open(url) {
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false }, // no preload script, so the sandbox costs nothing
   });
   win.once('ready-to-show', () => win.show());
+  // Closing the main window is a quit like Cmd+Q: it asks first, and Cancel leaves the window as it was. Popups close freely.
+  win.on('close', (e) => {
+    if (quitOk) return;
+    e.preventDefault();
+    app.quit();
+  });
   win.loadURL(url);
 }
+
+// Quitting stops the runs the app started (`will-quit`, below), so with runs going it asks first.
+let quitOk = false; // the person agreed, or nothing was going: let the quit through
+let asking = false; // a dialog is open: a second Cmd+Q does not stack another
+async function askBeforeQuit() {
+  const runs = await liveRuns(appUrl);
+  if (runs.length) {
+    const win = BrowserWindow.getAllWindows()[0];
+    const options = { type: 'warning', title: 'Lamproom', ...describeRuns(runs), buttons: ['Stop them and quit', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
+    const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+    if (response !== 0) return;
+  }
+  quitOk = true;
+  app.quit();
+}
+app.on('before-quit', (e) => {
+  if (quitOk || !appUrl) return; // before the window opens there is nothing to ask about
+  e.preventDefault();
+  if (asking) return;
+  asking = true;
+  askBeforeQuit().finally(() => (asking = false));
+});
 
 // Guards every web contents, not just the first window. Links to other sites open in the default browser, never inside the app.
 app.on('web-contents-created', (_e, contents) => {
@@ -130,6 +159,7 @@ else {
   });
   app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+    powerMonitor.on('shutdown', () => (quitOk = true)); // a system shutdown must never wait on the dialog
     const url = await serve(await pickPort());
     if (url && (await handKey(url))) {
       appUrl = url;

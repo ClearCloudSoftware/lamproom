@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, listArtifacts, readArtifact, listRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -506,4 +506,23 @@ test('listRuns: a state.json an agent mangled counts nothing and never throws', 
     writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', runs: rs }));
   }
   assert.deepEqual(listRuns(runs).map((r) => [r.name.slice(20), r.spentUsd]), [['c', 0.5], ['b', 0]]);
+});
+
+test('liveRuns keeps running and waiting runs and drops done, failed and paused ones', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const config = { name: 'delivery', folder: '/repo', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  const make = (name: string, pid: number, status: string, asks = 0) => {
+    const dir = join(runs, name);
+    mkdirSync(join(dir, 'asks'), { recursive: true });
+    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
+    writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid, page: true }));
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({ status, steps: {}, runs: [] }));
+    for (let i = 0; i < asks; i++) writeFileSync(join(dir, 'asks', `${i}-0.json`), JSON.stringify({ id: `${i}-0`, heading: '-- plan asks:', at: '', questions: [{ id: 'q', kind: 'text', prompt: 'Why?' }] }));
+  };
+  make('a-running', process.pid, 'running');
+  make('b-waiting', process.pid, 'running', 1);
+  make('c-done', 999999, 'done');
+  make('d-failed', 999999, 'failed');
+  make('e-paused', 999999, 'running');
+  assert.deepEqual(liveRuns(runs).map((r) => [r.name, r.status]).sort(), [['a-running', 'running'], ['b-waiting', 'waiting']]);
 });

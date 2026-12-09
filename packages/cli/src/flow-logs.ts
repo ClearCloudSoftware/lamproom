@@ -232,7 +232,10 @@ export const jsonl = (path: string): Record<string, unknown>[] =>
     : [];
 
 const PATCH_MAX = 300_000;
-const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
+export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
+
+/** The runs with a host going right now: what quitting the desktop app would stop. */
+export const liveRuns = (runsDir: string): RunSummary[] => listRuns(runsDir).filter((r) => LIVE.has(r.status));
 
 type Pin = { config: FlowConfig; artifactsDir: string; recipe?: { version?: unknown } };
 

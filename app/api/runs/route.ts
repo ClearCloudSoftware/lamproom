@@ -1,13 +1,15 @@
 import { z } from 'zod';
-import { listRuns } from '../../../packages/cli/src/flow-logs.ts';
+import { listRuns, liveRuns } from '../../../packages/cli/src/flow-logs.ts';
 import { startRun } from '../../../packages/cli/src/flow-start.ts';
 import { body, dataDir, flowsDir, refused, runsDir, withReason } from '../flows/local.ts';
 
-/** The run folders, newest first; `?flow=` keeps the runs of that flow. */
+/** The run folders, newest first; `?flow=` keeps the runs of that flow, `?live=1` only the ones going now (the desktop app asks before quitting). */
 export const GET = withReason(async (request: Request) => {
   const no = refused(request);
   if (no) return no;
-  const flow = new URL(request.url).searchParams.get('flow');
+  const params = new URL(request.url).searchParams;
+  if (params.get('live') === '1') return Response.json(liveRuns(runsDir()));
+  const flow = params.get('flow');
   const runs = listRuns(runsDir());
   return Response.json(flow ? runs.filter((r) => r.flow === flow) : runs);
 });

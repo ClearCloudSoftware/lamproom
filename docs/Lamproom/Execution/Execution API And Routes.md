@@ -73,8 +73,8 @@ As built (2026-11-10), the Next.js app has run routes under `app/api/runs/`, key
 
 Approve, Send back, Retry, Fail the flow and Allow host & retry are not endpoints: they are values of a gate's `decision` and `allow_host` answers, sent through `/answer`. Stopping a single run, rather than the whole flow, is not built.
 
-> [!warning] Routes that spawn
-> `POST /api/runs` and `POST /api/runs/[run]/resume` start a process, which PRD §2 forbids (*"Next.js route handlers must never spawn a long-lived child process"*, [[Job Queue]]), and the routes call `packages/cli`, not `packages/core`. The spawned `lr-run-flow` is detached and runs on its own, so the route returns at once; there is no queue. Nothing records this as a decision; it is open to Alex's review.
+> [!note] Routes that spawn
+> `POST /api/runs` and `POST /api/runs/[run]/resume` start a process, which PRD §2 forbids (*"Next.js route handlers must never spawn a long-lived child process"*, [[Job Queue]]), and the routes call `packages/cli`, not `packages/core`. The spawned `lr-run-flow` is detached and runs on its own, so the route returns at once; there is no queue. Decided 2026-12-09: the web app starts runs itself, with no separate worker. In the desktop app, quitting stops these runs, and a dialog lists any still going first.
 
 ## What a route does, step by step
 

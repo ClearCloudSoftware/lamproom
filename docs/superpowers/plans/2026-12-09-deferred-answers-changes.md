@@ -9,3 +9,7 @@ Lamproom now opens at `http://127.0.0.1:5267` in the browser and in the desktop 
 ## A2
 
 Lamproom's own git commands (landing a task, updating a workspace from its base branch, adding a worktree, saving `.lamproom.yaml`) no longer run your repo's git hooks, so a hook that formats or checks a commit does not run on them; a hook that fails no longer stops them.
+
+## A3
+
+Quitting the desktop app while runs are going now shows a dialog that lists what is still running (flow, project folder and status; up to six, then "and N more"). Choose **Stop them and quit**, or **Cancel** to keep the app and its window open. Closing the window asks the same way. With no runs going, it quits at once. `pnpm dev` has no dialog: stopping the server leaves its runs going.

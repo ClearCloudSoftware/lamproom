@@ -357,7 +357,7 @@ pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--pa
   - **Park and resume:** an agent's question left unanswered for 20 minutes parks the run, which then holds no slot and bills nothing; the answer resumes the same attempt (D4).
   - **Manual steps** (D5) and **flow versions** (D6): see *Flow Design*.
 - **Not built:** Cancel, a Pause that keeps a run's process suspended, and parking an approval question (a Trusted project's *ask before edits*). Ctrl+C and **Stop run** still stop every run, which `--resume` reruns at the same attempt without asking, unless the agent was waiting on a question: that run parks instead.
-- **Known deviation:** the design principle "routes never spawn" doesn't hold. `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`. Nothing records this as a decision; it is listed in [[Deferred Work#Run flow rough edges]].
+- **How runs start (decided 2026-12-09):** the web app starts runs itself. **Start** and **Resume** make `POST /api/runs` and `POST /api/runs/:run/resume` launch a detached `lr-run-flow --page`, so a run keeps going when the web server reloads. There is no separate worker. In the desktop app, quitting stops these runs (`--resume` continues them), and if any are still going, a dialog lists them and asks you to stop them and quit or cancel. `pnpm dev` has no such dialog: stopping the server leaves its runs going.
 - **Open to review:** many `lr-run-flow` rules are Claude's calls (2026-10-23), such as the one-`on_fail`-route rule and an escalation discarding everything below its target.
 
 ### Related notes

@@ -167,15 +167,6 @@ More a reminder than a question. Before a packaged app or a published Docker ima
 
 My Pick: let's talk about this in more detail as later i want to also monetize this app somehow
 
-### 12. The web app starts run processes itself
-
-The design said the web server never starts processes. In practice, pressing **Start** or **Resume** makes it launch `lr-run-flow` in the background. That works: a run keeps going when the web server reloads, and quitting Lamproom stops it.
-
-- **a.** Fine. Write it down as the official way.
-- **b.** Move it behind a separate worker process, as the design said.
-
-**Claude's pick: a.** It works, and a worker would add moving parts for nothing. More: [[#Run flow rough edges]].
-My Pick:  a, but if a run is still going and the app is being close, a dialog should be shown to the user informing him what is still running 
 ### 13. Should a stuck AI step ever give up on its own?
 
 AI steps have no time limit unless the flow sets one. The free models sometimes say "slow down" (a rate limit) again and again, and the step keeps retrying, all night if it has to.
@@ -336,7 +327,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | A start that Node can't spawn at all leaves its log open | When Node throws from `spawn()` instead of emitting `'error'` (out of memory, ENOMEM), a start or resume from the runs page answers with the reason but leaves its log file open in the server: one handle per such try, held until the server stops. Found by the final re-review of `fix/deferred-batches-1-3`; older than that branch | `cli/src/flow-start.ts` (`launch`): close the log in a `finally` around `spawn` |
 | Stopping an OpenCode step can be lost while its event stream connects | The SDK rebuilds the `/event` request and drops the first one, and Node's `fetch` reaches a stop only through that first request: if memory is freed before OpenCode answers, a stop in that moment never reaches the request, which waits up to five minutes. OpenCode answers `/event` at once, and once it has, the SDK's own listener ends the stream on a stop. A review lost the stop 5 of 5 times against a server that held the answer, and 0 of 5 with the fix below. Found while fixing the same fault in the model listing (`fix/deferred-batches-1-3`); older than that branch | `adapters/src/agent/opencode/provider.ts` (`launch`, `client.event.subscribe`): pass `fetch: (req) => fetch(req, { signal: streamAbort.signal })` in its options, as `listModels` does |
 | No flow-level status is stored | `state.json`'s `status` is `running`, `done` or `failed`. A paused flow (a step at a gate, nothing live) and a stopped one (a step running with no live run) both read `running`, and only the summary line names them (Claude's call, 2026-10-23). A flow paused because its budget is spent reads as one or the other; only its spend reaching `flow.json`'s `config.budgetUsd` tells it apart | `core/src/flow/engine.ts` (`FlowState`). A reader works them out from the steps and runs in `state.json` |
-| The app starts runs with a detached `lr-run-flow --page` | The design principle "routes never spawn" does not hold: `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`, so a run outlives a dev-server reload. Nothing records this as a decision (Claude's call, open to Alex's review) | `app/api/runs/route.ts`, `app/api/runs/[run]/resume/route.ts`; `cli/src/flow-start.ts` (`spawn` with `detached: true`). Settle it as a decision, or move the start behind a worker |
 
 ## Projects and the wizard
 
@@ -874,6 +864,7 @@ Each says what was decided, why, and what it costs if wrong, in the order they w
 6. **Jira sign-in on port 5267**, after someone adds `http://127.0.0.1:5267/api/jira/auth/callback` to the Atlassian console.
 7. **That Windows reserves no range holding 5267.** Run `netsh interface ipv4 show excludedportrange protocol=tcp`.
 8. **A saved Slack address of `http://localhost:3000` or `http://127.0.0.1:3000`** (the old default) reads as `http://127.0.0.1:5267` without rewriting `settings.json`; check the Slack page shows the new address.
+9. **The quit dialog with runs going**, on macOS (Cmd+Q, the close button, Cancel; Cmd+Q twice shows one dialog) and on Windows (the close button, Alt+F4, Cancel). It was written from Electron's documented behavior; the desktop app was not run.
 
 ### Worth knowing
 

@@ -59,7 +59,7 @@ On the drawio *Logical components* page these appear as **Flow engine**, **Job q
 
 | Principle | Source wording |
 |---|---|
-| Routes never spawn | *"Next.js route handlers must never spawn a long-lived child process; they enqueue jobs and the worker picks them up"* (PRD §2) |
+| Routes never spawn | *"Next.js route handlers must never spawn a long-lived child process; they enqueue jobs and the worker picks them up"* (PRD §2). Replaced on 2026-12-09: the web app starts runs itself (see below) |
 | The core is framework-free | *"**`packages/core` imports no framework, no database driver and no CLI.** The engine, loop guard, advancement rules, prompt builder, fingerprinting and the port interfaces live there."* (PRD §3) |
 | Provider-blind engine | *"**Depends only on the AgentProvider port's `RunResult`, never on how the run happened.**"* (`02` §3) |
 | No provider strings in the substrate | *"Components 6–8 contain **zero provider strings** once 5 is extracted — that is the test of the abstraction."* (`03` intro) |
@@ -75,7 +75,7 @@ As built in lr-run-flow (2026-10-23), two of these play out as follows:
 - **Work, not weather.** Nothing below the engine retries, so the engine itself receives infra failures. An agent error, a nonzero exit, a limit hit, a timeout or a shell step's setup failure reaches it as the run's `error`, and any outcome the agent reported is dropped. The engine marks the run wasted and opens a *run failed* gate, where Retry keeps the attempt number, so `max_attempts` still counts only work (the lr-run-flow plan).
 - **Sensors before autonomy.** A check's output feeds the next attempt only as its `produces` artifact, which a rework run reads. A check that declares none keeps its output only in its run log, and `--check` warns about a rework route from it: `steps.check: reworks "impl" on a failure but produces nothing, so impl runs again without seeing why`.
 
-As built (2026-11-10), **routes never spawn** does not hold. `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`, and the app's routes import `packages/cli`, not only `packages/core` (`cli/src/flow-start.ts`, `app/api/runs/[run]/resume/route.ts`). There is no worker or queue to hand the job to. Nothing records this as a decision: it is what was built, open to Alex's review ([[Execution API And Routes]]).
+**Routes spawn runs (decided 2026-12-09).** The web app starts runs itself. **Start** and **Resume** make `POST /api/runs` and `POST /api/runs/:run/resume` launch a detached `lr-run-flow --page`, so a run keeps going when the web server reloads. There is no separate worker. In the desktop app, quitting stops these runs (`--resume` continues them), and if any are still going, a dialog lists them and asks you to stop them and quit or cancel. `pnpm dev` has no such dialog: stopping the server leaves its runs going. The app's routes import `packages/cli`, not only `packages/core` (`cli/src/flow-start.ts`, `app/api/runs/[run]/resume/route.ts`); see [[Execution API And Routes]].
 
 The drawio *Harness architecture* page names the execution rules as three harness concepts:
 
