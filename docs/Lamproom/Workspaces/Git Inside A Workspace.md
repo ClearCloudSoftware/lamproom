@@ -37,6 +37,20 @@ Feature map §10: *"no writing outside the task's folder, no touching what the t
 
 No source says who runs `git commit` (the agent, the runner after each run, or a step), when, or with what message. The hooks do not forbid an agent commit. See [[Workspaces Open Questions]] #20.
 
+### What Lamproom does
+
+Lamproom commits each agent step's work in a task workspace (a run started with `--workspace`), on your machine, whatever the project's trust level. The agent doesn't commit, and in a Normal or Untrusted box it couldn't: the box mounts the repo's git folder read-only. So "git works inside the container" is wrong there. Lamproom does it on the host.
+
+- **When.** An agent step's run ends, whether it passed or failed. A failed step's work is committed too, because the next step builds on that tree. A step that is stopped, interrupted (Ctrl+C, the budget) or parked on a question is not committed: its work stays in the workspace, and the rerun commits it. A step that changed nothing makes no commit.
+- **What.** The commit is on the task's branch, `lr/task-<id>`. Its subject is the step's name, a colon and the first line of the task, such as `implement: Add a login page`. Its body ends with `Lamproom-Run: <run folder name>`.
+- **Steps running at once share a commit.** They work in the same worktree, so a step's commit takes everything there, including another running step's unfinished work.
+- **Junk gets committed.** Lamproom commits every file the workspace's `.gitignore` doesn't ignore, such as build output. Keep `.gitignore` right.
+- **Run artifacts are never committed.** Files in `.lamproom` stay out of every commit.
+- **Your own folder is never committed.** A run without `--workspace` works in your checkout, and Lamproom leaves your commits to you.
+- **Hooks don't run.** Lamproom's git calls ignore the repo's hooks.
+- **When git refuses**, for example when no name is set, the commit is signed and signing fails, or an `index.lock` is left, the run prints `-- <step>: Lamproom could not commit: <git's words>` and carries on. The work stays uncommitted in the workspace.
+- **OpenSandbox runs aren't committed per step.** Their work comes back as `changes.patch`.
+
 ## Getting the work back
 
 No source describes how a task's branch reaches the project's main line.

@@ -25,7 +25,7 @@ steps:
     produces: [notes]
     # pnpm only: a project on another package manager adds its own pattern. git push is refused whatever this says.
     permissions:
-      allow: ["Bash(pnpm:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"]
+      allow: ["Bash(pnpm:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"]
       deny: [WebFetch, WebSearch]
   check:
     shell:                         # empty: the project's check_command, from .lamproom.yaml

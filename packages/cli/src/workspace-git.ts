@@ -387,6 +387,25 @@ export async function removeWorkspace(root: string, lockSub: string, id: string,
 }
 
 /**
+ * Commits what an agent step left in the task worktree `wsPath` of the repo at `root`, on the host, whatever the
+ * step's sandbox could write: everything but `.lamproom`, the run's own files. `message`: the subject, then the
+ * trailer after a blank line. Nothing staged, nothing committed. Hooks never run (`hostGit`). `error`: git's words
+ * (no name set, signing, an `index.lock`); the caller carries on.
+ */
+export function commitStep(root: string, wsPath: string, message: string): { committed: boolean } | { error: string } {
+  const fail = (g: Git) => ({ error: g.err || g.out.trim() || `git exited with ${g.code}` });
+  // The glob form: a plain `:(exclude).lamproom` makes git refuse when `.lamproom` is in info/exclude, as it is. It also covers a run in a subfolder.
+  const add = gitIn(root, wsPath, 'add', '-A', '--', '.', ':(exclude,glob)**/.lamproom/**');
+  if (!add.ok) return fail(add);
+  // `diff --cached --quiet`: 0 nothing staged, 1 something staged. A commit with nothing staged prints a full status (host-git.ts).
+  const staged = gitIn(root, wsPath, 'diff', '--cached', '--quiet');
+  if (staged.ok) return { committed: false };
+  if (staged.code !== 1) return fail(staged);
+  const commit = gitIn(root, wsPath, 'commit', '-q', '-m', message);
+  return commit.ok ? { committed: true } : fail(commit);
+}
+
+/**
  * The files in `folder` as a git tree, for getting back what a step broke: `git restore --source=<tree> -- <file>`.
  * Tracked and untracked files go in; ignored ones, `.lamproom` and `exclude` (paths below `folder`) do not. It
  * works in its own index file, `index` (copied from the real one the first time, so tracked files are not hashed again),

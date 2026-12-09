@@ -4,7 +4,7 @@
  * process and one folder, and saves the state after every transition.
  */
 import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
 import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
@@ -39,7 +39,7 @@ import { ollamaAddress } from './ollama.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
 import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
-import { snapshot } from './workspace-git.ts';
+import { commitStep, snapshot } from './workspace-git.ts';
 import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, q, SERENA_PROJECT, serenaTool } from './knowledge.ts';
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, OWN_RUNS, stamp } from './run.ts';
@@ -501,6 +501,13 @@ function inWorktree(repoPath: string, folder: string): boolean {
   const all = join(repoPath, '.lamproom', 'worktrees');
   // `folder` is a real path: a link in the way of `all` makes it differ from `all`, and the folder is then not trusted
   return folder !== all && inside(all, folder) && isDir(all) && realpathSync.native(all) === all;
+}
+
+/** The task worktree `folder` is in (or is), `<repo>/.lamproom/worktrees/task-<id>`; none for any other folder. */
+function worktreeOf(repoPath: string, folder: string): string | undefined {
+  if (!inWorktree(repoPath, folder)) return undefined;
+  const all = join(repoPath, '.lamproom', 'worktrees');
+  return join(all, relative(all, folder).split(sep)[0]);
 }
 
 const NO_ONE = 'this project is Trusted, so agents ask before edits and shell commands, and no one can answer here; run it in a terminal or from the runs page';
@@ -1082,6 +1089,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   // checked against that month's spend, not the old one's.
   const month = () => monthOf(now().getTime());
   const runStart = startOf(basename(d.runDir)) || now().getTime();
+  // A run in a task worktree has its agent steps' work committed there by the host; a run in the person's own folder, never. OpenSandbox's work comes back as a patch.
+  const wsRoot = d.box ? undefined : worktreeOf(d.repoPath, config.folder);
   /**
    * What the proxy has priced of the runs going now: they are spending it now, so it counts in this month and in the flow's.
    * Their folded cost replaces it once they end. A run the engine has superseded is no longer live in the state, but its box
@@ -1483,6 +1492,13 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         live.delete(cmd.run);
         if (pausedManual.has(cmd.run)) return post({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }); // paused, not failed: --resume asks it again
         show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.parked ? 'parked' : end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
+        // The host commits what an agent step left in a task worktree, before the next step starts from that tree. A stopped or parked step's
+        // work stays for its rerun; a failed step's is committed, as the next step builds on it. Never in the person's own folder.
+        if (wsRoot && step.kind === 'ai' && !end.parked && end.error !== STOPPED_BY_YOU) {
+          const subject = `${cmd.step}: ${step.run.spec.prompt.preamble.split('\n').find((l) => l.trim())?.trim() ?? 'task'}`;
+          const made = commitStep(d.repoPath, wsRoot, `${subject}\n\nLamproom-Run: ${basename(d.runDir)}`);
+          if ('error' in made) show(printableLine(`-- ${cmd.step}: Lamproom could not commit: ${made.error}`));
+        }
         post({ type: 'run_ended', run: cmd.run, ...end });
       })
       .catch(crash);

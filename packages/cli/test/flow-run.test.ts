@@ -668,6 +668,115 @@ test('--workspace runs each task in its own worktree, so two tasks run at once i
   assert.equal(out.filter((l) => l.startsWith('-- making the workspace ')).length, 2); // a worktree picked up as it is is not made again
 });
 
+/** Commits in `proj` work whatever the machine's git config says: a name, and no signing. */
+const committer = (proj: string) => {
+  git(proj, 'config', 'user.name', 't');
+  git(proj, 'config', 'user.email', 't@t');
+  git(proj, 'config', 'commit.gpgsign', 'false');
+};
+const wsPath = (proj: string, id: string) => join(proj, '.lamproom', 'worktrees', `task-${id}`);
+/** Each commit's subject and body in `cwd`, newest first. */
+const log = (cwd: string, ...args: string[]) => execFileSync('git', ['log', '--format=%B%x00', ...args], { cwd, encoding: 'utf8' }).split('\0').map((m) => m.trim()).filter(Boolean);
+const porcelain = (cwd: string) => execFileSync('git', ['status', '--porcelain'], { cwd, encoding: 'utf8' });
+
+test("a --workspace run commits each agent step's work on the task's branch, with the step, the task and the run, and leaves the worktree clean", async () => {
+  const { base, out, err, deps } = setup(LINEAR);
+  const proj = gitProj(base);
+  committer(proj);
+  writingInFolder(deps);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0, out.join('\n'));
+  const ws = wsPath(proj, 't1');
+  // one commit per agent step; the shell step made none
+  assert.deepEqual(log(ws, 'lr/task-t1').slice(0, -1), [`build: Build it.\n\nLamproom-Run: ${STAMPED}`, `plan: Build it.\n\nLamproom-Run: ${STAMPED}`]);
+  assert.equal(porcelain(ws), '');
+  assert.equal(execFileSync('git', ['show', '--name-only', '--format=', 'lr/task-t1~1'], { cwd: ws, encoding: 'utf8' }).trim(), 'made-by-plan.txt');
+  // the run's artifacts and lock, in .lamproom, are never in it
+  assert.deepEqual(execFileSync('git', ['ls-tree', '-r', '--name-only', 'lr/task-t1'], { cwd: ws, encoding: 'utf8' }).split('\n').filter(Boolean), ['f.txt', 'made-by-build.txt', 'made-by-plan.txt']);
+  assert.deepEqual(log(proj, 'HEAD'), ['one']); // the repo's own branch is not touched
+  assert.deepEqual(err, []);
+});
+
+test('a step that changes nothing makes no commit', async () => {
+  const { base, out, deps } = setup(LINEAR);
+  const proj = gitProj(base);
+  committer(proj);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1'), ['one']);
+});
+
+test("a run in the person's own folder commits nothing, in any tier", async (t) => {
+  for (const trust of ['trusted', 'normal'] as const) {
+    const s = trust === 'normal' ? normalSetup(t, LINEAR) : setup(LINEAR);
+    const proj = gitProj(s.base);
+    committer(proj);
+    writingInFolder(s.deps);
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+    assert.deepEqual(log(proj, 'HEAD'), ['one'], trust);
+    assert.match(porcelain(proj), /made-by-plan\.txt/, trust);
+  }
+});
+
+test("a Normal project's --workspace run is committed on the host, though its box has the git dir read-only", async (t) => {
+  const s = normalSetup(t, ONE_BUILD);
+  const proj = gitProj(s.base);
+  committer(proj);
+  writingInFolder(s.deps);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1').slice(0, -1), [`build: Build it.\n\nLamproom-Run: ${STAMPED}`]);
+});
+
+test("a stopped step's work is left in the worktree, for its rerun to commit", { timeout: 10_000 }, async () => {
+  const s = setup(ONE_BUILD, { build: ['hang'] });
+  const proj = gitProj(s.base);
+  committer(proj);
+  writingInFolder(s.deps);
+  when(() => s.script.timeline.includes('start:build'), () => s.signals.emit('SIGINT'));
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 130, s.out.join('\n'));
+  const ws = wsPath(proj, 't1');
+  assert.deepEqual(log(ws, 'lr/task-t1'), ['one']);
+  assert.match(porcelain(ws), /made-by-build\.txt/);
+});
+
+test("a parked step's work is left in the worktree too", { timeout: 20_000 }, async () => {
+  const s = setup(ONE_BUILD, { build: ['park'] });
+  const proj = gitProj(s.base);
+  committer(proj);
+  writingInFolder(s.deps);
+  const open = () => (existsSync(join(s.runDir, 'asks')) ? readdirSync(join(s.runDir, 'asks')) : []);
+  when(() => open().length > 0, () => writeFileSync(join(s.runDir, 'pause'), ''));
+  assert.equal(await runFlow([...RUN, '--page', '--workspace', 't1', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.ok(s.state().runs[0].parked);
+  const ws = wsPath(proj, 't1');
+  assert.deepEqual(log(ws, 'lr/task-t1'), ['one']);
+  assert.match(porcelain(ws), /made-by-build\.txt/);
+});
+
+test("a failed step's work is committed, since the next step builds on that tree", async () => {
+  const s = setup(ONE_BUILD, { build: ['error'] });
+  const proj = gitProj(s.base);
+  committer(proj);
+  writingInFolder(s.deps);
+  await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps);
+  assert.ok(s.out.some((l) => l.startsWith('-- build attempt 1: failed: boom')), s.out.join('\n'));
+  assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1').slice(0, -1), [`build: Build it.\n\nLamproom-Run: ${STAMPED}`]);
+});
+
+test('when git refuses the commit, the run says so on one clean line and carries on', async () => {
+  const s = setup(LINEAR);
+  const proj = gitProj(s.base);
+  committer(proj);
+  git(proj, 'config', 'commit.gpgsign', 'true'); // signing that fails, as for a person with no key set up
+  git(proj, 'config', 'gpg.program', 'false');
+  writingInFolder(s.deps);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.equal(s.state().status, 'done');
+  const lines = s.out.filter((l) => l.startsWith('-- plan: Lamproom could not commit: '));
+  assert.equal(lines.length, 1, s.out.join('\n'));
+  assert.doesNotMatch(lines[0], /[\n\r\x1b]/);
+  assert.ok(s.out.some((l) => l.startsWith('-- build: Lamproom could not commit: ')), s.out.join('\n'));
+  assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1'), ['one']);
+});
+
 test('--workspace needs a git repository and a good id, and makes nothing for a flow that does not load', async () => {
   const { base, err, deps } = setup(SHELL_ONLY);
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);

@@ -27,7 +27,7 @@ Oz runs each phase as its own cloud run and passes the issue between phases by c
 |---|---|
 | Triage skill: one of Implementation, Spec, Needs Info or On Hold, as JSON | `triage` step, read-only, at a gate. It reports `pass` for Implement and `fail` for Spec or On hold. **Approve** sends the task to implement, **Reject** to a spec, and **Fail the flow** puts it on hold. Instead of Needs Info, it asks you with `ask_user` |
 | Spec skill: `PRODUCT.md` and `TECH.md` in a specs PR, then *Spec Review* | `spec` step at a gate: `specs/<slug>/PRODUCT.md` and `TECH.md`, committed with the code. **Reject** with a note gets the spec written again |
-| Implementation skill: validate, check against the spec, open a PR | `implement` step: installs dependencies, runs the check, compares its change with the spec, and commits on the task's branch. No PR: you land the branch on `/workspaces/land` |
+| Implementation skill: validate, check against the spec, open a PR | `implement` step: installs dependencies, runs the check, compares its change with the spec. Lamproom commits its work on the task's branch when the step ends. No PR: you land the branch on `/workspaces/land` |
 | Validation in CI | `check` shell step: the project's `check_command` |
 | Review skill and its security supplement: `review.json` | `review` step on the `deep` class, another model from implement's. It reads the branch's diff, never the implementer's notes, and writes labelled findings. Any 🚨 or ⚠️ finding fails it and sends the work back to implement |
 | Merge by a person | Landing by a person |
@@ -47,7 +47,7 @@ Claude's calls, 2026-12-08, open to Alex's review:
 
 - **One flow, not four.** The engine passes the work from step to step, with routes, gates and rework, rather than status labels passing it between runs.
 - **A gate on triage.** With a small, clear backlog, Oz's rubric sends every item straight to implement, so the spec path would never run. The gate shows triage's call and lets you send any item to a spec. A person also screens every task before an agent works on it unattended.
-- **The implementer commits.** Landing refuses uncommitted work, and git works inside the container. It may run `pnpm` and the read and commit `git` commands. `git push` stays refused by the guard.
+- **Lamproom commits, not the implementer.** Landing refuses uncommitted work, and a Normal or Untrusted box mounts the repo's git folder read-only, so an agent in a box can't commit. In every tier Lamproom commits on your machine when an agent step ends (see [[Git Inside A Workspace]]). The implementer may run `pnpm` and the read-only `git` commands, and is told not to commit. `git push` stays refused by the guard.
 - **Step prompts, not skills.** The Oz skills become `flows/prompts/sdlc-*.md`, as `delivery` does, without their tracker and PR steps.
 
 ## Related

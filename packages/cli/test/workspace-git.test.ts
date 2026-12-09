@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeWorkspace } from '@lamproom/adapters';
-import { diffOf, dryRun, land, listWorkspaces, openRepo, preview, removeWorkspace, review, snapshot, updateFromBase } from '../src/workspace-git.ts';
+import { commitStep, diffOf, dryRun, land, listWorkspaces, openRepo, preview, removeWorkspace, review, snapshot, updateFromBase } from '../src/workspace-git.ts';
 import type { Repo } from '../src/workspace-git.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -329,4 +329,20 @@ test('snapshot reads an exclude entry literally: o* leaves out o* only, not out/
   const files = git(root, 'ls-tree', '-r', '--name-only', snap.tree).split('\n');
   assert.ok(files.includes('out/o') && files.includes('weid/y'));
   assert.ok(!files.includes('we[ir]d/x'));
+});
+
+test("commitStep commits all of a worktree's work but .lamproom, even when no exclude line names it, and nothing when nothing changed", async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  const ws = await worktreeWorkspace(s.root).create({ id: 'x' });
+  writeFileSync(join(s.root, '.git', 'info', 'exclude'), ''); // the line worktreeWorkspace added is gone
+  assert.deepEqual(commitStep(s.root, ws.path, 'nothing'), { committed: false });
+  mkdirSync(join(ws.path, '.lamproom'));
+  mkdirSync(join(ws.path, 'sub', '.lamproom'), { recursive: true });
+  writeFileSync(join(ws.path, '.lamproom', 'lock'), 'x');
+  writeFileSync(join(ws.path, 'sub', '.lamproom', 'lock'), 'x');
+  writeFileSync(join(ws.path, 'new.txt'), 'n');
+  assert.deepEqual(commitStep(s.root, ws.path, 'step: task\n\nLamproom-Run: r'), { committed: true });
+  assert.equal(git(ws.path, 'show', '--name-only', '--format=%B', 'HEAD'), 'step: task\n\nLamproom-Run: r\n\n\nnew.txt'); // the message, then the files
+  assert.deepEqual(commitStep(s.root, ws.path, 'again'), { committed: false });
 });
