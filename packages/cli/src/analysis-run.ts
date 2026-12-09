@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { type AnalysisView, parseProposal } from './analysis.ts';
 import { readAppSettings } from './app-settings.ts';
 import { readPlain } from './config.ts';
-import { ARTIFACT_MAX_BYTES, readRun } from './flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, readRun, type RunSummary } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { internalFlowText } from './internal-steps.ts';
 import { type Project, setAnalysisRun } from './projects.ts';
@@ -15,15 +15,20 @@ import { type Project, setAnalysisRun } from './projects.ts';
 /** A proposal larger than this is not one the skill writes. */
 const MAX_BYTES = 64 * 1024;
 
-/** The analysis whose run is `run` in `runsDir`, as it stands now. */
-export function analysisView(runsDir: string, run: string): AnalysisView {
-  const r = readRun(runsDir, run);
+/**
+ * The analysis whose run is `run` in `runsDir`, as it stands now. With the run's `summary` (from `listRuns`), its status
+ * and spend come from that and the run is read in full only for a finished one's proposal.
+ */
+export function analysisView(runsDir: string, run: string, summary?: RunSummary): AnalysisView {
+  const s = summary ?? readRun(runsDir, run);
+  if (!s) return { run, status: 'failed', spentUsd: 0, error: 'the run is gone' };
+  const r = summary && s.status === 'done' ? readRun(runsDir, run) : s;
   if (!r) return { run, status: 'failed', spentUsd: 0, error: 'the run is gone' };
   const base = { run, spentUsd: r.spentUsd };
   if (r.status === 'starting' || r.status === 'running' || r.status === 'queued' || r.status === 'waiting') return { ...base, status: 'running' };
   if (r.status === 'paused') return { ...base, status: 'paused', error: 'the run paused; see its page' };
   if (r.status === 'failed') return { ...base, status: 'failed', error: 'the run failed' };
-  const file = r.artifacts.find((a) => a.type === 'proposal');
+  const file = 'artifacts' in r ? r.artifacts.find((a) => a.type === 'proposal') : undefined;
   if (!file) return { ...base, status: 'failed', error: 'the analyst wrote no proposal' };
   if (statSync(file.file).size > MAX_BYTES) return { ...base, status: 'failed', error: `the proposal is larger than ${MAX_BYTES / 1024} KB` };
   const p = parseProposal(readPlain(file.file, ARTIFACT_MAX_BYTES) ?? '');

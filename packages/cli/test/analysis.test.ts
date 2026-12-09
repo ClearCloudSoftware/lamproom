@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { analysisAccepted, parseProposal } from '../src/analysis.ts';
 import { spawnSync } from 'node:child_process';
+import { listRuns } from '../src/flow-logs.ts';
 import { ANALYST_TASK, analysisView, startAnalysis } from '../src/analysis-run.ts';
 import type { startRun } from '../src/flow-start.ts';
 import { createProject, type ProjectView, readProjects } from '../src/projects.ts';
@@ -108,6 +109,16 @@ test("an analysis is read from its run: running, done with its proposal, failed,
   assert.deepEqual(analysisView(runs, name('5')), { run: name('5'), status: 'failed', spentUsd: 0.5, error: 'the run failed' });
   assert.deepEqual(analysisView(runs, name('6')), { run: name('6'), status: 'paused', spentUsd: 0, error: 'the run paused; see its page' });
   assert.deepEqual(analysisView(runs, name('9')), { run: name('9'), status: 'failed', spentUsd: 0, error: 'the run is gone' });
+});
+
+test('an analysis given its summary is read without reading the run: a running one whose step log is unreadable still shows', () => {
+  const runs = temp();
+  const name = '2026-11-13T10-00-01-repo-analyst';
+  analystRun(runs, name, { status: 'running', costUsd: 0.25 }, undefined, process.pid);
+  mkdirSync(join(runs, name, '001-analyse.jsonl')); // a log that can't be read: readRun throws on it
+  assert.throws(() => analysisView(runs, name));
+  const summary = listRuns(runs).find((s) => s.name === name);
+  assert.deepEqual(analysisView(runs, name, summary), { run: name, status: 'running', spentUsd: 0.25 });
 });
 
 test('starting an analysis: the flow is written with the app’s settings, lr-run-flow is started in the repo, and the run is kept on the record', async () => {

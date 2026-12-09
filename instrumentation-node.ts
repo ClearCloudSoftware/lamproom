@@ -14,6 +14,13 @@ export async function start() {
       console.error(`-- ${what}: ${(e as Error).message}`);
     }
   };
+  // A clone and a model listing run in process groups of their own, so the server's end doesn't reach them. Next's server
+  // exits through process.exit on SIGINT and SIGTERM (start-server.js), but `next dev` kills it 100 ms after the signal if
+  // it is not out by then, which skips 'exit' hooks; so they end on the signal too (it re-raises it when ours is the only
+  // listener). The 'exit' hook comes with `endWithProcess`. start() runs again when the dev server reloads: once only.
+  await step('child processes end with the server', async () => {
+    (await import('./packages/adapters/src/exec/terminate.ts')).endChildrenOnSignals();
+  });
   await step("Lamproom's API key", async () => {
     const { apiKey } = await import('./app/api/flows/key.ts');
     console.log(`Lamproom: open http://127.0.0.1:${process.env.PORT ?? 3000}/?key=${apiKey()}`);

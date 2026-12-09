@@ -110,6 +110,7 @@ let startForwardPort: number;
 
 before(async () => {
   echo = net.createServer((s) => {
+    s.on('error', () => {}); // the proxy may reset a tunnel it closes
     upstreamConnections++;
     s.pipe(s);
   });
@@ -125,7 +126,7 @@ before(async () => {
     } else res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
   });
   upstreamPort = await listen(upstream);
-  startForward = net.createServer((s) => s.end('start-ok'));
+  startForward = net.createServer((s) => (s.on('error', () => {}), s.end('start-ok')));
   startForwardPort = await listen(startForward);
   proxyPort = await freePort();
   inboundPort = await freePort();
@@ -427,7 +428,7 @@ function roundTrip(port: number, text: string): Promise<string> {
 }
 
 test("forward reaches this machine's port and unforward closes it; the proxy's own ports are refused", NET, async (t) => {
-  const target = net.createServer((s) => s.on('data', (d) => s.end(`host-ok ${d}`)));
+  const target = net.createServer((s) => s.on('error', () => {}).on('data', (d) => s.end(`host-ok ${d}`)));
   const targetPort = await listen(target);
   t.after(() => target.close());
   const at = await freePort();
@@ -460,7 +461,7 @@ test('inbound needs the token and a box of this run, and passes Authorization th
 
 test('listenHost binds CONNECT, the routes and the forwards to that address only; inbound listens on all', NET, async (t) => {
   const [connectPort, inboundPort, routePort] = [await freePort(), await freePort(), await freePort()];
-  const target = net.createServer((s) => s.end('x'));
+  const target = net.createServer((s) => (s.on('error', () => {}), s.end('x'))); // reach() destroys its socket, the proxy then resets this one
   const forwardPort = await listen(target);
   const p = await startProxy(
     { connectPort, inboundPort, boxPrefix: 'lr-box-t-', egress: [], routes: [{ port: routePort, upstream: 'https://api.anthropic.com', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: [] }], forwardHost: '127.0.0.1', forwards: [], listenHost: '127.0.0.1' },

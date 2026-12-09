@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cloneJob, cloneTarget, recentParents, startClone, type CloneJob, type CloneInput } from '../src/clone.ts';
 import type { Project } from '../src/projects.ts';
 import { createProject, readProjects } from '../src/projects.ts';
 import { readAppSettings } from '../src/app-settings.ts';
+import { endChildren } from '@lamproom/adapters';
 import { fakeGh } from './fake-gh.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-clone-')));
@@ -36,9 +37,10 @@ const flows = () => {
   writeFileSync(join(dir, 'delivery.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
   return dir;
 };
-const until = async (done: () => boolean, ms = 10_000) => {
+/** Resolves once `done()` holds; fails saying `what` after `ms`. */
+const until = async (done: () => boolean, ms = 30_000, what = 'timed out') => {
   for (const end = Date.now() + ms; !done(); ) {
-    if (Date.now() > end) assert.fail('timed out');
+    if (Date.now() > end) assert.fail(what);
     await new Promise((r) => setTimeout(r, 20));
   }
 };
@@ -155,9 +157,50 @@ test('a clone that goes quiet is stopped and fails, so the repo can be tried aga
   assert.equal(startClone(data, flows(), input(temp(), { repo: 'lamproom/stuck' }), gh, 300).ok, true); // no longer "being cloned"
 });
 
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test('endChildren ends a running clone and what it started', { skip: process.platform === 'win32' && 'needs sleep and kill -0' }, async () => {
+  const dir = temp();
+  const pids = (name: string) => readFileSync(join(dir, name), 'utf8').trim();
+  const gh = fakeGh({ 'repo clone lamproom/slow *': `sleep 30 & echo $! > '${dir}/child'; echo $$ > '${dir}/gh'; sleep 30` });
+  const job = value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/slow' }), gh));
+  let ids: number[] = [];
+  try {
+    await until(() => existsSync(join(dir, 'gh')) && pids('gh') !== '');
+    ids = [Number(pids('child')), Number(pids('gh'))];
+    assert.ok(ids.every((p) => p > 0 && alive(p)));
+    endChildren();
+    await until(() => ids.every((p) => !alive(p)), 2000, 'endChildren left the clone running');
+  } finally {
+    // gh leads the clone's group: it and both its sleeps, should a check have failed
+    if (ids[1] > 0) {
+      try {
+        process.kill(-ids[1], 'SIGKILL');
+      } catch {
+        // gone already
+      }
+    }
+    await finished(job);
+  }
+  assert.equal(cloneJob(job.id)!.phase, 'failed');
+  endChildren(); // nothing left to end
+});
+
+test('a clone job that finished over an hour ago is dropped when another starts', async () => {
+  const data = temp();
+  const gone = fakeGh({ 'repo clone *': 'echo "GraphQL: Could not resolve to a Repository" >&2; exit 1' });
+  const old = await finished(value(startClone(data, flows(), input(temp(), { repo: 'lamproom/old' }), gone)));
+  const recent = await finished(value(startClone(data, flows(), input(temp(), { repo: 'lamproom/recent' }), gone)));
+  assert.equal(typeof old.finishedAt, 'number');
+  old.finishedAt = Date.now() - 61 * 60_000;
+  await finished(value(startClone(data, flows(), input(temp(), { repo: 'lamproom/next' }), gone)));
+  assert.equal(cloneJob(old.id), undefined);
+  assert.equal(cloneJob(recent.id)?.phase, 'failed'); // a job finished minutes ago is still there for a late poll
+});
+
 test('a clone that finished stays done after the quiet time has passed', async () => {
-  const gh = fakeGh({ 'repo clone lamproom/api *': `git clone -q '${remote()}' "$4"; printf 'last words, no newline' >&2` });
-  // long enough for a silent `git clone -q` on a busy machine; the last words then start a clock that must not fire
+  // a line every 200 ms while git works, so a slow `git clone -q` on a busy machine is never "quiet"; the last words then start a clock that must not fire
+  const gh = fakeGh({ 'repo clone lamproom/api *': `(while :; do echo working >&2; sleep 0.2; done) & tick=$!; git clone -q '${remote()}' "$4"; kill $tick; printf 'last words, no newline' >&2` });
   const done = await finished(value(startClone(temp(), flows(), input(temp()), gh, 2000)));
   assert.equal(done.phase, 'done', done.error);
   await new Promise((r) => setTimeout(r, 2300));

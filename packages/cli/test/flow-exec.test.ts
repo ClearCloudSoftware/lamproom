@@ -470,6 +470,47 @@ test('each agent run logs start, pid, event and result lines', async () => {
   assert.equal(lines[1].pid, -1);
 });
 
+test("a host agent's pid log line says group, and a boxed agent's doesn't", async () => {
+  const pidLine = (logDir: string) => readFileSync(join(logDir, '007-plan.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.kind === 'pid');
+  const host = await plan({ write: ['plan'] });
+  assert.equal(pidLine(host.ctx.logDir).group, true);
+  const boxed = stepSetup({ makeProvider: () => agent({ write: ['plan'] }).provider, sandbox: () => ({ ...hostExecHost, id: 'container' }) });
+  await execAi(aiConfig(boxed.folder), PLAN, ['plan'], boxed.ctx).ended;
+  assert.equal(pidLine(boxed.ctx.logDir).group, undefined);
+});
+
+test('kill() of a host agent also kills what its CLI started', { skip: process.platform === 'win32' && 'needs sh, sleep and process groups', timeout: 10_000 }, async (t) => {
+  let cli: ReturnType<typeof hostExecHost.spawn> | undefined;
+  const provider: AgentProvider = {
+    id: 'stuck',
+    capabilities: new Set(),
+    resolveModel: (m) => m,
+    listModels: async () => [],
+    launch: (spec) => {
+      // Spawned as the providers spawn a CLI here; it and its background command ignore SIGTERM, so only a SIGKILL to the group ends both.
+      const c = hostExecHost.spawn('sh', ['-c', "trap '' TERM; sleep 30 & echo $! > bg.pid; wait"], { cwd: spec.cwd, env: process.env });
+      cli = c;
+      const result = new Promise<RunResult>((r) => c.once('exit', () => r({ usage: ZERO_USAGE, exitCode: 1, error: 'killed' })));
+      async function* events(): AsyncGenerator<NormalizedEvent> {
+        await result;
+      }
+      return { sessionId: Promise.resolve('s-1'), pid: Promise.resolve(c.pid!), events: events(), result, stop: () => {} };
+    },
+  };
+  const s = stepSetup({ makeProvider: () => provider });
+  const file = join(s.folder, 'bg.pid');
+  let bg = 0;
+  t.after(() => {
+    if (bg && alive(bg)) process.kill(bg, 'SIGKILL');
+    cli?.kill('SIGKILL'); // a no-op once it has exited
+  });
+  const run = execAi(aiConfig(s.folder), PLAN, ['plan'], s.ctx);
+  await waitFor(() => existsSync(file) && (bg = Number(readFileSync(file, 'utf8'))) > 0, 'the CLI never started its background command');
+  run.kill();
+  await run.ended;
+  await waitFor(() => !alive(bg), 'the background sleep is still running');
+});
+
 test("an agent step's start line names the box's env but never holds its values", async () => {
   process.env.LR_PROBE = 'probe-value-123';
   try {

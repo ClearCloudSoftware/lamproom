@@ -57,8 +57,41 @@ test('with no ##, a #### Acceptance criteria section belongs to its ### task', (
   assert.deepEqual(t!.acceptanceCriteria, ['one']);
 });
 
-test('### sections under a ## are still not tasks', () => {
-  assert.deepEqual(parseMarkdown('## a\n\n### b\n\nx.\n', 'markdown').map((t) => t.title), ['a']);
+test('a ## with nothing of its own is a group: its ### headings are the tasks', () => {
+  assert.deepEqual(parseMarkdown('## a\n\n### b\n\nx.\n', 'markdown').map((t) => t.title), ['b']);
+});
+
+test('a ## with text keeps an unknown ### section in its text', () => {
+  const [t] = parseMarkdown('## a\n\nbefore.\n\n### Acceptance criteria\n\n- one\n\n### And after\n\nafter.\n', 'markdown');
+  assert.match(t!.body!, /^before\./);
+  assert.match(t!.body!, /And after/);
+  assert.match(t!.body!, /after\.$/);
+  assert.deepEqual(t!.acceptanceCriteria, ['one']);
+});
+
+test('a file mixing a ## task and a ## group reads both', () => {
+  const tasks = parseMarkdown('## A\n\ntext.\n\n## Group\n\n### B\n\nx.\n', 'markdown');
+  assert.deepEqual(tasks.map((t) => t.title), ['A', 'B']);
+});
+
+test('a ## Out of scope or ## Non-goals followed by ### headings is still skipped whole', () => {
+  assert.deepEqual(parseMarkdown('## Out of scope\n\n### Mobile app\n\nnot now.\n\n### Billing\n\nlater.\n', 'markdown'), []);
+  assert.deepEqual(parseMarkdown('## Non-goals\n\n### Mobile app\n\nnot now.\n', 'markdown'), []);
+});
+
+test('a group heading with an {#id} block stays a task, and its ### headings are tasks too', () => {
+  const [epic, story, ...rest] = parseMarkdown('## Intl {#intl .epic}\n\n### Story {#s .story parent=intl}\n\nx.\n', 'markdown');
+  assert.equal(rest.length, 0);
+  assert.deepEqual([epic!.title, epic!.importKey, epic!.type, epic!.body], ['Intl', 'intl', 'epic', undefined]);
+  assert.deepEqual([story!.title, story!.importKey, story!.type, story!.parentKey, story!.body], ['Story', 's', 'story', 'intl', 'x.']);
+});
+
+test('#### Acceptance criteria under a group\'s task is a section', () => {
+  const tasks = parseMarkdown('## G\n\n### T\n\nbody.\n\n#### Acceptance criteria\n\n- x\n', 'markdown');
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0]!.title, 'T');
+  assert.equal(tasks[0]!.body, 'body.');
+  assert.deepEqual(tasks[0]!.acceptanceCriteria, ['x']);
 });
 
 test('prose before the first ## is dropped', () => {
@@ -92,10 +125,8 @@ test('body spans multiple paragraphs until the next heading', () => {
   assert.equal(t?.body, 'para one.\n\npara two.');
 });
 
-test('body stops at acceptance criteria heading', () => {
-  const content = '## a\n\nbefore.\n\n### Acceptance criteria\n\n- one\n\n### And after\n\nafter.\n';
-  const [t] = parseMarkdown(content, 'markdown');
-  // Body is only the prose before the first special section; prose after is dropped.
+test('body keeps the prose before the acceptance criteria; the criteria are not part of it', () => {
+  const [t] = parseMarkdown('## a\n\nbefore.\n\n### Acceptance criteria\n\n- one\n', 'markdown');
   assert.equal(t?.body, 'before.');
   assert.deepEqual(t?.acceptanceCriteria, ['one']);
 });

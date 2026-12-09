@@ -13,7 +13,7 @@ import { z } from 'zod';
 import type { Answers, Question } from '../../core/src/hitl/question.ts';
 import { VISIBLE } from './analysis.ts';
 import { readPlain } from './config.ts';
-import { openDb } from './db.ts';
+import { type LamproomDb, openDb } from './db.ts';
 import { CHOICES, QuestionsSchema } from './ask/page.ts';
 import { looksSecret } from './secrets.ts';
 import { answerText } from './slack-blocks.ts';
@@ -132,14 +132,18 @@ export function forgetMemory(dataDir: string, projectId: string, id: string): bo
   return store(dataDir, projectId).delete(M).where(and(eq(M.projectId, projectId), eq(M.id, id))).run().changes > 0;
 }
 
-/** Forgets the project's notes, and the JSON files it had before: not imported, imported or kept aside as corrupt. */
-export function forgetAll(dataDir: string, projectId: string): void {
+/**
+ * Forgets the project's notes, and the JSON files it had before: not imported, imported or kept aside as corrupt.
+ * `also` deletes more in the same transaction: if it or the notes' delete fails, nothing is deleted.
+ */
+export function forgetAll(dataDir: string, projectId: string, also?: (db: LamproomDb) => void): void {
   const file = memoryFile(dataDir, projectId);
   const db = openDb(join(dataDir, 'lamproom.db'));
   db.transaction(
     () => {
-      for (const f of [file, `${file}.imported`, `${file}.corrupt`]) rmSync(f, { force: true });
       db.delete(M).where(eq(M.projectId, projectId)).run();
+      also?.(db);
+      for (const f of [file, `${file}.imported`, `${file}.corrupt`]) rmSync(f, { force: true }); // last: a file cannot be rolled back
     },
     { behavior: 'immediate' },
   );
@@ -166,7 +170,7 @@ export function notesOf(text: string): string[] {
 
 const LOG = /^(\d{3,})-([a-z0-9][a-z0-9_-]*)\.jsonl$/;
 /** A step's log lines; one that cannot be read, or is past 4 MB, has none (its tail is cut, so its last line may go). */
-const lines = (file: string): Record<string, any>[] =>
+const lines = (file: string): Record<string, unknown>[] =>
   (readPlain(file, LOG_MAX_BYTES) ?? '')
     .split('\n')
     .flatMap((l) => {

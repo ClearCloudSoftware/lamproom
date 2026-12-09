@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { answerAsk, builtOf, dismissRun, isDismissed, listArtifacts, readArtifact, listRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, listArtifacts, readArtifact, listRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -70,6 +70,17 @@ test('a run as the page shows it: steps with their state, spend and waste, artif
   assert.equal(r.sandbox, 'none · runs on this machine');
 
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true }));
+  assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'paused');
+});
+
+test('a run with a live host and no state yet is starting', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, '2026-10-27T10-00-00-delivery');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/w', flow: { steps: [], edges: [] }, steps: {} }, artifactsDir: join(runs, 'arts') }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid }));
+  assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'starting');
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));
   assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'paused');
 });
 
@@ -188,7 +199,29 @@ test('an artifact that is a link is neither listed nor read', () => {
 
   assert.deepEqual(readRun(runs, '2026-10-27T10-00-00-delivery')!.artifacts.map((a) => a.type), ['plan']);
   assert.equal(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'review_notes'), undefined);
-  assert.equal(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'plan'), 'the plan');
+  assert.deepEqual(readArtifact(runs, '2026-10-27T10-00-00-delivery', 'plan'), { text: 'the plan', cut: false });
+});
+
+test('an artifact over 4 MB is read to 4 MB and says it is cut', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, '2026-12-09T10-00-00-delivery');
+  const arts = join(runs, 'arts');
+  mkdirSync(dir);
+  mkdirSync(arts);
+  writeFileSync(join(arts, 'big.md'), 'x'.repeat(ARTIFACT_MAX_BYTES + 10));
+  writeFileSync(join(arts, 'exact.md'), 'y'.repeat(ARTIFACT_MAX_BYTES));
+  writeFileSync(join(arts, 'latin.md'), Buffer.alloc(2 * 1024 * 1024, 0xe9)); // Latin-1 é: not UTF-8, so each byte reads as a 3-byte U+FFFD
+  const config = { name: 'delivery', folder: '/w', budgetUsd: 5, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: arts }));
+  const big = readArtifact(runs, '2026-12-09T10-00-00-delivery', 'big')!;
+  assert.equal(big.cut, true);
+  assert.equal(big.text.length, ARTIFACT_MAX_BYTES);
+  const exact = readArtifact(runs, '2026-12-09T10-00-00-delivery', 'exact')!;
+  assert.equal(exact.cut, false);
+  assert.equal(exact.text.length, ARTIFACT_MAX_BYTES);
+  const latin = readArtifact(runs, '2026-12-09T10-00-00-delivery', 'latin')!; // 2 MB on disk, read whole: not cut
+  assert.equal(latin.cut, false);
+  assert.equal(latin.text.length, 2 * 1024 * 1024);
 });
 
 test("a run's cost counts only when it is a positive finite number", () => {
@@ -284,10 +317,15 @@ test("a run whose flow.json is a bare pin is skipped, not counted as gone, and d
 test('a run counts its inbox cards: open asks while waiting, open gates while paused, else none', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const gate = { kind: 'verdict', reason: 'approval needed', evidence: [], decisions: ['approve'] };
+  const config = {
+    name: 'delivery', folder: '/repo', budgetUsd: 0, warnings: [],
+    flow: { steps: ['plan', 'tests'].map((id) => ({ id, requires: [], produces: [], approval: true, maxAttempts: 3 })), edges: [] },
+    steps: { plan: { kind: 'shell', command: 'x' }, tests: { kind: 'shell', command: 'x' } },
+  };
   const make = (name: string, pid: number, state: object, asks: number) => {
     const dir = join(runs, name);
     mkdirSync(join(dir, 'asks'), { recursive: true });
-    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/repo' } }));
+    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
     writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid, page: true }));
     writeFileSync(join(dir, 'state.json'), JSON.stringify(state));
     for (let i = 0; i < asks; i++) writeFileSync(join(dir, 'asks', `${i}-0.json`), JSON.stringify({ id: `${i}-0`, heading: '-- plan asks:', at: '', questions: [{ id: 'q', kind: 'text', prompt: 'Why?' }] }));
@@ -303,7 +341,8 @@ test('a paused run dismissed from the inbox counts no cards, until its state cha
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const dir = join(runs, 'r1');
   mkdirSync(dir);
-  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/repo' } }));
+  const config = { name: 'delivery', folder: '/repo', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'plan', requires: [], produces: [], approval: true, maxAttempts: 3 }], edges: [] }, steps: { plan: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true }));
   writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: { plan: { state: 'awaiting_approval', attempts: 1, inputs: [], gate: { kind: 'verdict', reason: 'r', evidence: [], decisions: ['approve'] } } }, runs: [] }));
   const old = new Date(Date.now() - 60_000);
@@ -316,6 +355,50 @@ test('a paused run dismissed from the inbox counts no cards, until its state cha
   assert.deepEqual([isDismissed(dir), listRuns(runs)[0].inbox], [false, 1]);
   assert.equal(dismissRun(runs, '../x'), false);
   assert.equal(dismissRun(runs, 'nope'), false);
+});
+
+test('answerAsk: blank answers are refused when required, stored as null when not; numbers need to be finite', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r1');
+  mkdirSync(join(dir, 'asks'), { recursive: true });
+  mkdirSync(join(dir, 'answers'));
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'a', requires: [], produces: [], approval: false, maxAttempts: 3 }], edges: [] }, steps: { a: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true }));
+  const opts = [{ value: 'x', label: 'X' }];
+  const ask = (id: string, questions: object[]) => writeFileSync(join(dir, 'asks', `${id}.json`), JSON.stringify({ id, heading: '', questions, at: '' }));
+  const stored = (id: string) => JSON.parse(readFileSync(join(dir, 'answers', `${id}.json`), 'utf8'));
+  ask('req', [{ id: 'm', kind: 'multi_select', prompt: 'Many', options: opts }, { id: 't', kind: 'text', prompt: 'Text' }]);
+  assert.equal(answerAsk(runs, 'r1', 'req', { m: [], t: 'hi' }), 'Many: needs an answer');
+  assert.equal(answerAsk(runs, 'r1', 'req', { m: ['x'], t: '   ' }), 'Text: needs an answer');
+  ask('nums', [{ id: 'n', kind: 'number', prompt: 'N' }]);
+  for (const bad of [Infinity, NaN, '2.5']) assert.equal(answerAsk(runs, 'r1', 'nums', { n: bad }), 'N: a number', String(bad));
+  assert.equal(answerAsk(runs, 'r1', 'nums', { n: 0 }), undefined);
+  assert.deepEqual(stored('nums'), { n: 0 });
+  ask('nums2', [{ id: 'n', kind: 'number', prompt: 'N' }]);
+  assert.equal(answerAsk(runs, 'r1', 'nums2', { n: 2.5 }), undefined);
+  ask('opt', [{ id: 'm', kind: 'multi_select', prompt: 'Many', options: opts, required: false }, { id: 't', kind: 'text', prompt: 'Text', required: false }]);
+  assert.equal(answerAsk(runs, 'r1', 'opt', { m: [], t: '  ' }), undefined);
+  assert.deepEqual(stored('opt'), { m: null, t: null });
+});
+
+test('answerAsk and pauseRun answer a run whose step log cannot be read', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r1');
+  mkdirSync(join(dir, 'asks'), { recursive: true });
+  mkdirSync(join(dir, 'answers'));
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'a', requires: [], produces: [], approval: false, maxAttempts: 3 }], edges: [] }, steps: { a: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: { a: { state: 'running', attempts: 1, inputs: [] } }, runs: [{ id: 3, step: 'a', attempt: 1, live: true, costUsd: 0, wasted: false }] }));
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true }));
+  writeFileSync(join(dir, 'asks', 'q.json'), JSON.stringify({ id: 'q', heading: '', questions: [{ id: 't', kind: 'text', prompt: 'Text' }], at: '' }));
+  mkdirSync(join(dir, '001-a.jsonl')); // a log that can't be read: readRun throws on it
+  assert.equal(answerAsk(runs, 'r1', 'q', { t: 'hi' }), undefined);
+  assert.equal(pauseRun(runs, 'r1'), undefined);
+  assert.equal(stopRun(runs, 'r1', 3), undefined);
+  assert.equal(stopRun(runs, 'r1', 4), 'run 4 is not going; nothing to stop');
+  assert.equal(stopRun(runs, 'r1'), undefined);
 });
 
 test('readBrief reads a run without opening its logs', () => {
@@ -397,6 +480,22 @@ test('a step whose latest run parked unanswered reads as parked; once answered, 
   assert.equal(readRun(runs, 'r')!.steps[0].parked, true);
   write([{ ...parked, answers: {} }, { id: 2, step: 'a', attempt: 1, live: true, costUsd: 0, wasted: false, resumes: 1 }]);
   assert.equal(readRun(runs, 'r')!.steps[0].parked, undefined);
+});
+
+test('readRun and readBrief read a state.json an agent mangled without throwing', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r');
+  mkdirSync(dir);
+  const config = { name: 'f', folder: '/w', budgetUsd: 0, warnings: [], flow: { steps: [{ id: 'a', requires: [], produces: [], approval: false, maxAttempts: 3 }], edges: [] }, steps: { a: { kind: 'shell', command: 'x' } } };
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'arts') }));
+  for (const bad of [{ status: 'running', runs: 'x', steps: 5 }, { status: 'running', runs: [null, 3], steps: null }, 'text', null]) {
+    writeFileSync(join(dir, 'state.json'), JSON.stringify(bad));
+    const run = readRun(runs, 'r')!;
+    assert.deepEqual([run.runs, run.steps[0].state, run.spentUsd], [[], 'pending', 0]);
+    assert.equal(readBrief(runs, 'r')!.steps[0].state, 'pending');
+    assert.equal(typeof answerAsk(runs, 'r', 'q', {}), 'string');
+    assert.equal(typeof stopRun(runs, 'r'), 'string');
+  }
 });
 
 test('listRuns: a state.json an agent mangled counts nothing and never throws', () => {

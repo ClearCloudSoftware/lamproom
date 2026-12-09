@@ -113,7 +113,7 @@ export interface StdioTransportOptions {
 /**
  * Stub — not implemented. Lands when a Docker-backed MCP adapter needs it.
  */
-export function stdioTransport(_opts: StdioTransportOptions): McpTransport {
+export function stdioTransport(): McpTransport {
   throw new Error('stdioTransport: not implemented (lands when a Docker-backed MCP adapter needs it)');
 }
 

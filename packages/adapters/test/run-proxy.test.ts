@@ -89,6 +89,16 @@ test('a bad control line gets ok:false and the proxy keeps running', async () =>
   assert.equal(await p.exited, 0);
 });
 
+test('a silent proxy lives on: with nothing sent for 17 s it still answers, and exits 0 only when stdin ends', { timeout: 25_000 }, async () => {
+  const p = await mainProcess();
+  await sleep(17_000);
+  assert.equal(p.child.exitCode, null);
+  p.send({ id: 1, op: 'allow', hosts: ['x.test'] });
+  assert.deepEqual(await p.reply(1), { id: 1, ok: true });
+  p.child.stdin.end();
+  assert.equal(await p.exited, 0);
+});
+
 // Docker: each test removes what it made; `after` removes what a failure left.
 const ids = new Set<string>();
 const docker = (args: string[]) => spawnSync('docker', args, { encoding: 'utf8' }).stdout.trim();
@@ -284,4 +294,18 @@ setInterval(() => {}, 1e6);`;
   assert.notEqual(docker(['network', 'ls', '-q', '--filter', `name=lr-net-${id}`]), '', 'the network outlives the run');
   await pruneProxyNetworks('docker', '0s');
   assert.equal(docker(['network', 'ls', '-q', '--filter', `name=lr-net-${id}`]), '');
+});
+
+test("killing only the docker run client ends the proxy's container", { skip: noDocker || (process.platform === 'win32' && 'needs pgrep') }, async () => {
+  const rp = await open();
+  try {
+    assert.notEqual(docker(['ps', '-q', '--filter', `name=${rp.hostName}`]), '', 'the proxy container runs');
+    // The `docker run` client is the one process whose command line names this container.
+    const client = spawnSync('pgrep', ['-f', `docker run .*--name ${rp.hostName}`], { encoding: 'utf8' }).stdout.trim().split('\n')[0];
+    assert.ok(client, 'the docker run client is found');
+    process.kill(Number(client), 'SIGKILL');
+    await waitFor(() => (docker(['ps', '-aq', '--filter', `name=lr-proxy-${rp.id}`]) === '' ? true : undefined), 5000);
+  } finally {
+    await rp.close();
+  }
 });

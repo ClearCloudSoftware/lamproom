@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { openRunQueue } from '../src/run-queue.ts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'lr-queue-'));
@@ -92,4 +94,37 @@ test('joining again keeps the place; a host resumed over a dead one takes its ro
   assert.equal(q.claim(at(2), 1), true);
   q.release(at(2));
   assert.equal(resumed.claim(at(9, '/r'), 1), true); // its row was swept with the dead host's, and it joined the line again
+});
+
+/**
+ * A host in its own process, as each lr-run-flow is: opens the queue with the real pid check and says `ready`, claims
+ * the last slot for its run at the start time it is sent, prints what it got, and lives on until its stdin ends.
+ */
+const host = (data: string, runDir: string) => `import { openRunQueue } from ${JSON.stringify(new URL('../src/run-queue.ts', import.meta.url).href)};
+const q = openRunQueue(${JSON.stringify(data)});
+console.log('ready');
+process.stdin.once('data', (start) => {
+  while (Date.now() < Number(start)); // both claim at the same moment
+  console.log(q.claim({ runDir: ${JSON.stringify(runDir)}, run: 1 }, 1));
+});`;
+
+test('two processes claiming the last slot: exactly one gets it', { timeout: 60_000 }, async () => {
+  for (let round = 1; round <= 10; round++) {
+    const d = dir();
+    openRunQueue(d); // the database exists before any run, as the app made it: the round races the claim, not the first open
+    const hosts = ['/runs/a', '/runs/b'].map((runDir) => {
+      const c = spawn(process.execPath, ['--input-type=module', '-e', host(d, runDir)], { stdio: ['pipe', 'pipe', 'inherit'] });
+      const lines = createInterface({ input: c.stdout })[Symbol.asyncIterator]();
+      return { c, closed: new Promise((r) => c.on('close', r)), line: async () => (await lines.next()).value as string | undefined };
+    });
+    try {
+      assert.deepEqual(await Promise.all(hosts.map((h) => h.line())), ['ready', 'ready'], `round ${round}`);
+      const start = Date.now() + 50;
+      for (const h of hosts) h.c.stdin.write(`${start}\n`);
+      assert.deepEqual((await Promise.all(hosts.map((h) => h.line()))).sort(), ['false', 'true'], `round ${round}`);
+    } finally {
+      for (const h of hosts) h.c.stdin.end(); // the winner held its slot until both had answered: one that exits would be swept
+      await Promise.all(hosts.map((h) => h.closed));
+    }
+  }
 });

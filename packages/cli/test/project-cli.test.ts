@@ -60,6 +60,7 @@ test('set changes only what it names: the other overrides stay, and inherit drop
   assert.equal(cli(['set', p.slug, '--check-command', ''], d).code, 0);
   assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
   assert.equal(cli(['set', p.slug, '--budget-usd', '0'], d).code, 2);
+  assert.equal(cli(['set', p.slug, '--budget-usd', '0x10'], d).code, 2);
   assert.equal(cli(['set', p.slug], d).code, 2); // nothing to set
   assert.match(cli(['set', 'nope', '--trust', 'trusted'], d).err, /^lr-project: no project nope; pnpm lr-project list names them$/m);
 });
@@ -69,7 +70,7 @@ test('remove asks for --yes, and never removes a project with a run still going'
   const r = repo();
   cli(['add', r], d);
   const [p] = readProjects(d.dataDir);
-  assert.match(cli(['remove', p.slug], d).err, /forgets its memory; its repo, runs and \.lamproom\.yaml stay\. Add --yes to remove it/);
+  assert.match(cli(['remove', p.slug], d).err, /forgets its memory, imported tasks and import history; its repo, runs and \.lamproom\.yaml stay\. Add --yes to remove it/);
   const run = join(d.runsDir, '2026-12-08T10-00-00-delivery');
   mkdirSync(run, { recursive: true });
   writeFileSync(join(run, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: r, budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} }, artifactsDir: join(d.runsDir, 'none') }));

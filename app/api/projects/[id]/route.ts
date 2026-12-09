@@ -41,6 +41,6 @@ export async function DELETE(request: Request, { params }: Params) {
     const r = removeProject(dataDir(), id, listRuns(runsDir()));
     return r.ok ? Response.json({ ok: true }) : Response.json({ error: r.error }, { status: r.status });
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 500 }); // its memory could not be forgotten: the project stays
+    return Response.json({ error: (e as Error).message }, { status: 500 }); // its memory, tasks or imports could not be forgotten: the project stays
   }
 }

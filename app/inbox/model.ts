@@ -1,8 +1,8 @@
 /** The inbox's rules, with no Node or DOM in them: what counts as an answer, what keys mean, which card opens. */
-import type { AnswerValue, Question } from '../../packages/core/src/hitl/question.ts';
+import { parseDecimal, type AnswerValue, type Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
 
-const asNumber = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.trim()) : NaN);
+const asNumber = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' ? (parseDecimal(v) ?? NaN) : NaN);
 const values = (q: Question) => q.options?.map((o) => o.value) ?? [];
 
 /** `v` answers `q` as asked, required or not. */
@@ -88,8 +88,13 @@ export function nextOpen(before: string[], after: string[], open: string | undef
   return before.slice(before.indexOf(open) + 1).find((k) => after.includes(k)) ?? after.at(-1);
 }
 
-/** Cards that left the queue without this page sending them. */
-export const vanished = (before: string[], after: string[], sent: ReadonlySet<string>): string[] => before.filter((k) => !after.includes(k) && !sent.has(k));
+type Card = { key: string; run: string; step: string };
+/**
+ * The keys of cards that left the queue without this page sending them. Not one whose run and step still has a card:
+ * that step still waits on you (its host died and its gate came back as a paused card, or its run parked and asked again).
+ */
+export const vanished = (before: Card[], after: Card[], sent: ReadonlySet<string>): string[] =>
+  before.filter((c) => !sent.has(c.key) && !after.some((a) => a.key === c.key || (a.run === c.run && a.step === c.step))).map((c) => c.key);
 
 /** `41s`, `9m 41s`, `1h 35m`: seconds under 90 s, minutes under 90 min. '' when `since` isn't a time. */
 export function waited(since: string, now: number): string {

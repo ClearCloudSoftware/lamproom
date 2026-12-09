@@ -43,10 +43,10 @@ export class ReplayTaskSource implements TaskSource {
     this.capabilities = opts.capabilities ?? new Set<SourceCapability>(['pull']);
 
     if (this.capabilities.has('pull')) {
-      this.fetch = async (_input) => this.nextResult();
+      this.fetch = async () => this.nextResult();
     }
     if (this.capabilities.has('push')) {
-      this.ingest = async (_event, _headers) => this.nextResult();
+      this.ingest = async () => this.nextResult();
     }
   }
 

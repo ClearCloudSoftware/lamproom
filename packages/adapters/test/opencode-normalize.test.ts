@@ -8,7 +8,12 @@ import { createNormalizer } from '../src/agent/opencode/normalize.ts';
 const ROOT = 'ses_root';
 const ev = (type: string, properties: object) => ({ id: 'e', type, properties }) as unknown as Event;
 const part = (p: object, sessionID = ROOT) => ev('message.part.updated', { sessionID, part: { sessionID, ...p }, time: 0 });
-const strip = (events: NormalizedEvent[]) => events.map(({ raw: _raw, ...rest }) => rest);
+const strip = (events: NormalizedEvent[]) =>
+  events.map((e) => {
+    const rest = { ...e };
+    delete rest.raw;
+    return rest;
+  });
 const step = (sessionID: string) =>
   part(
     {
@@ -46,7 +51,7 @@ test('normalizes the captured read run', () => {
   // Sum the capture's step-finish parts per the plan's Decisions table.
   const expected = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, numTurns: 0, costUsd: 0 };
   for (const e of lines) {
-    const p = (e as { properties: { part?: { type: string; sessionID: string; cost: number; tokens: any } } }).properties.part;
+    const p = (e as { properties: { part?: { type: string; sessionID: string; cost: number; tokens: { input: number; output: number; reasoning: number; cache: { read: number; write: number } } } } }).properties.part;
     if (e.type !== 'message.part.updated' || p?.type !== 'step-finish') continue;
     expected.input += p.tokens.input;
     expected.output += p.tokens.output + p.tokens.reasoning;

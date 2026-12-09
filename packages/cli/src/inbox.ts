@@ -1,13 +1,13 @@
 /**
- * The inbox: every question and gate waiting on a person, across runs. Nothing is stored here: it reads the asks
- * `lr-run-flow --page` writes in each run folder, and the page answers them through the run's answer route.
+ * The inbox: every question and gate waiting on a person, across runs, by the rule the rail's count uses too
+ * (`inboxOf`). Nothing is stored here: it reads the asks `lr-run-flow --page` writes in each run folder, and the page
+ * answers them through the run's answer route.
  */
-import { join } from 'node:path';
 import type { Gate } from '../../core/src/flow/engine.ts';
 import { askStep, isGateAsk } from '../../core/src/hitl/question.ts';
 import type { PageAsk } from './ask/page.ts';
 import { readEscalations } from './escalation.ts';
-import { isDismissed, listRuns, readBrief } from './flow-logs.ts';
+import { inboxOf, listRuns } from './flow-logs.ts';
 import { findProject } from './isolation.ts';
 
 export type CardKind = 'question' | 'batch' | 'gate' | 'failure' | 'paused';
@@ -25,8 +25,10 @@ export interface InboxCard {
   summary: string;
   /** What to answer; none on a paused card. */
   ask?: PageAsk;
-  /** The step's gate, on gate, failure and paused cards. */
+  /** The step's gate, on gate and failure cards and on a paused card for a gate. */
   gate?: Gate;
+  /** A paused card for a question the step's agent parked on, not a gate: `summary` is its first question. */
+  parked?: true;
   /** Slack has it (escalations.json holds its `ts`), and it isn't closed there. */
   escalated: boolean;
 }
@@ -53,8 +55,9 @@ export function readInbox(runsDir: string, dataDir: string): Inbox {
     }
   }
   function cardsOf(name: string) {
-    const run = readBrief(runsDir, name);
-    if (!run) return;
+    const waiting = inboxOf(runsDir, name);
+    if (!waiting) return;
+    const { run } = waiting;
     let project: string | undefined;
     try {
       project = text(findProject(dataDir, run.folder)?.name) || undefined;
@@ -66,25 +69,23 @@ export function readInbox(runsDir: string, dataDir: string): Inbox {
     const live: RunningStep[] = [];
     if (LIVE.has(run.status))
       for (const s of run.steps) if (s.state === 'running') live.push({ ...base, step: s.name, model: s.kind === 'ai' ? text(s.model) : 'shell' });
-    if (run.status === 'paused' && !isDismissed(join(runsDir, name))) {
-      for (const s of run.steps) {
-        const gate = s.state === 'awaiting_approval' ? clean(s.gate) : undefined;
-        if (gate) found.push({ ...base, key: `${run.name}/${s.name}`, kind: 'paused', step: s.name, since: '', summary: gate.reason, gate, escalated: false });
-      }
-    } else if (run.status === 'waiting' && run.page) {
-      for (const ask of run.asks) {
-        if (!ask.questions.length) continue; // nothing to answer
-        const step = askStep(ask) ?? '';
-        const key = `${run.name}/${ask.id}`;
-        const escalated = !!escalations[key]?.ts && !escalations[key]?.closed;
-        const common = { ...base, key, step, since: ask.at, ask, escalated };
-        if (isGateAsk(ask)) {
-          const gate = clean(run.steps.find((s) => s.name === step)?.gate);
-          const kind = gate?.kind === 'escalation' || gate?.kind === 'run_failed' ? 'failure' : 'gate';
-          found.push({ ...common, kind, summary: gate?.reason || ask.questions[0].prompt.slice(step.length + 2), ...(gate && { gate }) });
-        } else if (ask.questions.length === 1) found.push({ ...common, kind: 'question', summary: ask.questions[0].prompt });
-        else found.push({ ...common, kind: 'batch', summary: `${ask.questions.length} questions from one step — answer them together` });
-      }
+    // A paused run's steps: a gate, or a question its agent parked on (resuming asks either again).
+    for (const s of waiting.steps) {
+      const gate = s.state === 'awaiting_approval' ? clean(s.gate) : undefined;
+      const paused = { ...base, key: `${run.name}/${s.name}`, kind: 'paused' as const, step: s.name, since: '', escalated: false };
+      found.push(gate ? { ...paused, summary: gate.reason, gate } : { ...paused, summary: s.parkedAsks?.[0]?.prompt ?? '', parked: true });
+    }
+    for (const ask of waiting.asks) {
+      const step = askStep(ask) ?? '';
+      const key = `${run.name}/${ask.id}`;
+      const escalated = !!escalations[key]?.ts && !escalations[key]?.closed;
+      const common = { ...base, key, step, since: ask.at, ask, escalated };
+      if (isGateAsk(ask)) {
+        const gate = clean(run.steps.find((s) => s.name === step)?.gate);
+        const kind = gate?.kind === 'escalation' || gate?.kind === 'run_failed' ? 'failure' : 'gate';
+        found.push({ ...common, kind, summary: gate?.reason || ask.questions[0].prompt.slice(step.length + 2), ...(gate && { gate }) });
+      } else if (ask.questions.length === 1) found.push({ ...common, kind: 'question', summary: ask.questions[0].prompt });
+      else found.push({ ...common, kind: 'batch', summary: `${ask.questions.length} questions from one step — answer them together` });
     }
     // Pushed only once the whole run read cleanly: a throw part-way leaves none of its cards.
     cards.push(...found);

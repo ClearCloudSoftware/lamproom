@@ -152,7 +152,11 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
   }
-  const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr) : undefined;
+  // Setup can be slow and says nothing of its own: a run prints a line before each step of it that can take long (the
+  // catalogue fetch here, the Docker checks in isolate, `git worktree add` below), so the runs page sees a start still
+  // busy. A check or a diagram prints what it always has, so `--mermaid`'s output stays the diagram alone.
+  const fetching = v.check || v.mermaid ? undefined : () => print('-- fetching the OpenRouter model list');
+  const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr, fetching) : undefined;
   // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
   const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
   // A run reads its recipe once: the text it is checked on, and the text its version is recorded for.
@@ -185,7 +189,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   }
   // A workspace is made only for a flow that loads, then the flow is loaded again to work in it.
   if (loaded.ok && v.workspace !== undefined) {
-    const ws = await openWorkspace(loaded.config.folder, v.workspace, dataDir);
+    const ws = await openWorkspace(loaded.config.folder, v.workspace, dataDir, (path) => print(`-- making the workspace ${path}`));
     if ('error' in ws) {
       printErr(`${yaml}: --workspace: ${ws.error}`);
       return 2;
@@ -324,6 +328,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
 
+    // The host is named before the folder line: startRun returns at that line, and a run with a host and no state yet reads as starting.
+    const hostFile = join(runDir, 'host.json');
+    publish(hostFile, JSON.stringify({ pid: process.pid, page: !!v.page }) + '\n', true);
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
     print(`-- run folder ${shown}`);
@@ -340,6 +347,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
         box = await (deps.openBox ?? openBox)({ image: sb.image, repo: repoPath, folder: config.folder, egress: sb.egress, credentials: sb.credentials, timeoutSeconds: BOX_SECONDS, ...(sb.limits && { limits: sb.limits }) });
       } catch (e) {
         printErr(`${yaml}: sandbox: cannot open an OpenSandbox box: ${(e as Error).message}`);
+        rmSync(hostFile, { force: true }); // ponytail: only this process has written it so far, so no pid check
         return 2;
       }
       writeFileSync(join(runDir, 'sandbox.json'), JSON.stringify({ id: box.id, token: box.token }) + '\n', { mode: 0o600 }); // the relay token
@@ -352,6 +360,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       opened?.lines.forEach((l) => print(l));
     } catch (e) {
       printErr(`${yaml}: sandbox: cannot start the egress proxy: ${(e as Error).message}`);
+      rmSync(hostFile, { force: true }); // ponytail: only this process has written it so far, so no pid check
       return 2;
     }
     return await drive({ config, runDir, artifactsDir, shown, pinned, lockPath, state: newFlowState(), first: { type: 'start' }, maxRuns: maxRuns ?? Infinity, page: !!v.page, dataDir, repoPath, ...(capped!.cap && { project: capped!.cap }), ...(box && { box }), ...(proxy && { proxy }) }, deps);
@@ -539,7 +548,14 @@ function draftFor(dataDir: string, folder: string): boolean {
 function isolate(project: Project, flowSandbox: Sandbox | undefined, steps: FlowConfig['steps'], dataDir: string, deps: RunDeps): Isolated | { refused: string[] } {
   const resolved = resolveSettings(readAppSettings(dataDir), project.type, project.overrides);
   const trust = resolved.trust.value;
-  const docker = deps.docker ?? { gvisor: () => dockerHasGvisor(), notReady: (image: string) => dockerNotReady(image) };
+  const probe = deps.docker ?? { gvisor: () => dockerHasGvisor(), notReady: (image: string) => dockerNotReady(image) };
+  // Docker can take its time to answer: one line before whichever check comes first.
+  let said = false;
+  const checking = () => {
+    if (!said) deps.print?.('-- checking Docker');
+    said = true;
+  };
+  const docker = { gvisor: () => (checking(), probe.gvisor()), notReady: (image: string) => (checking(), probe.notReady(image)) };
   const needs = agentNeeds(steps).flatMap((n) => n.credential ?? []);
   const r = isolationFor(trust, flowSandbox, needs, trust === 'untrusted' && docker.gvisor(), project.networkHosts ?? []);
   if ('refused' in r) return { refused: [r.refused] };
@@ -628,11 +644,10 @@ function takeLock(path: string): { refused: string } | { stale?: { pid: unknown;
 /**
  * Stops what a lr-run-flow that died left running in `runDir`: the process of each run whose log has a `pid` line
  * and no `result`. A pid is signalled only while its process is the one the log recorded, by its start time:
- * the pid may be another process's by now. A check's group is signalled even when its shell has gone, but not on Windows:
- * there no start time is known, and a tree kill of a reused pid would end someone else's process.
+ * the pid may be another process's by now. A group (a check's, or an agent's on this machine) is signalled even when
+ * its shell or CLI has gone, but not on Windows: there no start time is known, and a tree kill of a reused pid would
+ * end someone else's process. `stopped` counts runs: a whole process group is one.
  */
-// ponytail: an agent is signalled by its CLI's pid; what that CLI started and left behind is not reached.
-/** `stopped` counts runs: a check's whole process group is one. */
 export async function stopLeftovers(runDir: string, platform: NodeJS.Platform = process.platform): Promise<{ stopped: number; unsure: string[] }> {
   const targets: { pid: number; group: boolean }[] = [];
   const unsure: string[] = [];
@@ -923,11 +938,11 @@ const BOX_SECONDS = 86_400;
  * With the run's `proxy`, an agent box joins its network, reaches only `sb.egress` and the model APIs through it, and
  * gets the credentials' fakes in place of their names; a check box stays offline either way.
  */
-export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy): NonNullable<ExecContext['sandbox']> => {
+export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy, makeHost = dockerExecHost): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
   const hide = [...new Set([dataDir, runsDir].flatMap((p) => [p, existsSync(p) ? realpathSync.native(p) : p]))]; // native: on-disk case, as mounts are
-  return ({ online, tmpDir, mounts = [] }) => dockerExecHost(
+  return ({ online, tmpDir, mounts = [] }) => makeHost(
     {
       tier: sb.gvisor ? 'gvisor' : 'container',
       image: sb.image,
@@ -1085,7 +1100,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     onInterrupt: () => interrupt(), // Ctrl+C at an agent's question
     temps,
     opencodeConfig: opencodeConfigFor(d.dataDir),
-    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy) }),
+    ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy, deps.dockerExecHost) }),
     ...(d.box && {
       sandbox: ({ tmpDir, mounts }) => d.box!.exec({ ...(tmpDir && { tmpDir }), ...(mounts && { mounts }), push: () => pushable(d.artifactsDir, producing) }),
       pull: (files) => d.box!.pullFiles(files),

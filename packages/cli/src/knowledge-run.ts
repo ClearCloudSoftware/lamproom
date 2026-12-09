@@ -9,7 +9,7 @@ import { hostGit } from '@lamproom/adapters';
 import { stringify } from 'yaml';
 import { readAppSettings } from './app-settings.ts';
 import { readPlain } from './config.ts';
-import { ARTIFACT_MAX_BYTES, readRun, stopRun } from './flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, readRun, type RunSummary, stopRun } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { INTERNAL_DIR } from './internal-steps.ts';
 import { buildCommand, FAILED, type KnowledgeView } from './knowledge.ts';
@@ -62,13 +62,18 @@ export async function startKnowledgeBuild(dataDir: string, runsDir: string, proj
   return { ok: true, run: r.name };
 }
 
-/** Where `project`'s maps stand: from its last build's run, and its base branch's tip against the commit mapped. */
-export function knowledgeView(runsDir: string, project: Project, kn: Knowledge): KnowledgeView {
+/**
+ * Where `project`'s maps stand: from its last build's run, and its base branch's tip against the commit mapped. With the
+ * run's `summary` (from `listRuns`), its status comes from that and the run is read in full only for a finished one's output.
+ */
+export function knowledgeView(runsDir: string, project: Project, kn: Knowledge, summary?: RunSummary): KnowledgeView {
   if (!kn.graphify && !kn.serena) return { status: 'off' };
   const b = project.knowledgeBuild;
   if (!b) return { status: 'never' };
   const base = { run: b.run, commit: b.commit };
-  const r = readRun(runsDir, b.run);
+  const s = summary ?? readRun(runsDir, b.run);
+  if (!s) return { ...base, status: 'failed', error: 'the run is gone' };
+  const r = summary && s.status === 'done' ? readRun(runsDir, b.run) : s;
   if (!r) return { ...base, status: 'failed', error: 'the run is gone' };
   if (r.status === 'starting' || r.status === 'running' || r.status === 'queued') return { ...base, status: 'building' };
   // A build has no person to ask: a step that timed out or whose box would not start opens a gate (`run_failed`) that
@@ -77,7 +82,7 @@ export function knowledgeView(runsDir: string, project: Project, kn: Knowledge):
   if (r.status === 'paused') return { ...base, status: 'failed', error: 'the run paused; see its page' };
   if (r.status === 'failed') return { ...base, status: 'failed', error: 'the run failed; see its page' };
   // The script ends 0 either way; its last line says whether a map failed.
-  const file = r.artifacts.find((a) => a.type === 'build');
+  const file = 'artifacts' in r ? r.artifacts.find((a) => a.type === 'build') : undefined;
   const last = ((file && readPlain(file.file, ARTIFACT_MAX_BYTES)) ?? '').trim().split('\n').at(-1) ?? '';
   if (last.startsWith(FAILED)) return { ...base, status: 'failed', error: last.slice(FAILED.length) };
   const tip = project.baseBranch ? revParse(project.repoPath, `refs/heads/${project.baseBranch}`) : undefined;

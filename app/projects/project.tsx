@@ -71,7 +71,7 @@ function Remove({ p, live }: { p: ProjectView; live: number }) {
         <AlertDialogHeader>
           <AlertDialogTitle className="font-sans">Remove {p.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Lamproom forgets the project. The repo at <code className="break-all">{p.repoPath}</code>, its <code>.lamproom.yaml</code> and its runs stay where they are; adding the repo again brings the runs back. Its memory is forgotten.
+            Lamproom forgets the project. The repo at <code className="break-all">{p.repoPath}</code>, its <code>.lamproom.yaml</code> and its runs stay where they are; adding the repo again brings the runs back. Its memory, imported tasks and import history are forgotten.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {remove.error && (

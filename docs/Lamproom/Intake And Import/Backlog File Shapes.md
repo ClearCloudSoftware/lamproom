@@ -11,7 +11,7 @@ The first build had *"two parsers with different task shapes (`##` headings vs b
 
 ## Shape A: heading per task
 
-*"`##` heading = task"* (backlog 7.3, `05` §14). The reference also accepts `###`. The lines under the heading are the body.
+*"`##` heading = task"* (backlog 7.3, `05` §14). The lines under the heading are the body. A file with no `##` at all takes its `###` headings as its tasks instead, and their sections are then `####`.
 
 ```markdown
 ## Add OAuth login
@@ -22,6 +22,25 @@ Retries needed.
 ```
 
 → `add-oauth-login` (body *"Support Google + GitHub."*), `flaky-cart` (body *"Retries needed."*). From the self-check in `markdown-source.ts`.
+
+### A `##` that groups `###` tasks
+
+A `##` with no text of its own before its first `###` is a group, not a task. Each `###` under it opens a task, and the `##` itself is not one, unless its heading carries an `{#id ...}` block (`## Intl {#intl .epic}`): then the `##` is a task as well, with no body, so an epic can hold its stories.
+
+```markdown
+## Phase 1
+
+### Add OAuth login
+Support Google + GitHub.
+
+#### Acceptance criteria
+- Both providers sign in.
+
+### Fix flaky test
+Retries needed.
+```
+
+→ `add-oauth-login` (with its acceptance criteria) and `fix-flaky-test`. A group's tasks keep their sections at `####`; a `### Acceptance criteria` or `### Non-goals` under a group still reads as a section of the task above it, not a task. A `##` that does have text of its own is a task, and its `###` headings are sections of that task (see below). A file can mix both kinds of `##`.
 
 ## Shape B: category heading with bold bullets
 
@@ -49,7 +68,7 @@ As built (2026-12-08), a GitHub task-list box before the bold title is allowed, 
 
 The PRD's importer reads two optional sub-sections: *"`{ import_key, title, body, acceptance_criteria?, non_goals? }` (the last two from "Acceptance criteria" / "Non-goals" sub-sections when present)"* (PRD §15).
 
-No source shows what such a sub-section looks like. In the reference parser, a `### Acceptance criteria` heading starts a new block and becomes a separate task keyed `acceptance-criteria`. See [[Parser Edge Cases]] and [[Intake And Import Open Questions]] #2.
+No source shows what such a sub-section looks like. In the reference parser, a `### Acceptance criteria` heading starts a new block and becomes a separate task keyed `acceptance-criteria`. v3 reads it as a section of the task above it: the list under *Acceptance criteria*, *AC* or *Done when* becomes the acceptance criteria, and the list under *Non-goals* or *Out of scope* the non-goals. Any other `###` section under a task stays in the task's text, heading included; the lists read as criteria or non-goals are not part of the text. See [[Parser Edge Cases]] and [[Intake And Import Open Questions]] #2.
 
 ## Type and parent: the attribute block
 

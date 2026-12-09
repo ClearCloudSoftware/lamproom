@@ -57,7 +57,7 @@ pnpm test:app            # the designer's draft model
 pnpm test:packages       # the packages; no live runs
 pnpm typecheck:packages
 pnpm typecheck:app      # the app's types (runs `next typegen` first, so a fresh clone has `LayoutProps`)
-pnpm lint
+pnpm lint                # passes with no problems, and must stay that way
 pnpm build               # also typechecks the app
 ```
 

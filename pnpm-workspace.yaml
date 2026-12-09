@@ -5,3 +5,5 @@ ignoredBuiltDependencies:
   - unrs-resolver
 onlyBuiltDependencies:
   - better-sqlite3
+overrides:
+  react-is: 19.3.0 # recharts resolved react-is 16 under React 19; keep it at the version of react in package.json

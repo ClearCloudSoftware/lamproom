@@ -44,7 +44,7 @@ test('stop() settles as stopped', async () => {
 
 test('a scripted error fails the run, as on a real provider', async () => {
   const run = new ReplayProvider({ events: [{ type: 'system', sessionId: 's' }, { type: 'error', message: 'boom' }] }).launch(spec);
-  for await (const _ of run.events);
+  for await (const e of run.events) void e;
   const res = await run.result;
   assert.equal(res.exitCode, 1);
   assert.equal(res.error, 'boom');

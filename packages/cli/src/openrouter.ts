@@ -32,14 +32,18 @@ export const savedKey = (dataDir: string): string | undefined => readSecret(data
 /** An OpenRouter key: `sk-or-` and no spaces. Checked before it is saved; OpenRouter says whether it works. */
 export const KEY_RE = /^sk-or-\S{8,300}$/;
 
-export function saveKey(dataDir: string, key: string): { ok: true } | { ok: false; error: string } {
+export function saveKey(dataDir: string, key: string, env: NodeJS.ProcessEnv = process.env): { ok: true } | { ok: false; error: string } {
   const k = key.trim();
   if (!KEY_RE.test(k)) return { ok: false, error: 'not an OpenRouter key: they start with sk-or-' };
   setSecret(dataDir, 'openrouter', k);
+  replaceCopy(env, KEY_VAR, k);
   return { ok: true };
 }
 
-export const removeKey = (dataDir: string) => setSecret(dataDir, 'openrouter', null);
+export function removeKey(dataDir: string, env: NodeJS.ProcessEnv = process.env) {
+  setSecret(dataDir, 'openrouter', null);
+  replaceCopy(env, KEY_VAR, undefined);
+}
 
 /** Which key runs would use, never the key itself: `source` env when exported, saved when only saved. */
 export interface KeyView { source: 'env' | 'saved' | null; last4: string | null }
@@ -59,14 +63,18 @@ export const TOKEN_VAR = 'CLAUDE_CODE_OAUTH_TOKEN';
 /** What `claude setup-token` makes: `sk-ant-oat01-` and no spaces. Claude says whether it works, when a run uses it. */
 export const TOKEN_RE = /^sk-ant-oat01-\S+$/;
 
-export function saveClaudeToken(dataDir: string, token: string): { ok: true } | { ok: false; error: string } {
+export function saveClaudeToken(dataDir: string, token: string, env: NodeJS.ProcessEnv = process.env): { ok: true } | { ok: false; error: string } {
   const t = token.trim();
   if (!TOKEN_RE.test(t)) return { ok: false, error: 'not a Claude token: claude setup-token makes one that starts with sk-ant-oat01-' };
   setSecret(dataDir, 'claudeToken', t);
+  replaceCopy(env, TOKEN_VAR, t);
   return { ok: true };
 }
 
-export const removeClaudeToken = (dataDir: string) => setSecret(dataDir, 'claudeToken', null);
+export function removeClaudeToken(dataDir: string, env: NodeJS.ProcessEnv = process.env) {
+  setSecret(dataDir, 'claudeToken', null);
+  replaceCopy(env, TOKEN_VAR, undefined);
+}
 
 /** Which token runs would use, never the token itself: the same shape as `keyView`. */
 export function claudeTokenView(dataDir: string, env: NodeJS.ProcessEnv = process.env): KeyView {
@@ -74,13 +82,31 @@ export function claudeTokenView(dataDir: string, env: NodeJS.ProcessEnv = proces
 }
 
 /**
- * Puts each saved secret in `env` for OpenCode, Claude and the sandboxes to pick up, unless the variable is exported
- * already. The server's own `process.env` keeps it until a restart, so a removed token still reads as exported then.
+ * What `applySavedKey` copied into each `env`, by variable. On `globalThis` so a dev-server module reload keeps it:
+ * only a value Lamproom copied is ever replaced or deleted, never one somebody exported.
  */
+const copies = ((globalThis as { __lrKeyCopies?: WeakMap<NodeJS.ProcessEnv, Map<string, string>> }).__lrKeyCopies ??= new WeakMap());
+const copiesOf = (env: NodeJS.ProcessEnv) => copies.get(env) ?? copies.set(env, new Map()).get(env)!;
+
+/** Saving or removing a secret: a variable still holding the copy takes the new value, or goes; any other value stays. */
+function replaceCopy(env: NodeJS.ProcessEnv, variable: string, next: string | undefined) {
+  const copied = copiesOf(env);
+  if (copied.has(variable) && env[variable] === copied.get(variable)) {
+    if (next === undefined) {
+      delete env[variable];
+      copied.delete(variable);
+    } else {
+      env[variable] = next;
+      copied.set(variable, next);
+    }
+  }
+}
+
+/** Puts each saved secret in `env` for OpenCode, Claude and the sandboxes to pick up, unless the variable is exported already. */
 export function applySavedKey(dataDir: string, env: NodeJS.ProcessEnv = process.env) {
   for (const [name, variable] of [['openrouter', KEY_VAR], ['claudeToken', TOKEN_VAR]] as const) {
     const value = readSecret(dataDir, name);
-    if (value && !env[variable]) env[variable] = value;
+    if (value && !env[variable]) copiesOf(env).set(variable, (env[variable] = value));
   }
 }
 

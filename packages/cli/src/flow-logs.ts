@@ -5,6 +5,7 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
+import type { Question } from '../../core/src/hitl/question.ts';
 import { hostGit } from '@lamproom/adapters';
 import { z } from 'zod';
 import { type PageAsk, QuestionsSchema } from './ask/page.ts';
@@ -20,10 +21,7 @@ import { findProject } from './isolation.ts';
 export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** The recipe version a run started on: its file's path and the version number (flow-versions.ts); absent when none was recorded. */
 export interface RunRecipe { path: string; version: number }
-/**
- * `folder`: where the run works; `spentUsd`: what its step runs cost so far; `inbox`: the cards the run puts in the
- * inbox. Its open asks while `waiting`; its steps `awaiting_approval` with a gate while `paused`; else 0.
- */
+/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `inbox`: the cards the run puts in the inbox (`inboxOf`). */
 export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; inbox: number; recipe?: RunRecipe }
 
 /** `recipe` of a run's pin, read for the pages; undefined for a run from before versions, or one whose database failed. */
@@ -58,15 +56,12 @@ export function listRuns(runsDir: string): RunSummary[] {
     .reverse()
     .map((name) => {
       const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string; yamlPath?: string }; recipe?: { version?: unknown } } | undefined;
-      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[]; steps?: Record<string, { state?: string; gate?: unknown }> } | undefined;
+      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
       const spentUsd = (Array.isArray(state?.runs) ? state.runs : []).reduce((n, r) => n + countedCost(r?.costUsd), 0); // a box can write state.json: any shape
       const status = statusOf(join(runsDir, name));
-      const inbox =
-        status === 'waiting'
-          ? asksOf(join(runsDir, name)).filter((a) => a.questions.length).length // an ask with nothing to answer has no card
-          : status === 'paused' && !isDismissed(join(runsDir, name))
-            ? Object.values(state?.steps ?? {}).filter((s) => s?.state === 'awaiting_approval' && s.gate).length
-            : 0;
+      // A dismissed paused run counts 0 either way: it is not read again on every poll.
+      const waiting = status === 'waiting' || (status === 'paused' && !isDismissed(join(runsDir, name))) ? inboxOf(runsDir, name) : undefined;
+      const inbox = waiting ? waiting.asks.length + waiting.steps.length : 0;
       return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, inbox, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
     });
 }
@@ -165,6 +160,8 @@ export interface StepView {
   gate?: Gate;
   /** Its agent's question waits for a person: its run parked, unanswered, and nothing runs meanwhile. */
   parked?: true;
+  /** The parked run's questions, when they pass the checks an ask's do (a box can write state.json). */
+  parkedAsks?: Question[];
 }
 export interface RunView extends RunRecord { startedAt?: string; endedAt?: string }
 /** `by`: the step that makes it, `kind` that step's kind; `modifiedAt`: the file's mtime in ms, its version. */
@@ -192,30 +189,35 @@ export interface RunDetail extends RunBrief {
   spentUsd: number;
   wastedUsd: number;
   artifacts: ArtifactView[];
+  /** The slug of the project that owns the run's folder; none when no project does. */
+  projectSlug?: string;
   /** `changes.patch` (an OpenSandbox run's edits), cut at PATCH_MAX bytes. */
   patch?: { text: string; cut: boolean };
   /** Time gates have waited on a person, in ms: from each gate opening to its decision, or to now if still open. */
   waitingMs: number;
 }
 
+/** A `flow.jsonl` line as `waitingOf` reads it. The file is the run's own, but an agent can write there: nothing here is checked. */
+export interface FlowLine { at?: string; event?: { type: string; step?: string }; commands?: { type: string; step?: string }[] }
+
 /** Gate waits from `flow.jsonl`: a gate opens with its command (a resume asking it again keeps it open) and closes on its decide. */
-export function waitingOf(lines: Record<string, any>[], now = Date.now()): number {
-  const open = new Map<string, number>();
+export function waitingOf(lines: FlowLine[], now = Date.now()): number {
+  const open = new Map<string | undefined, number>();
   let ms = 0;
   for (const l of lines) {
-    const at = Date.parse(l.at);
+    const at = Date.parse(l.at as string);
     if (l.event?.type === 'decide' && open.has(l.event.step)) {
       ms += at - open.get(l.event.step)!;
       open.delete(l.event.step);
     }
     for (const c of l.commands ?? []) if (c.type === 'gate' && !open.has(c.step)) open.set(c.step, at);
-    if (l.commands?.some((c: { type: string }) => c.type === 'end')) open.clear();
+    if (l.commands?.some((c) => c.type === 'end')) open.clear();
   }
   for (const at of open.values()) ms += now - at;
   return ms;
 }
 
-export const jsonl = (path: string): Record<string, any>[] =>
+export const jsonl = (path: string): Record<string, unknown>[] =>
   isFile(path)
     ? readFileSync(path, 'utf8')
         .split('\n')
@@ -273,11 +275,17 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
   const pin = pinOf(runsDir, name);
   if (!pin) return undefined;
   const { config } = pin;
-  const state = json(join(dir, 'state.json')) as FlowState | undefined;
+  // A box can write state.json: `runs` not an array reads as none, `steps` not an object as none, a record that isn't an object is dropped.
+  const raw = json(join(dir, 'state.json')) as FlowState | null | undefined;
+  const isObj = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const state: FlowState | undefined = isObj(raw)
+    ? { ...raw!, runs: Array.isArray(raw!.runs) ? raw!.runs.filter(isObj) : [], steps: isObj(raw!.steps) ? raw!.steps : {} }
+    : undefined;
   const steps = config.flow.steps.map((def): StepView => {
     const step = config.steps[def.id];
     const at = state?.steps[def.id];
     const last = state?.runs.findLast((r) => r.step === def.id);
+    const asked = at?.state === 'running' && last?.parked && !last.answers ? QuestionsSchema.safeParse(last.parked.questions) : undefined;
     return {
       name: def.id,
       kind: step.kind,
@@ -287,7 +295,8 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
       maxAttempts: def.maxAttempts,
       ...(at?.outcome && { outcome: at.outcome }),
       ...(at?.gate && { gate: at.gate }),
-      ...(at?.state === 'running' && last?.parked && !last.answers && { parked: true as const }),
+      ...(asked && { parked: true as const }),
+      ...(asked?.success && asked.data.length > 0 && { parkedAsks: asked.data }),
     };
   });
   const host = hostOf(dir);
@@ -307,6 +316,25 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
 
 /** What the inbox reads of one run (see RunBrief); undefined when there is no such run. */
 export const readBrief = (runsDir: string, name: string): RunBrief | undefined => headOf(runsDir, name)?.brief;
+
+/**
+ * What in run `name` waits on you: the one rule behind both the rail's Inbox count and the inbox's cards. While the run
+ * waits: its asks that have questions, if its host takes the page's answers. While it is paused and not dismissed: its
+ * steps awaiting approval with a gate, and its parked steps with questions. Undefined, so nothing shows or counts, when
+ * its flow.json isn't a pin the inbox can read.
+ */
+export function inboxOf(runsDir: string, name: string): { run: RunBrief; asks: PageAsk[]; steps: StepView[] } | undefined {
+  try {
+    const run = readBrief(runsDir, name);
+    if (!run) return undefined;
+    const asks = run.status === 'waiting' && run.page ? run.asks.filter((a) => a.questions.length) : []; // an ask with nothing to answer has no card
+    const paused = run.status === 'paused' && !isDismissed(join(runsDir, name));
+    const steps = paused ? run.steps.filter((s) => (s.state === 'awaiting_approval' && s.gate) || s.parkedAsks?.length) : [];
+    return { run, asks, steps };
+  } catch {
+    return undefined; // a pin from an older Lamproom, or one an agent wrote, that reading trips on
+  }
+}
 
 /** What the run page shows of one run; undefined when there is no such run. */
 export function readRun(runsDir: string, name: string): RunDetail | undefined {
@@ -338,15 +366,18 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     wastedUsd: cost(runs.filter((r) => r.wasted)),
     artifacts: artifactsOf(pin) ?? [],
     ...(patch && { patch }),
-    waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl'))),
+    waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl')) as FlowLine[]),
   };
 }
 
-/** The artifact `type` of run `name`, read for the page; undefined unless the run pinned an artifact of that type. */
-export function readArtifact(runsDir: string, name: string, type: string): string | undefined {
+/** The artifact `type` of run `name`, read for the page, `cut` when the file is over `ARTIFACT_MAX_BYTES`; undefined unless the run pinned an artifact of that type. */
+export function readArtifact(runsDir: string, name: string, type: string): { text: string; cut: boolean } | undefined {
   const pin = pinOf(runsDir, name);
   const a = pin && artifactsOf(pin)?.find((x) => x.type === type);
-  return a && readPlain(a.file, ARTIFACT_MAX_BYTES);
+  if (!a) return undefined;
+  const text = readPlain(a.file, ARTIFACT_MAX_BYTES);
+  // The size on disk, not the text's: a byte that isn't UTF-8 reads as a 3-byte U+FFFD.
+  return text === undefined ? undefined : { text, cut: (lstatSync(a.file, { throwIfNoEntry: false })?.size ?? 0) > ARTIFACT_MAX_BYTES };
 }
 
 /**
@@ -375,14 +406,16 @@ export function listArtifacts(runsDir: string, owned: (folder: string) => boolea
  * answer before the host reads the first is `'already answered'`.
  */
 export function answerAsk(runsDir: string, name: string, id: string, answers: Record<string, unknown>): string | undefined {
-  const run = readRun(runsDir, name);
+  const run = readBrief(runsDir, name);
   if (!run) return `no run ${name}`;
   if (!run.page) return 'this run does not take answers from the page; start it with --page';
   const ask = run.asks.find((a) => a.id === id);
   if (!ask) return 'that question is no longer open';
+  // Blank: nothing given, text that is empty once trimmed, or no picks.
+  const blank = (v: unknown) => v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
   for (const q of ask.questions) {
     const v = answers[q.id];
-    if (v == null || v === '') {
+    if (blank(v)) {
       if (q.required !== false) return `${q.prompt}: needs an answer`;
       continue;
     }
@@ -390,10 +423,10 @@ export function answerAsk(runsDir: string, name: string, id: string, answers: Re
     if (q.kind === 'single_select' && !values?.includes(v as string)) return `${q.prompt}: not one of its options`;
     if (q.kind === 'multi_select' && !(Array.isArray(v) && v.every((x) => values?.includes(x)))) return `${q.prompt}: not among its options`;
     if (q.kind === 'yes_no' && typeof v !== 'boolean') return `${q.prompt}: yes or no`;
-    if (q.kind === 'number' && typeof v !== 'number') return `${q.prompt}: a number`;
+    if (q.kind === 'number' && !(typeof v === 'number' && Number.isFinite(v))) return `${q.prompt}: a number`;
     if (q.kind === 'text' && typeof v !== 'string') return `${q.prompt}: text`;
   }
-  const picked = Object.fromEntries(ask.questions.map((q) => [q.id, answers[q.id] === '' ? null : (answers[q.id] ?? null)]));
+  const picked = Object.fromEntries(ask.questions.map((q) => [q.id, blank(answers[q.id]) ? null : answers[q.id]]));
   try {
     // Exclusive: the first answer wins, whether from the page or from Slack, until the host takes it away.
     writeFileSync(join(runsDir, name, 'answers', `${id}.json`), JSON.stringify(picked), { flag: 'wx' });
@@ -406,11 +439,12 @@ export function answerAsk(runsDir: string, name: string, id: string, answers: Re
 
 /** Asks the host of run `name` to stop, as one Ctrl+C would, or just its run number `stepRun`; why not, or undefined when asked. */
 export function stopRun(runsDir: string, name: string, stepRun?: number): string | undefined {
-  const run = readRun(runsDir, name);
-  if (!run) return `no run ${name}`;
-  if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting' && run.status !== 'queued') return `the run is ${run.status}; nothing to stop`;
+  const head = headOf(runsDir, name);
+  if (!head) return `no run ${name}`;
+  const { status } = head.brief;
+  if (status !== 'running' && status !== 'waiting' && status !== 'starting' && status !== 'queued') return `the run is ${status}; nothing to stop`;
   if (stepRun !== undefined) {
-    if (!run.runs.some((r) => r.id === stepRun && r.live)) return `run ${stepRun} is not going; nothing to stop`;
+    if (!head.state?.runs.some((r) => r.id === stepRun && r.live)) return `run ${stepRun} is not going; nothing to stop`;
     mkdirSync(join(runsDir, name, 'stops'), { recursive: true });
     writeFileSync(join(runsDir, name, 'stops', String(stepRun)), '');
     return undefined;
@@ -421,7 +455,7 @@ export function stopRun(runsDir: string, name: string, stepRun?: number): string
 
 /** Asks the host of run `name` to pause: the runs going finish, nothing new starts, and `--resume` continues it. Why not, or undefined when asked. */
 export function pauseRun(runsDir: string, name: string): string | undefined {
-  const run = readRun(runsDir, name);
+  const run = readBrief(runsDir, name);
   if (!run) return `no run ${name}`;
   if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'starting' && run.status !== 'queued') return `the run is ${run.status}; nothing to pause`;
   writeFileSync(join(runsDir, name, 'pause'), '');

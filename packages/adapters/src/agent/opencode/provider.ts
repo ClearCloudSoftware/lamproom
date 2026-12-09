@@ -91,6 +91,11 @@ export class OpencodeProvider implements AgentProvider {
         directory: configHome,
         throwOnError: true,
         headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
+        // The SDK rebuilds a GET's Request to put the directory in its query and drops the first one. undici reaches a
+        // Request from the caller's signal through a WeakRef to a controller only that Request holds, so once a garbage
+        // collection takes the first Request the abort never reaches fetch, and the listing waits for undici's 5-minute
+        // header limit. Handing fetch the signal itself links it directly.
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal }),
       });
       const { data } = await client.config.providers(undefined, { signal });
       if (!data) throw new Error('empty response from the opencode server');
@@ -98,7 +103,7 @@ export class OpencodeProvider implements AgentProvider {
     } finally {
       if (server && server.child.exitCode === null && server.child.signalCode === null) {
         const closed = new Promise((r) => server!.child.once('close', r));
-        terminate(server.child, this.killGraceMs);
+        terminate(server.child, this.killGraceMs, true);
         await closed;
       }
       await rm(configHome, { recursive: true, force: true });
@@ -121,6 +126,7 @@ export class OpencodeProvider implements AgentProvider {
     sessionId.catch(() => {});
 
     const streamAbort = new AbortController();
+    const startAbort = new AbortController(); // a stop() while the server is still starting
     let client: ReturnType<typeof createOpencodeClient> | undefined;
     let sessionID: string | undefined;
     let finished = false; // the result arrived
@@ -138,6 +144,7 @@ export class OpencodeProvider implements AgentProvider {
         return r.data;
       });
 
+    const exec = spec.exec ?? hostExecHost;
     const pump = async (): Promise<RunResult> => {
       let usage = ZERO_USAGE;
       let error: string | undefined;
@@ -163,7 +170,6 @@ export class OpencodeProvider implements AgentProvider {
         const run = buildLaunch({ ...spec, model }, { env: this.env, configHome, password, guardPlugin: spec.exec?.mapPath?.(GUARD_PLUGIN) ?? GUARD_PLUGIN });
 
         // Assign before checking for a stop, so cleanup can kill a server that came up after stop().
-        const exec = spec.exec ?? hostExecHost;
         const start = async () =>
           startServer(exec, {
             opencodePath: this.opencodePath,
@@ -172,6 +178,7 @@ export class OpencodeProvider implements AgentProvider {
             cwd: directory,
             env: run.env,
             killGraceMs: this.killGraceMs,
+            signal: startAbort.signal,
           });
         for (let attempt = 1; ; attempt++) {
           try {
@@ -304,7 +311,7 @@ export class OpencodeProvider implements AgentProvider {
         streamAbort.abort();
         if (server && server.child.exitCode === null && server.child.signalCode === null) {
           const closed = new Promise((r) => server!.child.once('close', r));
-          terminate(server.child, this.killGraceMs);
+          terminate(server.child, this.killGraceMs, exec.id === 'host'); // its process group too, on this machine
           await closed;
         }
         if (configHome) await rm(configHome, { recursive: true, force: true });
@@ -326,6 +333,7 @@ export class OpencodeProvider implements AgentProvider {
       stop() {
         if (finished) return;
         stopped = true;
+        startAbort.abort();
         const end = () => streamAbort.abort();
         if (client && sessionID) client.session.abort({ sessionID, directory }).then(end, end);
         else end();

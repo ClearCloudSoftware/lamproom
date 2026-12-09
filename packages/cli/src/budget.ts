@@ -24,6 +24,12 @@ export const dayOf = (ms: number) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
+/** The last `days` local days, oldest first, ending on the day of `now`. Built by date, not by 24 h steps: a DST day has 23 or 25 hours. */
+export function windowDays(days: number, now: number): string[] {
+  const t = new Date(now);
+  return Array.from({ length: days }, (_, i) => dayOf(new Date(t.getFullYear(), t.getMonth(), t.getDate() - (days - 1 - i)).getTime()));
+}
+
 const NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const parts = (month: string) => month.split('-').map(Number) as [number, number];
 

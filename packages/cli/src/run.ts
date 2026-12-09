@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, RunResult, RunSpec } from '@lamproom/core';
 import { ClaudeCodeProvider, OpencodeProvider } from '@lamproom/adapters';
-import type { connectBox, openBox, openRunProxy, pruneProxyNetworks } from '@lamproom/adapters';
+import type { connectBox, dockerExecHost, openBox, openRunProxy, pruneProxyNetworks } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import type { Answerer } from './ask/broker.ts';
@@ -39,6 +39,8 @@ export interface RunDeps {
   /** runtime: docker with an agent step: the run's egress proxy; default: the adapters' own. */
   openRunProxy?: typeof openRunProxy;
   pruneProxyNetworks?: typeof pruneProxyNetworks;
+  /** runtime: docker: each step's box; default: the adapters' own. */
+  dockerExecHost?: typeof dockerExecHost;
   /** runtime: docker without a project memory limit; default: a quarter of what `docker info` reports. */
   dockerMemoryMb?: () => number | undefined;
   /**
@@ -131,8 +133,7 @@ export async function streamRun(
       if (ev.type === 'tool_result' && !ev.ok) failedTools += 1;
       if (ev.type === 'assistant_text') lastText = ev.text;
       if (ev.type === 'thinking') lastThinking = ev.text;
-      const { raw: _raw, ...shown } = ev;
-      show(`${ev.type.padEnd(14)} ${JSON.stringify(shown).slice(0, 160)}`);
+      show(`${ev.type.padEnd(14)} ${JSON.stringify({ ...ev, raw: undefined }).slice(0, 160)}`); // raw is left out: JSON skips undefined
     }
     return { result: await run.result, failedTools, last: lastText ?? lastThinking };
   } catch (e) {

@@ -3,7 +3,7 @@ import { mutationOptions, queryOptions, type QueryClient } from '@tanstack/react
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
 import type { GhRepo, GhStatus } from '../../packages/cli/src/github.ts';
 import type { CloneInput, CloneJob } from '../../packages/cli/src/clone.ts';
-import type { NewProject, Project, ProjectEdit, ProjectView } from '../../packages/cli/src/projects.ts';
+import type { NewProject, Project, ProjectEdit, ProjectView, Saved } from '../../packages/cli/src/projects.ts';
 import type { AppSettings, ApprovedModel, Catalogue, Harness } from '../../packages/cli/src/settings.ts';
 import type { KeyTest, KeyView } from '../../packages/cli/src/openrouter.ts';
 import type { OllamaState } from '../../packages/cli/src/ollama.ts';
@@ -100,13 +100,13 @@ export interface ImportRow {
   note: string | null;
 }
 
-export type { AppSettings, CloneJob, GhRepo, GhStatus, Project, ProjectView };
+export type { AppSettings, CloneJob, GhRepo, GhStatus, Project, ProjectView, Saved };
 
 /** Every project with its run counts and week's spend, polled so a run started elsewhere shows up. */
 export const projectsQuery = queryOptions({ queryKey: ['projects'], queryFn: () => call<ProjectView[]>('/api/projects'), refetchInterval: 10_000 });
 
-export const createProject = (input: NewProject) => call<Project>('/api/projects', { method: 'POST', body: JSON.stringify(input) });
-export const updateProject = (id: string, edit: ProjectEdit) => call<Project>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(edit) });
+export const createProject = (input: NewProject) => call<Saved>('/api/projects', { method: 'POST', body: JSON.stringify(input) });
+export const updateProject = (id: string, edit: ProjectEdit) => call<Saved>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(edit) });
 /** Starts the repo analyst on the project; 422 with lr-run-flow's words when it refuses. */
 export const startAnalysis = (id: string) => call<{ run: string }>(`/api/projects/${id}/analysis`, { method: 'POST', body: '{}' });
 /** Builds the project's knowledge assets now; 422 with lr-run-flow's words when it refuses. */

@@ -15,7 +15,6 @@ function Editor({ title, note, text, busy, error, onSave, onClose }: {
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState(text);
-  useEffect(() => setValue(text), [text]);
   useEffect(() => ref.current?.showModal(), []);
   const dirty = value !== text;
   return (
@@ -71,7 +70,9 @@ export function PromptFileEditor({ path, onClose }: { path: string; onClose: () 
     },
   });
   if (file.isPending) return null;
-  if (file.isError) return <Editor title={path} note="cannot open" text="" error={file.error.message} onSave={() => {}} onClose={onClose} />;
+  // Only a load that never worked: a failed refetch keeps the file and the draft. Its own key, so the editor that
+  // follows a refetch that works starts from the file's text, not from this one's empty box.
+  if (file.isLoadingError) return <Editor key="error" title={path} note="cannot open" text="" error={file.error.message} onSave={() => {}} onClose={onClose} />;
   return (
     <Editor
       title={path}

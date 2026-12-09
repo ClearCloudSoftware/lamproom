@@ -13,10 +13,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
-import { budgetState, monthName, monthOf } from './budget.ts';
+import { budgetState, dayOf, monthName, monthOf, windowDays } from './budget.ts';
 import { expandHome, isDir, isFile, writeJsonFile } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
+import { forgetProjectRows } from './storage.ts';
 import { projectSlug } from './slug.ts';
 import { type AnalysisView, HOST, MAX_HOSTS } from './analysis.ts';
 import type { KnowledgeView } from './knowledge.ts';
@@ -145,18 +146,31 @@ const gitOut = (repo: string, ...args: string[]) => {
 /** The branch checked out, even in a repo with no commits yet; undefined when HEAD is detached. */
 const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', '-q', 'HEAD');
 
+const REASON_MAX = 2000; // characters of git's reason a save answers with
+
 /**
  * Commits `.lamproom.yaml` alone, as Lamproom just wrote it, when the base branch is checked out: a task worktree is
  * cut from that branch's last commit, so its runs see the check command and limits only once they are committed. On
- * another branch, or when git refuses (a hook, signing), the file stays uncommitted and `repoProblems` says so.
+ * another branch the file stays uncommitted and `repoProblems` says so. Returns git's reason when git refuses (a hook,
+ * signing, no user name), cut to its last `REASON_MAX` characters: the file stays uncommitted then too.
  */
-function commitProjectFile(repo: string, base: string | null) {
+function commitProjectFile(repo: string, base: string | null): string | undefined {
   const st = base && currentBranch(repo) === base ? gitOut(repo, 'status', '--porcelain=v1', '--untracked-files=normal', '--', PROJECT_FILE) : undefined;
   if (!st) return; // another branch, nothing changed, or git cannot read the repo, which repoProblems reports
   const xy = st.slice(0, 2);
   const verb = xy === '??' || xy.includes('A') ? 'Add' : xy.includes('D') ? 'Remove' : 'Update';
-  if (gitOut(repo, 'add', '--', PROJECT_FILE) !== undefined) gitOut(repo, 'commit', '-q', '-m', `${verb} ${PROJECT_FILE}, Lamproom's project settings`, '--', PROJECT_FILE);
+  const run = (...args: string[]) => {
+    const r = hostGit(repo, repo, args);
+    if ('refused' in r) return r.refused;
+    if (r.status === 0) return undefined;
+    const why = r.stderr?.trim() || r.stdout?.trim() || r.error?.message || `git ${args[0]} failed`;
+    return why.length > REASON_MAX ? `…${why.slice(-REASON_MAX)}` : why; // a chatty hook's last words say why it refused
+  };
+  return run('add', '--', PROJECT_FILE) ?? run('commit', '-q', '-m', `${verb} ${PROJECT_FILE}, Lamproom's project settings`, '--', PROJECT_FILE);
 }
+
+/** What a save answers: the project, and git's reason when the `.lamproom.yaml` it wrote could not be committed. */
+export type Saved = Project & { notCommitted?: string };
 
 /** The first issue's message, as a 400. */
 const overridesError = (ov: unknown) => {
@@ -171,7 +185,7 @@ const hasLimits = (l: Limits | undefined): l is Limits => !!l && (l.memoryMb !==
  * from `projectSlug`. Limits and a check command given are written to the repo's `.lamproom.yaml`, unless that file
  * does not pass.
  */
-export function createProject(dataDir: string, flowsDir: string, input: NewProject, now = new Date()): Result<Project> {
+export function createProject(dataDir: string, flowsDir: string, input: NewProject, now = new Date()): Result<Saved> {
   const name = input.name.trim();
   if (!name) return fail(400, 'name the project');
   const type = PROJECT_TYPES[input.type];
@@ -203,7 +217,7 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
   const baseBranch = currentBranch(root.value) ?? null;
-  if (fileOk && (input.checkCommand?.trim() || hasLimits(input.limits))) commitProjectFile(root.value, baseBranch);
+  const notCommitted = fileOk && (input.checkCommand?.trim() || hasLimits(input.limits)) ? commitProjectFile(root.value, baseBranch) : undefined;
   const defaultFlow = type.flows.find((f) => isFile(join(flowsDir, `${f}.yaml`))) ?? null;
   excludeLamproom(root.value); // .lamproom/, where Lamproom keeps its own files in the repo, stays out of commits
   const project: Project = {
@@ -219,7 +233,7 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
     overrides: input.overrides ?? {},
   };
   writeProjects(dataDir, [...projects, project]);
-  return { ok: true, value: project };
+  return { ok: true, value: { ...project, ...(notCommitted && { notCommitted }) } };
 }
 
 /** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `approvals` replaces the list. */
@@ -230,7 +244,7 @@ export interface ProjectEdit { name?: string; defaultFlow?: string | null; check
  * the repo, or the one checked out before its first commit), the overrides, the limits or the approvals. The slug and
  * repo stay.
  */
-export function updateProject(dataDir: string, flowsDir: string, id: string, edit: ProjectEdit): Result<Project> {
+export function updateProject(dataDir: string, flowsDir: string, id: string, edit: ProjectEdit): Result<Saved> {
   const projects = readProjects(dataDir);
   const at = projects.findIndex((p) => p.id === id);
   if (at === -1) return fail(404, 'no such project');
@@ -263,7 +277,7 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     const set = setLimits(projects[at].repoPath, edit.limits);
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
-  if (edit.checkCommand !== undefined || edit.limits !== undefined) commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch);
+  const notCommitted = edit.checkCommand !== undefined || edit.limits !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
   const p = {
     ...projects[at],
     ...(edit.name !== undefined && { name: edit.name.trim() }),
@@ -275,7 +289,7 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
   };
   projects[at] = p;
   writeProjects(dataDir, projects);
-  return { ok: true, value: p };
+  return { ok: true, value: { ...p, ...(notCommitted && { notCommitted }) } };
 }
 
 /** Saves a rule for the project's runs from now on; a rule it already has is not saved twice. */
@@ -296,9 +310,10 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
 const LIVE = new Set<RunStatus>(['starting', 'running', 'queued', 'waiting']);
 
 /**
- * Forgets the project and its memory: 404 when there is none, 409 while `runs` has a live run in its repo; its repo,
- * runs and `.lamproom.yaml` stay where they are. The memory goes first: a store that cannot be written throws and
- * leaves the project in place, not its notes orphaned. The caller lists the runs (listRuns), as for projectSpendUsd.
+ * Forgets the project, its memory, its imported tasks and its import history: 404 when there is none, 409 while `runs`
+ * has a live run in its repo; its repo, runs and `.lamproom.yaml` stay where they are. The rows go first, in one
+ * transaction: a store that cannot be written throws and leaves the project in place with all of them, not its notes
+ * or tasks orphaned. The caller lists the runs (listRuns), as for projectSpendUsd.
  */
 export function removeProject(dataDir: string, id: string, runs: RunSummary[]): Result<Project> {
   const projects = readProjects(dataDir);
@@ -306,7 +321,7 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[]): 
   if (!p) return fail(404, 'no such project');
   const live = runs.filter((r) => LIVE.has(r.status) && owns(p, r.folder)).length;
   if (live) return fail(409, `${live} of its runs ${live === 1 ? 'is' : 'are'} still going; stop ${live === 1 ? 'it' : 'them'} first`);
-  forgetAll(dataDir, id);
+  forgetAll(dataDir, id, (db) => forgetProjectRows(db, id));
   writeProjects(dataDir, projects.filter((x) => x !== p));
   return { ok: true, value: p };
 }
@@ -362,7 +377,6 @@ const unread = (run: string): AnalysisView => ({ run, status: 'failed', spentUsd
 /** Until a caller passes `knowledgeView`, likewise. */
 const unbuilt = (p: Project, kn: Knowledge): KnowledgeView => (!kn.graphify && !kn.serena ? { status: 'off' } : p.knowledgeBuild ? { status: 'failed', error: 'not read' } : { status: 'never' });
 
-const WEEK_MS = 7 * 24 * 3600 * 1000;
 /** A run folder's name starts with its local start time, `2026-11-12T13-32-04`. */
 export const startOf = (run: string) => {
   const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)-(\d\d)/.exec(run);
@@ -430,13 +444,14 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
  * a knowledge build (`knowledgeView`): they are passed in, because importing them here would loop back through
  * `flow-logs.ts` and `isolation.ts` to this module.
  */
-// ponytail: "this week" is the last seven days, and a run's whole cost counts on the day it started (Projects OQ 11)
+// ponytail: "this week" is the last seven calendar days, as on the Cost page, and a run's whole cost counts on the day it started (Projects OQ 11)
 export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt): ProjectView[] {
+  const week = new Set(windowDays(7, now));
   return projects.map((p) => {
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
     const counts: ProjectView['runs'] = {};
     for (const r of mine) counts[r.status] = (counts[r.status] ?? 0) + 1;
-    const weekSpendUsd = mine.filter((r) => now - startOf(r.name) < WEEK_MS).reduce((n, r) => n + r.spentUsd, 0);
+    const weekSpendUsd = mine.filter((r) => week.has(dayOf(startOf(r.name)))).reduce((n, r) => n + r.spentUsd, 0);
     const month = monthOf(now);
     const monthSpendUsd = projectSpendUsd(runs, projects, p.id, month);
     const resolved = resolveSettings(app, p.type, p.overrides);

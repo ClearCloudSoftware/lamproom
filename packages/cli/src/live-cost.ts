@@ -3,23 +3,31 @@
  * the run viewer and the Cost page's server code share it.
  */
 
+/** A step log's token and cost counts, as an agent reported them; any may be missing. */
+export interface LogUsage { input?: number; output?: number; numTurns?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }
+/** A log line's `event`, as far as the viewer reads it. The log is a file an agent can write: nothing here is checked. */
+export interface LogEvent { type?: string; text?: string; summary?: string; name?: string; input?: unknown; ok?: boolean; output?: unknown; sessionId?: string; usage?: LogUsage; outcome?: string; message?: string }
+/** A log line's `result`, likewise. */
+export interface LogResult { outcome?: string; exitCode?: number; error?: unknown; usage?: LogUsage }
+
 /** A step log's totals for the footer: when it ran, its turns and tokens, and its cost once reported. */
 export function totalsOf(lines: Record<string, unknown>[]) {
   const usages = lines.flatMap((l) => {
-    const e = (l.event ?? {}) as Record<string, any>;
+    const e = (l.event ?? {}) as LogEvent;
     return l.kind === 'event' && (e.type === 'usage' || e.type === 'result') && e.usage ? [e.usage] : [];
   });
   const end = lines.findLast((l) => l.kind === 'result');
-  const u = (end?.result as Record<string, any> | undefined)?.usage ?? usages.at(-1) ?? {};
+  const u = (end?.result as LogResult | undefined)?.usage ?? usages.at(-1) ?? {};
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0); // the log is a file an agent can write: only numbers count
   return {
     startedAt: lines[0]?.at as string | undefined,
     endedAt: end?.at as string | undefined,
-    turns: (u.numTurns as number) ?? 0,
-    input: (u.input as number) ?? 0,
-    output: (u.output as number) ?? 0,
-    cacheRead: (u.cacheRead as number) ?? 0,
-    cacheWrite: (u.cacheWrite as number) ?? 0,
-    costUsd: u.costUsd as number | undefined,
+    turns: n(u.numTurns),
+    input: n(u.input),
+    output: n(u.output),
+    cacheRead: n(u.cacheRead),
+    cacheWrite: n(u.cacheWrite),
+    costUsd: typeof u.costUsd === 'number' && Number.isFinite(u.costUsd) ? u.costUsd : undefined,
   };
 }
 

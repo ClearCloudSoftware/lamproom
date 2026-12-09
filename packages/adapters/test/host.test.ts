@@ -1,6 +1,12 @@
 import { describe, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { hostCommand, posixShell } from '../src/exec/host.ts';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hostCommand, hostExecHost, posixShell } from '../src/exec/host.ts';
+import { endChildren, terminate } from '../src/exec/terminate.ts';
 
 const NPM = 'C:\\Users\\a\\AppData\\Roaming\\npm';
 const OPENCODE = 'C:\\Users\\a\\.opencode\\bin';
@@ -151,4 +157,82 @@ describe('posixShell', () => {
     assert.equal(posixShell('linux', {}, () => false), 'sh');
     assert.equal(posixShell('darwin'), 'sh');
   });
+});
+
+describe('hostExecHost', { skip: process.platform === 'win32' && 'needs sh, sleep and process groups' }, () => {
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  /** Resolves once `done()` holds; fails saying `what` after 2 s. */
+  async function within2s(done: () => boolean, what: string) {
+    for (const until = Date.now() + 2000; !done(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > until) assert.fail(what);
+  }
+  /** A CLI spawned as the providers spawn one here, which starts `sleep 30` in the background and then runs `then`; with the sleep's pid. */
+  async function cli(t: TestContext, then: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'lr-host-'));
+    const file = join(dir, 'bg.pid');
+    const child = hostExecHost.spawn('sh', ['-c', `sleep 30 & echo $! > bg.pid; ${then}`], { cwd: dir, env: process.env });
+    let bg = 0;
+    t.after(() => {
+      if (bg && alive(bg)) process.kill(bg, 'SIGKILL');
+      child.kill('SIGKILL'); // a no-op once it has exited
+      rmSync(dir, { recursive: true, force: true });
+    });
+    await within2s(() => existsSync(file) && (bg = Number(readFileSync(file, 'utf8'))) > 0, 'the CLI never started its background command');
+    return { child, bg };
+  }
+
+  test("a host CLI's background command ends when the CLI is stopped", async (t) => {
+    // The CLI ignores SIGTERM, so it doesn't exit, and its SIGKILL comes only after 5 s: within 2 s, only the stop's
+    // SIGTERM to the whole group can have ended the sleep.
+    const { child, bg } = await cli(t, "trap '' TERM; wait");
+    terminate(child, 5000, true);
+    await within2s(() => !alive(bg), 'the background sleep is still running');
+  });
+
+  test("a host CLI's background command ends when the CLI exits by itself", async (t) => {
+    const { bg } = await cli(t, 'exit 0');
+    await within2s(() => !alive(bg), 'the background sleep is still running');
+  });
+
+  test('endChildren ends every host CLI still running, and a second call does no harm', async (t) => {
+    const { child, bg } = await cli(t, 'wait');
+    endChildren();
+    endChildren();
+    await within2s(() => child.signalCode === 'SIGKILL', 'the CLI is still running');
+    await within2s(() => !alive(bg), 'the background sleep is still running');
+  });
+
+  /**
+   * Runs a starter, a node process that spawns `sh -c <script>` as the providers do and then runs `then`, and checks
+   * that the `sleep` the CLI started in the background (its pid in bg.pid) ends within 2 s of the starter's end.
+   */
+  async function endsWithStarter(script: string, then: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'lr-host-'));
+    const pid = (name: string) => (existsSync(join(dir, name)) ? Number(readFileSync(join(dir, name), 'utf8')) : 0);
+    const starter = `import { hostExecHost } from ${JSON.stringify(new URL('../src/exec/host.ts', import.meta.url).href)};
+const child = hostExecHost.spawn('sh', ['-c', ${JSON.stringify(script)}], { cwd: process.cwd(), env: process.env });
+${then}`;
+    try {
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', starter], { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+      assert.equal(r.status, 0, r.stderr);
+      assert.ok(pid('bg.pid') > 0, 'the CLI never started its background command');
+      await within2s(() => !alive(pid('bg.pid')), 'the background sleep is still running');
+      assert.ok(!(pid('sh.pid') > 0 && alive(pid('sh.pid'))), 'the CLI is still running');
+    } finally {
+      for (const name of ['bg.pid', 'sh.pid']) if (pid(name) > 0 && alive(pid(name))) process.kill(pid(name), 'SIGKILL');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test('a host CLI still running when its starter exits ends with it', () =>
+    endsWithStarter('sleep 30 & echo $! > bg.pid; echo $$ > sh.pid; echo started; wait', "child.stdout.once('data', () => process.exit(0));"));
+
+  // The starter ends by itself as soon as the CLI has, well inside the 5 s before the CLI's group would get SIGKILL.
+  test('what a host CLI left running ends with its starter, even if it ignores SIGTERM', () =>
+    endsWithStarter("(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $! > bg.pid", ''));
 });

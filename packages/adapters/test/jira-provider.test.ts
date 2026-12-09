@@ -6,7 +6,7 @@ import { JiraTaskSource } from '../src/ticket/jira/provider.ts';
 import { CredentialMissingError } from '../src/ticket/jira/auth.ts';
 import { McpClient, type McpTransport } from '../src/mcp/client.ts';
 import { McpTransportError } from '../src/mcp/errors.ts';
-import { RetryableError, type SourceCredentialResolver, type SourceCredentials } from '@lamproom/core';
+import { type SourceCredentialResolver, type SourceCredentials } from '@lamproom/core';
 import type { RovoJiraSearchResult } from '../src/ticket/jira/normalize.ts';
 
 const here = import.meta.dirname;

@@ -16,7 +16,9 @@ export async function GET(request: Request) {
   if (no) return no;
   seedOnce(dataDir(), flowsDir());
   const runs = runsDir();
-  const views = viewProjects(readProjects(dataDir()), listRuns(runs), flowsDir(), readAppSettings(dataDir()), Date.now(), (run) => analysisView(runs, run), (p, kn) => knowledgeView(runs, p, kn));
+  const summaries = listRuns(runs);
+  const byName = new Map(summaries.map((s) => [s.name, s])); // each run is read once per poll, by listRuns
+  const views = viewProjects(readProjects(dataDir()), summaries, flowsDir(), readAppSettings(dataDir()), Date.now(), (run) => analysisView(runs, run, byName.get(run)), (p, kn) => knowledgeView(runs, p, kn, p.knowledgeBuild && byName.get(p.knowledgeBuild.run)));
   // Slack's refusal of the channel a project escalates to (not_in_channel, …), as a problem line.
   return Response.json(views.map((v) => ({ ...v, problems: [...v.problems, ...slackProblems(dataDir(), v.settings.escalation.value.channel)] })));
 }

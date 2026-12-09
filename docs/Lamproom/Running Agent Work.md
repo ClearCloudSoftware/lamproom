@@ -41,7 +41,7 @@ Three rules hold across every component:
 
 Gate decisions carry different labels in the terminal and in the app. The terminal shows `Approve (pass)`, `Reject (fail)`, `Retry this step`, and `Fail the flow`; the runs page and the inbox show **Approve**, **Send back**, **Retry**, and **Fail**. This page uses the terminal labels.
 
-The inbox (`/inbox`, first in the rail) gathers every question and gate waiting on you across runs, oldest first, with one card open at a time. Number keys pick, `↵` sends, `a` approves, `r` sends back with a reason, and `j`/`k` move. A run stopped at a gate shows there too; open it to resume.
+The inbox (`/inbox`, first in the rail) gathers every question and gate waiting on you across runs, oldest first, with one card open at a time. Number keys pick, `↵` sends, `a` approves, `r` sends back with a reason, and `j`/`k` move. A run stopped at a gate, or while a step waited for your answer, shows there too; open it to resume.
 
 Start by checking your machine, then follow one step from recipe to process:
 
@@ -73,7 +73,7 @@ The doctor first works out what your setup needs, from what Lamproom already kno
 
 - **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and a Claude token (`CLAUDE_CODE_OAUTH_TOKEN`, or one saved in Settings → Agents). An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
 - **The trust a new project gets.** What only that would need is a warning.
-- **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped.
+- **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped. In a project in draft mode, a flow with an AI step needs only OpenRouter, with OpenCode to reach it, since draft mode runs every AI step there; it needs neither Claude Code nor Ollama.
 
 Then it runs 16 checks, each through the function the runs or the Settings pages already use, each with a 30-second timeout:
 
@@ -782,7 +782,6 @@ The page refreshes every 10 seconds. `GET /api/costs?days=7|30|90&project=<slug>
 
 - **Built 2026-12-08** at `/costs`, from `GET /api/costs` (`packages/cli/src/costs.ts`).
 - **Not built:** spend per step definition, per model × effort, cost per finished task by flow version ([[Spend Rollups]]), and a rate table ([[Pricing Service]]).
-- **Calendar days here, 168 hours on the project page.** The two "last 7 days" figures can differ by part of a day.
 - Known small gaps are in [[Deferred Work#Cost page]].
 
 ### Related notes

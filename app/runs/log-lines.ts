@@ -13,20 +13,21 @@ const short = (v: unknown, n = 160) => {
   return s.length > n ? `${s.slice(0, n)}…` : s;
 };
 import { usd } from '../../packages/cli/src/budget.ts';
+import type { LogEvent, LogResult } from '../../packages/cli/src/live-cost.ts';
 export { usd };
 const money = (u: number | undefined) => (typeof u === 'number' ? ` · ${usd(u)}` : '');
 
 /** One log line, or null for the bookkeeping the drawer leaves out (pids). */
 export function lineOf(l: Record<string, unknown>): Line | null {
   const at = time(l.at);
-  const e = (l.event ?? {}) as Record<string, any>;
+  const e = (l.event ?? {}) as LogEvent;
   switch (l.kind) {
     case 'start':
       return { at, type: 'start', text: [l.adapter ?? (l.command ? 'shell' : ''), l.attempt && `attempt ${l.attempt}`, typeof l.command === 'string' && l.command].filter(Boolean).join(' · '), tone: 'quiet' };
     case 'pid':
       return null;
     case 'result': {
-      const r = (l.result ?? {}) as Record<string, any>;
+      const r = (l.result ?? {}) as LogResult;
       const failed = l.error || r.error || (typeof l.exitCode === 'number' && l.exitCode !== 0) || r.outcome === 'fail';
       const what = [r.outcome, typeof l.exitCode === 'number' ? `exit ${l.exitCode}` : typeof r.exitCode === 'number' && `exit ${r.exitCode}`, l.error ?? r.error].filter(Boolean).join(' · ');
       return { at, type: failed ? '✗ end' : '✓ end', text: (what || 'done') + money(r.usage?.costUsd), tone: failed ? 'bad' : 'ok' };
@@ -77,7 +78,7 @@ export function entriesOf(lines: Record<string, unknown>[]): Entry[] {
     row = [];
   };
   for (const raw of lines) {
-    const e = (raw.event ?? {}) as Record<string, any>;
+    const e = (raw.event ?? {}) as LogEvent;
     if (raw.kind === 'event' && e.type === 'tool_use') {
       row.push({ kind: 'tool', at: time(raw.at), name: String(e.name ?? 'tool'), summary: e.summary || `${e.name} ${short(e.input, 100)}`, input: e.input });
       continue;

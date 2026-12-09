@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunSummary } from '../src/flow-logs.ts';
@@ -9,6 +9,7 @@ import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../s
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
+import { getImport, listTasks, openDb, recordImport, upsertTasks } from '../src/storage.ts';
 import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, seedOnce, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
@@ -98,6 +99,68 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
   assert.deepEqual(removeProject(data, p.id, []), { ok: false, status: 404, error: 'no such project' });
 });
 
+test("a commit git refuses is answered with git's reason, and the file stays uncommitted", () => {
+  const data = temp();
+  const lib = flows();
+  const hook = (r: string) => {
+    writeFileSync(join(r, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho refused by hook\nexit 1\n');
+    chmodSync(join(r, '.git', 'hooks', 'pre-commit'), 0o755);
+  };
+  const r = repo();
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r }));
+  hook(r);
+  const saved = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm test' }));
+  assert.match(saved.notCommitted ?? '', /refused by hook/);
+  assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'check_command: pnpm test\n'); // saved, not committed
+  assert.ok(repoProblems({ repoPath: r, baseBranch: 'main' }).includes(NOT_COMMITTED));
+  // Creating says it too.
+  const r2 = repo();
+  hook(r2);
+  assert.match(value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: r2, checkCommand: 'make' })).notCommitted ?? '', /refused by hook/);
+  // A chatty hook: its last 2000 characters, marked as cut.
+  writeFileSync(join(r, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nyes chatty | head -n 1000\necho refused by hook\nexit 1\n');
+  const chatty = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm build' })).notCommitted ?? '';
+  assert.equal(chatty.length, 2001);
+  assert.match(chatty, /^….*\nrefused by hook$/s);
+  // Once git accepts it, there is nothing to say.
+  rmSync(join(r, '.git', 'hooks', 'pre-commit'));
+  assert.equal('notCommitted' in value(updateProject(data, lib, p.id, { checkCommand: 'pnpm lint' })), false);
+  assert.equal('notCommitted' in value(updateProject(data, lib, p.id, { name: 'Api 2' })), false); // nothing to commit
+});
+
+test("removing a project removes its imported tasks and import history, not another project's", () => {
+  const data = temp();
+  const lib = flows();
+  const a = value(createProject(data, lib, { type: 'software', name: 'A', repoPath: repo() }));
+  const b = value(createProject(data, lib, { type: 'software', name: 'B', repoPath: repo() }));
+  const db = openDb(join(data, 'lamproom.db'));
+  const now = new Date();
+  const seed = (id: string) => {
+    upsertTasks(db, id, 'src', [{ importKey: 'T-1', title: 'one', _hint: { titleSlug: 't-1' } }], now);
+    return recordImport(db, id, 'src', now).id;
+  };
+  const [importA, importB] = [seed(a.id), seed(b.id)];
+  assert.equal(removeProject(data, a.id, []).ok, true);
+  assert.deepEqual([listTasks(db, a.id, {}).length, getImport(db, importA)], [0, undefined]);
+  assert.deepEqual([listTasks(db, b.id, {}).length, getImport(db, importB)?.id], [1, importB]);
+});
+
+test('a project whose tasks cannot be deleted stays, with its memories and tasks', () => {
+  const data = temp();
+  const p = value(createProject(data, flows(), { type: 'software', name: 'A', repoPath: repo() }));
+  const db = openDb(join(data, 'lamproom.db'));
+  upsertTasks(db, p.id, 'src', [{ importKey: 'T-1', title: 'one', _hint: { titleSlug: 't-1' } }], new Date());
+  addMemories(data, p.id, [{ text: 'Tests use vitest, run with pnpm test', source: { run: 'r1' } }]);
+  const raw = new Database(join(data, 'lamproom.db'));
+  raw.exec("CREATE TRIGGER refuse BEFORE DELETE ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  assert.throws(() => removeProject(data, p.id, []), /disk full/);
+  raw.exec('DROP TRIGGER refuse');
+  raw.close();
+  assert.ok(readProjects(data).some((x) => x.id === p.id));
+  assert.equal(readMemories(data, p.id).length, 1);
+  assert.equal(listTasks(db, p.id, {}).length, 1);
+});
+
 test('a project with a run still going is not removed; paused, ended and other repos’ runs do not stop it', () => {
   const data = temp();
   const r = repo();
@@ -146,6 +209,18 @@ test("a card counts the runs in the project's repo by status, and what the last 
   ], temp(), APP_DEFAULTS, now);
   assert.deepEqual(view.runs, { running: 1, done: 2 });
   assert.equal(view.weekSpendUsd, 3.5);
+});
+
+test("the last seven days are the same seven calendar days as the Cost page's", () => {
+  const r = repo();
+  const p = value(createProject(temp(), flows(), { type: 'software', name: 'Api', repoPath: r }));
+  const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
+  const run = (name: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder: r, status: 'done', spentUsd, inbox: 0 });
+  const [view] = viewProjects([p], [
+    run('2026-11-06T00-30-00-delivery', 1), // six calendar days ago, early: inside, though more than 6 x 24 h + 11 h ago
+    run('2026-11-05T23-30-00-delivery', 10), // seven calendar days ago, late: outside, though under 168 h ago
+  ], temp(), APP_DEFAULTS, now);
+  assert.equal(view.weekSpendUsd, 1);
 });
 
 test("a nested project's runs count only for it", () => {

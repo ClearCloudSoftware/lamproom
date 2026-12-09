@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PageAsk } from '../src/ask/page.ts';
+import type { ModalValues, View } from '../src/slack-blocks.ts';
 import { answerAsk } from '../src/flow-logs.ts';
 import { answerInLamproom, escalationHost, escalationTick, forgetTokenRefusal, noteAnswered, onInteraction, readEscalations, slackProblems, startEscalation } from '../src/escalation.ts';
 import { removeSlack, saveSlackTokens } from '../src/slack.ts';
@@ -47,7 +48,7 @@ function makeRun(runs: string, name: string, folder: string, o: { status?: strin
 const lines: string[] = [];
 const log = (l: string) => lines.push(l);
 const posts = (s: FakeSlack) => s.of('chat.postMessage');
-const texts = (blocks: any[]) => JSON.stringify(blocks);
+const texts = (blocks: unknown) => JSON.stringify(blocks);
 
 async function withSlack(fn: (s: FakeSlack) => Promise<void>) {
   const s = await fakeSlack();
@@ -165,7 +166,7 @@ test('Slack down or not_in_channel: a problem recorded, retried a minute later, 
 });
 
 const action = (run: string, id: string) => ({ type: 'block_actions', trigger_id: 'trig-1', user: { id: 'U1', username: 'alex' }, actions: [{ action_id: 'lr_answer', value: `${run}/${id}` }] });
-const submission = (run: string, id: string, values: object) => ({ type: 'view_submission', user: { id: 'U1', username: 'alex' }, view: { callback_id: 'lr_answer', private_metadata: JSON.stringify({ run, id }), state: { values } } });
+const submission = (run: string, id: string, values: ModalValues) => ({ type: 'view_submission', user: { id: 'U1', username: 'alex' }, view: { callback_id: 'lr_answer', private_metadata: JSON.stringify({ run, id }), state: { values } } });
 const APPROVE = { q0: { v: { type: 'radio_buttons', selected_option: { value: '0' } } }, q1: { v: { type: 'plain_text_input', value: null } } };
 
 test('a typed answer given on the page stays out of escalations.json and the repaint; a secret-looking ask gets no modal', () =>
@@ -200,8 +201,8 @@ test('Answer opens the modal; a submission writes the answer and repaints; a sec
     assert.equal(upd.body.channel, 'C1');
     assert.match(texts(upd.body.blocks), /Answered in Slack by alex/);
     assert.match(texts(upd.body.blocks), /review: changes are needed: Approve/);
-    assert.ok(!upd.body.blocks.some((b: any) => b.type === 'actions'));
-    const again = (await onInteraction(data, runs, submission(RUN, '1700-0', APPROVE), slack.base)) as any;
+    assert.ok(!upd.body.blocks.some((b) => b.type === 'actions'));
+    const again = (await onInteraction(data, runs, submission(RUN, '1700-0', APPROVE), slack.base)) as { response_action: string; view: View };
     assert.equal(again.response_action, 'update');
     assert.match(texts(again.view.blocks), /Already answered in Slack\./);
   }));

@@ -10,9 +10,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader } from '@/components/loader';
 // Pure type copy — DO NOT import from packages/cli/src/jira.ts here. That file
 // pulls in node:fs which Turbopack cannot bundle into a 'use client' tree; the
@@ -115,11 +116,12 @@ function AuthStatusBanner({ status }: { status: JiraStatus }) {
   // Read ?auth=... once on mount instead of via useSearchParams, which forces
   // dynamic rendering of the whole route in Next.js 15+ and triggers a
   // Turbopack hot-reload loop in dev.
-  const [auth, setAuth] = useState<string | null>(null);
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    setAuth(new URLSearchParams(window.location.search).get('auth'));
-  }, []);
+  // The server snapshot is null, so hydration matches and the real value shows right after.
+  const auth = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get('auth'),
+    () => null,
+  );
   if (status.connected) {
     if (status.kind === 'atlassian_oauth')
       return (
@@ -336,27 +338,22 @@ export function JiraPage() {
       </Head>
       <AuthStatusBanner status={s} />
       <div className="grid gap-4">
-        <div role="tablist" className="flex items-center gap-1 border-b border-border">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'oauth'}
-            className={`border-b-2 px-3 py-1.5 font-sans text-xs ${tab === 'oauth' ? 'border-ink' : 'border-transparent text-[var(--ink-2)]'}`}
-            onClick={() => setTab('oauth')}
-          >
-            Sign in with Atlassian
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'api_token'}
-            className={`border-b-2 px-3 py-1.5 font-sans text-xs ${tab === 'api_token' ? 'border-ink' : 'border-transparent text-[var(--ink-2)]'}`}
-            onClick={() => setTab('api_token')}
-          >
-            API token
-          </button>
-        </div>
-        {tab === 'oauth' ? <OAuthTab status={s} /> : <ApiTokenTab status={s} />}
+        <Tabs value={tab} onValueChange={(t) => setTab(t as 'oauth' | 'api_token')} className="gap-4">
+          <TabsList className="h-auto! w-full justify-start gap-1 rounded-none border-b border-border bg-transparent p-0 text-foreground">
+            <TabsTrigger value="oauth" className="h-auto flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-3 py-1.5 font-sans text-xs font-normal text-[var(--ink-2)] hover:text-foreground data-[state=active]:border-ink data-[state=active]:bg-transparent data-[state=active]:text-foreground group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none">
+              Sign in with Atlassian
+            </TabsTrigger>
+            <TabsTrigger value="api_token" className="h-auto flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-3 py-1.5 font-sans text-xs font-normal text-[var(--ink-2)] hover:text-foreground data-[state=active]:border-ink data-[state=active]:bg-transparent data-[state=active]:text-foreground group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none">
+              API token
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="oauth" className="text-[length:inherit]">
+            <OAuthTab status={s} />
+          </TabsContent>
+          <TabsContent value="api_token" className="text-[length:inherit]">
+            <ApiTokenTab status={s} />
+          </TabsContent>
+        </Tabs>
       </div>
       <PreviewPanel status={s} />
     </>

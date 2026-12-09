@@ -4,15 +4,44 @@
  * as `plain_text`, which Slack never parses for mentions or links, cut to Block Kit's limits. Options are sent as
  * their index, never their value. Only the notification's fallback `text` is mrkdwn, and it is escaped. Pure: no I/O.
  */
-import type { Answers, AnswerValue, Question } from '../../core/src/hitl/question.ts';
+import { parseDecimal, type Answers, type AnswerValue, type Question } from '../../core/src/hitl/question.ts';
 import { CHOICES, type PageAsk } from './ask/page.ts';
 import { looksSecret } from './secrets.ts';
 
 /** Where an answer came from, as the repaint says it. */
 export type Where = 'Slack' | 'Lamproom' | 'the terminal';
-/** Block Kit JSON is loose by nature; `any` keeps the tests and callers free to read into it. */
-export type Blocks = { text: string; blocks: any[] };
-export type View = Record<string, any>;
+/** A `plain_text` object. */
+export interface Text { type: string; text: string; emoji?: boolean }
+/** A Block Kit block or element: only the fields Lamproom sets or reads are named. */
+export interface Kit {
+  type: string;
+  action_id?: string;
+  block_id?: string;
+  callback_id?: string;
+  style?: string;
+  value?: string;
+  url?: string;
+  optional?: boolean;
+  multiline?: boolean;
+  private_metadata?: string;
+  text?: Text;
+  title?: Text;
+  submit?: Text;
+  close?: Text;
+  label?: Text;
+  hint?: Text;
+  placeholder?: Text;
+  /** A context block's are texts, an actions block's are buttons. */
+  elements?: (Kit | Text)[];
+  element?: Kit;
+  options?: { text: Text; value: string }[];
+  blocks?: Kit[];
+}
+export type Blocks = { text: string; blocks: Kit[] };
+/** A modal, for `views.open`. */
+export interface View extends Kit { title: Text; close: Text; blocks: Kit[] }
+/** What a modal's inputs hold when it is submitted (`view.state.values`): Slack's JSON, read without trusting it. */
+export type ModalValues = Record<string, Record<string, { type?: string; selected_option?: { value?: unknown }; selected_options?: { value?: unknown }[]; value?: unknown }>>;
 
 export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 export const escapeMrkdwn = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -82,7 +111,7 @@ export function askMessage(a: { project: string; run: string; ask: PageAsk; addr
 
 const option = (label: string, i: number) => ({ text: pt(label, 75), value: String(i) });
 
-function element(q: Question): object {
+function element(q: Question): Kit {
   if (q.kind === 'yes_no') return { type: 'radio_buttons', action_id: 'v', options: [option('Yes', 0), option('No', 1)] };
   // ponytail: a select past 100 options can't pick the rest; agents ask a handful
   const options = (q.options ?? []).slice(0, MAX_OPTIONS).map((o, i) => option(o.label, i));
@@ -116,10 +145,8 @@ export function askModal(a: { run: string; ask: PageAsk }): View {
   };
 }
 
-const NUMBER = /^-?\d+(\.\d+)?$/;
-
 /** A submitted modal's `view.state.values` as the ask's answers, or the errors to show on its blocks. */
-export function answersFromView(ask: PageAsk, values: Record<string, Record<string, any>>): { answers: Answers } | { errors: Record<string, string> } {
+export function answersFromView(ask: PageAsk, values: ModalValues): { answers: Answers } | { errors: Record<string, string> } {
   const answers: Answers = {};
   const errors: Record<string, string> = {};
   ask.questions.forEach((q, i) => {
@@ -137,14 +164,14 @@ export function answersFromView(ask: PageAsk, values: Record<string, Record<stri
       else if (optionAt(n)) answers[q.id] = optionAt(n)!.value;
       else errors[`q${i}`] = 'not one of its options';
     } else if (q.kind === 'multi_select') {
-      const picked = ((v?.selected_options ?? []) as { value?: unknown }[]).map((o) => optionAt(pick(o)));
+      const picked = (v?.selected_options ?? []).map((o) => optionAt(pick(o)));
       if (picked.some((o) => !o)) errors[`q${i}`] = 'not among its options';
       else answers[q.id] = picked.length ? picked.map((o) => o!.value) : null;
     } else {
       const text = typeof v?.value === 'string' ? v.value : '';
       if (q.kind === 'text') answers[q.id] = text === '' ? null : text;
       else if (text.trim() === '') answers[q.id] = null;
-      else if (NUMBER.test(text.trim())) answers[q.id] = Number(text.trim());
+      else if (parseDecimal(text) !== undefined) answers[q.id] = parseDecimal(text)!;
       else errors[`q${i}`] = 'a number, like 3 or 2.5';
     }
   });

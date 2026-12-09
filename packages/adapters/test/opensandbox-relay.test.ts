@@ -41,12 +41,21 @@ const read = (s: NodeJS.ReadableStream) => {
   s.on('data', (d) => (out.text += d));
   return out;
 };
-const closed = (c: ChildProcessWithoutNullStreams) =>
-  new Promise<{ code: number | null; signal: string | null; exit: [number | null, string | null] }>((resolve) => {
-    let exit: [number | null, string | null] = [null, null];
-    c.on('exit', (code, signal) => (exit = [code, signal]));
-    c.on('close', (code, signal) => resolve({ code, signal, exit }));
-  });
+/** `p`, or a failure naming what it waited for: a dead relay must not hang the test run. */
+const within = <T>(p: Promise<T>, what: string, ms = 10_000) => {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`timed out after ${ms / 1000} s waiting for ${what}`)), ms)));
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+};
+const closed = (c: ChildProcessWithoutNullStreams, what = 'the process to close') =>
+  within(
+    new Promise<{ code: number | null; signal: string | null; exit: [number | null, string | null] }>((resolve) => {
+      let exit: [number | null, string | null] = [null, null];
+      c.on('exit', (code, signal) => (exit = [code, signal]));
+      c.on('close', (code, signal) => resolve({ code, signal, exit }));
+    }),
+    what,
+  );
 const until = async (cond: () => boolean, ms = 3000) => {
   const end = Date.now() + ms;
   while (!cond()) {
@@ -106,14 +115,14 @@ test('two children at once keep their streams apart', async () => {
   const a = host().spawn('sh', ['-c', loop('A')], { cwd: '/' });
   const b = host().spawn('sh', ['-c', loop('B')], { cwd: '/' });
   const [oa, ob] = [read(a.stdout), read(b.stdout)];
-  await Promise.all([closed(a), closed(b)]);
+  await Promise.all([closed(a, 'child A to close'), closed(b, 'child B to close')]);
   assert.deepEqual(oa.text.trim().split('\n'), ['A1', 'A2', 'A3']);
   assert.deepEqual(ob.text.trim().split('\n'), ['B1', 'B2', 'B3']);
 });
 
 test('a wrong token is refused', async () => {
   const c = host('wrong').spawn('true', [], { cwd: '/' });
-  const e = await new Promise<Error>((resolve) => c.on('error', resolve));
+  const e = await within(new Promise<Error>((resolve) => c.on('error', resolve)), 'the refusal of a wrong token');
   assert.match(e.message, /403/);
 });
 
@@ -150,7 +159,7 @@ async function tunnelled() {
 test('a shim connection in the box reaches the host broker', async () => {
   const { boxSock, broker, tunnel } = await tunnelled();
   try {
-    assert.deepEqual(await askBroker(boxSock, { questions: [q] }), { answers: { a: 'yes 1' } });
+    assert.deepEqual(await within(askBroker(boxSock, { questions: [q] }), 'the answer'), { answers: { a: 'yes 1' } });
   } finally {
     tunnel.close();
     await broker.close();
@@ -161,7 +170,7 @@ test('three requests in a row each get their answer', async () => {
   const { boxSock, broker, tunnel } = await tunnelled();
   try {
     const got = [];
-    for (let i = 0; i < 3; i++) got.push(await askBroker(boxSock, { questions: [q] }));
+    for (let i = 0; i < 3; i++) got.push(await within(askBroker(boxSock, { questions: [q] }), `answer ${i + 1}`));
     assert.deepEqual(got, [{ answers: { a: 'yes 1' } }, { answers: { a: 'yes 2' } }, { answers: { a: 'yes 3' } }]);
   } finally {
     tunnel.close();
@@ -227,6 +236,25 @@ test('a relayed child has no pid on this machine', async () => {
   await closed(c);
 });
 
+test('bytes that arrive in the same chunk as the upgrade answer are not lost', async () => {
+  // The relay pairs a waiting /listen upgrade with a shim that connected earlier, so its first bytes can follow the 101 at once.
+  const { upgrade: open } = await import('../src/exec/opensandbox/relay-host.ts');
+  const raw = createServer((s) => {
+    s.once('data', () => s.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nthe shim spoke first'));
+  });
+  await new Promise<void>((r) => raw.listen(0, '127.0.0.1', r));
+  let sock: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    sock = await open({ connect: async () => ({ url: `http://127.0.0.1:${(raw.address() as AddressInfo).port}` }), token: TOKEN }, '/listen', { path: '/x' });
+    const got = read(sock);
+    await until(() => got.text.length >= 20);
+    assert.equal(got.text, 'the shim spoke first');
+  } finally {
+    sock?.destroy();
+    raw.close();
+  }
+});
+
 // Deferred minors.
 test('a malformed request is refused, and the relay keeps serving everyone else', async () => {
   const { upgrade: open } = await import('../src/exec/opensandbox/relay-host.ts');
@@ -235,7 +263,7 @@ test('a malformed request is refused, and the relay keeps serving everyone else'
   const bad = await open({ connect: async () => ({ url }), token: TOKEN }, '/spawn', {});
   bad.resume(); // read it, or its end is never seen
   bad.write(encodeFrame(6, Buffer.from('{not json')));
-  await new Promise((r) => bad.once('close', r));
+  await within(new Promise((r) => bad.once('close', r)), 'the relay to close a malformed request');
   const c = host().spawn('echo', ['still up'], { cwd: '/' });
   const out = read(c.stdout);
   await closed(c);

@@ -4,13 +4,22 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import type { ApprovalCall, ExecHost, NormalizedEvent, RunSpec } from '@lamproom/core';
 import { OpencodeProvider } from '../src/agent/opencode/provider.ts';
 import { startServer } from '../src/agent/opencode/server.ts';
 import { hostExecHost } from '../src/exec/host.ts';
 
+// This file's own temp folder: other test files (each its own process) make `lr-oc-*` folders in the shared one,
+// and the check that the provider leaves none behind would see theirs. The provider and the fake read TMPDIR per call.
+const ownTmp = mkdtempSync(join(tmpdir(), 'lrtest-tmp-'));
+process.env.TMPDIR = ownTmp;
+process.env.TEMP = ownTmp; // os.tmpdir() reads TEMP and TMP on Windows
+process.env.TMP = ownTmp;
+
 /** Temp folders made by this file's tests, removed once they are done. */
-const temps: string[] = [];
+const temps: string[] = [ownTmp];
 after(() => temps.forEach((d) => rmSync(d, { recursive: true, force: true })));
 function tempDir(prefix: string) {
   const dir = mkdtempSync(prefix);
@@ -21,7 +30,7 @@ function tempDir(prefix: string) {
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 const FAKE = fixture('fake-opencode.mjs');
 
-type Logged = { env?: Record<string, string | undefined>; method?: string; path?: string; body?: any };
+type Logged = { env?: Record<string, string | undefined>; method?: string; path?: string; body: Record<string, unknown> };
 
 /** A fake server scripted with `script`; `requests()` reads what it saw. */
 function setup(script: object[], extraEnv: Record<string, string> = {}) {
@@ -235,9 +244,16 @@ test('listModels lists the server\'s models, then stops it and removes its confi
   assert.throws(() => process.kill(serverPid()!, 0), 'the server is gone');
 });
 
-test('an aborted listing stops the server that holds it', async () => {
-  const { provider, envLine, serverPid } = setup([], { FAKE_HOLD_PROVIDERS: '1' });
-  await assert.rejects(provider().listModels(AbortSignal.timeout(500)), { name: 'TimeoutError' });
+test('an aborted listing stops the server that holds it, though garbage is collected meanwhile', { timeout: 10_000 }, async () => {
+  const { provider, envLine, serverPid, requests } = setup([], { FAKE_HOLD_PROVIDERS: '1' });
+  const ac = new AbortController();
+  const listing = provider().listModels(ac.signal);
+  while (!requests().some((r) => r.path === '/config/providers')) await new Promise((r) => setTimeout(r, 20));
+  // A collection while the server held the request once lost the abort, and the listing waited five minutes.
+  setFlagsFromString('--expose-gc');
+  runInNewContext('gc')();
+  ac.abort();
+  await assert.rejects(listing, { name: 'AbortError' });
   assert.throws(() => process.kill(serverPid()!, 0), 'the server is gone');
   assert.equal(existsSync(envLine().XDG_CONFIG_HOME!), false);
 });
@@ -278,14 +294,54 @@ const alive = (pid: number) => {
   }
 };
 
+/** The fake's pid, read from its log once it has written it; fails if that takes over 2 s. */
+async function waitForPid(serverPid: () => number | undefined) {
+  for (let i = 0; i < 40; i++) {
+    const pid = serverPid();
+    if (pid) return pid;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.fail('the fake server never logged its pid');
+}
+
 test('stop() before the server is up still kills it', { timeout: 10_000 }, async () => {
-  const { spec, provider, serverPid } = setup([idle]);
+  const { spec, provider, serverPid } = setup([idle], { FAKE_START_DELAY_MS: '500' });
   const run = provider().launch(spec);
+  const pid = await waitForPid(serverPid);
   run.stop();
   const res = await run.result;
   assert.equal(res.error, 'stopped');
-  const pid = serverPid();
-  if (pid) assert.equal(alive(pid), false);
+  assert.equal(alive(pid), false);
+});
+
+test('stop() while the server is still starting ends it at once', { timeout: 10_000 }, async () => {
+  const { spec, provider, serverPid } = setup([idle], { FAKE_START_DELAY_MS: '3000' });
+  const run = provider().launch(spec);
+  const pid = await waitForPid(serverPid);
+  const t0 = Date.now();
+  run.stop();
+  const res = await run.result;
+  assert.equal(res.error, 'stopped');
+  assert.ok(Date.now() - t0 < 2000, `settled after ${Date.now() - t0} ms`);
+  assert.equal(alive(pid), false);
+});
+
+test('stopping an OpenCode run stops what its server started', { skip: process.platform === 'win32' && 'needs sleep and process groups', timeout: 10_000 }, async (t) => {
+  const file = join(tempDir(join(tmpdir(), 'lrbg-')), 'bg.pid');
+  const { spec, provider } = setup([{ hold: true }], { FAKE_BACKGROUND_PID: file });
+  const run = provider().launch(spec);
+  let bg = 0;
+  t.after(() => {
+    run.stop();
+    if (bg && alive(bg)) process.kill(bg, 'SIGKILL');
+  });
+  await run.sessionId;
+  bg = Number(readFileSync(file, 'utf8')); // written before the server listened
+  assert.ok(alive(bg));
+  run.stop();
+  assert.equal((await run.result).error, 'stopped');
+  for (let i = 0; i < 40 && alive(bg); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(alive(bg), false, 'the background sleep is still running');
 });
 
 test('a forked session does not replay its history', async () => {
@@ -329,23 +385,21 @@ test('a server that ignores SIGTERM is killed after the grace period', { timeout
   assert.throws(() => process.kill(serverPid()!, 0), 'the server is gone');
 });
 
-test('a server that exits on SIGTERM is not sent SIGKILL', async () => {
-  const { spec, env } = setup([step(0.01), idle]);
+test('a server that exits on SIGTERM is not sent SIGKILL', async (t) => {
+  const { spec, env, serverPid } = setup([step(0.01), idle]);
   // A short grace, so a stray SIGKILL would land inside the wait below.
-  const provider = () => new OpencodeProvider({ models: { default: 'fake/m1' }, opencodePath: FAKE, env, killGraceMs: 100 });
-  const kills: (NodeJS.Signals | number | undefined)[] = [];
-  const exec = {
-    ...hostExecHost,
-    spawn: (...a: Parameters<typeof hostExecHost.spawn>) => {
-      const child = hostExecHost.spawn(...a);
-      const kill = child.kill.bind(child);
-      child.kill = (sig) => (kills.push(sig), kill(sig));
-      return child;
-    },
-  };
-  await provider().launch({ ...spec, exec }).result;
+  const provider = new OpencodeProvider({ models: { default: 'fake/m1' }, opencodePath: FAKE, env, killGraceMs: 100 });
+  // On this machine the server leads a process group of its own, and its signals go to the group.
+  const sent: (string | number | undefined)[] = [];
+  const kill = process.kill.bind(process);
+  t.mock.method(process, 'kill', (pid: number, sig?: string | number) => {
+    if (pid === -serverPid()!) sent.push(sig);
+    return kill(pid, sig);
+  });
+  await provider.launch(spec).result;
   await new Promise((r) => setTimeout(r, 300));
-  assert.deepEqual(kills, ['SIGTERM']);
+  assert.equal(sent[0], 'SIGTERM');
+  assert.ok(!sent.includes('SIGKILL'), String(sent));
 });
 
 /** The host tier dressed as a sandbox that does not share this disk: its hooks record how they were used. */

@@ -1,13 +1,13 @@
 import { watch } from 'node:fs';
 import { join } from 'node:path';
 import { readRun } from '../../../../../packages/cli/src/flow-logs.ts';
-import { refused, runsDir } from '../../../flows/local.ts';
+import { refused, runsDir, withReason } from '../../../flows/local.ts';
 
 /**
  * Server-sent events: `change` whenever a file in the run folder changes (a log line, state, a question), so the
  * page refetches at once instead of on its next poll. A comment every 15 s keeps the connection open.
  */
-export async function GET(request: Request, { params }: { params: Promise<{ run: string }> }) {
+export const GET = withReason(async (request: Request, { params }: { params: Promise<{ run: string }> }) => {
   const no = refused(request);
   if (no) return no;
   const { run } = await params;
@@ -44,4 +44,4 @@ export async function GET(request: Request, { params }: { params: Promise<{ run:
     },
   });
   return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' } });
-}
+});

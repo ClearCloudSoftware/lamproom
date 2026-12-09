@@ -9,7 +9,7 @@ export * from './exec/docker.ts';
 export * from './exec/run-proxy.ts';
 export { CREDENTIALS } from './exec/credentials.ts';
 export type { ProxyConfig, ProxyEvent, Route } from './exec/egress-proxy.ts';
-export { killTree } from './exec/terminate.ts';
+export { endChildren, endChildrenOnSignals, endWithProcess, killTree } from './exec/terminate.ts';
 export { connectBox, OPENSANDBOX_DEFAULT_DOMAIN, openBox } from './exec/opensandbox/box.ts';
 export type { Box, BoxOptions } from './exec/opensandbox/box.ts';
 export * from './credentials/env-file-resolver.ts';

@@ -6,7 +6,11 @@
  * docs/superpowers/specs/2026-11-14-task-source-port-design.md):
  *
  *   - `##` headings open tasks; a file with no `##` takes its `###` headings as tasks instead (their sections are
- *     then at depth 4). `#` and deeper headings do not open tasks. `###` sections under a `##` are not tasks.
+ *     then at depth 4). `#` and deeper headings do not open tasks.
+ *   - A `##` with no text of its own before its first `###` is a group, not a task, unless its heading
+ *     carries an `{#id ...}` block (then it is a task too): each `###` under it that is not
+ *     a section name (acceptance, non-goals) opens a task, with its sections at depth 4. Under a `##` that has text,
+ *     `###` headings are sections.
  *   - Prose before the first `##` is dropped.
  *   - Shape B: a `##` whose body has `- **Title** — text` bullets only groups
  *     them; each bold bullet is a task (separators `-`, `–`, `—`, `:`), and
@@ -17,8 +21,8 @@
  *       * depth-3 heading "Non-goals" / "Out of scope" → list items into
  *         ParsedTask.nonGoals.
  *       * Any other content before the first special section → the body.
- *       * Content after the first special section is dropped (keep it simple;
- *         users who want more structure can split into separate tasks).
+ *       * A section with any other heading stays in the body, heading and all; the lists under the special
+ *         sections are not part of it.
  *   - A trailing `{#slug}` at the end of a heading becomes the explicit
  *     upstream id. It is the `importKey` directly, bypassing deriveImportKey.
  *     After the id the block may also carry `.bug|.task|.story|.epic` (the
@@ -82,7 +86,7 @@ export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[]
   const depth = children.some((n) => n.type === 'heading' && n.depth === 2) ? 2 : 3;
 
   // Find the spans: [startIndex, endIndex) of each task in `children`.
-  const spans: Array<{ heading: MdastNode; from: number; to: number }> = [];
+  const spans: Span[] = [];
   let currentStart: number | undefined;
   for (let i = 0; i < children.length; i++) {
     const node = children[i]!;
@@ -98,16 +102,18 @@ export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[]
   }
 
   const raw: UnkeyedTask[] = [];
-  for (const span of spans) {
+  for (const span of spans.flatMap((s) => (depth === 2 ? groupSpans(s, children) : [s]))) {
     // `## Out of scope` says what no task does; it is not one, and nor are its bullets.
     if (NON_GOALS_RE.test(textContent(span.heading).trim())) continue;
-    const { bodyNodes, acceptanceCriteria, nonGoals } = splitSpan(span.from, span.to, children, depth + 1);
+    const { runs, acceptanceCriteria, nonGoals } = splitSpan(span, children, span.group ? 4 : depth + 1);
+    const bodyNodes = runs.flat();
     const fields = {
       ...(acceptanceCriteria.length > 0 && { acceptanceCriteria }),
       ...(nonGoals.length > 0 && { nonGoals }),
     };
 
-    const bullets = bodyNodes.flatMap((n) => (n.type === 'list' ? (n.children ?? []).filter(isBoldItem) : []));
+    // Bullets count only before the first section: a `### Notes` below them is no list of tasks.
+    const bullets = (runs[0] ?? []).flatMap((n) => (n.type === 'list' ? (n.children ?? []).filter(isBoldItem) : []));
     if (bullets.length > 0) {
       // Shape B: the heading only groups; the sub-sections belong to the last bullet.
       bullets.forEach((item, i) => {
@@ -126,11 +132,40 @@ export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[]
 
     const { title, ...attrs } = splitTitleAndExplicitId(textContent(span.heading));
     if (title === '') continue;
-    const body = bodyNodes.length > 0 ? sliceSource(content, bodyNodes) : undefined;
+    const body = bodyNodes.length > 0 ? runs.filter((r) => r.length > 0).map((r) => sliceSource(content, r)).join('\n\n') : undefined;
     raw.push({ title, ...attrs, ...(body !== undefined && { body }), ...fields });
   }
 
   return keyMarkdownTasks(raw, sourceId);
+}
+
+interface Span {
+  heading: MdastNode;
+  from: number;
+  to: number;
+  /** The task is a `###` under a `##` group, so its sections are at depth 4 (and a `###` section name still counts). */
+  group?: boolean;
+}
+
+const isSectionName = (node: MdastNode): boolean => {
+  const text = textContent(node).trim();
+  return ACCEPTANCE_RE.test(text) || NON_GOALS_RE.test(text);
+};
+
+/** A `##` span with no text of its own before a `###` that isn't a section name is a group: its tasks are the `###`s. */
+function groupSpans(span: Span, children: MdastNode[]): Span[] {
+  const first = children[span.from];
+  if (NON_GOALS_RE.test(textContent(span.heading).trim())) return [span]; // `## Out of scope` is skipped whole
+  if (span.from >= span.to || first?.type !== 'heading' || first.depth !== 3 || isSectionName(first)) return [span];
+  const starts: number[] = [];
+  for (let i = span.from; i < span.to; i++) {
+    const n = children[i]!;
+    if (n.type === 'heading' && n.depth === 3 && !isSectionName(n)) starts.push(i);
+  }
+  const tasks = starts.map((at, k) => ({ heading: children[at]!, from: at + 1, to: starts[k + 1] ?? span.to, group: true }));
+  // A group heading that carries an `{#id ...}` block is an item on purpose: it stays a task, with no body.
+  const own = splitTitleAndExplicitId(textContent(span.heading)).id !== undefined;
+  return own ? [{ heading: span.heading, from: span.from, to: span.from }, ...tasks] : tasks;
 }
 
 /**
@@ -201,20 +236,24 @@ function bulletBody(content: string, item: MdastNode, block?: string): string | 
   return body === '' ? undefined : body;
 }
 
+/**
+ * A task's content: `runs` is the body, in stretches, the first being the text before any section (a section the parser doesn't know stays in the body, between
+ * stretches that were taken out as acceptance criteria or non-goals).
+ */
 function splitSpan(
-  from: number,
-  to: number,
+  span: Span,
   children: MdastNode[],
   sectionDepth: number,
-): { bodyNodes: MdastNode[]; acceptanceCriteria: string[]; nonGoals: string[] } {
-  const bodyNodes: MdastNode[] = [];
+): { runs: MdastNode[][]; acceptanceCriteria: string[]; nonGoals: string[] } {
+  const runs: MdastNode[][] = [[]];
   const acceptanceCriteria: string[] = [];
   const nonGoals: string[] = [];
-  let mode: 'body' | 'acceptance' | 'non_goals' | 'drop' = 'body';
+  let mode: 'body' | 'acceptance' | 'non_goals' = 'body';
 
-  for (let i = from; i < to; i++) {
+  for (let i = span.from; i < span.to; i++) {
     const node = children[i]!;
-    if (node.type === 'heading' && node.depth === sectionDepth) {
+    // In a group a `###` left in the span is a section name; the tasks themselves are cut out before.
+    if (node.type === 'heading' && (node.depth === sectionDepth || (span.group && node.depth === 3))) {
       const headingText = textContent(node).trim();
       if (ACCEPTANCE_RE.test(headingText)) {
         mode = 'acceptance';
@@ -224,17 +263,18 @@ function splitSpan(
         mode = 'non_goals';
         continue;
       }
-      // An unrecognised depth-3 heading after a special section means "stop collecting
-      // prose into body too" — we keep it simple and just drop the rest.
-      mode = 'drop';
+      // Any other section stays in the body, heading included.
+      if (mode !== 'body') runs.push([]);
+      mode = 'body';
+      runs[runs.length - 1]!.push(node);
       continue;
     }
-    if (mode === 'body' && node.type !== 'heading') bodyNodes.push(node);
+    if (mode === 'body' && node.type !== 'heading') runs[runs.length - 1]!.push(node);
     else if (mode === 'acceptance' && node.type === 'list') acceptanceCriteria.push(...listItems(node));
     else if (mode === 'non_goals' && node.type === 'list') nonGoals.push(...listItems(node));
   }
 
-  return { bodyNodes, acceptanceCriteria, nonGoals };
+  return { runs, acceptanceCriteria, nonGoals };
 }
 
 function listItems(listNode: MdastNode): string[] {

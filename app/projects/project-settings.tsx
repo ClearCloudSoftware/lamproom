@@ -17,11 +17,11 @@ import { libraryQuery } from '../flows/api.ts';
 import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
 import { type Section, SettingsNav } from '../settings/nav.tsx';
 import { ErrorLine, Field, Head, ul } from '../settings/settings.tsx';
-import { appSettingsQuery, projectsQuery, type ProjectView, updateProject } from './api.ts';
+import { appSettingsQuery, projectsQuery, type ProjectView, type Saved, updateProject } from './api.ts';
 import { FlowSelect } from './flow-select.tsx';
 import { Problems } from './project.tsx';
 import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toLimits, toOverrides } from './settings-model.ts';
-import { SettingPage } from './settings-pages.tsx';
+import { NotCommitted, SettingPage } from './settings-pages.tsx';
 import { Topbar } from './topbar.tsx';
 
 const ICON: Record<Exclude<PageId, 'overview'>, LucideIcon> = { sandbox: Shield, network: Globe, budget: Coins, escalation: BellRing, memory: Brain, knowledge: MapIcon, draft: FlaskConical };
@@ -84,15 +84,20 @@ export function ProjectSettingsFrame({ children }: { children: ReactNode }) {
 /** `/p/<slug>/settings`: what is the project's own: its name, the flow runs start on, its check command and base branch. */
 export function ProjectGeneral() {
   const { p } = useProject();
-  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.checkCommand}\n${p.baseBranch}`} p={p} /> : null;
+  // Kept here: a save remounts the form below, which would lose it.
+  const [notCommitted, setNotCommitted] = useState<string>();
+  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.checkCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
 }
 
-function General({ p }: { p: ProjectView }) {
+function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: string; onSaved: (saved: Saved) => void }) {
   const queryClient = useQueryClient();
   const library = useQuery(libraryQuery);
   const save = useMutation({
     mutationFn: (edit: Parameters<typeof updateProject>[1]) => updateProject(p.id, edit),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+    onSuccess: (saved) => {
+      onSaved(saved);
+      return queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
   });
   const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
   const form = useForm({
@@ -157,6 +162,7 @@ function General({ p }: { p: ProjectView }) {
           )}
         </form.Field>
         <ErrorLine error={save.error} />
+        <NotCommitted reason={notCommitted} />
         {/* Once saved, the refetched project remounts the form on the new values: that is the confirmation. */}
         <form.Subscribe selector={(s) => [s.isDirty, s.canSubmit] as const}>
           {([dirty, ok]) => (
@@ -189,13 +195,14 @@ function General({ p }: { p: ProjectView }) {
 export function ProjectSection() {
   const { section } = useParams<{ section: string }>();
   const { p } = useProject();
+  const [notCommitted, setNotCommitted] = useState<string>(); // kept here: a save remounts the section below
   const def = SETTING_PAGES.find((x) => x.id === section && x.id !== 'overview');
   if (!p) return null;
   if (!def) return <p className="m-0">No settings section <code>{section}</code>.</p>;
-  return <Inherited key={JSON.stringify([p.overrides, p.limits])} p={p} page={def.id} />;
+  return <Inherited key={JSON.stringify([p.overrides, p.limits])} p={p} page={def.id} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} />;
 }
 
-function Inherited({ p, page }: { p: ProjectView; page: PageId }) {
+function Inherited({ p, page, notCommitted, onSaved }: { p: ProjectView; page: PageId; notCommitted?: string; onSaved: (saved: Saved) => void }) {
   const queryClient = useQueryClient();
   const app = useQuery(appSettingsQuery);
   const [draft, setDraft] = useState<Draft>(() => draftFrom(p.settings, p.limits));
@@ -205,7 +212,10 @@ function Inherited({ p, page }: { p: ProjectView; page: PageId }) {
       // The limits are a file in the repo: written only when they changed.
       return updateProject(p.id, { overrides: toOverrides(draft), ...(JSON.stringify(limits) !== JSON.stringify(p.limits) && { limits }) });
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+    onSuccess: (saved) => {
+      onSaved(saved);
+      return queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
   });
   const def = SETTING_PAGES.find((x) => x.id === page)!;
   if (!app.data) return <Loader />;
@@ -221,6 +231,7 @@ function Inherited({ p, page }: { p: ProjectView; page: PageId }) {
       {page !== 'network' && (
         <>
           <ErrorLine error={save.error} />
+          <NotCommitted reason={notCommitted} />
           <div className="flex items-center gap-3 border-t border-border pt-4">
             <Button size="sm" disabled={!dirty || !ok || save.isPending} onClick={() => save.mutate()}>
               {save.isPending ? 'Saving…' : 'Save'}

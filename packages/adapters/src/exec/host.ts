@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ExecHost } from '@lamproom/core';
+import { endWithProcess } from './terminate.ts';
 
 const RUNNABLE = ['.com', '.exe', '.bat', '.cmd'];
 // cmd.exe's special characters, plus `:`, so no `%NAME:…%` can name a variable: each `%` then follows `^^^`.
@@ -72,11 +73,19 @@ export function hostCommand(
   return { command, args };
 }
 
-/** The `host` tier: a plain child process on this machine, no sandbox. */
+/**
+ * The `host` tier: a plain child process on this machine, no sandbox. Off Windows it leads a process group of its own,
+ * so a stop (`terminate`'s `group`) reaches what it starts, and what it left running when it exits is stopped then, as a
+ * check's is. That group no longer gets the terminal's Ctrl+C: whoever spawned it stops it, and if this process ends
+ * first, the group ends with it (`endWithProcess`). Windows has no groups; there `taskkill /T` reaches its tree.
+ */
 export const hostExecHost: ExecHost = {
   id: 'host',
   spawn: (command, args, { cwd, env }) => {
     const { command: file, args: argv, ...verbatim } = hostCommand(command, args, process.platform, env);
-    return spawn(file, argv, { cwd, env, stdio: 'pipe', windowsHide: true, ...verbatim });
+    const detached = process.platform !== 'win32';
+    const child = spawn(file, argv, { cwd, env, stdio: 'pipe', windowsHide: true, detached, ...verbatim });
+    if (detached) endWithProcess(child);
+    return child;
   },
 };

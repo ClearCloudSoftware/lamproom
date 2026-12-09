@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { killTree } from '@lamproom/adapters';
+import { endWithProcess, killTree } from '@lamproom/adapters';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { type Limits, limitsError, PROJECT_FILE, projectLimits } from './project.ts';
@@ -45,10 +45,13 @@ export function recentParents(projects: Pick<Project, 'repoPath' | 'createdAt' |
 /** `parent`: the folder the clone goes inside, absolute or from `~/`; `makeDefault`: save it as the projects folder. */
 export interface CloneInput { repo: string; type: ProjectTypeId; parent: string; makeDefault: boolean; overrides: Overrides; limits: Limits }
 /** `lines`: git's output, a progress line replaced as it moves, then Lamproom's own `-- …` lines. */
-export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; error?: string; projectFile?: 'new' | 'changed' }
+export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; notCommitted?: string; error?: string; projectFile?: 'new' | 'changed'; finishedAt?: number }
 
 // ponytail: jobs live in this process; a restart mid-clone loses the job (the wizard says so) and may leave a partial folder
 const jobs: Map<string, CloneJob> = ((globalThis as { __lrClones?: Map<string, CloneJob> }).__lrClones ??= new Map());
+
+/** How long a finished job stays for a wizard tab in the background to find it when it polls again. */
+const KEEP_MS = 60 * 60_000;
 
 export const cloneJob = (id: string) => jobs.get(id);
 const inFlight = () => [...jobs.values()].filter((j) => j.phase === 'cloning' || j.phase === 'setting up');
@@ -66,6 +69,7 @@ export type Analyse = (project: Project, say: (line: string) => void) => Promise
  * `analyse`: run once the project is registered, before the job is done; none starts no analysis.
  */
 export function startClone(dataDir: string, flowsDir: string, input: CloneInput, gh = 'gh', quietMs = 5 * 60_000, analyse?: Analyse): Result<CloneJob> {
+  for (const [id, j] of jobs) if (j.finishedAt && Date.now() - j.finishedAt > KEEP_MS) jobs.delete(id);
   if (!REPO.test(input.repo)) return fail(400, `not a GitHub repository: ${input.repo}`);
   const type = PROJECT_TYPES[input.type];
   if (!type) return fail(400, `no project type "${input.type}"`);
@@ -88,16 +92,19 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
 
   // Its own process group, so stopping it stops the git that gh runs too; on Windows the tree kill reaches git, and gh
   // left attached dies with the server. No prompts: ssh asks on the terminal otherwise.
+  const detached = process.platform !== 'win32';
   const child = spawn(gh, ['repo', 'clone', input.repo, folder, '--', '--progress'], {
-    detached: process.platform !== 'win32',
+    detached,
     windowsHide: true,
     env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' },
   });
+  if (detached) endWithProcess(child); // the server's end ends the clone's group too
+  const end = (patch: Partial<CloneJob>) => Object.assign(job, patch, { finishedAt: Date.now() });
   let quiet: NodeJS.Timeout | undefined;
   const hush = () => {
     clearTimeout(quiet);
     quiet = setTimeout(() => {
-      Object.assign(job, { phase: 'failed', error: `git went quiet for ${quietMs >= 60_000 ? `${quietMs / 60_000} min` : `${quietMs / 1000} s`}, so the clone was stopped; check the network and the GitHub CLI’s login, then try again` });
+      end({ phase: 'failed', error: `git went quiet for ${quietMs >= 60_000 ? `${quietMs / 60_000} min` : `${quietMs / 1000} s`}, so the clone was stopped; check the network and the GitHub CLI’s login, then try again` });
       if (child.pid) killTree(child.pid, 'SIGKILL', true);
     }, quietMs);
   };
@@ -122,19 +129,20 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
   child.stderr.on('data', take);
   child.on('error', (e) => {
     clearTimeout(quiet);
-    Object.assign(job, { phase: 'failed', error: e.message });
+    end({ phase: 'failed', error: e.message });
   });
   child.on('close', (code) => {
     if (rest.trim()) take(Buffer.from('\n'));
     clearTimeout(quiet); // after the last output, which starts the clock again
     if (job.phase === 'failed') return;
-    if (code !== 0) return Object.assign(job, { phase: 'failed', error: job.lines.at(-1) ?? `gh exited ${code}` });
+    if (code !== 0) return end({ phase: 'failed', error: job.lines.at(-1) ?? `gh exited ${code}` });
     job.phase = 'setting up';
     job.pct = 100;
     const hadFile = isFile(join(folder, PROJECT_FILE));
     const made = createProject(dataDir, flowsDir, { name, owner, repoPath: folder, type: input.type, source: { kind: 'github', repo: input.repo }, overrides: ov.data, limits: input.limits });
-    if (!made.ok) return Object.assign(job, { phase: 'failed', error: made.error });
-    const p = made.value;
+    if (!made.ok) return end({ phase: 'failed', error: made.error });
+    const { notCommitted, ...p } = made.value;
+    if (notCommitted) job.notCommitted = notCommitted;
     const own = Object.keys(p.overrides);
     const limits = [input.limits.memoryMb && `${input.limits.memoryMb} MB`, input.limits.cpus && `${input.limits.cpus} CPUs`].filter(Boolean).join(' · ');
     const wrote = limits && projectLimits(folder).ok;
@@ -145,15 +153,16 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
       '-- added .lamproom/ to .git/info/exclude',
       `-- project ${p.name} registered at /p/${p.slug}: ${type.name}, ${trustText(p.overrides.trust ?? type.defaults.trust ?? readAppSettings(dataDir).trust)}`,
       own.length ? `-- overrides: ${own.join(', ')}` : '-- every setting inherited',
+      ...(notCommitted ? [`-- .lamproom.yaml is not committed: ${notCommitted}`] : []),
       ...(!limits ? [] : wrote ? [`-- wrote .lamproom.yaml: sandbox limits ${limits}`] : ['-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why']),
     );
-    if (!analyse) return Object.assign(job, { phase: 'done', project: p });
+    if (!analyse) return end({ phase: 'done', project: p });
     const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${r.error.split('\n')[0]}`);
     void analyse(p, (line) => job.lines.push(line))
       .catch((e: Error) => ({ ok: false as const, error: e.message }))
       .then((r) => {
         job.lines.push(said(r));
-        Object.assign(job, { phase: 'done', project: p });
+        end({ phase: 'done', project: p });
       });
   });
   return { ok: true, value: job };

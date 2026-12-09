@@ -133,6 +133,23 @@ test('an internal step on OpenCode counts as what its class resolves to', () => 
   assert.deepEqual(s.flows.map((f) => [f.name, f.needs]), [['repo-analyst', ['openrouter']], ['backlog-importer', ['claude']]]);
 });
 
+test('the internal steps run in draft too: a draft project needs OpenRouter for them, one not in draft still needs claude', () => {
+  const flows = mkdtempSync(join(tmpdir(), 'lr-doctor-flows-'));
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
+  writeProjects(dir, { draft: true }, { draft: true });
+  const s = readSetup(dir, flows);
+  assert.deepEqual(s.flows.map((f) => [f.name, f.needs, f.hasAi]), [['repo-analyst', ['claude'], true], ['backlog-importer', ['claude'], true]]);
+  const n = doctorNeeds(s, 'lamproom:cli');
+  assert.equal(n.claude, 'no');
+  assert.equal(n.tokenClaude, 'no');
+  assert.equal(n.openrouter, 'yes');
+  const dir2 = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
+  writeProjects(dir2, { draft: true }, {});
+  const m = doctorNeeds(readSetup(dir2, flows), 'lamproom:cli');
+  assert.equal(m.tokenClaude, 'yes'); // the project not in draft is Normal, boxed
+  assert.equal(m.openrouterInBox, true); // the draft project is Normal too: its steps run in a box with the key
+});
+
 test('a class flow with an empty or stale cell is counted', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
   mkdirSync(join(dir, 'agent-models'));
@@ -143,6 +160,7 @@ test('a class flow with an empty or stale cell is counted', () => {
   const s = readSetup(dir, flows);
   assert.deepEqual(s.unreadableFlows, []);
   assert.deepEqual(s.flows.find((f) => f.name === 'k')?.needs, ['claude']);
+  assert.equal(s.flows.find((f) => f.name === 'k')?.hasAi, true);
 });
 
 test('a draft project needs OpenCode and OpenRouter', () => {
@@ -150,6 +168,28 @@ test('a draft project needs OpenCode and OpenRouter', () => {
   assert.equal(n.openrouter, 'yes');
   assert.equal(n.opencode, 'yes');
   assert.equal(doctorNeeds(setup({ projects: [proj('s', 'trusted')], flows: [flow('a', ['claude'])] })).openrouter, 'no');
+});
+
+test("a draft project's flow with an OpenCode step and no model cell still needs OpenRouter", () => {
+  const n = doctorNeeds(setup({ projects: [{ ...proj('s', 'trusted'), draft: true }], flows: [{ ...flow('a', []), hasAi: true }] }), 'lamproom:cli');
+  assert.equal(n.openrouter, 'yes');
+  assert.equal(n.opencode, 'yes');
+  assert.equal(doctorNeeds(setup({ projects: [{ ...proj('s', 'trusted'), draft: true }], flows: [{ ...flow('a', []), hasAi: false }] })).openrouter, 'no');
+});
+
+test('with every project in draft, claude steps need neither claude nor its token', () => {
+  const draft = (name: string, trust: Trust) => ({ ...proj(name, trust), draft: true });
+  const n = doctorNeeds(setup({ projects: [draft('s', 'trusted'), draft('b', 'normal')], flows: [flow('a', ['claude'])] }), 'lamproom:cli');
+  assert.equal(n.claude, 'no');
+  assert.equal(n.tokenClaude, 'no');
+  assert.equal(n.openrouter, 'yes');
+});
+
+test("a draft Trusted project beside a Normal boxed one doesn't need OpenRouter in a box", () => {
+  const n = doctorNeeds(setup({ projects: [{ ...proj('s', 'trusted'), draft: true }, proj('b', 'normal')], flows: [flow('a', ['claude'])] }), 'lamproom:cli');
+  assert.equal(n.openrouter, 'yes');
+  assert.equal(n.openrouterInBox, false);
+  assert.equal(n.tokenClaude, 'yes'); // the Normal project's claude step
 });
 
 // --- checks and the report ----------------------------------------------------------------------------------------

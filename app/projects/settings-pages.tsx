@@ -37,6 +37,15 @@ export function Warn({ children }: { children: ReactNode }) {
   return <p className="m-0 border-l-[3px] border-wait bg-[var(--wait-soft)] px-2.5 py-1.5 text-xs text-wait">{children}</p>;
 }
 
+/** Said after a save whose `.lamproom.yaml` git would not commit: why, and that the file is written. */
+export function NotCommitted({ reason }: { reason?: string }) {
+  return reason ? (
+    <Warn>
+      Saved, but git would not commit .lamproom.yaml, so runs in a task worktree will not see it yet: {reason}
+    </Warn>
+  ) : null;
+}
+
 /** A row of choices, one pressed. */
 function Seg<T extends string>({ value, options, onPick, label }: { value: T; options: Record<T, string>; onPick: (v: T) => void; label: string }) {
   return (

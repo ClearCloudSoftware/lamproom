@@ -1,11 +1,11 @@
 import { readArtifact } from '../../../../../packages/cli/src/flow-logs.ts';
-import { refused, runsDir } from '../../../flows/local.ts';
+import { refused, runsDir, withReason } from '../../../flows/local.ts';
 
-/** One artifact of the run, `?type=`, as text. */
-export async function GET(request: Request, { params }: { params: Promise<{ run: string }> }) {
+/** One artifact of the run, `?type=`, as text; `cut` when the file is longer than is read. */
+export const GET = withReason(async (request: Request, { params }: { params: Promise<{ run: string }> }) => {
   const no = refused(request);
   if (no) return no;
   const { run } = await params;
-  const text = readArtifact(runsDir(), run, new URL(request.url).searchParams.get('type') ?? '');
-  return text === undefined ? Response.json({ error: 'no such artifact in this run' }, { status: 404 }) : Response.json({ text });
-}
+  const artifact = readArtifact(runsDir(), run, new URL(request.url).searchParams.get('type') ?? '');
+  return artifact ? Response.json(artifact) : Response.json({ error: 'no such artifact in this run' }, { status: 404 });
+});
