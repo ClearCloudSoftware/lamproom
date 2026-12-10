@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { monthOf } from '../src/budget.ts';
 import { runStatus } from '../src/flow-logs.ts';
-import { launch, resumeRun, startRun } from '../src/flow-start.ts';
+import { launch, refusalLine, resumeRun, startRun } from '../src/flow-start.ts';
 import { alive } from '../src/lock.ts';
 import { registerProject } from './fixtures/flow.ts';
 
@@ -204,4 +204,10 @@ test("`from` is passed to lr-run-flow as --from: a new workspace starts at the o
   assert.equal(gitIn('rev-parse', '--abbrev-ref', 'lr/task-b@{upstream}'), 'lr/task-a');
   for (let i = 0; i < 200 && runStatus(p.runs, r.name) !== 'done'; i++) await new Promise((done) => setTimeout(done, 100)); // the run ends before its folders go
   rmSync(p.base, { recursive: true, force: true });
+});
+
+test('a refusal is shown as the first line that says why, past lr-run-flow\'s own progress lines', () => {
+  assert.equal(refusalLine("-- checking Docker\nCLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. more\nsecond"), "CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. more");
+  assert.equal(refusalLine('the folder has uncommitted changes'), 'the folder has uncommitted changes');
+  assert.equal(refusalLine('-- checking Docker\n-- run folder x'), '-- checking Docker');
 });

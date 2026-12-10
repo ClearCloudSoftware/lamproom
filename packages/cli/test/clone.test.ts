@@ -243,10 +243,10 @@ test('a clone is done once the project is registered; the repo analyst starts in
   assert.deepEqual(seen.map((p) => p.id), [ok.project!.id]); // called exactly once
   // the lines after done reach the server log too, since the wizard stops reading at done
   assert.deepEqual(logged, ['-- clone lamproom/a1: knowledge build not started: no uvx', '-- clone lamproom/a1: analysis started: run 2026-11-13T10-00-00-repo-analyst']);
-  const refused = async () => ({ ok: false as const, error: 'flow.yaml: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine\'s login\nmore' });
+  const refused = async () => ({ ok: false as const, error: '-- checking Docker\nCLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine\'s login\nmore' });
   const no = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a2' }), ghCloning('lamproom/a2', remote()), undefined, refused, log)));
   assert.equal(no.phase, 'done', no.error);
-  assert.equal(await analysisLine(no), "-- analysis not started: flow.yaml: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login");
+  assert.equal(await analysisLine(no), "-- analysis not started: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login");
   // a throw, not a refusal, is a logged line too and never an unhandled rejection
   const boom = async (): Promise<never> => { throw new Error('serena fell over'); };
   const bad = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, boom, log)));

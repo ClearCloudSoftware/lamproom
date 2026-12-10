@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { absolutePath, endWithProcess, killTree } from '@lamproom/adapters';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
 import { printableLine } from './ask/terminal.ts';
+import { refusalLine } from './flow-start.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { type Limits, limitsError, PROJECT_FILE, projectLimits } from './project.ts';
 import { createProject, ownerOf, type Project, readProjects, type Result } from './projects.ts';
@@ -162,7 +163,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
     );
     end({ phase: 'done', project: p, ...(analyse && { followUp: true as const }) }); // the wizard stops here; the build and the analysis go on without it
     if (!analyse) return;
-    const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${r.error.split('\n')[0]}`);
+    const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${refusalLine(r.error)}`);
     // detached; the async wrapper turns a synchronous throw into a rejection, and the catch keeps any rejection from reaching the server
     const note = (line: string) => (job.lines.push(line), log(`-- clone ${input.repo}: ${printableLine(line).replace(/^-- /, '')}`));
     void (async () => analyse(p, note))()

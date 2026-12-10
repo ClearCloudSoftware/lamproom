@@ -10,7 +10,7 @@ import { stringify } from 'yaml';
 import { readAppSettings } from './app-settings.ts';
 import { readPlain } from './config.ts';
 import { ARTIFACT_MAX_BYTES, readRun, type RunSummary, stopRun } from './flow-logs.ts';
-import { startRun } from './flow-start.ts';
+import { refusalLine, startRun } from './flow-start.ts';
 import { INTERNAL_DIR } from './internal-steps.ts';
 import { buildCommand, FAILED, type KnowledgeView } from './knowledge.ts';
 import { startAnalysis } from './analysis-run.ts';
@@ -119,7 +119,7 @@ export async function buildThenAnalyse(
   const kn = knowledgeOf(dataDir, project);
   if (kn.graphify || kn.serena) {
     const b = await build(dataDir, runsDir, project).catch((e: Error): Started => ({ ok: false, error: e.message }));
-    if (!b.ok) say(`-- knowledge build not started: ${b.error.split('\n')[0]}`);
+    if (!b.ok) say(`-- knowledge build not started: ${refusalLine(b.error)}`);
     else {
       say(`-- knowledge build started: run ${b.run}`);
       // ponytail: polls the run folder. A gate ends the wait, and so does the deadline; either way the run is stopped.
@@ -175,7 +175,7 @@ export async function knowledgeTick(dataDir: string, runsDir: string, now = Date
     const r = await start(dataDir, runsDir, p).catch((e: Error): Started => ({ ok: false, error: e.message }));
     if (r.ok) refused.delete(key);
     else refused.set(key, { why, at: now });
-    out.push({ project: p.name, why, ...(r.ok ? { run: r.run } : { error: r.error.split('\n')[0] }) });
+    out.push({ project: p.name, why, ...(r.ok ? { run: r.run } : { error: refusalLine(r.error) }) });
   }
   return out;
 }

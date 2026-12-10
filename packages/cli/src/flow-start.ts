@@ -26,6 +26,15 @@ const FLOW_MAIN = resolve(dirname(fileURLToPath(import.meta.url)), 'flow-main.ts
 // lr-run-flow prints a line before each, so a start is given up only after this long with no new output.
 const WAIT_MS = 60_000;
 
+/**
+ * The one line that says why a start was refused: lr-run-flow's first line that is not one of its own `-- ` progress
+ * lines (`-- checking Docker` comes before the reason), else the first line. For a log that shows a refusal on one line.
+ */
+export const refusalLine = (error: string): string => {
+  const lines = error.split('\n').map((l) => l.trim());
+  return lines.find((l) => l && !l.startsWith('-- ')) ?? lines[0];
+};
+
 export async function startRun(runsDir: string, flowsDir: string, input: StartInput, dataDir?: string, waitMs = WAIT_MS): Promise<Started> {
   if (!FLOW_NAME.test(input.flow)) return { ok: false, error: `"${input.flow}": not a flow name` };
   if (!input.task.trim()) return { ok: false, error: 'the task is empty' };

@@ -251,3 +251,7 @@ A run's kept artifacts now keep the time each file was last changed, so the Arti
 A `.lamproom.yaml` with nothing in it (empty, or only comments, as removing its only key leaves it) counts as no project settings, the same as no file; before, it was refused with "(root): must be a mapping" and an app step in that project failed to load instead of saying "no app: in .lamproom.yaml; not run".
 
 `pnpm lr-workspace clean` now prints the command that deletes a kept branch as the Workspaces and Land pages do: `git -C <repo> branch -D <branch>`, quoted, so it works from any folder.
+
+## Sweep S2d
+
+When the analysis or a knowledge build cannot start, the clone log and the scheduler's report now give the real reason (for example that `CLAUDE_CODE_OAUTH_TOKEN` is not set) instead of lr-run-flow's progress line `-- checking Docker`.
