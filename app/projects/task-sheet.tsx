@@ -5,13 +5,13 @@
  */
 import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Play } from 'lucide-react';
+import { ExternalLink, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { canMove, canStart, STATUSES, type StatusId } from '../../packages/core/src/board.ts';
 import { moveTaskMutation, type TaskRow } from './api.ts';
-import { parentOf, runLine, taskId, type BoardIndex } from './board-model.ts';
+import { parentOf, prUrl, runLine, taskId, type BoardIndex } from './board-model.ts';
 
 export function statusName(t: TaskRow): string | undefined {
   const raw = t.extras['statusName'];
@@ -143,6 +143,7 @@ function Placement({ projectId, repoPath, row, ix, onStart }: { projectId: strin
   const def = STATUSES.find((s) => s.id === column);
   const parent = parentOf(row, ix.byId);
   const run = runLine(row, repoPath);
+  const pr = prUrl(row);
   return (
     <section className="grid gap-2">
       <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-2 gap-y-1 text-xs">
@@ -163,6 +164,16 @@ function Placement({ projectId, repoPath, row, ix, onStart }: { projectId: strin
               <Link href={run.href} className="underline underline-offset-4">
                 {run.text}
               </Link>
+            </dd>
+          </>
+        )}
+        {pr && (
+          <>
+            <dt className="text-muted-foreground">pull request</dt>
+            <dd className="m-0 [overflow-wrap:anywhere]">
+              <a href={pr} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-4">
+                {pr} <ExternalLink aria-hidden className="size-3" />
+              </a>
             </dd>
           </>
         )}

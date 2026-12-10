@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
 import { TASK_ID } from '../../packages/adapters/src/workspace/worktree.ts';
 import type { TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, runLine, taskText, workspaceIdOf } from './board-model.ts';
+import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, prUrl, runLine, taskText, workspaceIdOf } from './board-model.ts';
 
 const t = (key: string, type: TaskType, status: StatusId, parent?: string): TaskRow => ({
   projectId: 'p',
@@ -175,4 +175,11 @@ test('runLine: a live run links to the run; a done one to Land; failed and dismi
   assert.equal(runLine(row('failed', 'wontfix'), repo), undefined);
   assert.equal(runLine(t('a', 'task', 'backlog'), repo), undefined);
   assert.equal(runLine({ ...t('a', 'task', 'backlog'), run: 'r' }, repo), undefined); // no runStatus: the run folder is gone
+});
+
+test('prUrl: only an https address is a link; stored data with any other scheme, or none, is not', () => {
+  const pr = (v: string | null): TaskRow => ({ ...t('a', 'task', 'done'), pr: v });
+  assert.equal(prUrl(pr('https://github.com/o/r/pull/7')), 'https://github.com/o/r/pull/7');
+  assert.equal(prUrl(pr(null)), undefined);
+  for (const bad of ['javascript:alert(1)', 'http://github.com/o/r/pull/7', 'data:text/html,x', 'HTTPS//x', ' https://x.com', '', 'https://']) assert.equal(prUrl(pr(bad)), undefined, bad);
 });

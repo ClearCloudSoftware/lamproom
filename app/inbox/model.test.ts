@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
-import { gateAnswers, isAnswered, keyAction, nextOpen, pick, ready, toAnswers, vanished, waited } from './model.ts';
+import { bodyShowsSummary, gateAnswers, isAnswered, keyAction, nextOpen, pick, ready, toAnswers, vanished, waited } from './model.ts';
 
 const yn: Question = { id: 'yn', kind: 'yes_no', prompt: 'Retry?' };
 const one: Question = { id: 'one', kind: 'single_select', prompt: 'Where?', options: [{ value: 'pg', label: 'Postgres' }, { value: 's3', label: 'Object storage' }] };
@@ -92,4 +92,8 @@ test('an optional question counts when left blank or answered, never with text t
   const opt: Question = { ...num, required: false };
   assert.deepEqual([isAnswered(opt, undefined), isAnswered(opt, ''), isAnswered(opt, ' 12 '), isAnswered(opt, '12abc'), isAnswered(opt, '50,000')], [true, true, true, false, false]);
   assert.deepEqual([isAnswered(text, '  '), isAnswered({ ...many, required: false }, [])], [true, true]);
+});
+
+test('an open gate or failure card shows its summary once: its body has it; questions, batches and paused cards do not', () => {
+  assert.deepEqual(['gate', 'failure', 'question', 'batch', 'paused'].map(bodyShowsSummary), [true, true, false, false, false]);
 });

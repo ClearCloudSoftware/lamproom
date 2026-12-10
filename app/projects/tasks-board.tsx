@@ -9,14 +9,15 @@
  *
  * Trust boundary carries forward: a card renders title, labels, body, etc.
  * from source data. We show it as content inside <b>, <p>, <span> — never
- * execute it as HTML, never pass it to a prompt, never auto-fetch any URL
- * the title mentions.
+ * execute it as HTML, never auto-fetch any URL the title mentions. The one
+ * place its text goes into a prompt is Start: `taskText` becomes New run's
+ * task, which the person sees and can edit before the run starts.
  */
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bug, CircleAlert, ExternalLink, GitMerge, Layers, Lock, Play, SquareCheck, Users } from 'lucide-react';
+import { Bug, CircleAlert, ExternalLink, GitMerge, GitPullRequest, Layers, Lock, Play, SquareCheck, Users } from 'lucide-react';
 import { Loader } from '@/components/loader';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
@@ -24,7 +25,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { STATUSES, TASK_TYPES, type StatusDef, type TaskType } from '../../packages/core/src/board.ts';
 import { Topbar } from './topbar.tsx';
 import { projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters } from './board-model.ts';
+import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, prUrl, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters } from './board-model.ts';
 import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
 import { NewRun } from '../runs/new-run.tsx';
 import { shownKey, sourceBadge, statusName, TaskSheet } from './task-sheet.tsx';
@@ -251,6 +252,7 @@ function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: strin
         ? 'border-l-[3px] border-l-[var(--ink-3)] bg-[var(--surface-2)]'
         : 'bg-[var(--surface)]';
   const run = runLine(row, repoPath);
+  const pr = prUrl(row);
   // The run line is a link, and a link cannot sit inside the card's button: the box is a div, the button fills it, the line sits below.
   return (
     <div className={`border border-border hover:border-[var(--line-2)] ${look}`}>
@@ -306,6 +308,12 @@ function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: strin
           {row.runStatus === 'done' ? <GitMerge aria-hidden className="size-3" /> : row.runStatus === 'failed' || row.runStatus === 'dismissed' ? <CircleAlert aria-hidden className="size-3" /> : <Play aria-hidden className="size-3" />}
           {run.text}
         </Link>
+      )}
+      {pr && (
+        <a href={pr} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-2.5 pb-2 text-[11px] text-[var(--ink-2)] underline-offset-4 hover:underline">
+          <GitPullRequest aria-hidden className="size-3" />
+          pull request
+        </a>
       )}
     </div>
   );

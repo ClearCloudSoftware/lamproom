@@ -35,9 +35,10 @@ Alex chose the explicit Start button (D1). It is built, and **promote is not**. 
    - **Task**: the card's title, description, acceptance criteria and non-goals, written as text. This text becomes the agent's prompt: it starts every agent step's prompt, as you see it. Read it, and edit or cut anything you don't want the agents to read, in **New run** before you press **Start run**.
 
    Different keys can give the same id. `feat.login`, `feat-login` and `feat login` all become `feat-login`, and two long keys that share their first 40 characters become one id. The short code for an all-symbol key is not unique either, so two such keys can collide. Cards with the same id share one workspace: Start finds the workspace already there and picks it up again, with the earlier card's work in it, instead of making a new one. If two cards need their own, change **Work in** before you start.
-3. Everything else on **New run** still works: the flow list, the check of the workspace, *run even with uncommitted changes*, the budget, and **Start anyway** when the project's month is spent. **Start run** is off while the start is going, so a double click starts one run.
+3. Everything else on **New run** still works: the flow list, the check of the workspace, *run even with uncommitted changes*, the budget, and **Start anyway** when the project's month is spent. **Start run** is off while the start is going, so a double click, or Enter pressed twice, starts one run and shows no refusal.
 4. When the run starts, the card moves to `in progress` and keeps the run and its workspace. The card shows one line, such as *run running*, that opens the run. The sheet shows the same line.
 5. The board checks the run every 10 seconds. When the run ends, the card moves to `ready-for-human`, and its line says whether the run is done, failed or was dismissed. A card with a done run says *run done: land it* and opens the **Land** page for the workspace. Landing moves the card to `done`.
+6. When a pull request opens for the task, the card is `done` and shows a *pull request* line with its pull request icon, and the sheet shows the address. Both are a link only when the address starts with `https://`.
 
 Start refuses, with the reason in the sheet, when:
 

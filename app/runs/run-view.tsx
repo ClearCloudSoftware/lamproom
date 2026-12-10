@@ -74,7 +74,7 @@ export function RunView({ name }: { name: string }) {
             <button key={s.name} type="button" className={`rv-cell ${s.parked ? 'gate' : (CELL[s.state] ?? 'pending')}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
               {s.name}
               {s.attempts > 1 && <span className="n">×{s.attempts}</span>}
-              <small>{s.kind === 'ai' ? s.model : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt, now)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of ${INFRA_RETRIES}` : ''}</small>
+              <small>{s.kind === 'ai' ? s.model : s.app ? 'app' : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt, now)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of ${INFRA_RETRIES}` : ''}</small>
             </button>
           );
         })}
@@ -304,7 +304,7 @@ function Log({ run, logs, shown, setTab, questions, now }: { run: RunDetail; log
         </div>
         {step && (
           <div className="rv-chips">
-            <span className="chip">{step.kind === 'shell' ? `shell · ${step.command}` : step.kind === 'manual' ? `manual · ${step.instructions}` : [step.adapter, step.model, step.effort].filter(Boolean).join(' · ')}</span>
+            <span className="chip">{step.kind === 'shell' ? `${step.app ? 'app' : 'shell'} · ${step.command}` : step.kind === 'manual' ? `manual · ${step.instructions}` : [step.adapter, step.model, step.effort].filter(Boolean).join(' · ')}</span>
             {step.class && <span className="chip">{step.class} in {step.profile}</span>}
             {record && <span className="chip">attempt {record.attempt} of {step.maxAttempts}</span>}
             {record?.outcome && <span className={`chip ${record.outcome === 'fail' ? 'bad' : 'out'}`}>{record.outcome}</span>}

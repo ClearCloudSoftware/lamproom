@@ -50,6 +50,9 @@ export function runLine(t: TaskRow, repoPath: string): { text: string; href: str
   return { text, href };
 }
 
+/** The pull request a card links to. It is stored data, so only an `https://` address is a link: an href never carries another scheme. */
+export const prUrl = (t: Pick<TaskRow, 'pr'>): string | undefined => (t.pr?.startsWith('https://') && URL.canParse(t.pr) ? t.pr : undefined);
+
 export const taskId = (t: TaskRow): string => `${t.sourceId}:${t.importKey}`;
 
 export interface BoardIndex {

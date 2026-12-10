@@ -189,6 +189,8 @@ export interface StepView {
   class?: string;
   profile?: string;
   command?: string;
+  /** A shell step that is the project's app check: the flow said `app: true`, which loads as a shell step. The run page calls it `app`. */
+  app?: true;
   /** A manual step: what the person does. */
   instructions?: string;
   state: string;
@@ -371,7 +373,7 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
     return {
       name: def.id,
       kind: step.kind,
-      ...(step.kind === 'ai' ? { adapter: step.run.adapter, model: step.run.spec.model, ...(step.run.spec.effort && { effort: step.run.spec.effort }), ...step.resolved } : step.kind === 'manual' ? { instructions: step.instructions } : { command: step.command }),
+      ...(step.kind === 'ai' ? { adapter: step.run.adapter, model: step.run.spec.model, ...(step.run.spec.effort && { effort: step.run.spec.effort }), ...step.resolved } : step.kind === 'manual' ? { instructions: step.instructions } : { command: step.command, ...(step.app && { app: true as const }) }),
       state: at?.state ?? 'pending',
       attempts: at?.attempts ?? 0,
       maxAttempts: def.maxAttempts,

@@ -13,6 +13,7 @@ import { FOLDER_KEY, previewQuery, rememberedFolder as remembered, landedWorkspa
 import type { Preview } from '../workspaces/api.ts';
 import { startRun } from './api.ts';
 import { buildsOn } from './builds-on.ts';
+import { singleFlight } from './single-flight.ts';
 
 /** A task id from the task's first words: `Make the Stripe webhook idempotent` → `make-the-stripe-webhook`. */
 const slug = (task: string) =>
@@ -47,6 +48,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
   const broken = !!picked && picked.errors > 0;
   const checked = useQuery({ ...flowQuery(picked?.name ?? ''), enabled: broken });
   // `over`: Start anyway, past an ask-me-first project's monthly cap.
+  const flight = useRef(singleFlight());
   const start = useMutation({
     mutationFn: (over: boolean) =>
       startRun({ flow: picked!.name, folder: folder.trim(), task, ...(budget !== '' && { budgetUsd: Number(budget) }), ...(allowDirty && { allowDirty }), ...(id && { workspace: id }), ...(from && { from }), ...(link && { link }), ...(over && { overProjectBudget: true }) }),
@@ -63,7 +65,12 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
       if (link && linked === false) return;
       ref.current?.close();
     },
+    onError: () => flight.current.leave(), // refused: the person may fix it and start again; a started run never leaves
   });
+  // The latch answers a double click before React has rendered the mutation as pending.
+  const go = (over: boolean) => {
+    if (flight.current.enter()) start.mutate(over);
+  };
   // Start waits on what the preview refuses; lr-run-flow checks the same things again when it starts.
   const blocked = pv?.refused ?? (mode === 'workspace' && !ID.test(id) ? 'name the task workspace' : pv?.outcome === 'dirty' && !allowDirty ? 'tick “run even with uncommitted changes” to keep working on them' : undefined);
   const ready = !!picked && picked.errors === 0 && folder.trim() !== '' && task.trim() !== '' && (budget === '' || Number(budget) >= 0) && !blocked;
@@ -73,7 +80,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready && !start.isPending && !start.isSuccess) start.mutate(false);
+          if (ready) go(false);
         }}
       >
         <div className="ph">
@@ -189,7 +196,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
             {(start.error as ApiError).askOver && (
               <>
                 {'\n'}
-                <button type="button" className="act" disabled={start.isPending} onClick={() => start.mutate(true)}>
+                <button type="button" className="act" disabled={start.isPending} onClick={() => go(true)}>
                   Start anyway
                 </button>
               </>

@@ -88,6 +88,9 @@ export function nextOpen(before: string[], after: string[], open: string | undef
   return before.slice(before.indexOf(open) + 1).find((k) => after.includes(k)) ?? after.at(-1);
 }
 
+/** An open gate or failure card prints its summary as the first line of its body, so its header drops the line (a closed card keeps it). */
+export const bodyShowsSummary = (kind: string): boolean => kind === 'gate' || kind === 'failure';
+
 type Card = { key: string; run: string; step: string };
 /**
  * The keys of cards that left the queue without this page sending them. Not one whose run and step still has a card:
