@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { defaultRunsDir } from '../src/app-settings.ts';
 import { openDb } from '../src/db.ts';
-import { addMemories, readMemories } from '../src/memory.ts';
+import { addMemories, memoryFile, readMemories } from '../src/memory.ts';
 import { projectCli, type ProjectDeps } from '../src/project-cli.ts';
 import { readProjects, updateProject } from '../src/projects.ts';
 import { memoriesTable } from '../src/schema.ts';
@@ -421,6 +421,21 @@ test('forget --all needs --yes and keeps the project; the count agrees in number
   assert.equal(cli(['forget', slug, '--all'], d).err.split('\n')[0], `lr-project: forgetting 1 memory of ${p.name} cannot be undone. Add --yes`);
   assert.equal(cli(['forget', slug, '--all', '--yes'], d).out.trim(), `-- forgot 1 memory of ${p.name}`);
   assert.match(cli(['forget', slug, '--all'], d).out, /^-- nothing to forget: /); // nothing to lose, nothing to confirm
+});
+
+test('forget --all --yes with no memory left still deletes the files memory was kept in before the database; without --yes they stay', () => {
+  const { d, slug } = project();
+  const [p] = readProjects(d.dataDir);
+  const file = memoryFile(d.dataDir, p.id);
+  mkdirSync(dirname(file), { recursive: true });
+  const left = [`${file}.imported`, `${file}.corrupt`];
+  for (const f of left) writeFileSync(f, '[]');
+  const no = cli(['forget', slug, '--all'], d);
+  assert.deepEqual([no.code, no.out.trim()], [0, `-- nothing to forget: ${p.name} has no memories`]);
+  assert.deepEqual(left.map((f) => existsSync(f)), [true, true]);
+  const yes = cli(['forget', slug, '--all', '--yes'], d);
+  assert.deepEqual([yes.code, yes.out.trim(), yes.err], [0, `-- nothing to forget: ${p.name} has no memories`, '']);
+  assert.deepEqual(left.map((f) => existsSync(f)), [false, false]);
 });
 
 test('forget needs an id or --all, not both; memory and forget need a project', () => {

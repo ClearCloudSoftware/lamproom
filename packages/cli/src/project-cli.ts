@@ -113,12 +113,10 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
         return 0;
       }
       if (v.all) {
-        if (!memories.length) out(`-- nothing to forget: ${p.name} has no memories`);
-        else if (!v.yes) return refused(`forgetting ${some} of ${p.name} cannot be undone. Add --yes`);
-        else {
-          forgetAll(deps.dataDir, p.id); // no `also`: the project stays
-          out(`-- forgot ${some} of ${p.name}`);
-        }
+        if (memories.length && !v.yes) return refused(`forgetting ${some} of ${p.name} cannot be undone. Add --yes`);
+        // With no memory left too: forgetAll also deletes the files memory was kept in before the database. No `also`: the project stays.
+        if (v.yes) forgetAll(deps.dataDir, p.id);
+        out(memories.length ? `-- forgot ${some} of ${p.name}` : `-- nothing to forget: ${p.name} has no memories`);
         return 0;
       }
       const hits = memories.filter((m) => m.id.startsWith(pos[1]));
