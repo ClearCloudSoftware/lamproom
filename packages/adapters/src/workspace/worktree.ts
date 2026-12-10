@@ -52,8 +52,16 @@ export function worktreeWorkspace(repo: string, making?: (path: string) => void)
     async create(task, opts) {
       const { path, branch } = at(task);
       if (opts?.from === task.id) throw new Error(`task ${task.id} cannot build on itself`); // even when the workspace exists
+      const folder = existsSync(path);
+      const reused = !folder && hasBranch(branch); // removed before, branch kept: pick the task's work up again
+      // A new branch may start at another task's branch (stacked), checked before anything is written. A workspace that exists keeps its own start.
+      const from = folder || reused ? undefined : opts?.from;
+      if (from !== undefined) {
+        if (!TASK_ID.test(from)) throw new Error(`--from ${JSON.stringify(from)}: use letters, digits, - and _, starting with a letter or digit`);
+        if (!git(repo, repo, 'show-ref', '--verify', '--quiet', `refs/heads/lr/task-${from}`).ok) throw new Error(`task ${from} has no branch lr/task-${from} to build on`);
+      }
       excludeLamproom(repo); // before the folder appears, so the repo's `git status` never lists it
-      if (existsSync(path)) {
+      if (folder) {
         // A plain folder inside the repo would answer for the repo itself: it must be a worktree git made here.
         const dirs = repoGitDirs(repo, path);
         if ('error' in dirs) throw new Error(dirs.noRepo ? `${path} exists but is not a git worktree; move it away` : dirs.error);
@@ -63,18 +71,15 @@ export function worktreeWorkspace(repo: string, making?: (path: string) => void)
         return { path, branch, reused: true };
       }
       git(repo, repo, 'worktree', 'prune'); // a worktree folder deleted by hand stays registered until pruned
-      const reused = hasBranch(branch); // removed before, branch kept: pick the task's work up again
-      // A new branch may start at another task's branch (stacked); `--track` records it as the upstream, which is where the stack lives.
-      let cut = ['-b', branch, path];
-      if (!reused && opts?.from !== undefined) {
-        const from = opts.from;
-        if (!TASK_ID.test(from)) throw new Error(`--from ${JSON.stringify(from)}: use letters, digits, - and _, starting with a letter or digit`);
-        if (!git(repo, repo, 'show-ref', '--verify', '--quiet', `refs/heads/lr/task-${from}`).ok) throw new Error(`task ${from} has no branch lr/task-${from} to build on`);
-        cut = ['--track', '-b', branch, path, `lr/task-${from}`];
-      }
+      // `--track` records the other task's branch as the upstream, which is where the stack lives. Its full name: a tag called lr/task-<from> makes the short one ambiguous.
+      const cut = from === undefined ? ['-b', branch, path] : ['--track', '-b', branch, path, `refs/heads/lr/task-${from}`];
       making?.(path);
       const add = git(repo, repo, 'worktree', 'add', '--quiet', ...(reused ? [path, branch] : cut));
-      if (!add.ok) throw new Error(`git worktree add: ${add.err}`);
+      if (!add.ok) {
+        // `add -b` makes the branch before it checks out, and a retry would take one left behind for the task's earlier work.
+        if (!reused) git(repo, repo, 'branch', '-D', branch);
+        throw new Error(`git worktree add: ${add.err}`);
+      }
       return { path, branch, reused };
     },
     async destroy(task, opts) {

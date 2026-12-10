@@ -154,3 +154,55 @@ test('a workspace that exists ignores `from`, folder or only branch', async () =
   assert.equal(existsSync(join(back.path, 'a.txt')), false);
   rmSync(r, { recursive: true, force: true });
 });
+
+test('`from` names the branch in full, so a tag called lr/task-<from> is not in the way', async () => {
+  const { r, ws, a } = await stacked();
+  git(r, 'tag', 'lr/task-a', 'HEAD'); // the repo's own HEAD, not a's tip: the bare name is now ambiguous
+  const b = await ws.create({ id: 'b' }, { from: 'a' });
+  assert.equal(git(b.path, 'rev-parse', 'HEAD'), git(a.path, 'rev-parse', 'HEAD'));
+  assert.equal(git(r, 'config', '--get', 'branch.lr/task-b.merge'), 'refs/heads/lr/task-a');
+  rmSync(r, { recursive: true, force: true });
+});
+
+test('a failed add takes back the branch it made, so the next create cuts it again; a kept branch stays', async () => {
+  const { r, a } = await stacked();
+  // a folder that appears just before git adds the worktree there: git makes the branch, then refuses the folder
+  const planted = (p: string) => {
+    mkdirSync(p, { recursive: true });
+    writeFileSync(join(p, 'x'), 'x');
+  };
+  await assert.rejects(worktreeWorkspace(r, planted).create({ id: 'b' }, { from: 'a' }), /git worktree add: .*already exists/);
+  assert.equal(git(r, 'branch', '--list', 'lr/task-b'), '');
+  assert.ok(existsSync(join(r, '.lamproom', 'worktrees', 'task-b', 'x')), 'the folder that was in the way is not touched');
+  rmSync(join(r, '.lamproom', 'worktrees', 'task-b'), { recursive: true, force: true });
+  const b = await worktreeWorkspace(r).create({ id: 'b' }, { from: 'a' });
+  assert.equal(b.reused, false);
+  assert.equal(git(b.path, 'rev-parse', 'HEAD'), git(a.path, 'rev-parse', 'HEAD'));
+  assert.equal(git(r, 'config', '--get', 'branch.lr/task-b.merge'), 'refs/heads/lr/task-a');
+  // a branch kept from before holds the task's work: a failed add leaves it
+  const ws = worktreeWorkspace(r);
+  const d = await ws.create({ id: 'd' });
+  writeFileSync(join(d.path, 'd.txt'), 'd');
+  git(d.path, 'add', 'd.txt');
+  git(d.path, 'commit', '-qm', 'd work');
+  await ws.destroy({ id: 'd' });
+  await assert.rejects(worktreeWorkspace(r, planted).create({ id: 'd' }), /git worktree add: .*already exists/);
+  assert.equal(git(r, 'log', '-1', '--format=%s', 'lr/task-d'), 'd work');
+  rmSync(r, { recursive: true, force: true });
+});
+
+test('`from` is checked before anything is written: a refused one leaves the exclude file and the registered worktrees as they were', async () => {
+  const r = repo();
+  git(r, 'branch', 'lr/task-a'); // a task branch, with Lamproom never run in this repo
+  git(r, 'worktree', 'add', '-q', join(r, 'gone'), 'lr/task-a');
+  rmSync(join(r, 'gone'), { recursive: true, force: true }); // registered, folder deleted by hand: a prune would drop it
+  const file = join(r, '.git', 'info', 'exclude');
+  const exclude = () => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+  const before = exclude();
+  const registered = git(r, 'worktree', 'list', '--porcelain');
+  await assert.rejects(worktreeWorkspace(r).create({ id: 'b' }, { from: 'nope' }), /task nope has no branch lr\/task-nope to build on/);
+  await assert.rejects(worktreeWorkspace(r).create({ id: 'b' }, { from: '../a' }), /--from "\.\.\/a": use letters/);
+  assert.equal(exclude(), before);
+  assert.equal(git(r, 'worktree', 'list', '--porcelain'), registered);
+  rmSync(r, { recursive: true, force: true });
+});

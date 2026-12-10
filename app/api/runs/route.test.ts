@@ -144,7 +144,10 @@ test('`from` is only for workspace mode and must be a task id: a 400 otherwise, 
   startedNothing();
 });
 
-test('`from` with a workspace reaches the start (the flow is not there, so it is refused after)', async () => {
+test('`from` with a workspace reaches the start: lr-run-flow runs, and refuses the flow that is not there (422, in its words)', async () => {
   const r = await post({ flow: 'delivery', folder: repo, task: 't', workspace: 'b', from: 'a' });
-  assert.notEqual(r.status, 400);
+  assert.equal(r.status, 422);
+  const { error } = (await r.json()) as { error: string };
+  assert.ok(error.endsWith(`${join(data, 'no-flows', 'delivery.yaml')}: file: not found`), error);
+  assert.ok(existsSync(join(data, 'runs', '.started')), 'startRun wrote the task file');
 });
