@@ -389,11 +389,11 @@ test('overrides and limits: kept on create, changed on edit, refused when invali
 
 test('an empty .lamproom.yaml, or one of only comments, is no settings; a broken one still is refused', () => {
   const r = repo();
-  for (const text of ['', '\n\n', '# nothing set\n']) {
+  for (const text of ['', '\n\n', '# nothing set\n', '---\n', 'null\n', '~\n', '--- # nothing\n']) {
     writeFileSync(join(r, '.lamproom.yaml'), text);
     assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {} } }, JSON.stringify(text));
   }
-  for (const text of ['- a\n', 'check_command: [\n']) {
+  for (const text of ['- a\n', 'check_command: [\n', '5\n', 'hello\n']) {
     writeFileSync(join(r, '.lamproom.yaml'), text);
     assert.equal(projectSettings(r).ok, false, JSON.stringify(text));
   }
