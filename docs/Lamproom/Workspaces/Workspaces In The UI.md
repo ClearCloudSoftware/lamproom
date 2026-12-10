@@ -27,7 +27,19 @@ The sections below come from the sources, which gave workspaces no screen of the
 >   - if the branch already has an open pull request, Lamproom pushes the new commits and says it **updated** that one. Only the commits go: the title and description you edited are not applied to it, so change those on GitHub;
 >   - when it works, the page links the pull request (it opens in a new tab), and the task's card on the board is marked **done** with that link. The workspace stays until the pull request merges: the Clean up step offers no Clean up button for it.
 >
-> - **A task that builds on another.** A task workspace can start from another task's branch (see [[Git Worktree Adapter]]). The new branch tracks the first task's branch. The two are a stack. Land and Update follow it:
+> - **A task that builds on another.** A task workspace can start from another task's branch (see [[Git Worktree Adapter]]). The new branch tracks the first task's branch. The two are a stack. Land and Update follow it.
+>
+>   **Start one in New run.** With **Work in** set to a task workspace, **Builds on** lists the other task workspaces. The default, **None**, starts the new task from the base, as before. Pick one to start the new task from that task's branch. The preview then says `builds on lr/task-<id>`, and the command shown ends in `--from <id>`. A workspace is listed when it has commits and hasn't landed, and it is not the task you are naming. It is greyed out, with the reason, while a run is working in it, while it has uncommitted changes, or while it is broken: a new task would not see that work. The select is also greyed out, with *the workspace exists; it keeps its own start*, when the task you named already has a workspace, because a workspace that exists keeps the start it had.
+>
+>   **Update on the Land page.** Update is offered when the dry run finds a conflict, and also when the checks say `lr/task-<A> landed; update this branch first` or `lr/task-<A> is gone; update this branch first`. The pull request way offers it too, when it refuses with one of those two texts. The button says what it will do, and the page shows the same command so you can run it yourself:
+>   - the first task landed: **Update: replay this task's own commits onto the base**;
+>   - the first task's branch is gone: **Update: replay the branch onto the base**;
+>   - a conflict while the first task hasn't landed: **Update the branch onto lr/task-<A>**;
+>   - any other conflict: **Update the branch from the base**.
+>
+>   After Update the page runs the dry run again, so the checks are read fresh. If Update refuses, the page shows its words as plain text, including the command to run by hand. For `builds on lr/task-<A>, which hasn't landed; land it first` there is no Update: the page says to land the first task, with a link to its Land page.
+>
+>   What each case does:
 >   - **Land** is refused until the first task has landed: `builds on lr/task-<A>, which hasn't landed; land it first`.
 >   - Once the first task has landed, Land is refused until you update the second one: `lr/task-<A> landed; update this branch first`. A first task that landed from a pull request merged on GitHub counts too, once you pull it, unless the base changed the same lines before you updated the second task: then Lamproom can't see it landed and Land says it hasn't (the way out by hand is in [[Deferred Work#SDLC flow]]). A first task that got a new commit after it landed counts as not landed: it must land again.
 >   - **Update**, while the first task hasn't landed, replays the second task on the first task's branch, so new commits there reach it. The second task stays on the stack.

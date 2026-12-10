@@ -61,7 +61,7 @@ As built (2026-11-10), the Next.js app has run routes under `app/api/runs/`, key
 | Method | Path | Does | Errors |
 |---|---|---|---|
 | `GET` | `/api/runs` | The run folders, newest first, each `{ name, flow, status }`; `?flow=` keeps one flow's runs | |
-| `POST` | `/api/runs` | `{ flow, folder, task, budgetUsd?, allowDirty? }`: writes the task to `runs/.started/<id>.task.md`, starts a detached `lr-run-flow --page` on `<flows dir>/<flow>.yaml`, and waits for its `-- run folder` line, giving up (and stopping it) once it has printed nothing new for 60 s; returns `{ name }` | 400 bad body; 422 with lr-run-flow's own refusal |
+| `POST` | `/api/runs` | `{ flow, folder, task, budgetUsd?, allowDirty?, workspace?, from?, overProjectBudget?, link? }` (`workspace` is a task id to work in; `from` is another task's id to start that new workspace from, and needs `workspace`; `overProjectBudget` starts anyway past an *ask me first* project's monthly cap; `link` is the board card the run is for): writes the task to `runs/.started/<id>.task.md`, starts a detached `lr-run-flow --page` on `<flows dir>/<flow>.yaml`, and waits for its `-- run folder` line, giving up (and stopping it) once it has printed nothing new for 60 s; returns `{ name }` | 400 bad body (`from` without `workspace` too); 422 with lr-run-flow's own refusal |
 | `GET` | `/api/runs/[run]` | The run as the page shows it: status, steps, runs, spend, artifacts, `changes.patch`, open asks, time waited at gates, the sandbox | 404 |
 | `GET` | `/api/runs/[run]/logs` | Every step log, a parsed line per event | 404 |
 | `GET` | `/api/runs/[run]/artifact?type=` | One artifact's text | 404 |

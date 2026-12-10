@@ -12,6 +12,7 @@ import { type ApiError, flowQuery, libraryQuery } from '../flows/api.ts';
 import { FOLDER_KEY, previewQuery, rememberedFolder as remembered, workspacesQuery } from '../workspaces/api.ts';
 import type { Preview } from '../workspaces/api.ts';
 import { startRun } from './api.ts';
+import { buildsOn } from './builds-on.ts';
 
 /** A task id from the task's first words: `Make the Stripe webhook idempotent` → `make-the-stripe-webhook`. */
 const slug = (task: string) =>
@@ -29,11 +30,15 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
   const [task, setTask] = useState(initialTask);
   const [budget, setBudget] = useState('');
   const [allowDirty, setAllowDirty] = useState(false);
+  const [builds, setBuilds] = useState('');
   const id = mode === 'workspace' ? wsId.trim() : '';
   const [asked] = useDebouncedValue(`${folder.trim()}\n${id}`, { wait: 250 });
   const [askedFolder, askedId] = asked.split('\n');
   const preview = useQuery({ ...previewQuery(askedFolder, askedId), enabled: askedFolder !== '' && (mode === 'folder' || askedId !== '') });
   const existing = useQuery({ ...workspacesQuery(askedFolder), enabled: askedFolder !== '' && mode === 'workspace' });
+  // The task to build on: only for a new workspace, so what the select would send is worked out from the typed id and the workspaces there.
+  const stack = buildsOn(existing.data?.rows ?? [], id, builds);
+  const from = mode === 'workspace' ? stack.from : '';
   const pv = asked === `${folder.trim()}\n${id}` ? preview.data : undefined;
   useEffect(() => ref.current?.showModal(), []);
   const flows = library.data?.flows ?? [];
@@ -44,7 +49,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
   // `over`: Start anyway, past an ask-me-first project's monthly cap.
   const start = useMutation({
     mutationFn: (over: boolean) =>
-      startRun({ flow: picked!.name, folder: folder.trim(), task, ...(budget !== '' && { budgetUsd: Number(budget) }), ...(allowDirty && { allowDirty }), ...(id && { workspace: id }), ...(link && { link }), ...(over && { overProjectBudget: true }) }),
+      startRun({ flow: picked!.name, folder: folder.trim(), task, ...(budget !== '' && { budgetUsd: Number(budget) }), ...(allowDirty && { allowDirty }), ...(id && { workspace: id }), ...(from && { from }), ...(link && { link }), ...(over && { overProjectBudget: true }) }),
     onSuccess: ({ name, linked }) => {
       try {
         localStorage.setItem(FOLDER_KEY, folder.trim());
@@ -62,7 +67,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
   // Start waits on what the preview refuses; lr-run-flow checks the same things again when it starts.
   const blocked = pv?.refused ?? (mode === 'workspace' && !ID.test(id) ? 'name the task workspace' : pv?.outcome === 'dirty' && !allowDirty ? 'tick “run even with uncommitted changes” to keep working on them' : undefined);
   const ready = !!picked && picked.errors === 0 && folder.trim() !== '' && task.trim() !== '' && (budget === '' || Number(budget) >= 0) && !blocked;
-  const command = `pnpm lr-run-flow --folder ${folder.trim() || '<dir>'} --task <file>${id ? ` --workspace ${id}` : ''}${allowDirty ? ' --allow-dirty' : ''}${budget !== '' ? ` --budget-usd ${budget}` : ''} ${picked ? `flows/${picked.name}.yaml` : '<flow.yaml>'}`;
+  const command = `pnpm lr-run-flow --folder ${folder.trim() || '<dir>'} --task <file>${id ? ` --workspace ${id}` : ''}${from ? ` --from ${from}` : ''}${allowDirty ? ' --allow-dirty' : ''}${budget !== '' ? ` --budget-usd ${budget}` : ''} ${picked ? `flows/${picked.name}.yaml` : '<flow.yaml>'}`;
   return (
     <dialog ref={ref} className="pe nr" onClose={onClose}>
       <form
@@ -132,8 +137,25 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
                 </datalist>
               </span>
             )}
-            <WorkspacePreview pv={pv} mode={mode} />
+            <WorkspacePreview pv={pv} mode={mode} from={from} />
           </span>
+          {mode === 'workspace' && (
+            <>
+              <label htmlFor="nr-from">Builds on</label>
+              <span className="in-v">
+                <select id="nr-from" value={from} disabled={!!stack.locked} onChange={(e) => setBuilds(e.target.value)}>
+                  <option value="">None: start from {existing.data?.repo.base ?? 'the base'}</option>
+                  {stack.options.map((o) => (
+                    <option key={o.id} value={o.id} disabled={!!o.disabled}>
+                      {o.label}
+                      {o.disabled ? ` · ${o.disabled}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <em className="lbl hint">{stack.locked ?? 'another task whose work has not landed yet'}</em>
+              </span>
+            </>
+          )}
           <label htmlFor="nr-task">Task</label>
           <span className="in-v">
             <textarea id="nr-task" rows={8} value={task} onChange={(e) => setTask(e.target.value)} placeholder="What the flow should do. It starts every agent step's prompt." />
@@ -190,13 +212,13 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
 }
 
 /** What Start would do with the folder or workspace as typed; quiet when all is well, brick when it would refuse. */
-function WorkspacePreview({ pv, mode }: { pv?: Preview; mode: 'folder' | 'workspace' }) {
+function WorkspacePreview({ pv, mode, from }: { pv?: Preview; mode: 'folder' | 'workspace'; from: string }) {
   if (!pv) return null;
   if (pv.refused) return <span className="nr-pv bad">{pv.refused}</span>;
   if (mode === 'folder') return <span className="nr-pv">every step works in {pv.folder}</span>;
   const ahead = pv.ahead ? `${pv.ahead} commit${pv.ahead === 1 ? '' : 's'} ahead` : 'nothing committed yet';
   const said = {
-    new: `new: ${pv.branch}, cut from ${pv.from}`,
+    new: from ? `new: ${pv.branch}, builds on lr/task-${from}` : `new: ${pv.branch}, cut from ${pv.from}`,
     reused: `picked up again: ${ahead}${pv.lastCommit ? ` · last ${pv.lastCommit.sha} ${pv.lastCommit.subject}` : ''}`,
     'branch-only': `the folder was removed; ${pv.branch} (${ahead}) is checked out again`,
     dirty: `picked up again with ${pv.uncommitted} uncommitted file${pv.uncommitted === 1 ? '' : 's'} from an earlier run`,

@@ -1,6 +1,9 @@
 Review the change on this branch as a reviewer who didn't write it. Change no file but your output file.
 
-1. See the change with `git log --oneline main..HEAD` and `git diff main...HEAD`. If the repository's base branch isn't `main`, use the branch this one started from. Read the touched files around the change too. You don't get the implementer's notes: judge the code.
+1. See the change with `git log --oneline <base>..HEAD` and `git diff <base>...HEAD`.
+   - Run `git rev-parse --abbrev-ref @{upstream}`. If it works and prints an `lr/task-…` branch, this branch builds on another task's branch: use that branch as `<base>`, so you review only this task's own work.
+   - Otherwise `<base>` is `main`. If the repository's base branch isn't `main`, use the branch this one started from.
+   - Read the touched files around the change too. You don't get the implementer's notes: judge the code.
 2. Read the task, triage's note and the check's output among your inputs. If a spec is among your inputs, read `PRODUCT.md` and `TECH.md` in the folder it names.
 3. Look for these, in this order:
    - **Correctness**: bugs, missing parts of the task, edge cases, error handling, regressions.

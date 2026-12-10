@@ -38,8 +38,8 @@ Left out of the port: the weekly loop that learns from people's reactions to rev
 
 1. Create the project and accept the repo analyst's check command and network hosts. Lamproom writes the check command to `.lamproom.yaml` and commits it on the base branch, where each task workspace starts. If another branch is checked out, or git refuses the commit, the project page says the file is not committed (and the save shows git's reason): commit it on the base branch yourself.
 2. Import the backlog: **Import** on the project page, or `POST /api/import/markdown?project=<id>` with `{ "path": "BACKLOG.md" }`.
-3. Start one item at a time with **New run**: flow `sdlc`, a task workspace named after the item, and the item's text as the task. Decide its gates on `/runs`.
-4. Land the reviewed branch on `/workspaces/land`, or choose **Pull request** there to push it and open a draft PR on GitHub (needs a GitHub origin and `gh` signed in). Then start the next item. Items started before the previous one lands don't see its code, and they collide at landing when they touch the same files.
+3. Start an item with **New run**: flow `sdlc`, a task workspace named after the item, and the item's text as the task. Decide its gates on `/runs`. An item that needs the work of one that hasn't landed yet can start from that item's branch: pick it in **Builds on** (see [[Workspaces In The UI]]).
+4. Land the reviewed branch on `/workspaces/land`, or choose **Pull request** there to push it and open a draft PR on GitHub (needs a GitHub origin and `gh` signed in). Then start the next item. An item started on its own sees only the base, not the code of one that hasn't landed, and the two collide at landing when they touch the same files. To make the second see the first, start it with **Builds on** set to the first. The review then compares the second task with the first task's branch, not with `main`, so it judges only the second task's own work.
 
 ## Calls made while building
 

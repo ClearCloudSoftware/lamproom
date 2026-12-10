@@ -83,6 +83,8 @@ export interface WorkspaceRow {
   /** The task branch this one builds on (its upstream, when that is `lr/task-*`), and whether that branch no longer exists. */
   on?: string;
   onGone?: true;
+  /** The branch's work is already in the base (a squash keeps the branch, so `ahead` stays above 0); set by `listWorkspaces` only, for a branch with commits. */
+  landed?: true;
   pid?: number;
   /** What is wrong with a broken one, and the command that fixes it. */
   problem?: string;
@@ -99,7 +101,8 @@ export function listWorkspaces(repo: Repo, runsDir: string): WorkspaceRow[] {
   for (const b of lines(git(repo.root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/lr/').out)) if (b.startsWith('lr/task-')) ids.add(b.slice(8));
   const runs = runFolders(runsDir);
   const registered = worktrees(repo);
-  return [...ids].filter((id) => TASK_ID.test(id)).sort().map((id) => inspect(repo, id, registered, runs));
+  // `landed` costs a merge in memory, so only for a branch with commits: New run's "Builds on" skips what has landed.
+  return [...ids].filter((id) => TASK_ID.test(id)).sort().map((id) => inspect(repo, id, registered, runs)).map((row) => (row.ahead && landedIn(repo, row.branch) ? { ...row, landed: true as const } : row));
 }
 
 /** One task's workspace, whether or not it exists yet; undefined state fields mean "no such workspace". */

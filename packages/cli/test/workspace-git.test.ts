@@ -1231,6 +1231,16 @@ test('a stacked task cannot land while the task it builds on has not landed', as
   assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'start');
 });
 
+test('the list marks a task that has landed, though its branch is kept and still ahead', async (t) => {
+  const s = await stack(t);
+  const row = (id: string) => listWorkspaces(s.repo(), s.runs).find((r) => r.id === id)!;
+  assert.equal(row('a').landed, undefined);
+  assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
+  assert.equal(row('a').landed, true);
+  assert.ok(row('a').ahead > 0, 'a squash keeps the branch ahead');
+  assert.equal(row('b').landed, undefined, 'b has not landed');
+});
+
 test('after the task it builds on squash-lands, Update moves only the stacked task\'s own commit onto main and clears the stack; it then lands and clean up deletes it', async (t) => {
   const s = await stack(t);
   const a = land(s.root, 'a', 'squash', 'Land a', s.runs, s.data);

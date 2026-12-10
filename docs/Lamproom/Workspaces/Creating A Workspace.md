@@ -42,7 +42,7 @@ sequenceDiagram
   A->>G: mkdir .vibe/task-<id>; append .vibe-worktrees/ to .git/info/exclude
 ```
 
-1. **Add the worktree** on a new branch. See [[Git Worktree Adapter]].
+1. **Add the worktree** on a new branch. See [[Git Worktree Adapter]]. The branch is cut from the repo's current commit. A task that needs another task's unlanded work can be cut from that task's branch instead: **Builds on** in **New run**, or `--from <task id>` with `--workspace` (see [[Workspaces In The UI]], [[Run Flow Reference]]). Only a new workspace takes it; one that exists keeps its own start.
 2. **Store both on the task**: `tasks.worktree_path`, `tasks.branch_name` (PRD §5, §11).
 3. **Pre-create the artifact folder** `.vibe/task-<id>` inside it. The backlog gives no reason. *(Inference: the [[Task Artifacts]] scan in `07` calls `readdir` on that folder, which would fail if it were missing.)*
 4. **Exclude the worktree folder** from the parent repo. See [[Parent Repo Hygiene]].
