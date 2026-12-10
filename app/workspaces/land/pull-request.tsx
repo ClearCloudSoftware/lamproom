@@ -8,9 +8,10 @@ import { AlertTriangle, ExternalLink, GitPullRequest } from 'lucide-react';
 import { useState } from 'react';
 import { artifactQuery } from '../../runs/api.ts';
 import { prMessage } from '../../../packages/cli/src/land-message.ts';
-import { openPr } from '../api.ts';
-import type { PrResult, Review } from '../api.ts';
+import { openPr, updateFromBase } from '../api.ts';
+import type { ActResult, PrResult, Review } from '../api.ts';
 import { BODY_MAX, TITLE_MAX, consented } from './pr-consent.ts';
+import { updateOffer } from './stack-update.ts';
 
 /** The two commands `openPullRequest` runs, as a person would type them. `<owner/repo>` is the project's GitHub repo. */
 export const prCommands = (r: Review) => [
@@ -18,7 +19,7 @@ export const prCommands = (r: Review) => [
   `gh pr create --repo <owner/repo> --base ${r.repo.base} --head ${r.row.branch} --title <title> --body-file <body> --draft`,
 ];
 
-export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder: string; onOpened: (url: string, updated: boolean, notes: string[]) => void; onNext: () => void }) {
+export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Review; folder: string; onOpened: (url: string, updated: boolean, notes: string[]) => void; onUpdated: () => void; onNext: () => void }) {
   // The run's review, when it wrote one: asked for once, and its absence is no error (the page just leaves it out).
   const run = r.row.lastRun?.name ?? '';
   const review = useQuery({ ...artifactQuery(run, 'review'), enabled: run !== '', retry: false });
@@ -34,9 +35,20 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
       if (res.ok) onOpened(res.url, res.updated, res.notes ?? []);
     },
   });
+  // A stale stacked task is refused until it is updated: Update, then the refusal is gone and Push is tried again by hand.
+  const update = useMutation({
+    mutationFn: (): Promise<ActResult> => updateFromBase(folder, r.row.id),
+    onSuccess: (done) => {
+      if (!done.ok) return;
+      open.reset();
+      onUpdated();
+    },
+  });
   const res = open.data;
   const refusal = res && !res.ok ? res : undefined;
   const files = refusal?.githubFiles;
+  const offer = refusal ? updateOffer({ texts: [refusal.error], on: r.row.on, conflicts: false, base: r.repo.base, path: r.row.path }).update : undefined;
+  const updateFailed = update.data && !update.data.ok ? update.data : undefined;
   const allow = consented(res, ticked);
   const bodyTooLong = body.length > BODY_MAX;
   const tooLong = title.trim().length > TITLE_MAX;
@@ -87,6 +99,20 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
                   </label>
                 </>
               ) : null}
+              {offer && (
+                <div className="ws-acts">
+                  <button type="button" className="act" disabled={update.isPending} onClick={() => update.mutate()}>
+                    {update.isPending ? 'Replaying…' : offer.label}
+                  </button>
+                  <code className="ws-cmd">$ {offer.command}</code>
+                </div>
+              )}
+            </div>
+          )}
+          {updateFailed && (
+            <div className="ws-problem">
+              <b>{updateFailed.error}</b>
+              {updateFailed.conflicts?.length ? <span>conflicts in {updateFailed.conflicts.join(', ')}; resolve them in the workspace, or send the task back to the flow</span> : null}
             </div>
           )}
           {res?.ok && (
@@ -98,7 +124,10 @@ export function PullRequest({ r, folder, onOpened, onNext }: { r: Review; folder
             </p>
           )}
           <div className="ws-acts">
-            <button type="button" className="act primary" disabled={open.isPending || noTitle || tooLong || bodyTooLong || (!!files?.length && !allow)} onClick={() => open.mutate(allow)}>
+            <button type="button" className="act primary" disabled={open.isPending || noTitle || tooLong || bodyTooLong || (!!files?.length && !allow)} onClick={() => {
+                update.reset();
+                open.mutate(allow);
+              }}>
               <GitPullRequest size={13} aria-hidden />
               {open.isPending ? 'Pushing…' : res?.ok ? 'Push again' : 'Push and open a pull request'}
             </button>

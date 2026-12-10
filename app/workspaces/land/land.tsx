@@ -12,6 +12,7 @@ import { cleanUp, cli, diffQuery, dryRun, landBranch, reviewQuery, updateFromBas
 import type { ActResult, Commit, DryRun, Review, Strategy } from '../api.ts';
 import { Diff } from '../diff.tsx';
 import { PullRequest, prCommands } from './pull-request.tsx';
+import { updateOffer } from './stack-update.ts';
 import { Loader } from '@/components/loader';
 import { landMessage } from '../../../packages/cli/src/land-message.ts';
 
@@ -348,6 +349,17 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
   };
   const blocked = dry?.checks?.filter((c) => !c.ok) ?? [];
   const clean = dry?.ok && blocked.length === 0;
+  const conflicts = !!dry && !dry.ok && !!dry.conflicts?.length;
+  const offer = updateOffer({ texts: blocked.map((c) => c.text), on: r.row.on, conflicts, base: r.repo.base, path: r.row.path });
+  // Update's own button: `update()` re-runs the dry run after it, so the checks above are read again.
+  const updateButton = offer.update && (
+    <>
+      <button type="button" className="act" disabled={!!busy} onClick={() => void update()}>
+        {busy === 'update' ? 'Replaying…' : offer.update.label}
+      </button>
+      <code className="ws-cmd">$ {offer.update.command}</code>
+    </>
+  );
   return (
     <>
       <section className="ln-sec">
@@ -370,7 +382,7 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
         </div>
         {way === 'pr' ? prCommands(r).map((c) => <code key={c} className="ws-cmd">$ {c}</code>) : <code className="ws-cmd">$ {STRATS[way].cmd(r.repo.root, r.repo.base, r.row.branch, r.row.path)}</code>}
       </section>
-      {way === 'pr' && <PullRequest r={r} folder={folder} onOpened={onOpened} onNext={onNext} />}
+      {way === 'pr' && <PullRequest r={r} folder={folder} onOpened={onOpened} onUpdated={onUpdated} onNext={onNext} />}
       {way !== 'pr' && way !== 'ff' && (
         <section className="ln-sec">
           <h2>
@@ -402,6 +414,13 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
                 ))}
               </ul>
             )}
+            {offer.landFirst && (
+              <p className="sans">
+                Land {offer.landFirst.id} first.{' '}
+                <Link href={`/workspaces/land?${new URLSearchParams({ folder, id: offer.landFirst.id })}`}>Open its Land page</Link>
+              </p>
+            )}
+            {!conflicts && updateButton && <div className="ws-acts">{updateButton}</div>}
             {dry && !dry.ok && (
               <div className="ws-problem">
                 <b>
@@ -410,13 +429,10 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
                 </b>
                 {dry.conflicts?.length ? (
                   <div className="ws-acts">
-                    <button type="button" className="act" disabled={!!busy} onClick={() => void update()}>
-                      {busy === 'update' ? 'Replaying…' : `Update the branch from ${r.repo.base}`}
-                    </button>
+                    {updateButton}
                     <Link className="act" href={`/runs?${new URLSearchParams({ new: r.row.lastRun?.flow ?? '1', workspace: r.row.id, folder })}`}>
                       Send back to the flow
                     </Link>
-                    <code className="ws-cmd">$ git -C {r.row.path} rebase {r.repo.base}</code>
                   </div>
                 ) : null}
               </div>
