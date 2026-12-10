@@ -958,7 +958,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
    - `lr-import jira-login`'s hidden prompt, and Ctrl+C in `lr-import`.
    - Keeping a run's artifacts, which sets file times with `lutimes`.
 8. **Import, pressed in a browser.** The browser pass opened both import dialogs but pressed Import in neither, so no import, and no refusal of a second one, was seen there.
-9. **`pnpm test:live`,** not run on this branch, and **`pnpm build`,** which comes after the final review.
+9. **`pnpm test:live`,** not run on this branch. (`pnpm build` passed after the final review's fixes.)
 10. **The Costs page's spend by day, with real spend.** No run in the browser pass spent anything, so it only loaded `/costs`. A run spread over two days should show its cost on both, and the project's week and month figures should count the same days.
 
 ### Worth knowing
