@@ -257,3 +257,5 @@ A `.lamproom.yaml` with nothing in it (empty, or only comments, as removing its 
 When the analysis or a knowledge build cannot start, the clone log and the scheduler's report now give the real reason (for example that `CLAUDE_CODE_OAUTH_TOKEN` is not set) instead of lr-run-flow's progress line `-- checking Docker`.
 
 The project page's Analysis card no longer says "starts on its own" while a knowledge build runs; only the wizard's done card, which knows its box was ticked, says it. After an unticked clone, or a later Rebuild, nothing promises an analysis that does not come.
+
+The wizard's done card shows the Analyse button (greyed until it can be used) as soon as the clone is done, so "Press Analyse below" never points at nothing.

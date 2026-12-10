@@ -44,7 +44,18 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
     onSuccess: refresh,
   });
   const p = projects.data?.find((x) => x.id === projectId);
-  if (!p) return null;
+  // The wizard's done card points at Analyse before the projects list has the new project: the button shows, waiting.
+  if (!p)
+    return mode === 'wizard' ? (
+      <section className="grid gap-2" aria-label="analysis">
+        <div className={head}>the analysis agent</div>
+        <div>
+          <Button size="sm" variant="outline" disabled>
+            Analyse
+          </Button>
+        </div>
+      </section>
+    ) : null;
   const a = p.analysed;
   // A click during the knowledge build is refused by the folder lock (422), so the button waits it out.
   const building = p.knowledge.status === 'building';
