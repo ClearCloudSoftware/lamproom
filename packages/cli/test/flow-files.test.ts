@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { checkFlow, createFlow, draftFlow, listFlows, readFlow, readPrompt, saveFlow, toYaml, writePrompt } from '../src/flow-files.ts';
+import { checkFlow, createFlow, draftFlow, listFlows, readFlow, readPrompt, saveFlow, toYaml, unrecorded, writePrompt } from '../src/flow-files.ts';
 import { listVersions } from '../src/flow-versions.ts';
 import { DELIVERY, flowProject } from './fixtures/flow.ts';
 
@@ -255,6 +255,13 @@ test('a save whose version cannot be recorded still writes the file, with a warn
   assert.ok(second.ok, JSON.stringify(second));
   assert.equal(second.file.warning, undefined);
   assert.deepEqual(listVersions(data, path).map((v) => [v.version, v.by]), [[2, 'designer'], [1, 'disk']]);
+});
+
+test('the warning for a version that was not recorded carries the first line of the error, at most 200 characters', () => {
+  assert.equal(unrecorded(new Error('SQLITE_CANTOPEN: unable to open\n    at Database (node:sqlite)\n    at openDb')), 'saved, but no version was recorded: SQLITE_CANTOPEN: unable to open; the next save puts this text in History');
+  const long = unrecorded(new Error('x'.repeat(500)));
+  assert.equal(long, `saved, but no version was recorded: ${'x'.repeat(200)}…; the next save puts this text in History`);
+  assert.match(unrecorded('plain'), /: plain;/);
 });
 
 test('a save whose file write fails is an error, never a warning', (t) => {

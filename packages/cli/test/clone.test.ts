@@ -242,7 +242,7 @@ test('a clone is done once the project is registered; the repo analyst starts in
   assert.equal(await analysisLine(ok), '-- analysis started: run 2026-11-13T10-00-00-repo-analyst');
   assert.deepEqual(seen.map((p) => p.id), [ok.project!.id]); // called exactly once
   // the lines after done reach the server log too, since the wizard stops reading at done
-  assert.deepEqual(logged, ['-- clone lamproom/a1: -- knowledge build not started: no uvx', '-- clone lamproom/a1: -- analysis started: run 2026-11-13T10-00-00-repo-analyst']);
+  assert.deepEqual(logged, ['-- clone lamproom/a1: knowledge build not started: no uvx', '-- clone lamproom/a1: analysis started: run 2026-11-13T10-00-00-repo-analyst']);
   const refused = async () => ({ ok: false as const, error: 'flow.yaml: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine\'s login\nmore' });
   const no = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a2' }), ghCloning('lamproom/a2', remote()), undefined, refused, log)));
   assert.equal(no.phase, 'done', no.error);

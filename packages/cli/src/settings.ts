@@ -111,7 +111,6 @@ export function modelProblem(id: string, approved: ApprovedModel[], catalogue: C
   return undefined;
 }
 
-/** Free as OpenRouter lists it now, else as it was when approved. */
 /**
  * The approved model the repo analyst runs on for $0: a local one first (private), then a free OpenRouter one; null when none.
  * ponytail: takes the first in list order; sort by context window if the picks turn out poor.
@@ -120,6 +119,7 @@ export function freeAnalystModel(approved: ApprovedModel[]): ApprovedModel | nul
   return approved.find((m) => m.local) ?? approved.find((m) => m.free && !m.local) ?? null;
 }
 
+/** Free as OpenRouter lists it now, else as it was when approved. */
 export const isFree = (id: string, approved: ApprovedModel[], catalogue: Catalogue | null) =>
   catalogue?.models.find((m) => m.id === id)?.free ?? approved.find((m) => m.id === id)?.free ?? false;
 
@@ -185,8 +185,10 @@ export const knowledgeText = (kn: Knowledge) => {
 export const budgetText = (b: Budget) => (b.capUsd ? `$${b.capUsd} a month · alert at ${b.alertAt}% · then ${ON_LIMIT[b.onLimit]}` : 'no cap: only each flow’s own budget');
 /** What follows from a trust tier, or from knowledge with no maps, on a machine: `os` is the machine's (`AppView.machine.os`); `flows` are the project type's. */
 export const trustedWarning = (flows: string[]) => `With no sandbox, agents in ${flows.join(' and ') || 'flows'} stop before each file edit and shell command until you allow it.`;
-export const gvisorWarning = (os: string) => `gVisor runs on Linux only; on this ${os === 'darwin' ? 'Mac' : 'machine'}, every run of this project is refused.`;
-export const WINDOWS_WARNING = 'Windows cannot run sandboxes yet, so every run of this project is refused; Trusted runs on this machine.';
+/** `who`: what is refused: the project the page is about, or on the app-wide page the projects that inherit the setting. */
+export const gvisorWarning = (os: string, who = 'this project') => `gVisor runs on Linux only; on this ${os === 'darwin' ? 'Mac' : 'machine'}, every run of ${who} is refused.`;
+export const windowsWarning = (who = 'this project') => `Windows cannot run sandboxes yet, so every run of ${who} is refused; Trusted runs on this machine.`;
+export const WINDOWS_WARNING = windowsWarning();
 export const NO_MAPS_WARNING = 'With no maps, agents find their way by reading files, which costs more tokens on a large repo.';
 
 export const DEFAULT_PROJECTS_FOLDER = '~/Lamproom/projects';

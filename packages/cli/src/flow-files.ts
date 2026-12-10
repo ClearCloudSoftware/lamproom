@@ -38,7 +38,11 @@ export interface FlowSummary {
 }
 export type SaveResult = { ok: true; file: FlowFile } | { ok: false; conflict: string } | { ok: false; check: FlowCheck };
 
-const unrecorded = (e: unknown) => `saved, but no version was recorded: ${e instanceof Error ? e.message : String(e)}; the next save puts this text in History`;
+/** The warning when the history could not record a save: the error's first line, at most 200 characters (a stack or a driver's whole message is not for the designer). */
+export const unrecorded = (e: unknown) => {
+  const first = (e instanceof Error ? e.message : String(e)).split('\n')[0];
+  return `saved, but no version was recorded: ${first.length > 200 ? `${first.slice(0, 200)}…` : first}; the next save puts this text in History`;
+};
 const pathOf = (dir: string, name: string) => join(dir, `${name}.yaml`);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const parsed = (text: string): unknown => {

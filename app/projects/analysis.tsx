@@ -21,8 +21,12 @@ const runHref = (run: string) => `/runs?run=${encodeURIComponent(run)}`;
 
 type Key = 'checkCommand' | 'networkHosts';
 
-/** `wizard`: offers Later, which leaves a proposal for the project page. */
-export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard' | 'project' }) {
+/**
+ * `wizard`: offers Later, which leaves a proposal for the project page. `auto`: the analysis starts on its own after the
+ * knowledge build (the default for a GitHub project; the wizard says when the box was unticked). `hold`: Analyse waits,
+ * because the clone has not recorded its knowledge build yet and a click would race the automatic analysis.
+ */
+export function Analysis({ projectId, mode, auto, hold = false }: { projectId: string; mode: 'wizard' | 'project'; auto?: boolean; hold?: boolean }) {
   const queryClient = useQueryClient();
   // Polled fast while the analyst runs, so its proposals show as soon as it is done.
   const projects = useQuery({ ...projectsQuery, refetchInterval: (q) => (q.state.data?.find((x) => x.id === projectId)?.analysed?.status === 'running' ? 2000 : 10_000) });
@@ -46,10 +50,10 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
   const building = p.knowledge.status === 'building';
   const again = (label: string) => (
     <>
-      <Button size="sm" variant="outline" disabled={start.isPending || building} onClick={() => start.mutate()}>
+      <Button size="sm" variant="outline" disabled={start.isPending || building || hold} onClick={() => start.mutate()}>
         {start.isPending ? 'Starting…' : label}
       </Button>
-      {building && <span className={small}>after the knowledge build{p.source.kind === 'github' ? '; starts on its own' : ''}</span>}
+      {building && <span className={small}>after the knowledge build{auto ?? p.source.kind === 'github' ? '; starts on its own' : ''}</span>}
     </>
   );
   const errors = [start.error, accept.error].filter(Boolean).map((e) => (

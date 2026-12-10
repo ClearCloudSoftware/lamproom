@@ -232,7 +232,7 @@ test('after a clone the maps are built first, and the analyst starts once the bu
   // skipAnalysis: the build still runs, the analyst never does
   order.length = 0;
   const skipped = await buildThenAnalyse(data, runs, p, () => {}, { build, analyse, pollMs: 20, skipAnalysis: true });
-  assert.deepEqual([order, skipped], [['build'], { ok: false, error: 'analysis skipped: unticked in the wizard' }]);
+  assert.deepEqual([order, skipped], [['build'], { ok: false, error: 'unticked in the wizard' }]);
 });
 
 test('which builds are due: by hand never; daily a day after the last; push when the checked-out base has moved on', () => {

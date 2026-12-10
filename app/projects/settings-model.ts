@@ -4,7 +4,7 @@
  * checks the same rules again (`packages/cli/src/settings.ts`, `project.ts`).
  */
 import type { Limits } from '../../packages/cli/src/project.ts';
-import { type AppSettings, budgetText, freeAnalystModel, type From, gvisorWarning, HARNESSES, type Knowledge, KNOWLEDGE, knowledgeText, NO_MAPS_WARNING, ON_LIMIT, type Overrides, platformOverrides, type ProjectTypeId, REBUILD, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustedWarning, trustText, WINDOWS_WARNING } from '../../packages/cli/src/settings.ts';
+import { type AppSettings, budgetText, freeAnalystModel, type From, gvisorWarning, HARNESSES, type Knowledge, KNOWLEDGE, knowledgeText, NO_MAPS_WARNING, ON_LIMIT, type Overrides, platformOverrides, type ProjectTypeId, REBUILD, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustedWarning, trustText, windowsWarning } from '../../packages/cli/src/settings.ts';
 
 export type PageId = 'overview' | 'sandbox' | 'network' | 'budget' | 'escalation' | 'memory' | 'knowledge' | 'draft';
 /** `key`: the setting the page's override switch sets; `errs`: the fields whose errors belong to it. */
@@ -123,10 +123,11 @@ export function problems(d: Draft, ctx: Ctx, mode: Mode = 'project') {
   const warns: { page: PageId; text: string; caution?: true }[] = [];
   const trust = effective(d, ctx, 'trust', mode);
   if (trust === 'trusted') warns.push({ page: 'sandbox', text: trustedWarning(ctx.flows) });
+  const who = mode === 'app' ? 'a project that inherits this' : undefined;
   if (trust === 'untrusted' && ctx.os !== 'linux')
-    warns.push({ page: 'sandbox', text: gvisorWarning(ctx.os) });
+    warns.push({ page: 'sandbox', text: gvisorWarning(ctx.os, who) });
   if (ctx.os === 'win32' && trust !== 'trusted')
-    warns.push({ page: 'sandbox', text: WINDOWS_WARNING });
+    warns.push({ page: 'sandbox', text: windowsWarning(who) });
   const kn = effective(d, ctx, 'knowledge', mode);
   if (!kn.serena && !kn.graphify && on('knowledge')) warns.push({ page: 'knowledge', text: NO_MAPS_WARNING });
   return { errors, warns, ok: Object.keys(errors).length === 0 };
@@ -195,3 +196,13 @@ export function analysisPrice(app: AppSettings, draft: boolean): { text: string;
   const text = `up to $${cfg.budgetUsd.toFixed(2)} on ${HARNESSES[cfg.adapter].name} (${cfg.class})`;
   return cfg.adapter === 'claude-code' ? { text, free: false, hint: 'approve' } : { text, free: false };
 }
+
+/** The wizard's done card: what comes next, following the *analyse the repo after cloning* box. */
+export const nextAfterClone = (analyse: boolean): string =>
+  analyse ? 'Next: accept the proposals below, or later on the project page.' : 'No analysis runs. Press Analyse below, or on the project page later, to start one.';
+
+/**
+ * Whether the clone's log says the knowledge build has been started (or refused) or the analysis settled, which is when
+ * `startKnowledgeBuild` has recorded the build: until then an Analyse click would race the automatic analysis.
+ */
+export const analysisSettled = (lines: string[]): boolean => lines.some((l) => /^-- (knowledge build|analysis) /.test(l));

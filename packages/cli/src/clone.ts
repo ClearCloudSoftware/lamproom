@@ -164,7 +164,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
     if (!analyse) return;
     const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${r.error.split('\n')[0]}`);
     // detached; the async wrapper turns a synchronous throw into a rejection, and the catch keeps any rejection from reaching the server
-    const note = (line: string) => (job.lines.push(line), log(`-- clone ${input.repo}: ${printableLine(line)}`));
+    const note = (line: string) => (job.lines.push(line), log(`-- clone ${input.repo}: ${printableLine(line).replace(/^-- /, '')}`));
     void (async () => analyse(p, note))()
       .catch((e: Error) => ({ ok: false as const, error: e.message }))
       .then((r) => note(said(r)));

@@ -149,7 +149,7 @@ const PAGES: Record<Exclude<PageId, 'overview'>, (p: PageProps) => ReactNode> = 
         )}
       </Sets>
       <Warnings p={p} page="sandbox" />
-      {p.ctx.os === 'win32' && <p className={`${desc} mt-3`}>New projects start Trusted here because Windows has no sandbox yet.</p>}
+      {p.mode === 'project' && p.ctx.os === 'win32' && <p className={`${desc} mt-3`}>New projects start Trusted here because Windows has no sandbox yet.</p>}
     </>
   ),
   network: () => (

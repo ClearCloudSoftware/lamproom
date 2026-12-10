@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FOLDER, FOLDER_RE, type ProjectType } from '../../../packages/cli/src/settings.ts';
 import { type AppView, cloneJobQuery, cloneLost, startClone, targetQuery } from '../api.ts';
-import { analysisPrice, type Ctx, type Draft, effective, fromLabel, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
+import { analysisPrice, analysisSettled, type Ctx, type Draft, effective, fromLabel, nextAfterClone, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
 import { NotCommitted, Warn } from '../settings-pages.tsx';
 import { Analysis } from '../analysis.tsx';
 import { Frame, type WizardState } from './wizard.tsx';
@@ -99,11 +99,11 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
             <span>knowledge: {s.knowledge}</span>
             {(kn.serena || kn.graphify) && <span className="text-muted-foreground">Knowledge is building in the background; the project page shows it.</span>}
             {j?.projectFile && <span className="text-muted-foreground">the repo&apos;s .lamproom.yaml holds the limits; Lamproom commits it on {done.baseBranch}, and the project page says if it could not</span>}
-            <span className="text-muted-foreground">Next: accept the proposals below, or later on the project page.</span>
+            <span className="text-muted-foreground">{nextAfterClone(st.analyse)}</span>
           </div>
         )}
         {done && <NotCommitted reason={j?.notCommitted} />}
-        {done && <div className="mb-2.5"><Analysis projectId={done.id} mode="wizard" /></div>}
+        {done && <div className="mb-2.5"><Analysis projectId={done.id} mode="wizard" auto={st.analyse} hold={!analysisSettled(j?.lines ?? [])} /></div>}
         {failed && <Warn>{failed}</Warn>}
         {!done && !failed && (
           <>

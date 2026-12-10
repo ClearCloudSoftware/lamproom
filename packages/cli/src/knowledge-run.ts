@@ -132,7 +132,7 @@ export async function buildThenAnalyse(
       say(v.status === 'built' || v.status === 'stale' ? `-- knowledge built at ${v.commit ? v.commit.slice(0, 7) : 'a repo with no commits'}` : `-- knowledge build failed: ${v.error ?? `it ran past ${Math.round(deadlineMs / 60_000)} min and was stopped`}; the analysis starts anyway`);
     }
   }
-  return skipAnalysis ? { ok: false, error: 'analysis skipped: unticked in the wizard' } : analyse(dataDir, runsDir, project);
+  return skipAnalysis ? { ok: false, error: 'unticked in the wizard' } : analyse(dataDir, runsDir, project);
 }
 
 const DAY_MS = 24 * 3600 * 1000;

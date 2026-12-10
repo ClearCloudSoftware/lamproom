@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { analysisPrice, describe, draftFrom, newProjectDraft, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { analysisPrice, analysisSettled, describe, draftFrom, nextAfterClone, newProjectDraft, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -84,6 +84,16 @@ test('warnings: on Windows a project that is not Trusted is refused, so it says 
   assert.ok(!texts(fresh(), ctx()).includes(text)); // a Mac is not told
 });
 
+test('warnings on the app-wide page speak of the projects that inherit it, not of this project', () => {
+  const warns = (os: Ctx['os'], trust: 'normal' | 'untrusted') => {
+    const d = toggle(fresh(), 'trust', true, base);
+    d.v.trust = trust;
+    return problems(d, ctx({ os }), 'app').warns.map((w) => w.text);
+  };
+  assert.deepEqual(warns('win32', 'normal'), ['Windows cannot run sandboxes yet, so every run of a project that inherits this is refused; Trusted runs on this machine.']);
+  assert.ok(warns('darwin', 'untrusted').every((t) => /every run of a project that inherits this is refused/.test(t)));
+});
+
 test('the wizard’s first draft: a new project starts Trusted on Windows, and it is sent as an override', () => {
   assert.deepEqual(toOverrides(newProjectDraft(APP_DEFAULTS, 'software', 'win32')), { trust: 'trusted' });
   assert.deepEqual(toOverrides(newProjectDraft(APP_DEFAULTS, 'software', 'darwin')), {});
@@ -100,4 +110,16 @@ test('the analysis price: free on the router in draft mode, free on an approved 
   assert.deepEqual(analysisPrice(app([], { adapter: 'opencode', budgetUsd: 1 }), false), { text: 'up to $1.00 on OpenCode (standard)', free: false });
   // set to OpenCode, the server ignores approved models (startAnalysis), so a free one must not make the price free
   assert.deepEqual(analysisPrice(app([model('ollama/q:8b', true, true), model('openrouter/a:free', true)], { adapter: 'opencode' }), false), { text: 'up to $0.50 on OpenCode (standard)', free: false });
+});
+
+test('the done card follows the wizard\'s analysis choice, and the Analyse button waits until the build is recorded', () => {
+  assert.match(nextAfterClone(true), /accept the proposals below/);
+  const off = nextAfterClone(false);
+  assert.match(off, /^No analysis runs\./);
+  assert.doesNotMatch(off, /proposals|starts on its own/);
+  assert.match(off, /Analyse/);
+  assert.equal(analysisSettled(['-- cloned', '-- project x registered at /p/x']), false);
+  assert.equal(analysisSettled(['-- project x registered', '-- knowledge build started: run r1']), true);
+  assert.equal(analysisSettled(['-- knowledge build not started: no uvx']), true);
+  assert.equal(analysisSettled(['-- analysis not started: unticked in the wizard']), true);
 });
