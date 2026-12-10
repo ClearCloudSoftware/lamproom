@@ -211,3 +211,5 @@ A Docker run's model routes refuse a call whose body is sent compressed (`Conten
 In a Docker run, a step's end line now shows the cost the run records: the higher of what the egress proxy priced and what the agent's CLI reported. Before, it showed the CLI's figure, which could be lower than the total the flow printed at the end. A proxy that is up but not answering no longer holds up a step's end or a stop: Lamproom waits 5 s at most for each answer, prints `-- sandbox: the egress proxy did not answer <op> in time; Lamproom stopped waiting for it`, and goes on.
 
 Dismissing a paused run, and keeping a run's artifacts in its run folder, never write through a link an agent planted: a `dismissed` file or a kept artifact that is a link is replaced by a plain file, and a run folder whose `artifacts` is a link keeps nothing and says so in a warning. An artifact swapped for a link while the copy runs is skipped, not followed.
+
+A run the project's monthly cap paused no longer ends with `$-Infinity` when the cap is taken off, or set to 0, before its end line: it says what was spent and that the project has no monthly cap now.

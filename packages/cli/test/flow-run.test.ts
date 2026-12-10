@@ -37,7 +37,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const DATABASE: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -106,6 +106,7 @@ function scripted(plays: Record<string, Play[]>) {
         live -= 1;
         if (halted) return { usage: { ...ZERO_USAGE, input: 1000 }, exitCode: 1, error: 'stopped' };
         if (play === 'gone') return { usage: ZERO_USAGE, exitCode: 1, error: 'No conversation found with session ID: s-1' };
+        if (play === 'gone-spent') return { usage: { ...ZERO_USAGE, input: 10 }, exitCode: 1, error: 'No conversation found with session ID: s-1' }; // the same error, after spending
         if (play === 'error') return { usage, exitCode: 1, error: 'boom' };
         if (play === 'busy') return { usage, exitCode: 1, error: 'API Error: 529 Overloaded' };
         if (['pass', 'fail', 'none', 'ask', 'choose', 'choose-slow', 'slow', 'long', 'approve', 'write-own'].includes(play)) for (const o of spec.prompt.outputs) writeFileSync(o.path, step);
@@ -116,7 +117,7 @@ function scripted(plays: Record<string, Play[]>) {
       async function* events(): AsyncGenerator<NormalizedEvent> {
         await result;
       }
-      return { sessionId: play === 'gone' ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
+      return { sessionId: play.startsWith('gone') ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
     },
   };
   return {
@@ -1163,6 +1164,18 @@ test('a resumed run whose session is gone starts over with the answers, in the s
   assert.equal(state().status, 'done');
   assert.equal(state().runs.length, 2, 'no new run, no gate');
   assert.equal(state().runs[1].costUsd, 0.1, "the cost is the relaunch's");
+});
+
+test('a resumed run whose session is gone is not started over once it has spent something: it fails, and Retry is a new run', async () => {
+  const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'gone-spent', 'pass'] });
+  deps.parkAfterMs = 50;
+  deps.answer = parkThenRetry();
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(!out.includes('-- build: its earlier session is gone; it starts over with your answers'), out.join('\n'));
+  assert.ok(out.some((l) => l.startsWith('-- build attempt 1: failed: No conversation found with session ID: s-1')), out.join('\n'));
+  assert.equal(script.specs.length, 3);
+  assert.equal(state().runs.length, 3, 'the failed run, then a new one at Retry');
+  assert.equal(state().status, 'done');
 });
 
 test('Stop while an agent waits on its question parks it; --resume asks again and resumes the session', { timeout: 20_000 }, async () => {
@@ -2767,6 +2780,31 @@ test("a docker step's metered spend counts against the project's cap in the mont
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   assert.deepEqual(s.proxy.calls.filter((c) => c === 'spent'), ['spent']);
   assert.ok(s.out.includes("-- the project's budget for October 2026 is spent: $1.05 of $1.00"), s.out.join('\n'));
+});
+
+test("the end line of a run the project's cap paused makes sense when the cap is taken off meanwhile, or set to 0", { timeout: 10_000 }, async (t) => {
+  for (const [capUsd, how] of [[0, 'set to 0'], [null, 'taken off']] as const) {
+    const s = normalSetup(t, ONE_BUILD, { build: ['long'] });
+    const open = s.deps.openRunProxy!;
+    s.deps.openRunProxy = async (opts) => {
+      const rp = await open(opts);
+      // The cap changes as the run pauses: between the check that paused it and its end line.
+      const spent = async () => {
+        const path = join(s.base, 'data', 'projects.json');
+        const [p] = JSON.parse(readFileSync(path, 'utf8'));
+        if (capUsd === null) delete p.overrides.budget;
+        else p.overrides.budget.capUsd = capUsd;
+        writeFileSync(path, JSON.stringify([p]));
+        await rp.spent();
+      };
+      return { ...rp, spent };
+    };
+    capProject(s, 1, 'pause');
+    spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+    meterWhenStarted(s, 'build', spendOf(1, 0.2));
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+    assert.ok(s.out.includes("-- the project's budget for October 2026 was spent: $1.05; the project has no monthly cap now"), `${how}:\n${s.out.join('\n')}`);
+  }
 });
 
 test('a project over its monthly cap refuses a new run (pause), and makes no run folder', async () => {

@@ -1131,12 +1131,12 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const metered = d.meter?.usd.get(run);
     return metered === undefined ? reported : Math.max(reported ?? 0, metered);
   };
+  /** What the project has spent in month `m`: its other runs, this run's recorded costs, and what the proxy has priced of its live ones. */
+  const projectSpent = (m: string) => d.project!.others(basename(d.runDir), m) + spentIn(state.runs, m, runStart) + meteredNow();
   // One check is one month: `m` is read once and used for the others' spend and this run's own.
   const projectLeft = (m?: string) => {
     const cap = projectCapUsd();
-    if (!cap) return Infinity;
-    const at = m ?? month();
-    return cap - d.project!.others(basename(d.runDir), at) - spentIn(state.runs, at, runStart) - meteredNow();
+    return cap ? cap - projectSpent(m ?? month()) : Infinity;
   };
   let overFlow = false;
   let overProject = false;
@@ -1748,8 +1748,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   if (status === 'paused' && answering.length) print(`-- waiting for an answer: ${answering.join(', ')}`);
   if (status === 'paused' && overFlow) print(`-- the budget is spent: ${total(state.runs)} of ${usd(budget)}`);
   if (status === 'paused' && overProject) {
-    const cap = projectCapUsd() ?? 0;
-    print(`-- the project's budget for ${monthName(spentMonth)} is spent: ${usd(cap - projectLeft(spentMonth))} of ${usd(cap)}`);
+    // The cap is read again: it may have been raised, or taken off (none, or 0), since the run paused.
+    const cap = projectCapUsd();
+    const spent = usd(projectSpent(spentMonth));
+    print(cap ? `-- the project's budget for ${monthName(spentMonth)} is spent: ${spent} of ${usd(cap)}` : `-- the project's budget for ${monthName(spentMonth)} was spent: ${spent}; the project has no monthly cap now`);
   }
   if (d.box && (status === 'done' || status === 'failed')) {
     const patchPath = join(d.runDir, 'changes.patch');
