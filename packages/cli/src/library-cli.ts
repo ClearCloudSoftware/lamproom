@@ -93,7 +93,7 @@ export async function libraryCli(args: string[], io: Io, deps: LibraryDeps): Pro
     const p = fetched.value;
     try {
       out(p.installed ? `-- update ${p.name}: ${short(p.installed.commit)} → ${short(p.commit)} from ${p.url}` : `-- ${p.name} @ ${short(p.commit)} from ${p.url}`);
-      if (p.installed) out(`-- installed skills: ${p.installed.skills.join(', ') || 'none'}`);
+      if (p.installed) out(`-- ${short(p.installed.commit)} has: ${p.installed.skills.join(', ') || 'none'}`);
       for (const s of p.skills) out(`  ${s.slug}  ${s.description}  tools: ${s.tools.join(', ') || 'none'}`);
       if (p.hooks) out('-- ships hooks/: commands Claude Code runs by itself in every step that mounts this plugin');
       if (p.mcp) out('-- ships .mcp.json: MCP servers; they do not start in runs');

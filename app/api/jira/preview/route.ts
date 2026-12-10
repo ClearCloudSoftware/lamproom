@@ -52,8 +52,15 @@ export async function GET(request: Request) {
   if (cred === undefined) {
     return Response.json({ error: 'no credentials configured' }, { status: 400 });
   }
+  // A saved address or site id the transport refuses is the request's problem, as on the import route: 400, nothing sent.
+  let transport: ReturnType<typeof buildJiraTransport>;
   try {
-    const mcpClient = new McpClient(buildJiraTransport(cred));
+    transport = buildJiraTransport(cred);
+  } catch (err) {
+    return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
+  try {
+    const mcpClient = new McpClient(transport);
     const src = new JiraTaskSource({
       resolver: staticResolver(cred),
       defaultJql,

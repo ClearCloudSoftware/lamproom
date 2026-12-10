@@ -44,7 +44,8 @@ export function settingsCli(args: string[], io: Io, deps: { dataDir: string }): 
   } catch {
     // not JSON: the usage below
   }
-  if (typeof edit !== 'object' || edit === null || Array.isArray(edit) || !Object.keys(edit).length) return usage('a JSON object, like {"maxRuns":8}');
+  if (typeof edit !== 'object' || edit === null || Array.isArray(edit)) return usage('a JSON object, like {"maxRuns":8}');
+  if (!Object.keys(edit).length) return usage('nothing to set; give at least one key');
   const r = updateAppSettings(deps.dataDir, edit);
   if (!r.ok) return refused(r.error); // 400 and 409 alike: the argument parsed
   const saved = r.value as unknown as Record<string, unknown>;

@@ -227,3 +227,5 @@ When Update can't tell a stacked task's own commits from its rewritten parent's,
 `lr-project forget <project> --all --yes` deletes the files a project's memory was kept in before the database even when no memory is left, as removing the project does.
 
 An import that Lamproom marked failed while it ran (after a restart, or when its process looked gone) stays failed in the import history when that process finishes later, instead of turning to done.
+
+`lr-settings set '{}'` says `nothing to set; give at least one key`. Updating a plugin with `lr-library add` names the commit installed now and its skills as `-- <commit> has: a, b`. The Jira settings page's preview refuses a saved address that isn't `https://<site>.atlassian.net` as a bad request, as the import does, rather than as a failure on Jira's side.

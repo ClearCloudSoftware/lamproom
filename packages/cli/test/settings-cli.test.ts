@@ -66,6 +66,7 @@ test('what is not a JSON object is a bad argument', () => {
   const d = temp();
   for (const arg of ['nope', '[1]', '3', 'null', '{}']) assert.equal(cli(['set', arg], d).code, 2, arg);
   assert.match(cli(['set', 'nope'], d).err, /^lr-settings: a JSON object, like \{"maxRuns":8\}$/m);
+  assert.match(cli(['set', '{}'], d).err, /^lr-settings: nothing to set; give at least one key$/m);
   assert.equal(cli(['set'], d).code, 2);
   assert.equal(existsSync(join(d, 'settings.json')), false);
 });

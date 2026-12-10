@@ -139,6 +139,8 @@ test('add of an installed plugin shows the update and installs it', async () => 
   const out = await cli(['add', r.url], deps(s, { tty: true, prompts: c.prompts }));
   assert.equal(out.code, 0, out.err);
   assert.match(out.out, new RegExp(`-- update audit: ${r.head.slice(0, 7)} → ${head.slice(0, 7)}`));
+  assert.match(out.out, new RegExp(`^-- ${r.head.slice(0, 7)} has: a$`, 'm')); // what is installed now; the new commit's skills follow
+  assert.doesNotMatch(out.out, /installed skills/);
   assert.deepEqual(c.asked, [`Update to ${head.slice(0, 7)}?`]);
   assert.match(out.out, /-- updated audit/);
 });

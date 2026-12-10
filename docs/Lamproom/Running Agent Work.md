@@ -1037,7 +1037,7 @@ usage: pnpm lr-library list [--json]
 | Command | What it does | What it changes |
 |---|---|---|
 | `list` | Lists each plugin: name, short commit, number of skills, URL, and which flows use it. `--json` prints the plugins. | Nothing. |
-| `add` | Fetches the plugin and shows its name, its source, each skill with the tools it may use, and any hooks or MCP servers. Then it asks before it installs. The URL of an installed plugin updates it. | The library folder, `skills/` in the data folder, and the plugin's record in `lamproom.db`. Saying no, or Ctrl+C, installs nothing and leaves no fetched files. |
+| `add` | Fetches the plugin and shows its name, its source, each skill with the tools it may use, and any hooks or MCP servers. Then it asks before it installs. The URL of an installed plugin updates it: the preview names the commit installed now and the skills it has (`-- <commit> has: a, b`), then the new commit's skills. | The library folder, `skills/` in the data folder, and the plugin's record in `lamproom.db`. Saying no, or Ctrl+C, installs nothing and leaves no fetched files. |
 | `check` | Asks each plugin's remote for its latest commit, and says which have an update. A remote that doesn't answer in 30 seconds counts as unreachable. `--json` prints the plugins and the errors. | The latest commit and the time it checked, which it records in `lamproom.db` for each plugin. |
 | `remove` | Removes a plugin. It refuses while a flow uses it, or while an unfinished run has it mounted. | Deletes the plugin's files from the library folder and its record in `lamproom.db`. |
 
