@@ -135,7 +135,7 @@ sandbox:
 | Key | Default | Meaning |
 |---|---|---|
 | `check_command` | none | The project's check: what a shell step whose `shell:` is empty runs (`shell:` or `shell: null`). A run with such a step in a folder whose file sets none is refused: `steps.check.shell: empty, so it runs the project's check_command, and <folder>/.lamproom.yaml sets none`. `--check` without `--folder` has no project, so it passes. The project page sets it (see [[Projects Index]]) |
-| `app.command`, `app.paths` | none; `paths` is `[/]` | What the app check starts and fetches: [[Project Settings#The app check|the app check]]. `command` is run with `sh -c` and must serve on `$PORT`. Each path starts with `/` (not `//`), at most 20 paths. A step to run it comes with the flow work |
+| `app.command`, `app.paths` | none; `paths` is `[/]` | What the app check starts and fetches: [[Project Settings#The app check|the app check]]. `command` is run with `sh -c` and must serve on `$PORT`. Each path starts with `/` (not `//`), at most 20 paths. A step with `app: true` runs it (see *App steps*) |
 | `sandbox.memory_mb` | Docker: a quarter of what `docker info` reports, or no limit when it reports nothing. OpenSandbox: the SDK's 2 GiB | `--memory` on each Docker container, agents' and checks' alike; the box's `memory` under OpenSandbox |
 | `sandbox.cpus` | Docker: no limit. OpenSandbox: the SDK's 1 | `--cpus`; the box's `cpu` |
 
@@ -157,6 +157,7 @@ A step is an **agent step** unless it has `shell` or `manual`.
 | `max_attempts` | `3` | a whole number, 1 or more, on a step a rework edge leads back to | The most attempts rework may give this step (see *Loops*). Every attempt counts: the first run, each rework, and each Retry at a gate other than *run failed*. Only rework is checked against it, so Retries at a verdict gate can make the next rework escalate at once. On any other step it is an error: `steps.review.max_attempts: no rework route leads back to review, so nothing reads it` |
 | `manual` | none | not empty; not together with `shell` | What a person does, which makes this a manual step (see *Manual steps*) |
 | `shell` | none | | A command, which makes this a shell step. Empty (`shell:`), it runs the project's `check_command` (see *Project file*) |
+| `app` | none | `true` only; not together with `shell` or `manual`; one `produces` type; not under `runtime: opensandbox` | Which makes this an app step: it runs the project's app check instead of a command (see *App steps*) |
 | `write_roots` | the folder | each a path inside the folder, relative to it; agent steps only | The only folders this agent step may edit files in, under `--folder`. An absolute path, `~` or `..` is `steps.tests.write_roots.0: must be a path inside the folder, relative to it`. Its artifacts folder is always allowed, so `write_roots: []` leaves it only that |
 | `timeout_minutes` | shell: `30`; agent: none, `30` in a draft run | above 0 | A run that lasts longer is stopped, and waits at a *run failed* gate: `run failed: timed out after <n> minutes`. The clock stops while one of the run's questions waits for a person, and for good once the run parks. An agent step has no default, since its `limits` bound it, except in a draft run, where it gets `30` unless the step sets its own |
 
@@ -173,6 +174,18 @@ When the run has no ceiling (`--budget-usd 0`, or `budget_usd: 0` without `--bud
 - Its environment has no variable whose name ends in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`, in any case. The removed names are printed at start: `-- shell steps run without: …`.
 - Its input is empty, so a command that waits for input sees end-of-file.
 - It runs in its own process group, so stopping it also stops the commands it started. It ends when its shell exits, and whatever it left running in the background is stopped then (SIGTERM, then SIGKILL 2 s later), so `pnpm start > server.log 2>&1 & pnpm e2e` ends with the tests. The run log's `pid` line names the group and when it started, so the next `lr-run-flow` can stop it should this one be killed with `kill -9` (see *Safety*).
+
+### App steps
+
+A step with `app: true` starts the project's app and fetches its pages, so a review can read what the app did. It is a shell step in every other way: it runs no model, costs $0, has the same timeout (30 minutes) and an artifact for its output (`produces: [app_output]`), and its exit code is its outcome. The app comes from the `app:` key in `.lamproom.yaml` (see *Project file*, and [[Project Settings#The app check]] for what the check does).
+
+- **Pass and fail.** Exit 0 is `pass`. The check fails when the app never answers within 120 seconds, stops before it answers, or answers any listed page with status 400 or more (each page gets 60 seconds). A redirect inside the app is followed, up to 5 times, and a sixth fails. A redirect to another site is reported and not followed, and does not fail the step. The report is a table of path, status, time and page title, then the last 80 lines of the app's own output.
+- **No `app:` in the project's file.** The step prints `no app: in .lamproom.yaml; not run` and passes, so a flow can carry the step for projects that have no app. `--check` warns about it.
+- **Where it runs.** In the step's sandbox box when the project has one, and on the host when it doesn't (a Trusted project). The box has no network, so the app can reach nothing outside it: an app that fetches something when it starts (a font, remote config, a database) fails, and the report shows it. Lamproom's own code, which holds the check, is mounted read-only in the box. The app needs its dependencies already in the folder, since nothing is installed offline: the SDLC flow's `implement` step installs them before the check runs.
+- **The image's Node.** The check is a `.ts` file that Node runs directly, so a flow's own `sandbox.image` needs Node 22.18 or later, as the `ask_user` shim already does. On an older Node the check exits 1, which looks like the app failing. The image Lamproom builds has Node 24.
+- **Clean-up.** The app is stopped on every way the check ends: pass, fail, or a stop. On macOS, Linux and in a box, a watchdog also ends the app within about a second if the check itself is killed. Windows has no watchdog: a check that is killed there leaves the app running.
+- **Not under OpenSandbox.** `runtime: opensandbox` refuses the step (`steps.run_app.app: not available under runtime: opensandbox; its box does not mount Lamproom's code`).
+- **By hand.** The step passes the project's `app:` to the check as base64url, so the command line holds no quotes for the shell to mangle. Run by hand from the project's folder, the check takes raw JSON instead: `node <Lamproom>/packages/cli/src/app-check.ts '{"command":"pnpm dev --port $PORT","paths":["/"]}'`.
 
 ### Manual steps
 

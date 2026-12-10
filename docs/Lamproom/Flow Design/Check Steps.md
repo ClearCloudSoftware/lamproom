@@ -29,6 +29,8 @@ As built in lr-run-flow (2026-10-23), a step with `shell: <command>` is a check,
 - Exit 0 is `pass` and any other exit `fail`, except 126, 127 and a death by a signal (`exit code 127: command not found`, `killed by SIGKILL`): those are setup failures, which wait at a *run failed* gate instead of following a route (Claude's call, 2026-10-23, open to Alex's review; see [[Run Flow Reference#Rules this command settles]]). In a sandbox, exit 125 is one too, since the sandbox could not start the command (`exit code 125: the sandbox could not start the command`); on the host, 125 is the check's own `fail` (2026-11-10). Exit 137, a process killed by SIGKILL (an out-of-memory kill, most likely), is a setup failure on the host and in a sandbox (`exit code 137: killed by SIGKILL, out of memory most likely`, 2026-11-10).
 - The last 20,000 characters of stdout and stderr, in order of arrival, go to the step's one declared output (`produces[0]`, whatever its name), and always to the `result` line of its run log. The last non-empty line is printed: `-- check: last output: <line>`.
 
+A check of the running app is a shell step too, with `app: true` instead of a command: it starts the project's app, fetches its pages, and fails when the app doesn't start or a page answers with status 400 or more. The SDLC flow runs it after the project's check and before the review, and a failure goes back to `implement` with the report ([[Step Kinds]], [[Run Flow Reference#App steps]]).
+
 ## Designing with checks
 
 | Design choice | Effect | Source |

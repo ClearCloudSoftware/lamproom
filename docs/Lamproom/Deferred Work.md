@@ -95,8 +95,6 @@ Each of these goes past what was designed, so Claude builds it only on your yes.
   My Pick: Later
 - **Sandboxes on Windows:** translate Windows paths for Docker, or tell Windows users to use WSL2.
   My Pick: Later
-- **SDLC flow, after your trial:** open pull requests and update the backlog; let the board start runs; tasks that build on tasks not landed yet; a review step that runs the app.
-  My Pick: yes
 - **Claude's suggestion, not from the list:** a Windows runner in CI. It would check most Windows fixes without anyone needing a Windows machine.
   My Pick: Later
 
@@ -550,7 +548,6 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
 What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [[SDLC Flow]].
 
 4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow.
-5. **The review is read-only.** It reads the diff and the check's output; nothing runs the app or its UI. On a repo without tests, such as the demo app, the check is only lint and a typecheck.
 6. **The review's base branch is `main` unless the agent works out another.** Fixed for stacked tasks only: a task that builds on another is reviewed against the branch it tracks. For every other task the flow still doesn't know the project's base branch, so the prompt names `main` and asks for the branch the task's branch started from otherwise.
 7. **OpenSandbox runs' work is not committed per step.** Lamproom commits an agent step's work in a task workspace on the host, but an OpenSandbox run's work comes back as `changes.patch` when the run ends, so nothing is committed for it (`packages/cli/src/flow-run.ts`, `drive`).
 8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
@@ -561,6 +558,7 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 13. **A squash-landed parent that is then deleted makes Update conflict.** If the first task was squash-landed and its branch was deleted before the second task was updated, Update replays the second task's whole branch on the base, which includes the first task's old commits, so it conflicts on them. The conflict is undone and named. The way out is the same `rebase --onto` by hand.
 14. **Update can't follow a rewritten parent once git forgets its old tips.** Git keeps a branch's old tips for 30 days by default. After that, if the first task was rewritten (amended or rebased) since the second was cut from it, Update refuses and prints the `rebase --onto` command to run by hand. A first task that only gained commits is refused too, because the two cases look the same without the old tips.
 15. **The Land page for a stacked task lists the first task's commits too.** The commit list and the diff compare the branch with the base, so a task that builds on a task that hasn't landed shows all of the first task's commits plus its own. Land is refused until the first task has landed, so nothing wrong lands, but the review is harder to read. Comparing with the branch it tracks, as the SDLC review prompt now does, would show only its own.
+16. **The app step can't prepare what the app needs.** The step runs offline and installs nothing: it uses the dependencies `implement` installed in the task's workspace. An app that can't start without something else (a font or remote config fetched at start, a database or other service, a download) fails, and the report shows it. Nothing in the flow starts a service or lets the step reach the network. The way out today is an app that starts without them. A fix would be a step before it that prepares the app, or a project's allowed hosts for this step.
 
 ## Command line
 

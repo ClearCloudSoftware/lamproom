@@ -40,7 +40,7 @@ The designer edits the recipes in `flows/`, the YAML files that `pnpm lr-run-flo
 
 - **Library**: every `<name>.yaml` in the folder. Name a new one at its foot.
 - **Canvas**: drag a step to arrange it; positions are not saved, and the layout follows the routes. Drag from a step's right edge to another step to draw a route, and click a route's label to cycle `always → on_pass → on_fail`. `Delete` removes what is selected.
-- **Inspector**: the selected step, the selected route, or with nothing selected, the flow's own budget, entry and defaults.
+- **Inspector**: the selected step (its **Runs** choice is an agent, a shell command, a person or the project's app), the selected route, or with nothing selected, the flow's own budget, entry and defaults.
 - **Validation strip**: `lr-run-flow --check` on the draft, as you type. Save stays off while it finds a problem.
 
 Save writes the file in place and changes only the lines whose meaning changed, so comments and alignment written by hand survive. It is refused if the file changed on disk since it was opened. If the database cannot record the version, the file is still written and the designer warns that no version was recorded. A run already started keeps its own copy of the flow.

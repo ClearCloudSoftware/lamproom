@@ -24,7 +24,11 @@ When adding a step: *"choose an AI, shell or manual step; for an AI step pick an
 > [!check] One step, agent and skill (D27)
 > The capability-library mockup already had steps that use a skill **and** an agent at once (`plan`: `architect` + `/plan-implementation`; `review`: `reviewer` + `/code-review`), and the schema already had both columns, so the `kind` exclusivity was dropped. With both, the step's tools are the agent's ∩ the skill's, narrowed by the step's own `allowed_tools`; the editor warns when that drops a tool the skill declares (D28). The flow-designer mockup's inspector shows only a free-text **Agent** field and needs agent and skill pickers — [[Flow Design Open Questions]] #10.
 
-As built in the flow designer (2026-11-10), the step panel's **Runs** select chooses *an agent* or *a shell command*. An agent step's skill is free text and its agent is the inline `system_prompt`; there is no picker and no manual kind ([[Flow Design Controls]]). As built (2026-12-06), **Runs** also offers *a person*, which writes `manual:` (below).
+As built in the flow designer (2026-11-10), the step panel's **Runs** select chooses *an agent* or *a shell command*. An agent step's skill is free text and its agent is the inline `system_prompt`; there is no picker and no manual kind ([[Flow Design Controls]]). As built (2026-12-06), **Runs** also offers *a person*, which writes `manual:` (below). As built (2026-12-10), it offers *the project's app* too, which writes `app: true` (next).
+
+## `app`
+
+A step with `app: true` is a shell step that runs the project's app check instead of a command. It starts the app named by the `app:` key in `.lamproom.yaml`, fetches its pages, and prints a table of path, status, time and page title, then the end of the app's own output. The exit code is the verdict: 0 passes, and the check fails when the app never starts or a page answers with status 400 or more. It runs no model, costs $0 and writes one artifact (`produces: [app_output]`). It may not be combined with `shell:`, `manual:` or an agent's keys. A project with no `app:` skips it with `no app: in .lamproom.yaml; not run`, and it passes. It runs in the step's sandbox box, which has no network, and on the host for a Trusted project. The SDLC flow has one, `run_app`, between its check and its review ([[SDLC Flow]]). The rules, the waits and what the box needs are in [[Run Flow Reference#App steps]] and [[Project Settings#The app check]].
 
 ## `manual`
 

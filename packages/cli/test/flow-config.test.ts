@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { q } from '../src/knowledge.ts';
 import type { FlowDef } from '@lamproom/core';
@@ -590,4 +591,16 @@ test('a skill the library holds mounts its installed commit; a plugin nowhere is
   assert.ok(local.ok, JSON.stringify(local));
   const typo = load('skills: [mine/echo], skill: /local:typo', { 'mine/echo/SKILL.md': '---\nname: echo\n---\nEcho.\n' }).r;
   assert.deepEqual(typo.ok ? [] : typo.errors, ['flow.yaml: steps.plan.skill: no skill "typo" in skills']);
+});
+
+test('the shipped SDLC flow runs the app between the check and the review', () => {
+  const file = fileURLToPath(new URL('../../../flows/sdlc.yaml', import.meta.url));
+  const r = loadFlow(file, dirname(file), undefined, undefined, { ...RULES, resolveClass: () => ({ model: 'sonnet', effort: 'high', profile: 'balanced' }) });
+  assert.ok(r.ok, JSON.stringify(r));
+  const { flow, steps } = r.config;
+  assert.equal(steps.run_app.kind, 'shell');
+  assert.deepEqual(flow.steps.find((s) => s.id === 'run_app')?.produces, ['app_output']);
+  assert.ok(flow.steps.find((s) => s.id === 'review')?.requires.includes('app_output'));
+  const edges = flow.edges.filter((e) => e.from === 'run_app' || e.to === 'run_app').map((e) => `${e.from}>${e.to}:${e.condition}`);
+  assert.deepEqual(edges, ['check>run_app:on_pass', 'run_app>review:on_pass', 'run_app>implement:on_fail']);
 });
