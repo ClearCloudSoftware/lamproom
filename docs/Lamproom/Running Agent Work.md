@@ -80,7 +80,7 @@ Then it runs 16 checks, each through the function the runs or the Settings pages
 
 | Group | Check | What it probes |
 |---|---|---|
-| Core | `node`, `pnpm`, `git` | The version. Node below 22.18 fails, below 24 warns. pnpm warns when its major version isn't the pinned one. |
+| Core | `node`, `pnpm`, `git` | The version. Node below 22.18 fails, below 24 warns. pnpm warns when its major version isn't the pinned one. git below 2.38 warns: landing a workspace needs 2.38 or later. |
 | Core | `data` | The data folder exists and is writable, and `settings.json` and `projects.json` parse. |
 | Containers | `docker` | Docker is installed and its daemon answers; shows Docker's memory. |
 | Containers | `docker.image` | Each image a run would use exists: `lamproom:cli` (or `LAMPROOM_IMAGE`) and any image a flow's `sandbox:` names. |
@@ -872,7 +872,7 @@ The commands that suggest a next command quote a path with a space in single quo
 Checks that this machine has what your projects need: Docker, the agent CLIs and their logins, and the rest. It is the same check as the System status page.
 
 ```
-usage: lr-doctor [--json]
+usage: pnpm lr-doctor [--json]
 ```
 
 | Command | What it does | What it changes |

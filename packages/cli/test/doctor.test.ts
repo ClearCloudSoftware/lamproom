@@ -215,7 +215,7 @@ const flows = (needs: ('claude' | 'openrouter')[] = []) => {
   return dir;
 };
 const fakeProbes = (over: Partial<Probes> = {}): Probes => ({
-  version: async () => ({ ok: true, version: '1.2.3' }),
+  version: async (bin) => ({ ok: true, version: bin === 'git' ? '2.47.1' : '1.2.3' }),
   docker: async () => ({ up: true, memoryMb: 7800 }),
   image: async () => ({ created: '2026-11-16T10:00:00Z', sizeBytes: 2_110_000_000 }),
   gvisor: async () => true,
@@ -296,6 +296,16 @@ test('runDoctor: node below 22.18 fails, below 24 warns', async () => {
   assert.equal(await at('v22.10.0'), 'fail');
   assert.equal(await at('v22.20.0'), 'warn');
   assert.equal(await at('v24.11.1'), 'ok');
+});
+
+test('runDoctor: git below 2.38 warns, as landing a workspace needs it, and says what to install', async () => {
+  const at = async (v: string) => byId(await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: flows(), env: {}, probes: fakeProbes({ version: async (b) => ({ ok: true, version: b === 'git' ? v : '1.2.3' }) }) }), 'git');
+  const old = await at('2.37.4');
+  assert.deepEqual([old.status, old.detail, old.fix, old.version], ['warn', '2.37.4; landing a workspace needs git 2.38 or later', 'install git 2.38 or later', '2.37.4']);
+  assert.equal((await at('1.9.5')).status, 'warn');
+  for (const v of ['2.38.0', '2.39.5', '3.0']) assert.deepEqual([(await at(v)).status, (await at(v)).detail], ['ok', v], v);
+  const gone = byId(await runDoctor({ runner: 'terminal', dataDir: data(), flowsDir: flows(), env: {}, probes: fakeProbes({ version: async (b) => (b === 'git' ? { ok: false, missing: true, error: '' } : { ok: true, version: '1.2.3' }) }) }), 'git');
+  assert.deepEqual([gone.status, gone.detail, gone.fix], ['fail', 'not installed', 'install git']);
 });
 
 test('runDoctor: opencode ok when installed even without opencode auth', async () => {
@@ -418,11 +428,11 @@ test('doctorCli: exit 0 when ready, 1 on a fail, 2 on an unknown flag', async ()
   assert.equal((await run([], [pj('api', 'normal')], fakeProbes({ image: async () => null }))).code, 1);
   const bad = await run(['--nope'], []);
   assert.equal(bad.code, 2);
-  assert.match(bad.err, /usage: lr-doctor \[--json\]/);
+  assert.match(bad.err, /usage: pnpm lr-doctor \[--json\]/);
   assert.equal(bad.out, '');
   for (const args of [['--help'], ['-h'], ['--nope', '-h']]) {
     const help = await run(args, []);
-    assert.deepEqual([help.code, help.out, help.err], [0, 'usage: lr-doctor [--json]\n', ''], args.join(' ')); // help wins over any other error
+    assert.deepEqual([help.code, help.out, help.err], [0, 'usage: pnpm lr-doctor [--json]\n', ''], args.join(' ')); // help wins over any other error
   }
 });
 

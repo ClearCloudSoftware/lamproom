@@ -45,7 +45,7 @@ runs on your machine, over your repositories, for one developer.
 ### Prerequisites
 
 - [Node.js](https://nodejs.org) 24 and [pnpm](https://pnpm.io) 10
-- [git](https://git-scm.com), and the [GitHub CLI](https://cli.github.com) to clone projects
+- [git](https://git-scm.com) 2.38 or later, and the [GitHub CLI](https://cli.github.com) to clone projects
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code), signed in with `claude` (Lamproom uses your login, not
   an API key)
 - [Docker](https://www.docker.com), for Normal and Untrusted projects

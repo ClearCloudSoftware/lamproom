@@ -39,7 +39,8 @@ function checkLines(ch: Check, paint: (code: string, s: string) => string): stri
   return ch.fix && ch.status !== 'ok' ? [head, `${' '.repeat(4 + LABEL)}→ ${ch.fix}`] : [head];
 }
 
-const USAGE = 'usage: lr-doctor [--json]';
+// The kit's commands' form. lr-doctor is not on the kit: its `out` prints a control character as ?, which would spoil the table's colours.
+const USAGE = 'usage: pnpm lr-doctor [--json]';
 
 export async function doctorCli(
   args: string[],
