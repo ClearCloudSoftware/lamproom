@@ -478,19 +478,23 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
 
   // Forwards: a box reaches a port on this machine at the same number on the proxy.
   const own = new Set([config.connectPort, config.inboundPort, ...config.routes.map((r) => r.port)]);
-  const forwards = new Map<number, { server: net.Server; sockets: Set<Socket>; ready: Promise<void> }>();
+  const forwards = new Map<number, { server: net.Server; sockets: Set<Socket>; at: number; ready: Promise<void> }>();
+  /** The closes under way, by the port they free: until one is done, its port is still bound. */
+  const closing = new Map<number, Promise<void>>();
   const forward = async (port: number, at = port) => {
     if (own.has(at)) throw new Error(`egress proxy: ${at} is its own port`);
     const known = forwards.get(port);
     if (known) return known.ready;
     const sockets = new Set<Socket>();
     const server = net.createServer({ allowHalfOpen: true }, (s) => join(s, net.connect({ port, host: config.forwardHost, allowHalfOpen: true }), sockets, open));
-    const ready = listenOn(server, at, config.listenHost);
-    forwards.set(port, { server, sockets, ready });
+    // Recorded before the first await, so an unforward read next finds it and closes it. It listens once a close of the
+    // same port (an unforward read just before) is done: listening sooner fails with the port still bound.
+    const f = { server, sockets, at, ready: (closing.get(at) ?? Promise.resolve()).then(() => listenOn(server, at, config.listenHost)) };
+    forwards.set(port, f);
     try {
-      await ready;
+      await f.ready;
     } catch (e) {
-      forwards.delete(port);
+      if (forwards.get(port) === f) forwards.delete(port);
       throw e;
     }
   };
@@ -498,9 +502,13 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     const f = forwards.get(port);
     if (!f) return;
     forwards.delete(port);
-    await f.ready.catch(() => {});
-    for (const s of f.sockets) s.destroy();
-    await closeServer(f.server);
+    const done = f.ready.catch(() => {}).then(async () => {
+      for (const s of f.sockets) s.destroy();
+      await closeServer(f.server);
+    });
+    closing.set(f.at, done);
+    await done;
+    if (closing.get(f.at) === done) closing.delete(f.at);
   };
 
   const proxy: Proxy = {

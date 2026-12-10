@@ -28,7 +28,7 @@ The plan is `docs/superpowers/plans/2026-12-06-docker-egress-proxy.md`. The desi
 - **Inbound, on 9000.** A box on an internal network can't publish a port, so Lamproom reaches OpenCode's server in a box through the proxy: it sends `x-lamproom-token` and `x-lamproom-box: <box>:<port>` (`ExecHost.endpoint`).
 - **Docker sandboxes take an egress list.** `sandbox.egress` is allowed under `runtime: docker`, `[]` by default, and so are the project's accepted `networkHosts`, for Untrusted too. `sandbox.credentials` stays an error. `['*']` is gone from `dockerArgs`.
 - **A new warning.** A name in `sandbox.env` other than the two credentials goes into a box as it is, and `--check` and the start say so: `sandbox: <NAME> goes into agents' boxes as it is; the proxy keeps out only CLAUDE_CODE_OAUTH_TOKEN and OPENROUTER_API_KEY`. The old warning about open network access is removed.
-- **What a run shows.** `-- sandbox: proxy lr-proxy-<id>; egress <hosts, or "model APIs only">`, `-- sandbox: refused <host>: <why>` for each refusal, and `egress.jsonl` in the run folder with a line for each call and denial.
+- **What a run shows.** `-- sandbox: proxy lr-proxy-<id>; egress <hosts, or "model APIs only">`, `-- sandbox: refused <host>: <why>` for a refused tunnel or route call, and `egress.jsonl` in the run folder with a line for each of those and each model call. [[Egress Allowlist]] lists the answers that print no line, and what leaves none in `egress.jsonl`.
 - **Unchanged.** Shell (check) steps stay `--network none`, `runtime: opensandbox` is untouched, and Windows still runs no boxes.
 - **Text and docs.** The Normal tier's text on the settings pages now says what the proxy does. The notes that said Docker boxes were online now say what is built.
 

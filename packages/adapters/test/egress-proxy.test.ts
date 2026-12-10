@@ -794,6 +794,22 @@ test("forward reaches this machine's port and unforward closes it; the proxy's o
   for (const own of [proxyPort, inboundPort, routePorts.anthropic]) await assert.rejects(proxy.forward(own), /own port/);
 });
 
+test('a forward read right after an unforward of its port waits for that close, so it listens; an unforward still closes what it closes', NET, async (t) => {
+  const target = net.createServer((s) => s.on('error', () => {}).on('data', (d) => s.end(`host-ok ${d}`)));
+  const targetPort = await listen(target);
+  t.after(() => target.close());
+  const at = await freePort();
+  const outcome = (all: PromiseSettledResult<void>[]) => all.map((s) => (s.status === 'rejected' ? (s.reason as Error).message : s.status));
+  // A proxy that was silent reads these back to back: a late forward, the unforward that undoes it, and a step's new forward.
+  const opened = await Promise.allSettled([proxy.forward(targetPort, at), proxy.unforward(targetPort), proxy.forward(targetPort, at)]);
+  assert.deepEqual(outcome(opened), ['fulfilled', 'fulfilled', 'fulfilled']);
+  assert.equal(await roundTrip(at, 'hi'), 'host-ok hi');
+  // The same with an unforward last: whatever was waiting for a close is closed too.
+  const closed = await Promise.allSettled([proxy.unforward(targetPort), proxy.forward(targetPort, at), proxy.unforward(targetPort)]);
+  assert.deepEqual(outcome(closed), ['fulfilled', 'fulfilled', 'fulfilled']);
+  await assert.rejects(roundTrip(at, 'hi'), { code: 'ECONNREFUSED' });
+});
+
 test('inbound needs the token and a box of this run, and passes Authorization through', NET, async (t) => {
   const box = http.createServer((req, res) => res.end(JSON.stringify({ path: req.url, authorization: req.headers.authorization, lamproom: Object.keys(req.headers).filter((h) => h.startsWith('x-lamproom')) })));
   const boxPort = await listen(box);
