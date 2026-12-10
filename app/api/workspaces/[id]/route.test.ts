@@ -132,7 +132,7 @@ test('the pr action is refused for an Untrusted project: nothing is pushed and t
   const o = await prRepo('w2', { trust: 'trusted' });
   const ok = await post('w2', { ...ask, folder: o.repo });
   assert.equal(ok.status, 200, JSON.stringify(await ok.clone().json()));
-  assert.deepEqual(await ok.json(), { ok: true, url: PR, updated: false, notes: [] });
+  assert.deepEqual(await ok.json(), { ok: true, url: PR, updated: false, base: 'main', notes: [] }); // the base the pull request went into
   assert.equal(o.pushed(), 'refs/heads/lr/task-w2');
   const card = getTask(o.db, 'q', 's', o.key);
   assert.equal(card?.status, 'done');
