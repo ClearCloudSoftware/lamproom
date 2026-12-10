@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { ExecHost } from '@lamproom/core';
 import { endWithProcess } from './terminate.ts';
@@ -21,6 +21,30 @@ function shimArg(arg: string): string {
 const envGet = (env: NodeJS.ProcessEnv, key: string) => Object.entries(env).find(([k]) => k.toUpperCase() === key)?.[1] ?? '';
 // A relative PATH entry is the cwd's: a worktree's, which may hold a planted program.
 const absoluteDirs = (env: NodeJS.ProcessEnv) => envGet(env, 'PATH').split(';').map((d) => d.replace(/"/g, '')).filter((d) => path.win32.isAbsolute(d));
+// The same off Windows, where an empty entry is the cwd too.
+const posixDirs = (env: NodeJS.ProcessEnv) => (env.PATH ?? '').split(':').filter((d) => d.startsWith('/'));
+const runnable = (p: string) => {
+  try {
+    accessSync(p, constants.X_OK);
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * `env` with only PATH's absolute entries, off Windows: for a program Lamproom starts in a folder a box may write (a task
+ * worktree, or a repo a box works in). A relative entry (`.`, an empty one, `node_modules/.bin`) is looked up from the
+ * spawn's cwd, where it finds a program the box planted. Node looks a bare name up in the env's PATH, and the program's own
+ * children inherit it. With no absolute entry, no PATH: an empty one would be the cwd, and Node then looks in /usr/bin:/bin.
+ * Windows: unchanged, as isolation.ts refuses every non-Trusted run there, so no box writes a folder.
+ */
+export function absolutePath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  if (platform === 'win32' || env.PATH === undefined) return env;
+  const out: NodeJS.ProcessEnv = { ...env, PATH: posixDirs(env).join(':') };
+  if (!out.PATH) delete out.PATH;
+  return out;
+}
 
 /**
  * The `sh` that runs a shell step. Off Windows, `sh`. On Windows, Git for Windows' `sh.exe` as an absolute path (a bare
@@ -40,19 +64,25 @@ export function posixShell(platform: NodeJS.Platform = process.platform, env: No
 }
 
 /**
- * What to spawn for `command`. Off Windows, the input. On Windows, the first `.com`/`.exe`/`.bat`/`.cmd` on PATH ×
- * PATHEXT: an `.exe` as its path, and a `.cmd` or `.bat` (npm's shims) through the system's `cmd.exe` (`ComSpec`),
- * since Node refuses to spawn those without a shell. Not found: the input, so ENOENT stays ENOENT.
+ * What to spawn for `command`. Off Windows, a bare name as the path of the first runnable file of that name in PATH's
+ * absolute entries, so one a box planted where a relative entry finds it never runs. On Windows, the first
+ * `.com`/`.exe`/`.bat`/`.cmd` on PATH × PATHEXT: an `.exe` as its path, and a `.cmd` or `.bat` (npm's shims) through the
+ * system's `cmd.exe` (`ComSpec`), since Node refuses to spawn those without a shell. Not found: the input, so ENOENT stays ENOENT.
  */
 // ponytail: the shim's own path goes in quotes unescaped, so a folder on PATH named like %VAR% would expand; no real install has one
+// ponytail: a program in no absolute entry is spawned by name, so one only a relative entry holds still runs; Lamproom's own git
+// never relies on this (`absolutePath`), and an agent CLI that is not installed is a run that fails anyway
 export function hostCommand(
   command: string,
   args: string[],
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
-  isFile: (p: string) => boolean = existsSync,
+  isFile: (p: string) => boolean = platform === 'win32' ? existsSync : runnable,
 ): { command: string; args: string[]; windowsVerbatimArguments?: true } {
-  if (platform !== 'win32') return { command, args };
+  if (platform !== 'win32') {
+    const found = command.includes('/') ? undefined : posixDirs(env).map((d) => path.posix.join(d, command)).find(isFile);
+    return { command: found ?? command, args };
+  }
   const get = (key: string) => envGet(env, key);
   const exts = (get('PATHEXT') || RUNNABLE.join(';')).toLowerCase().split(';').filter((e) => RUNNABLE.includes(e));
   const dirs = /[\\/]/.test(command) ? [''] : absoluteDirs(env);

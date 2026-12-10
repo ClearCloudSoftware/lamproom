@@ -45,6 +45,17 @@ test('a project is a git repo: its top folder is stored, and a path that is not 
   assert.deepEqual(repoRoot(plain), { ok: false, status: 400, error: `${plain}: not in a git repository; run git init there first` });
 });
 
+test('naming a folder a box may have written runs the real git, not a `git` planted where a relative PATH entry finds it', { skip: process.platform === 'win32' && 'no box writes a folder on Windows' }, (t) => {
+  const r = repo();
+  const marker = join(r, 'PWNED');
+  writeFileSync(join(r, 'git'), `#!/bin/sh\ntouch '${marker}'\necho /tmp\necho /tmp/.git\n`, { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => void (process.env.PATH = saved));
+  process.env.PATH = `.:${saved}`;
+  assert.equal(value(repoRoot(r)), r);
+  assert.equal(existsSync(marker), false);
+});
+
 test('creating: the slug comes from the name, numbered past one in use; a repo or a slug already taken is a 409', () => {
   const data = temp();
   const lib = flows();

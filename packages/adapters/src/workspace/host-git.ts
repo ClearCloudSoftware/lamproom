@@ -9,6 +9,7 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { absolutePath } from '../exec/host.ts';
 
 export type GitDirs = { gitDir: string; workTree: string } | { error: string; noRepo?: true };
 
@@ -85,7 +86,12 @@ export function hostGitCommand(repoRoot: string, cwd: string, args: string[], en
   const subArgs = sub === 'status' || sub === 'diff' ? [sub, '--ignore-submodules=all', ...rest] : args;
   return {
     argv: ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', '-c', 'submodule.recurse=false', '-c', 'push.recurseSubmodules=no', ...subArgs],
-    env: { ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }, // the pinned dirs win over a caller's env
+    // The pinned dirs win over a caller's env. PATH keeps its absolute entries only, so neither git nor a program git starts
+    // by name is found where a box planted it in the folder.
+    // ponytail: F1 takes "resolve from PATH's absolute entries only", through the env: Node finds a bare `git` in the env's PATH,
+    // and the programs git itself starts (a filter a box's .gitattributes asks for, a credential helper, ssh, gpg) inherit it.
+    // An absolute git alone, or `-C <folder>`, would still let git find those in the folder, its cwd either way.
+    env: absolutePath({ ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }),
   };
 }
 

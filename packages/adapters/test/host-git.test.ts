@@ -263,6 +263,30 @@ test('hostGitAsync keeps every protection hostGit has: the pinned dirs, no hooks
   assert.throws(() => hostGitAsync(s.r, s.r, ['-c', 'x=y', 'status'], { timeoutMs: 1000 }), /start with the subcommand/);
 });
 
+test("with a relative PATH entry first, Lamproom's git is the real one, and a git or a filter program a box planted in the worktree never runs", { skip: process.platform === 'win32' && 'no box writes a folder on Windows: isolation.ts refuses every non-Trusted run there' }, async (t) => {
+  const s = setup(t);
+  // A `git` in the worktree and in its node_modules/.bin, and the program a filter names, each touching the marker.
+  mkdirSync(join(s.wt, 'node_modules', '.bin'), { recursive: true });
+  for (const f of [join(s.wt, 'git'), join(s.wt, 'node_modules', '.bin', 'git'), join(s.wt, 'node_modules', '.bin', 'xfilter')]) writeFileSync(f, `#!/bin/sh\ntouch '${s.marker}'\necho planted\n`, { mode: 0o755 });
+  // The person's config names a filter by bare name, as git-lfs's does; the box writes the .gitattributes that asks for it.
+  git(s.r, 'config', 'filter.x.clean', 'xfilter');
+  writeFileSync(join(s.wt, '.gitattributes'), '*.txt filter=x\n');
+  writeFileSync(join(s.wt, 'b.txt'), 'b\n');
+  const saved = process.env.PATH;
+  t.after(() => void (process.env.PATH = saved));
+  process.env.PATH = `node_modules/.bin:.::${saved}`;
+  // The payload is live: a bare git from the worktree, as Lamproom spawned it before, is the planted one.
+  assert.equal(spawnSync('git', ['version'], { cwd: s.wt, encoding: 'utf8' }).stdout.trim(), 'planted');
+  rmSync(s.marker);
+  const version = hostGit(s.r, s.wt, ['version']);
+  assert.ok(!('refused' in version) && version.stdout.startsWith('git version'), JSON.stringify(version));
+  const add = hostGit(s.r, s.wt, ['add', '-A']);
+  assert.ok(!('refused' in add) && add.status !== null, JSON.stringify(add));
+  const async = await hostGitAsync(s.r, s.wt, ['version'], { timeoutMs: 20_000 });
+  assert.ok(!('refused' in async) && async.stdout.startsWith('git version'), JSON.stringify(async));
+  assert.equal(existsSync(s.marker), false, 'a planted program ran');
+});
+
 test('hostGitAsync does not block, reports a non-zero exit as a status, and a timeout as an error that says so', { skip: process.platform === 'win32' && 'needs a POSIX shell' }, async (t) => {
   const s = setup(t);
   const bad = await hostGitAsync(s.r, s.r, ['rev-parse', '--verify', 'nope'], { timeoutMs: 20_000 });
