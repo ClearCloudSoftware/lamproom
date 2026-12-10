@@ -178,15 +178,20 @@ export function answersFromView(ask: PageAsk, values: ModalValues): { answers: A
   return Object.keys(errors).length ? { errors } : { answers };
 }
 
-export const answerText = (q: Question, v: AnswerValue | undefined): string => {
+export const answerText = (q: Question, v: AnswerValue | undefined) => {
   if (v == null) return 'skipped';
   const label = (x: string) => q.options?.find((o) => o.value === x)?.label ?? x;
   if (q.kind === 'yes_no') return v ? 'Yes' : 'No';
+  if (Array.isArray(v)) return v.map(label).join(', ');
+  return q.kind === 'single_select' ? label(String(v)) : String(v);
+};
+
+/** The answer as the repaint shows it: an answer file an agent wrote can hold an object whose toString throws, and a repaint that throws is tried again every pass. */
+const shownAnswer = (q: Question, v: AnswerValue | undefined) => {
   try {
-    if (Array.isArray(v)) return v.map(label).join(', ');
-    return q.kind === 'single_select' ? label(String(v)) : String(v);
+    return answerText(q, v);
   } catch {
-    return 'an answer that cannot be shown'; // an answer file an agent wrote can hold an object whose toString throws: the repaint must still go out
+    return 'an answer that cannot be shown';
   }
 };
 
@@ -201,7 +206,7 @@ export function closedMessage(a: { project: string; run: string; ask: PageAsk; b
       { type: 'header', text: pt(head, 150) },
       { type: 'context', elements: [where(a.project, a.run, a.ask)] },
       // A typed answer is never repainted, even from an old entry that holds one.
-      ...(hide ? [] : a.ask.questions.slice(0, MAX_SECTIONS).map((q) => ({ type: 'section', text: pt(answers && CHOICES.has(q.kind) ? `${q.prompt}: ${answerText(q, answers[q.id])}` : q.prompt) }))),
+      ...(hide ? [] : a.ask.questions.slice(0, MAX_SECTIONS).map((q) => ({ type: 'section', text: pt(answers && CHOICES.has(q.kind) ? `${q.prompt}: ${shownAnswer(q, answers[q.id])}` : q.prompt) }))),
     ],
   };
 }
