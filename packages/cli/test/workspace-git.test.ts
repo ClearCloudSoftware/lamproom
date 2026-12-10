@@ -1298,6 +1298,19 @@ test('Update on a task whose parent has not landed brings in the parent\'s new c
   assert.equal(readFileSync(join(s.at('b'), 'a2.txt'), 'utf8'), 'a2 fixed\n');
 });
 
+test("a tag named like the parent's branch, at a commit in the base, neither lands the parent nor moves where Update replays", async (t) => {
+  const s = await stack(t);
+  git(s.root, 'tag', 'lr/task-a', 'main'); // the bare name lr/task-a now means the tag
+  assert.deepEqual(s.landB(), { ok: false, error: "builds on lr/task-a, which hasn't landed; land it first" });
+  // rewritten: only a's reflog knows where b's own commits start, and replaying a's old commit would conflict
+  writeFileSync(join(s.at('a'), 'a1.txt'), 'a1 fixed\n');
+  git(s.at('a'), 'commit', '-qa', '--amend', '-m', 'a one fixed');
+  const u = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.ok(u.ok, JSON.stringify(u));
+  assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one\na one fixed', "onto a's branch, not the tag");
+  assert.equal(s.upstreamB(), 'refs/heads/lr/task-a', 'still on a');
+});
+
 // A person's `rebase.forkPoint=false` must not change what Update does.
 for (const forkPoint of [undefined, 'false']) {
   test(`a parent rewritten with a content change is followed, and one then squash-landed is left behind${forkPoint ? ` (rebase.forkPoint=${forkPoint})` : ''}`, async (t) => {

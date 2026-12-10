@@ -167,9 +167,10 @@ function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: 
     row.behind = behind || 0;
     const [sha, subject, when] = git(repo.root, 'log', '-1', '--format=%h%x1f%s%x1f%cr', branch).out.trim().split('\x1f');
     if (sha) row.lastCommit = { sha, subject, when };
-    const [up, track] = git(repo.root, 'for-each-ref', '--format=%(upstream:short)%00%(upstream:track)', `refs/heads/${branch}`).out.trim().split('\0');
-    if (up?.startsWith('lr/task-')) {
-      row.on = up;
+    // The upstream's full name: a tag called like the parent makes git shorten its branch to heads/lr/task-<id>.
+    const [up, track] = git(repo.root, 'for-each-ref', '--format=%(upstream)%00%(upstream:track)', `refs/heads/${branch}`).out.trim().split('\0');
+    if (up?.startsWith('refs/heads/lr/task-')) {
+      row.on = up.slice('refs/heads/'.length);
       if (track === '[gone]') row.onGone = true; // git keeps naming a deleted upstream
     }
   }
@@ -297,7 +298,7 @@ function landedIn(repo: Repo, branch: string): boolean {
   const [sha, tip] = git(repo.root, 'config', '--get', `branch.${branch}.lamproomLanded`).out.trim().split(' ');
   const hex = /^[0-9a-f]{40,64}$/;
   if (hex.test(sha) && hex.test(tip) && tip === git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).out.trim() && git(repo.root, 'merge-base', '--is-ancestor', sha, repo.base).ok) return true;
-  return addsNothing(repo, git(repo.root, 'merge-tree', '--write-tree', repo.base, branch));
+  return addsNothing(repo, git(repo.root, 'merge-tree', '--write-tree', repo.base, `refs/heads/${branch}`));
 }
 
 /** Whether a `merge-tree --write-tree` of the base and a branch left the base's tree as it is: the branch adds nothing to it. */
@@ -421,9 +422,10 @@ function rebase(repo: Repo, row: WorkspaceRow, args: string[] = [repo.base], ont
  */
 function ownStart(repo: Repo, row: WorkspaceRow, target: string): { sha: string } | { error: string } {
   const at = (...args: string[]) => gitIn(repo.root, row.path, ...args);
-  const fork = at('merge-base', '--fork-point', row.on!, 'HEAD');
+  const on = `refs/heads/${row.on}`; // a tag with the parent's name would win over the bare one
+  const fork = at('merge-base', '--fork-point', on, 'HEAD');
   if (fork.ok) return { sha: fork.out.trim() };
-  if (at('merge-base', '--is-ancestor', row.on!, 'HEAD').ok) return { sha: at('merge-base', row.on!, 'HEAD').out.trim() };
+  if (at('merge-base', '--is-ancestor', on, 'HEAD').ok) return { sha: at('merge-base', on, 'HEAD').out.trim() };
   const p = shown(row.path);
   // Onto the base, the task also leaves its landed parent's stack by hand: Update would refuse the same way before it got there.
   const off = target === repo.base ? ` && git -C ${p} branch --unset-upstream ${row.branch}` : '';
@@ -449,7 +451,7 @@ export function updateFromBase(input: string, id: string, runsDir: string, dataD
     // Where the task's own commits start above its parent. Not a bare `git rebase`: whether that follows a rewritten parent depends on the person's `rebase.forkPoint`.
     const target = parent === 'open' ? row.on! : repo.base;
     const from = ownStart(repo, row, target);
-    u = 'error' in from ? { ok: false, error: from.error } : rebase(repo, row, ['--onto', target, from.sha], target);
+    u = 'error' in from ? { ok: false, error: from.error } : rebase(repo, row, ['--onto', parent === 'open' ? `refs/heads/${row.on}` : repo.base, from.sha], target);
   } else u = rebase(repo, row);
   if (!u.ok) return u;
   if (parent === 'landed' || parent === 'gone') {
