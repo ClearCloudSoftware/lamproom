@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, SETTING_PAGES, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -134,4 +134,10 @@ test('the wizard keeps reading a done clone until its follow-up has said somethi
   assert.equal(clonePollMs(quiet, true), false); // the server forgot the job
   assert.deepEqual([clonePollMs(job('cloning', []), false), clonePollMs(undefined, false)], [500, 500]);
   assert.deepEqual([awaitingFollowUp(quiet), awaitingFollowUp(said), awaitingFollowUp(job('done', [])), awaitingFollowUp(job('cloning', [], true))], [true, false, false, false]);
+});
+
+test('the app-wide settings pages never talk about "this repo": there is no repo there', () => {
+  const sandbox = SETTING_PAGES.find((x) => x.id === 'sandbox')!;
+  assert.match(sandbox.intro, /this repo/); // a project's own page keeps its wording
+  assert.doesNotMatch(sandbox.appIntro ?? sandbox.intro, /this repo/);
 });

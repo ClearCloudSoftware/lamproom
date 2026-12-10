@@ -259,3 +259,5 @@ When the analysis or a knowledge build cannot start, the clone log and the sched
 The project page's Analysis card no longer says "starts on its own" while a knowledge build runs; only the wizard's done card, which knows its box was ticked, says it. After an unticked clone, or a later Rebuild, nothing promises an analysis that does not come.
 
 The wizard's done card shows the Analyse button (greyed until it can be used) as soon as the clone is done, so "Press Analyse below" never points at nothing.
+
+The app-wide Sandbox settings page now says "How far you trust the projects that inherit this decides how their steps are boxed in." instead of talking about "this repo", where there is no repo; a project's own Sandbox page keeps its wording.

@@ -8,11 +8,11 @@ import { type AppSettings, budgetText, freeAnalystModel, type From, gvisorWarnin
 
 export type PageId = 'overview' | 'sandbox' | 'network' | 'budget' | 'escalation' | 'memory' | 'knowledge' | 'draft';
 /** `key`: the setting the page's override switch sets; `errs`: the fields whose errors belong to it. */
-export interface SettingPageDef { id: PageId; title: string; key?: SettingKey; errs?: Field[]; intro: string }
+export interface SettingPageDef { id: PageId; title: string; key?: SettingKey; errs?: Field[]; intro: string; appIntro?: string }
 
 export const SETTING_PAGES: SettingPageDef[] = [
-  { id: 'overview', title: 'Overview', intro: 'What the repository decides, and every setting at a glance. Pick one to change it.' },
-  { id: 'sandbox', title: 'Sandbox', key: 'trust', errs: ['memMb', 'cpus'], intro: 'How far you trust this repo decides how its steps are boxed in.' },
+  { id: 'overview', title: 'Overview', intro: 'What the repository decides, and every setting at a glance. Pick one to change it.', appIntro: 'What every project inherits until its type or the project itself sets otherwise.' },
+  { id: 'sandbox', title: 'Sandbox', key: 'trust', errs: ['memMb', 'cpus'], intro: 'How far you trust this repo decides how its steps are boxed in.', appIntro: 'How far you trust the projects that inherit this decides how their steps are boxed in.' },
   { id: 'network', title: 'Network', intro: 'What the sandbox may reach. Nothing else gets out.' },
   { id: 'budget', title: 'Budget', key: 'budget', errs: ['cap', 'alertAt'], intro: 'A ceiling on what the whole project spends, over every flow and run.' },
   { id: 'escalation', title: 'Escalation', key: 'escalation', errs: ['channel', 'nudge'], intro: 'Where and how soon a question nobody answered in Lamproom is posted to chat.' },

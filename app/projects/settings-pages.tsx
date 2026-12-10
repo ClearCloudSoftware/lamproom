@@ -318,7 +318,7 @@ export function SettingsPanel({ page, onPage, ...p }: PageProps & { page: PageId
       <div className="grid min-w-0 content-start gap-2">
         <div>
           <h3 className="m-0 font-sans text-[15px] font-semibold">{def.title}</h3>
-          <p className="m-0 font-sans text-xs text-[var(--ink-2)]">{p.mode === 'app' && def.id === 'overview' ? 'What every project inherits until its type or the project itself sets otherwise.' : def.intro}</p>
+          <p className="m-0 font-sans text-xs text-[var(--ink-2)]">{p.mode === 'app' ? (def.appIntro ?? def.intro) : def.intro}</p>
         </div>
         <SettingPage page={page} onPage={onPage} {...p} />
       </div>
