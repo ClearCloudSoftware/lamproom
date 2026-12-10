@@ -311,7 +311,7 @@ function artifactFiles(dir: string): { name: string; file: string; at: Stats }[]
  * copy. The same files the page lists: an agent wrote them, so a link is skipped, never followed. Nothing is written through
  * a link either: a linked `<runDir>/artifacts` is refused (a throw), and a link in it is replaced.
  */
-export function keepArtifacts(artifactsDir: string, runDir: string): void {
+export function keepArtifacts(artifactsDir: string, runDir: string, stamp: typeof lutimesSync = lutimesSync): void {
   const files = artifactFiles(artifactsDir);
   if (!files?.length) return;
   const kept = join(runDir, 'artifacts');
@@ -334,7 +334,11 @@ export function keepArtifacts(artifactsDir: string, runDir: string): void {
       if (!at.isFile()) continue; // now a FIFO or a folder
       const copy = join(kept, f.name);
       writeFresh(copy, readFileSync(fd));
-      lutimesSync(copy, at.atime, at.mtime); // the Artifacts page sorts on the time it was changed, not on when it was kept
+      try {
+        stamp(copy, at.atime, at.mtime); // the Artifacts page sorts on the time it was changed, not on when it was kept
+      } catch {
+        /* a time is cosmetic: a filesystem that refuses it (EPERM, ENOSYS) never stops the copies */
+      }
     } finally {
       closeSync(fd);
     }

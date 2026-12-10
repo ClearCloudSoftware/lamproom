@@ -369,6 +369,22 @@ test("keepArtifacts keeps each file's modified time, and drops a kept file the a
   assert.deepEqual(readdirSync(join(runDir, 'artifacts')).sort(), ['notes.txt', 'plan.md']);
 });
 
+test('a time that cannot be set never stops the copies, or the cleanup of a deleted file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-stamp-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  mkdirSync(live);
+  mkdirSync(join(runDir, 'artifacts'), { recursive: true });
+  writeFileSync(join(live, 'a.md'), '# A');
+  writeFileSync(join(live, 'b.md'), '# B');
+  writeFileSync(join(runDir, 'artifacts', 'gone.md'), '# deleted by the agent');
+  keepArtifacts(live, runDir, () => {
+    throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  });
+  assert.deepEqual(readdirSync(join(runDir, 'artifacts')).sort(), ['a.md', 'b.md']);
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'b.md'), 'utf8'), '# B');
+});
+
 test('keepArtifacts never writes through a link in the run folder: a linked artifacts folder is refused, and a link in it is replaced, its target untouched', () => {
   const root = mkdtempSync(join(tmpdir(), 'lr-keep-link-'));
   const live = join(root, 'live');
