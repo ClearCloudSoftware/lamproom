@@ -1028,7 +1028,7 @@ const BOX_SECONDS = 86_400;
 /**
  * Each step's box: the folder (its cwd) and the artifacts read-write, `mounts` read-only; only agents go online.
  * The git dir of the project's repo at `repoPath` (its worktrees' too) is mounted read-only over the folder:
- * Lamproom's own git calls on this machine use only it (`hostGit`), and would run a hook or `core.fsmonitor` a box
+ * Lamproom's own git calls on this machine use only it (`hostGit`), and would run a `core.fsmonitor` a box
  * wrote there. Flows commit on the host (workspace-git.ts), never in a box. `maps`: a task worktree's run also reads the
  * base repo's maps folder, read-only (the worktree is a folder of its own, outside it).
  * Lamproom's data folder (`dataDir`) and the runs folder (`runsDir`) are hidden from every box, wherever the cwd or a mount
