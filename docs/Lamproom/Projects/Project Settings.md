@@ -68,11 +68,12 @@ app:
 - `command` starts the app. It must serve on `$PORT`: Lamproom picks a free port and sets `PORT` before it runs the command. Vite ignores `PORT`, so pass `--port $PORT` as above.
 - `paths` are the pages to fetch. They default to `["/"]`. Each starts with `/` (not `//`), and you can list up to 20.
 - The check waits up to 120 seconds for the app to answer, then fetches each page, with up to 60 seconds for each.
-- It fails when the app never answers or stops first, or when any page answers with status 400 or more. A redirect inside the app is followed, up to 5 times. A redirect to another site is reported and not followed.
-- It prints a table (path, status, milliseconds, page title) and the app's last 80 lines of output, then stops the app.
+- It fails when the app never answers or stops first, or when any page answers with status 400 or more. A redirect inside the app is followed, up to 5 times; a sixth fails the check. A redirect to another site is reported and not followed.
+- It stops the app, then prints a table (path, status, milliseconds, page title) and the app's last 80 lines of output.
+- The app never outlives the check: when the check is stopped, even killed, the app and what it started end within about a second or two (on Windows, only when the check is stopped, not killed).
 - The check makes no request outside the app. It runs as the `command` does, so the command has the same power as `check_command`.
 
-A flow step that runs the check comes with the flow work. Until then you can run it by hand: `node packages/cli/src/app-check.ts '{"command":"pnpm dev --port $PORT","paths":["/"]}'`.
+A flow step that runs the check comes with the flow work. Until then you can run it by hand from the project's folder: `node <Lamproom>/packages/cli/src/app-check.ts '{"command":"pnpm dev --port $PORT","paths":["/"]}'`, where `<Lamproom>` is the folder Lamproom is in. The command runs in that folder.
 
 ## App settings a project does not override
 

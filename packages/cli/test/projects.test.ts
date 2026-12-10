@@ -624,4 +624,6 @@ test('.lamproom.yaml app: command and paths, paths default to /, and a path that
   assert.equal(accepted('app:\n  command: ""\n'), false);
   assert.equal(accepted(`app:\n  command: ${'x'.repeat(2001)}\n`), false);
   assert.equal(accepted('app:\n  command: x\n  port: 3000\n'), false); // strict: no other key
+  assert.equal(accepted('app:\n  command: "a\\0b"\n'), false); // a NUL makes the spawn throw
+  assert.equal(accepted('app:\n  command: |\n    pnpm install\n    pnpm dev --port $PORT\n'), true); // a script may have lines
 });

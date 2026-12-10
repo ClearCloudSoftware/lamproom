@@ -4,10 +4,12 @@
  * Exit 0 when every page answers below 400; 1 when the app never answers, stops first, or a page fails; 2 for a bad argument.
  *
  * It runs inside a sandbox box from a read-only mount of Lamproom's code, with no install and nothing built, so it
- * imports Node's built-ins and `terminate` by file path (that file imports only built-ins), never a package.
+ * imports Node's built-ins and two adapters files by path (they import only built-ins at run time; their one package
+ * import is `import type`, which Node erases), never a package.
  */
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { posixShell } from '../../adapters/src/exec/host.ts';
 import { killTree, terminate } from '../../adapters/src/exec/terminate.ts';
 
 /** The report's size limit: `OUTPUT_TAIL` in flow-exec.ts, which a step's output is cut to (that file pulls in packages, so it is not imported). */
@@ -17,6 +19,8 @@ const MAX_REDIRECTS = 5;
 const TITLE_CHARS = 200;
 const BODY_CHARS = 200_000;
 const GRACE_MS = 5000;
+/** The grace when a signal stops the check: under flow-exec's 2 s between its SIGTERM and SIGKILL of the step, so the app is gone before that. */
+const SIGNAL_GRACE_MS = 1000;
 /** The waits; `LAMPROOM_APP_CHECK_TEST_TIMES` (JSON, set only by tests) shortens them. */
 const TIMES = { waitMs: 120_000, pathMs: 60_000, pollMs: 1000, ...(process.env.LAMPROOM_APP_CHECK_TEST_TIMES ? JSON.parse(process.env.LAMPROOM_APP_CHECK_TEST_TIMES) : {}) };
 
@@ -100,6 +104,7 @@ function parseApp(arg: string | undefined): { command: string; paths: string[] }
   }
   const { command, paths = ['/'] } = app ?? {};
   if (typeof command !== 'string' || !command.trim()) return usage('"command" is missing');
+  if (command.includes('\0')) return usage('"command" holds a NUL character');
   if (!Array.isArray(paths) || paths.length > 20 || paths.some((p) => typeof p !== 'string')) return usage('"paths" is not a list of at most 20 paths');
   return { command, paths };
 }
@@ -107,11 +112,26 @@ function parseApp(arg: string | undefined): { command: string; paths: string[] }
 async function main() {
   const app = parseApp(process.argv[2]);
   const win = process.platform === 'win32';
+  const shell = posixShell(); // on Windows Git's sh.exe by absolute path: a bare name would be looked up in the cwd first
+  if (!shell) {
+    console.log('App check: FAILED\n\nfailed: could not start the app: sh was not found (on Windows it comes with Git for Windows)');
+    process.exit(1);
+  }
   const port = await freePort();
   const origin = `http://localhost:${port}`;
 
   // The app leads its own process group (Windows has none: `terminate` takes the tree there), so ending it ends what it started.
-  const child = spawn('sh', ['-c', app.command], { env: { ...process.env, PORT: String(port) }, detached: !win, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  // Off Windows a watchdog in that group ends it too, within a second, when this process is gone without having stopped
+  // it (SIGKILL, a crash, the host's crash recovery): the group is a session of its own, out of reach of whoever stopped us.
+  // The command goes through the environment, so no quoting reaches it. Its stdio is /dev/null: it holds no pipe of the step.
+  const watchdog = `( while kill -0 ${process.pid} 2>/dev/null; do sleep 1; done; kill -KILL 0 ) </dev/null >/dev/null 2>&1 & exec sh -c "$LAMPROOM_APP_COMMAND"`;
+  // ponytail: no watchdog on Windows (no groups, no `kill -0`); there a killed check leaves the app running
+  const child = spawn(shell, ['-c', win ? app.command : watchdog], {
+    env: { ...process.env, PORT: String(port), LAMPROOM_APP_COMMAND: app.command },
+    detached: !win,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
   let output = '';
   const take = (d: Buffer) => (output = (output + d.toString()).slice(-4 * OUTPUT_TAIL));
   child.stdout.on('data', take);
@@ -128,20 +148,24 @@ async function main() {
   });
 
   let stopping: Promise<void> | undefined;
-  const stop = () =>
+  let swept = false;
+  const stop = (graceMs = GRACE_MS) =>
     (stopping ??= (async () => {
       if (!child.pid) return;
-      terminate(child, GRACE_MS, !win);
-      await Promise.race([exited, sleep(GRACE_MS + 1000)]);
+      terminate(child, graceMs, !win);
+      await Promise.race([exited, sleep(graceMs + 300)]);
+      // ponytail: once the group is empty its number can go to a new process that leads a group of its own (a window of
+      // microseconds after the SIGTERM, up to the 200 ms wait of a failed start); this signals it. Nothing here owns the number longer.
       killTree(child.pid, 'SIGKILL', true); // what the app left running in its group, once it has had its SIGTERM
+      swept = true;
       child.stdout.destroy();
       child.stderr.destroy();
     })());
-  process.on('exit', () => child.pid && !stopping && killTree(child.pid, 'SIGKILL', true));
+  process.on('exit', () => child.pid && !swept && killTree(child.pid, 'SIGKILL', true));
   for (const sig of ['SIGINT', 'SIGTERM'] as const)
     process.on(sig, () => {
       console.error(`app-check: ${sig}, stopping the app`);
-      void stop().then(() => process.exit(1));
+      void stop(SIGNAL_GRACE_MS).then(() => process.exit(1));
     });
 
   const failures: string[] = [];
@@ -174,10 +198,21 @@ async function main() {
   ]
     .join('\n')
     .slice(0, OUTPUT_TAIL - 400);
-  const lines = clean(output).split(/\r?\n/).filter((l, i, all) => l || i < all.length - 1).slice(-OUTPUT_LINES);
-  const tail = lines.map((l) => `    ${l}`).join('\n').slice(-(OUTPUT_TAIL - head.length - 100));
-  console.log(`${head}\n\nThe app's output (last ${lines.length} lines):\n${tail}`);
+  // A terminal shows what a carriage return redraws, not what it overwrote; each line is cleaned after the split.
+  const lines = output
+    .split('\n')
+    .map((l) => clean(l.replace(/\r+$/, '').split('\r').pop() ?? ''))
+    .filter((l, i, all) => l || i < all.length - 1)
+    .slice(-OUTPUT_LINES);
+  // Whole lines from the end, each cut at 500 characters, while they fit: a cut line would lose its indent, and with it the code block.
+  let room = OUTPUT_TAIL - head.length - 100;
+  const kept: string[] = [];
+  for (const l of lines.reverse().map((l) => `    ${l.slice(0, 500)}`)) {
+    if ((room -= l.length + 1) < 0) break;
+    kept.unshift(l);
+  }
+  console.log(`${head}\n\nThe app's output (last ${kept.length} lines):\n\n${kept.join('\n')}`); // the blank line makes the indented lines a code block, whatever they say
   process.exit(failures.length ? 1 : 0);
 }
 
-if (import.meta.main) await main();
+await main();

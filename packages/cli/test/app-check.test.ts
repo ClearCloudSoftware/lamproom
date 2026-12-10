@@ -5,20 +5,23 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { createServer, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { OUTPUT_TAIL } from '../src/flow-exec.ts';
 
 const APP_CHECK = join(import.meta.dirname, '../src/app-check.ts');
-const OUTPUT_TAIL = 20_000; // flow-exec.ts's; app-check cannot import it
 const sh = process.platform === 'win32' ? { skip: 'the check runs the app with sh, which Windows has only with Git' } : {};
 
 /** The test app: a node server on $PORT that writes its pid and port to files in its folder, and answers by path. */
 const SERVER = `
 const http = require('node:http');
 const fs = require('node:fs');
+if (process.env.IGNORE_TERM) process.on('SIGTERM', () => {});
+if (process.env.BIG) for (let i = 0; i < 200; i++) console.log('line ' + i + ' ' + 'x'.repeat(400));
 const s = http.createServer((q, r) => {
   console.log('GET ' + q.url);
   const html = (code, body, h = {}) => { r.writeHead(code, { 'content-type': 'text/html', ...h }); r.end(body); };
   if (q.url === '/boom') return html(500, '<title>broken</title>');
   if (q.url === '/hang') return;
+  if (q.url === '/crash') process.exit(1);
   if (q.url === '/out') return html(302, '', { location: 'http://example.invalid/' });
   if (q.url === '/in') return html(302, '', { location: '/about' });
   if (q.url === '/loop') return html(302, '', { location: '/loop' });
@@ -32,6 +35,18 @@ s.listen(process.env.PORT, () => {
   console.log('listening on ' + process.env.PORT);
 });
 `;
+
+/** Kills what a test's app or straggler left (their pids are in files), then removes the folder: a failed test leaves nothing running. */
+function cleanup(dir: string) {
+  for (const file of ['pid', 'straggler']) {
+    try {
+      process.kill(Number(readFileSync(join(dir, file), 'utf8')), 'SIGKILL');
+    } catch {
+      // no such file, or already gone
+    }
+  }
+  rmSync(dir, { recursive: true, force: true });
+}
 
 function folder() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lr-app-check-')));
@@ -58,7 +73,7 @@ const canListen = (port: number) =>
   new Promise<boolean>((resolve) => {
     const s = createServer();
     s.once('error', () => resolve(false));
-    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+    s.listen(port, () => s.close(() => resolve(true))); // no host: the app may hold [::]:port while 127.0.0.1:port looks free
   });
 const answers = (port: number) =>
   new Promise<boolean>((resolve) => {
@@ -74,9 +89,9 @@ const alive = (pid: number) => {
     return false;
   }
 };
-/** Resolves once `ok()` holds; fails after 10 s. */
-async function until(ok: () => boolean | Promise<boolean>, what: string) {
-  for (let i = 0; i < 200; i++) {
+/** Resolves once `ok()` holds; fails after `ms`. */
+async function until(ok: () => boolean | Promise<boolean>, what: string, ms = 10_000) {
+  for (let i = 0; i < ms / 50; i++) {
     if (await ok()) return;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -99,7 +114,7 @@ test('the check starts the app, fetches its pages, reports a table and the outpu
     assert.equal(await canListen(port), true);
     assert.equal(alive(Number(readFileSync(join(dir, 'pid'), 'utf8'))), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });
 
@@ -111,7 +126,7 @@ test('a path that answers 500 fails the check and is named', sh, async () => {
     assert.match(out, /^\| \/boom \| 500 \| \d+ \| broken \|$/m);
     assert.match(out, /failed: \/boom answered 500/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });
 
@@ -124,7 +139,7 @@ test('a command that exits at once fails with "stopped before it answered" and i
     assert.match(out, /starting up/);
     assert.match(out, /no such module/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });
 
@@ -136,7 +151,7 @@ test('an app that never answers fails after the wait, and is stopped', sh, async
     assert.match(out, /did not answer on port \d+ within/);
     await until(() => !alive(Number(readFileSync(join(dir, 'pid'), 'utf8'))), 'the app to stop');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });
 
@@ -147,7 +162,7 @@ test('a page that never answers fails on its own timeout', sh, async () => {
     assert.equal(code, 1);
     assert.match(out, /^\| \/hang \| error \| \d+ \| .*timed out/m);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });
 
@@ -162,7 +177,7 @@ test('a redirect out of the app is reported, not followed; a loop inside it fail
     assert.equal(loop.code, 1);
     assert.match(loop.out, /\| \/loop \| error \| \d+ \| more than 5 redirects \|/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });
 
@@ -177,7 +192,7 @@ test('a title is data: control characters go, | and newlines are escaped, and it
     assert.equal(title.length, 200 + 1); // 200 characters, and the backslash before the |
     assert.doesNotMatch(out, /\u0007/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });
 
@@ -186,40 +201,142 @@ test('a path that would leave the app is refused before anything is fetched', sh
   try {
     const { code, out } = await appCheck(dir, { command: 'node server.js', paths: ['//example.invalid/x', '/\\example.invalid'] }).done;
     assert.equal(code, 1);
-    assert.match(out, /\| error \| \d+ \| outside the app, not fetched \|/);
+    const [first, second] = rows(out);
+    assert.match(first, /^\| \/\/example\.invalid\/x \| error \| \d+ \| outside the app, not fetched \|$/);
+    assert.match(second, /^\| \/\\example\.invalid \| error \| \d+ \| outside the app, not fetched \|$/);
+    assert.equal(rows(out).length, 2);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });
 
-test('SIGTERM to the check ends the app, whatever the command left running, and frees the port', sh, async () => {
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  test(`${signal} to the check ends the app, whatever the command left running, and frees the port`, sh, async () => {
+    const dir = folder();
+    try {
+      // `; true` keeps sh around as the parent of node, so the app is a grandchild of the check
+      const { child, done } = appCheck(dir, { command: 'node server.js; true', paths: ['/hang'] }, { pathMs: 20_000 });
+      await until(() => existsSync(join(dir, 'port')), 'the app to start');
+      const port = Number(readFileSync(join(dir, 'port'), 'utf8'));
+      const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+      await until(async () => (await answers(port)) && alive(pid), 'the app to answer');
+      child.kill(signal);
+      const { code } = await done;
+      assert.notEqual(code, 0);
+      await until(() => !alive(pid), 'the app process to be gone');
+      assert.equal(await canListen(port), true);
+    } finally {
+      cleanup(dir);
+    }
+  });
+}
+
+/** Starts the check on an app that hangs a page, and waits until the app answers. */
+async function runningApp(dir: string, command: string) {
+  const run = appCheck(dir, { command, paths: ['/hang'] }, { pathMs: 20_000 });
+  await until(() => existsSync(join(dir, 'port')), 'the app to start');
+  const port = Number(readFileSync(join(dir, 'port'), 'utf8'));
+  const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+  await until(async () => (await answers(port)) && alive(pid), 'the app to answer');
+  return { ...run, port, pid };
+}
+
+test('an app that ignores SIGTERM is gone within 3 s, even when the check is then SIGKILLed after 2 s, as flow-exec does', sh, async () => {
   const dir = folder();
   try {
-    // `; true` keeps sh around as the parent of node, so the app is a grandchild of the check
-    const { child, done } = appCheck(dir, { command: 'node server.js; true', paths: ['/hang'] }, { pathMs: 20_000 });
-    await until(() => existsSync(join(dir, 'port')), 'the app to start');
-    const port = Number(readFileSync(join(dir, 'port'), 'utf8'));
-    const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
-    await until(async () => (await answers(port)) && alive(pid), 'the app to answer');
+    const { child, done, port, pid } = await runningApp(dir, 'IGNORE_TERM=1 node server.js; true');
+    const started = Date.now();
     child.kill('SIGTERM');
-    const { code } = await done;
-    assert.notEqual(code, 0);
-    await until(() => !alive(pid), 'the app process to be gone');
+    setTimeout(() => child.kill('SIGKILL'), 2000).unref(); // flow-exec's SIGKILL: only the check is in its group
+    await done;
+    await until(() => !alive(pid), 'the app to be gone', 3000 - (Date.now() - started));
+    assert.ok(Date.now() - started < 3500, String(Date.now() - started));
     assert.equal(await canListen(port), true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
+});
+
+test('SIGKILL to the check straight away: the watchdog ends the app group within about 3 s', sh, async () => {
+  const dir = folder();
+  try {
+    const { child, done, port, pid } = await runningApp(dir, 'IGNORE_TERM=1 node server.js; true');
+    const started = Date.now();
+    child.kill('SIGKILL');
+    await done;
+    await until(() => !alive(pid), 'the watchdog to end the app', 3000);
+    assert.ok(Date.now() - started < 3500, String(Date.now() - started));
+    assert.equal(await canListen(port), true);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('what the command leaves running in its group after it exits is killed', sh, async () => {
+  const dir = folder();
+  try {
+    const { code, out } = await appCheck(dir, { command: 'sleep 30 & echo $! > straggler; exit 0' }).done;
+    assert.equal(code, 1);
+    assert.match(out, /stopped before it answered \(exit code 0\)/);
+    await until(() => !alive(Number(readFileSync(join(dir, 'straggler'), 'utf8'))), 'the straggler to be gone as the check ends, not later by the watchdog', 300);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('an app that dies on a page fails the check and leaves nothing running', sh, async () => {
+  const dir = folder();
+  try {
+    const { code, out } = await appCheck(dir, { command: 'node server.js', paths: ['/', '/crash'] }).done;
+    assert.equal(code, 1);
+    assert.match(out, /^\| \/crash \| error \|/m);
+    assert.equal(await canListen(Number(readFileSync(join(dir, 'port'), 'utf8'))), true);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('a big output and twenty long paths still give a report under OUTPUT_TAIL, with the app output after a blank line', sh, async () => {
+  const dir = folder();
+  try {
+    const paths = Array.from({ length: 20 }, (_, i) => `/${'p'.repeat(150)}${i}`);
+    const { code, out } = await appCheck(dir, { command: 'BIG=1 node server.js', paths }).done;
+    assert.equal(code, 0);
+    assert.ok(out.length > 10_000 && out.length <= OUTPUT_TAIL, String(out.length)); // a real cut, not a small report
+    assert.match(out, /The app's output \(last \d+ lines\):\n\n    /); // indented only after a blank line: a code block, not a paragraph
+    assert.match(out, /line 199 /);
+    assert.equal(rows(out).length, 20);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('carriage returns: CRLF ends a line, and a redraw shows only its last version; nothing becomes ?', sh, async () => {
+  const dir = folder();
+  try {
+    const { code, out } = await appCheck(dir, { command: "printf 'one\\r\\nspin 1\\rspin 2\\rdone\\n'; node server.js" }).done;
+    assert.equal(code, 0, out);
+    assert.match(out, /^ {4}one$/m);
+    assert.match(out, /^ {4}done$/m);
+    assert.doesNotMatch(out, /spin|\?/);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("app-check's OUTPUT_TAIL is flow-exec's", () => {
+  assert.equal(Number(/const OUTPUT_TAIL = ([\d_]+)/.exec(readFileSync(APP_CHECK, 'utf8'))?.[1].replaceAll('_', '')), OUTPUT_TAIL);
 });
 
 test('a bad argument is a plain message and exit code 2', async () => {
   const dir = folder();
   try {
-    for (const bad of [{ paths: ['/'] }, { command: '' }, { command: 'x', paths: 'no' }]) {
+    for (const bad of [{ paths: ['/'] }, { command: '' }, { command: 'x', paths: 'no' }, { command: 'a\0b' }]) {
       const r = await appCheck(dir, bad).done;
       assert.equal(r.code, 2);
       assert.match(r.err, /app-check: /);
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup(dir);
   }
 });

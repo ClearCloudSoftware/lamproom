@@ -21,7 +21,8 @@ export interface ProjectSettings { limits: Limits; checkCommand?: string; app?: 
 const PATH_ERROR = 'a path on the app: starts with / (not // or a backslash), no control characters, at most 200 characters';
 const AppSchema = z
   .object({
-    command: z.string().trim().min(1).max(2000),
+    // NUL only: a newline or tab is a fine part of a shell script, but a NUL makes the spawn throw
+    command: z.string().trim().min(1).max(2000).refine((c) => !c.includes('\0'), { error: 'a command with no NUL character' }),
     paths: z
       .array(z.string().max(200, { error: PATH_ERROR }).regex(/^\/(?![\/\\])[^\x00-\x1f\x7f\\]*$/, { error: PATH_ERROR }))
       .min(1)
