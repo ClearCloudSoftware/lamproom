@@ -59,14 +59,14 @@ Two things to do in Atlassian's developer console, for Lamproom's Atlassian app 
 
 ### 23. A fence around Trusted agents on macOS
 
-A Trusted project's agents run on your Mac as you. So an agent can answer Lamproom's questions in your place: it can write the answer file, call the answer page with Lamproom's key, or run `lr-runs answer`. Nothing can tell its answer from yours. [[#Isolation enforcement]] lists all six ways in.
+On 2026-12-09 you said yes to "answers only through Lamproom". **That yes wasn't built.** The plan was an answer broker: one Lamproom process that takes every answer, so nothing else can give one. Here is why it was dropped. A Normal project's agents run in a Docker box, and a box already can't answer for you. A Trusted project's agents run on your Mac as you, so an agent can answer Lamproom's questions in your place: it can write the answer file, call the answer page with Lamproom's key, or run `lr-runs answer`. Nothing can tell its answer from yours. [[#Isolation enforcement]] lists all six ways in, and a broker would have closed only one of them (ruling 36 in [[#Deferred answers review]]).
 
-macOS has a built-in fence, `sandbox-exec`. Lamproom could start every Trusted agent inside one that lets it work on the project, but not write Lamproom's runs folder or read Lamproom's key. That is the one way to stop a Trusted agent answering for you. A Normal project doesn't need it: its agents already run in a Docker box.
+macOS has a built-in fence, `sandbox-exec`. Lamproom could start every Trusted agent inside one that lets it work on the project, but not write Lamproom's runs folder or read Lamproom's key. That is the way left to "answers only through Lamproom" for Trusted runs: the one way to stop a Trusted agent answering for you. A Normal project doesn't need it.
 
 - **a.** Build the fence. It is a medium-sized job. The cost: tools that put themselves in a sandbox can break inside it, and Claude Code's own sandbox may be one of them. And Windows has nothing like it, so Trusted projects there stay open.
-- **b.** Not now. Trusted stays "trusted means trusted", as you picked for question 2 on 2026-12-09, and the docs say so.
+- **b.** Not now. Trusted stays "trusted means trusted", as you picked for question 2 on 2026-12-09, and the docs say so. The cost: your yes stays unbuilt for Trusted projects, whose agents can still answer for you.
 
-**Claude's pick: b.** A project you don't trust that far can be Normal, which boxes its agents on a Mac today. The fence is worth building once you run Trusted projects you only half trust.
+**Claude's pick: b.** A project you don't trust that far can be Normal, which boxes its agents on a Mac today, so its answers already come only through Lamproom. The fence is worth building once you run Trusted projects you only half trust.
 
 ### 24. Files a check or app step leaves behind
 
@@ -99,7 +99,7 @@ On 2026-12-09 you said "later" to these. Nothing to answer: each waits until you
 - **Artifacts page:** a diff when you compare two versions, a filter by type, and Mermaid diagrams ([[#Artifacts page]] items 2 to 4).
 - **Skills library:** install from a branch, tag or subfolder URL, and let one step use a second plugin ([[#Skills library]] items 2 and 5).
 - **Discard a run:** throw away one parked run by its id ([[#Run engine gaps]] item 11, [[#Skills library]] item 19).
-- **Prices** for more Claude models, and for the OpenCode models Lamproom can't price ([[#Cost page]] items 3 and 5).
+- **Prices** for more Claude models, and for the OpenCode models Lamproom can't price ([[#Cost page]] items 3, 5 and 10).
 - **A memory payoff meter:** does project memory actually help? ([[#Project memory]])
 - **Checking hand-offs for prompt injection** ([[#Run flow safety and leftovers]], the last row).
 - **A packaged desktop app** with Node built in, which also fixes the Windows `nvm` problem ([[#Smaller Windows gaps]]).
@@ -313,10 +313,16 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 
 ## Desktop app
 
-What the quit dialog (`feature/deferred-answers`, 2026-12-09) left for later. The code is in `electron/main.js` and `electron/quit.js`.
+What `feature/deferred-answers` (2026-12-09) left for later in the desktop app: its quit dialog and its port, in `electron/main.js` and `electron/quit.js`, and the production build it runs on (`pnpm build`).
 
 - **A slow server skips the quit dialog.** Before it asks, the app reads the live runs from its server and gives up after 3 seconds (`liveRuns`). A server that hasn't answered by then counts as no runs going, so the app quits without asking, and the runs it started stop. A dialog that says the list couldn't be read would fix it.
 - **No test of `liveRuns` giving up.** The tests cover a server that throws, answers 500 or sends something else, not one that never answers.
+- **A busy port 5267 goes unnoticed** (from the final review of `feature/deferred-answers`). When another program holds 5267, the app starts on a free port instead (`pickPort` in `electron/main.js`), and nothing tells you. Slack's *Open in Lamproom* buttons and the budget alerts still link to the saved address, on 5267, where the app isn't. *Sign in with Atlassian* sends Atlassian the new port's sign-in address, which Lamproom's Atlassian app doesn't list, so the sign-in fails. And the pages' saved state, which the browser keeps per address, starts empty. A line in the window saying which port the app is on, or a refusal to start, would fix it.
+- **`pnpm build` warns that it traces the whole project** (from the final review of `feature/deferred-answers`). The build passes, but Turbopack prints 14 warnings, *Dynamic filesystem access causes tracing of the whole project*. Each is a file call or a spawn on a path the build can't work out:
+  - in `packages/adapters/src/`: `exec/docker.ts:92`, `exec/run-proxy.ts:114`, and `workspace/worktree.ts:55`, `:68` and `:93`;
+  - in `packages/cli/src/`: `clone.ts:101`, `flow-files.ts:273`, `:274` and `:282` (two), `library.ts:189`, and `workspace-git.ts:113`, `:208` and `:214`.
+
+  A build of 34296f3, where the branch started, printed the same 14 at older line numbers; the branch rewrote the call at `worktree.ts:55`. Nothing reads the traces today: `next.config.ts` sets no `output: 'standalone'`, and the app runs `next start` in the repo. A packaged app may copy the files the traces list, and then each of these warnings pulls in the whole project. Fix it then, for example with `outputFileTracingExcludes` in `next.config.ts`.
 
 ## Desktop app on Windows
 
@@ -615,6 +621,15 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
 8. **From the final review (minors, left as they are):**
    - A `state.json` record without `id`, `step` or `attempt` adds its cost to the budget (`listRuns`) but not to `/costs` (`spendOf`). The engine never writes one, and an agent that can write the file can lower a cost anyway.
 9. **No test for a far-future or far-past `costAt`** (from `feature/deferred-answers`). A forged date isn't clamped, by ruling 11 in [[#Deferred answers review]].
+10. **One price per family, while a step runs and at the Docker proxy** (from the final review of `feature/deferred-answers`). Checked against Anthropic's list prices of November 2026:
+    - `CLAUDE_PRICES` (`packages/cli/src/live-cost.ts`) holds one price per family: `haiku` $1/$5, `sonnet` $3/$15 and `opus` $5/$25 per million tokens in and out, with cache reads at a tenth of the input price and cache writes a quarter more. A model whose name holds the family's word gets that price. These are the prices of Haiku 4.5, Sonnet 4.6, and Opus 4.6 to 5.
+    - Opus 4 and 4.1 cost more and would count low, but Anthropic retired both in 2026, so no step runs them now.
+    - The newest models cost less, so they count high: Opus 5.5 ($4/$20) by a quarter, Sonnet 5 and 5.5 ($2/$10) by half, and Haiku 5.5 ($0.10/$0.50 for prompts up to 100K tokens) up to ten times. Opus 5.5's and Sonnet 5.5's cache reads cost a twentieth of their input price, not a tenth. Fable and Mythos match no family (item 3).
+    - On a host, the table counts only while a step runs: on the run page until the CLI reports its own cost, and in the Costs page's burn rate. The step's cost is the CLI's own figure.
+    - In a Docker run, the proxy prices every Claude call from the same table. The flow's budget and the project's monthly cap read that meter while the step runs, and the step's cost is the larger of the CLI's figure and the meter's (`booked` in `packages/cli/src/flow-run.ts`). So a model the table prices low is set right when the step ends, but one it prices high stays high: in the budget, the cap, the run's total and the Costs page.
+    - The proxy refuses a call to a model the table can't price (`model … has no price`), so a Claude step on Fable or Mythos fails in a Docker box.
+
+    Prices per model are a feature you said later to ([[#Features you said later to]]).
 
 ## SDLC flow
 
@@ -626,7 +641,7 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
 9. **A run started by hand isn't linked to its card.** A run started from **New run** in a task's workspace is not linked to the task, so the card doesn't follow it. Only Start on the card links.
 10. **A pushed task branch holds unsigned commits.** Lamproom makes each step's commit with `--no-gpg-sign`, so a signer that waits for a person can't freeze a run. A pull request opened from a task branch therefore has unsigned commits, and a repo that requires signed commits rejects it. Fixing it means signing with a key that never asks (or re-signing at push time).
-11. **A stacked task can get stuck when its parent landed outside Lamproom.** If the first task landed from a pull request merged on GitHub and pulled, and the base then changed the same lines before the second task was updated, Lamproom can't see that it landed. Land says `builds on lr/task-<A>, which hasn't landed; land it first`, landing the first task again conflicts, and Update keeps the second task on the first. The way out is by hand: find the newest of the first task's commits in `git -C <workspace> log --oneline`, run `git -C <workspace> rebase --onto <base> <that commit>`, then `git -C <workspace> branch --unset-upstream lr/task-<B>`. A task landed through Lamproom is not affected: Lamproom records the land.
+11. **A stacked task can get stuck when its parent landed outside Lamproom.** If the first task landed from a pull request merged on GitHub and pulled, and the base then changed the same lines before the second task was updated, Lamproom can't see that it landed. Land says `builds on lr/task-<A>, which hasn't landed; land it first`, landing the first task again conflicts, and Update keeps the second task on the first. The way out is by hand: find the newest of the first task's commits in `git -C <workspace> log --oneline`, run `git -C <workspace> rebase --onto <base> <that commit>`, then `git -C <workspace> branch --unset-upstream lr/task-<B>`. A task landed through Lamproom is not affected: Lamproom records the land. If git refused that record, the land warned you, and the task counts as landed elsewhere.
 12. **A pull request that is already open keeps its base.** A stacked task's pull request goes into the first task's branch while that one's pull request is open. After the first task lands, the open pull request still targets `lr/task-<A>`. GitHub may retarget it when the first task's branch is deleted on merge; that is unverified.
 13. **A squash-landed parent that is then deleted makes Update conflict.** If the first task was squash-landed and its branch was deleted before the second task was updated, Update replays the second task's whole branch on the base, which includes the first task's old commits, so it conflicts on them. The conflict is undone and named. The way out is the same `rebase --onto` by hand.
 14. **Update can't follow a rewritten parent once git forgets its old tips.** Git keeps a branch's old tips for 30 days by default. After that, if the first task was rewritten (amended or rebased) since the second was cut from it, Update refuses and prints the `rebase --onto` command to run by hand, followed by `branch --unset-upstream` once the first task has landed. A first task that only gained commits is refused too, because the two cases look the same without the old tips.
@@ -670,6 +685,7 @@ Known limits:
 - **Two processes write `escalations.json`.** `lr-runs answer` closes the ask's Slack record from its own process, while the app's escalation tick writes the same file. Each write reads the file, changes it and renames a new copy into place, with no lock. The file is never torn, but in the instant both write, one update can be lost. At worst, Slack says *No longer waiting* instead of *Answered in Lamproom*, or posts another waiting question twice.
 - **`LAMPROOM_DATA_DIR` and `LAMPROOM_FLOWS_DIR` resolve from the repo root**, as in `lr-doctor` and `lr-run-flow`, while `LAMPROOM_RUNS_DIR` resolves from where pnpm ran. A relative data folder given in a subfolder points into the repo root.
 - **`projects.json` has another writer.** `lr-project add`, `set` and `remove` read, change and rewrite it, with no lock, while the app's scheduler may do the same. The list of writers at `projects.ts:71` doesn't name them. A `set` that races a knowledge build can be lost after it printed success.
+- **`settings.json` has another writer** (from the final review of `feature/deferred-answers`). `lr-settings set` reads the file, changes it and writes it back, with no lock (`updateAppSettings` in `app-settings.ts`), as the app does when you save a settings page, or when the new-project wizard makes a folder the default for new projects. The file is never torn: each write renames a whole new copy into place. But a `set` and a save in the same instant can lose one of the two changes, after `set` printed it as saved.
 - **`remove` sees only the runs in the folder it reads**, as the app's **Remove** does. A run in a folder `LAMPROOM_RUNS_DIR` names doesn't stop the removal.
 - **The app and the commands can disagree on the runs folder.** The app reads `<its working folder>/runs` (`runsDir()` in `app/api/flows/local.ts`), the commands read `runs/` in Lamproom's own folder (`defaultRunsDir`). They are the same only while the server starts at the repo root, as `pnpm dev` and the desktop app do. Fix: `runsDir()` uses `defaultRunsDir(process.cwd())`. Until then, a run the app starts in a folder other than Lamproom's own `runs/` prints the `LAMPROOM_RUNS_DIR` warning in its start log, though the app does read that folder. The warning has edges too: it compares paths as plain text, so a symlink to Lamproom's `runs/`, or a Windows drive letter in another case, warns for nothing; it names the runs folder Lamproom uses, which can differ from the one the variable names when a caller passes its own (tests, the app's child); and a relative `LAMPROOM_RUNS_DIR` resolves from the server's folder in the app, but from where pnpm ran in the commands. No test checks the variable's handling in `flow-start.ts` directly.
 - **Suggested commands quote paths for POSIX shells.** A path with a space, and every Windows path (`C:\…`), prints in single quotes, as a POSIX shell quotes it and as in `lr-run-flow`'s own hint. PowerShell and Git Bash accept that; cmd.exe doesn't, so there you quote the path yourself. A file name with a `'` is escaped the POSIX way, which PowerShell may not read as one word. The fix is in [[#Smaller Windows gaps]].
@@ -916,7 +932,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 82. **A new Windows project records Trusted as its own setting** (B2, Q21 b). If wrong: it stays Trusted after Windows sandboxes arrive.
 83. **The analysis waits for the maps; no percentage; the maps line only when a map is on** (B3, Q8 a). If wrong: big repos are analysed later.
 84. **The wizard's box is a native checkbox; `/settings/llm-providers` redirects to its first page** (B5). If wrong: cosmetic.
-85. **Only the wizard's done card promises an analysis; Analyse waits until the build is recorded** (S2b, S2d). If wrong: nothing known for the promise; with the maps on, Analyse stays greyed for the whole build, about a minute ([[#App pages]] item 17).
+85. **Only the wizard's done card promises an analysis; Analyse stays greyed for the whole knowledge build** (S2b, S2d). If wrong: nothing known for the promise; with the maps on, the build takes about a minute ([[#App pages]] item 17).
 
 **Added after review: the board and landing**
 

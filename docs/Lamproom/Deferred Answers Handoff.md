@@ -5,7 +5,7 @@ module: Deferred Work
 
 # Deferred Answers Handoff
 
-What `feature/deferred-answers` built, cut from dev 34296f3 on 2026-12-09. It builds Alex's answers to the 22 questions in [[Deferred Work#Questions for Alex]], and the four feature groups he said yes to: more terminal commands, counting spend at the sandbox's proxy, answers only through Lamproom, and the SDLC flow after his trial. The plan was `docs/superpowers/plans/2026-12-09-deferred-answers.md`, in six parts:
+What `feature/deferred-answers` built, cut from dev 34296f3 on 2026-12-09. It builds Alex's answers to the 22 questions in [[Deferred Work#Questions for Alex]], and three of the four feature groups he said yes to: more terminal commands, counting spend at the sandbox's proxy, and the SDLC flow after his trial. The fourth, answers only through Lamproom, wasn't built: see the note under the table below. The plan was `docs/superpowers/plans/2026-12-09-deferred-answers.md`, in six parts:
 - A: the address, git hooks and the quit dialog;
 - B: projects and the wizard;
 - C: runs;
@@ -13,7 +13,7 @@ What `feature/deferred-answers` built, cut from dev 34296f3 on 2026-12-09. It bu
 - E: terminal commands;
 - F: the SDLC flow.
 
-After the tasks came a browser pass in four parts and six sweeps of the leftovers (S1, S2a to S2d, S3). What still waits on Alex is in [[Deferred Work#Questions for Alex]] and [[Deferred Work#Deferred answers review]].
+After the tasks came a browser pass in four parts, six sweeps of the leftovers (S1, S2a to S2d, S3), and a final review of the whole branch, whose findings were fixed or listed for later. What still waits on Alex is in [[Deferred Work#Questions for Alex]] and [[Deferred Work#Deferred answers review]].
 
 ## Your answers, and where they went
 
@@ -43,8 +43,10 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 | 22. The SDLC flow knows only pnpm | talk later | A discussion item in [[Deferred Work#Questions for Alex]] |
 | Feature: more terminal commands | yes | E1 to E12 |
 | Feature: counting spend at the proxy | yes | D4 to D7 |
-| Feature: answers only through Lamproom | yes | C9: no broker; the macOS fence is a new question |
+| Feature: answers only through Lamproom | yes | **Not built** (C9): no broker; see below |
 | Feature: the SDLC flow after your trial | yes | F1 to F14 |
+
+**One yes wasn't built: answers only through Lamproom.** The plan was an answer broker: one Lamproom process that takes every answer, so nothing else can give one. C9 dropped it (ruling 36). A Normal project's agents run in a Docker box, which already can't answer for you. A Trusted project's agents run on your Mac as you, and have six ways to answer in your place; a broker would have closed one of them. The way left, for Trusted runs on a Mac, is a fence around the agents. Question 23 in [[Deferred Work#Questions for Alex]] asks whether to build it, with what each choice costs.
 
 ## What changed for you
 
@@ -263,14 +265,15 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 - A start that fails while git adds the workspace no longer leaves the new branch behind, so the next start cuts it again. It never deletes a branch another start made at the same moment.
 - A stacked task lands after the task it builds on. Until then, Land says `builds on lr/task-<A>, which hasn't landed; land it first`, with a link to the first task's Land page.
 - Once the first task has landed, Land says `lr/task-<A> landed; update this branch first`. A first task that landed outside Lamproom, such as a pull request merged on GitHub and pulled, counts too.
+- Lamproom records each land in the repo's git config. If git refuses the record, for example while another git command is changing that config, the land still stands, and a warning says it wasn't recorded. The stack's checks then use `git merge-tree` to tell whether the task landed, as for a land made outside Lamproom.
 - If the first task's branch is gone, Land says `lr/task-<A> is gone; update this branch first`.
 - A first task that gained a commit after it landed counts as not landed, and must land again.
 - **Update** follows the stack:
   - while the first task hasn't landed, it replays the second task on the first task's branch, so its new commits arrive;
   - once it has landed, it replays only the second task's own commits on the base and takes it off the stack;
   - if the first task's branch is gone, it replays the whole branch on the base.
-- The Land page and its pull request way offer **Update** for those refusals and on a conflict. The label and the commands beside it say what it does.
-- While the first task is open, the note beside Update says it brings in the first task's new commits but doesn't fix a conflict that comes from the base moving: land the first task first, then update.
+- The Land page offers **Update** once the first task has landed or is gone, and on a conflict; its pull request way offers it once the first task has landed or is gone. The label and the commands beside it say what it does.
+- While the first task is open, Update shows only when the branch also conflicts. Then it replays the branch on the first task's branch, and the note beside it says this brings in the first task's new commits but doesn't fix a conflict that comes from the base moving: land the first task first, then update.
 - Where Update would be refused (a run in the workspace, uncommitted work, a broken or removed folder), the page gives the reason in place of the button. After Update, the dry run runs again.
 - A conflict during Update leaves the workspace as it was.
 - Update follows a first task that was rewritten (amended or rebased), whatever your `rebase.forkPoint` setting says. If git no longer remembers the old commits, it refuses and prints the `rebase --onto` command to run by hand, followed by `git branch --unset-upstream` once the first task has landed. The command quotes a path that holds a space.
@@ -322,7 +325,7 @@ The full reference is [[Running Agent Work#Command line]]: each command's usage 
   - It refuses a checkout with uncommitted changes, a workspace a run works in or that holds uncommitted work, nothing to land, a broken workspace, and a conflict (undone in full, with the files named).
   - `diff --patch` prints the patches, with control characters shown as `?`.
   - `land` needs `--strategy merge|squash|ff`, uses the page's commit message unless you give `--message`, and with `--dry-run` prints the checks and changes nothing.
-  - The dry run checks what the strategy needs, as the land does. It refuses `ff` for a workspace whose folder is gone, an empty `--message`, and a squash whose changes cancel out.
+  - The dry run checks what the strategy needs, as the land does. It refuses `ff` for a workspace whose folder is gone, an empty `--message` for `merge` or `squash` (`ff` makes no commit of its own, so it uses no message), and a squash whose changes cancel out.
   - `land` also ticks the backlog box, comments on Jira, finishes the card, and takes `--json`.
   - `list` shows a workspace whose work is already in the base as `landed`. With `--json`, every such row gets `landed: true`, whatever its state, `branch-only` included.
   - It replaces `lr-clean-workspace`, with no alias: use `pnpm lr-workspace clean <task id> [--force]`.
@@ -337,7 +340,7 @@ The full reference is [[Running Agent Work#Command line]]: each command's usage 
   - A field of a group that you don't give keeps its value. If that value was inherited, it is now saved in the project, as the page does when you turn an override on.
   - The sandbox limits: `--memory-mb <n>|none` (64 or more) and `--cpus <n>|none` (more than 0), saved in the repo's `.lamproom.yaml`. `none` removes one limit and leaves the other. It prints `-- limits: 2048 MB · 1.5 CPUs`.
   - A `.lamproom.yaml` that doesn't pass refuses a limits change, and says why.
-  - The file is committed when the base branch is checked out. On another branch it is left uncommitted, and the command prints `-- warning: .lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits`. `--check-command` warns the same way.
+  - The file is committed when the base branch is checked out. If git refuses that commit, the command prints `-- .lamproom.yaml is not committed: <git's reason>`. On another branch it is left uncommitted, and the command prints `-- warning: .lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits`. `--check-command` warns the same two ways.
   - The hosts a sandbox may reach: `--allow-host` and `--drop-host`, repeatable. Hosts are kept in lower case, once each, at most 20. It prints `-- network hosts: a.com, b.org (2 of 20)`.
   - Saved approvals: `--allow-edits`, `--revoke-edits`, `--allow-shell <prefix>`, `--revoke-shell <prefix>`, and `--clear-approvals`, which can't go with another approvals flag.
   - A rule the app wouldn't save is a bad argument (exit 2), with the reason and the rule named.
@@ -505,7 +508,7 @@ Left out: the process rulings (which minors joined a fix round, which model revi
 82. **On Windows, a new project records Trusted as its own setting at creation** (B2, your Q21 pick). A default that changed later would flip old projects. If wrong: a Windows project stays Trusted after Windows sandboxes arrive, until you change it.
 83. **The analysis still waits for the maps' build; the card shows no percentage; the done card's maps line shows only when a map is on** (B3, your Q8 pick). The analyst reads the maps. If wrong: on a big repo the analysis starts later.
 84. **The wizard's analysis box is a plain checkbox; `/settings/llm-providers` redirects to its first page** (B5). The shadcn checkbox comes with another branch, `feature/remove-project-purge`, and the plan's link had no page. If wrong: cosmetic.
-85. **Only the wizard's done card promises an analysis; Analyse waits until the build is recorded; the folder lock stops a second analysis** (S2b, S2d). The project page can't know the box was ticked. If wrong: nothing known for the promise. The wait is longer than it looks: with the maps on, Analyse stays greyed for the whole build, about a minute ([[Deferred Work#App pages]] item 17).
+85. **Only the wizard's done card promises an analysis; Analyse stays greyed for the whole knowledge build; the folder lock stops a second analysis** (S2b, S2d). The project page can't know the box was ticked. In the wizard, Analyse is greyed as soon as the clone is done, before the build is even recorded. If wrong: nothing known for the promise. The wait is longer than it looks: with the maps on, the build takes about a minute ([[Deferred Work#App pages]] item 17).
 
 ### Added after review: the board and landing
 
@@ -518,9 +521,16 @@ Two calls the list above missed, numbered after it so the numbers cited elsewher
 
 - **Every task:** tests written first and seen failing, then the four checks: `pnpm typecheck:packages`, `pnpm test:packages`, `pnpm test:app` and `pnpm lint`, plus the app's TypeScript check when app code changed.
 - **Code first in a few:** E5, E10, E11, F5, F6, F7 and S2b's commands wrote the code before the failing test. A mutation check, breaking the code and seeing a test fail, stood in for the failing run.
-- **Reviews:** every task and every sweep had a spec review and a quality review, and a re-review after each round of fixes. Most needed one round; C6, S1 and S2c needed two. A final review of the whole branch comes after this note.
+- **Reviews:** every task and every sweep had a spec review and a quality review, and a re-review after each round of fixes. Most needed one round; C6, S1 and S2c needed two. A final review of the whole branch came last: see below.
 - **Counts at b4e9f5c:** `pnpm test:packages` 1719 tests, 1711 pass, 0 fail, 8 skipped (the OpenSandbox tests, which need its server); `pnpm test:app` 171.
 - **Counts after S2d (61bad93):** `pnpm test:packages` 1720 tests, 1712 pass, 0 fail, 8 skipped; `pnpm test:app` 172. Run again with this note (docs only): the same counts, all passing, and `pnpm lint` clean.
+- **The final review of the whole branch, 2026-12-10,** found one Important problem and five minors.
+  - The Important one: the desktop app's quit dialog offered to stop runs started from a terminal or by another Lamproom server, which quitting can't stop. It now lists only the app's own runs, and says how many others keep going (ruling 80).
+  - Four minors were fixed: two cards could share one workspace; a bad `LAMPROOM_PORT` left the desktop app with no window and no error; a land git couldn't record went unmentioned; and a malformed test-only variable could break every app step.
+  - The fifth, `lr-settings set` writing `settings.json` alongside the app, is listed in [[Deferred Work#Command line]].
+  - The fixes were written test first. The port check has no test: `node --test` can't load `electron/main.js`, which needs Electron.
+- **`pnpm build`** passed when the final review ran it, at 6558e12, before its fixes. It prints 14 tracing warnings, noted in [[Deferred Work#Desktop app]]. It wasn't run again after the fixes; the app's TypeScript check passes with them.
+- **Counts after the final review's fixes:** `pnpm test:packages` 1724 tests, 1716 pass, 0 fail, 8 skipped; `pnpm test:app` 176. `pnpm typecheck:packages`, `pnpm lint` and the app's TypeScript check pass.
 - **The browser pass, 2026-12-10,** ran against a dev server on 127.0.0.1:5267 with a scratch data folder, a stand-in `gh`, and scratch repos. No AI ran and no outside network was reached. A real Docker box did run, for the app step in Part 2.
   - **Part 1** (the address, the designer, the docs page, the import dialogs): 17 PASS, 3 FAIL, 6 NOT CHECKED. The three FAILs were the import dialogs' wording, ruled not defects (call 72). Of its NOT CHECKED, the wizard steps behind GitHub were walked in Part 4. Pressing Import, and the Costs page's spend by day with real spend, were checked nowhere.
   - **Part 2** (the board and runs): 27 PASS, 2 FAIL, 2 NOT CHECKED. The browser's container died partway, which left one check of the knowledge build unread. Part 4 checked both NOT CHECKED items.
@@ -529,20 +539,20 @@ Two calls the list above missed, numbered after it so the numbers cited elsewher
   - **Part 4** (the pages the sweeps fixed): 13 PASS, 0 FAIL, 0 NOT CHECKED. A pasted per-file command with `$(…)` in a file name made no `PWNED` file. The status page with git 2.30 warns, and doesn't count it as a problem that stops runs: PASS.
   - **Part 4b** checked S2d's three wizard and project page changes: all PASS.
 - **A slip in Part 4:** a script misread a wizard step and cloned a scratch repo into `~/Lamproom/projects/demo-wiz-a`, with the analysis ticked. The analyst was refused before it started (`CLAUDE_CODE_OAUTH_TOKEN is not set`), so no AI ran. The folder and the scratch project were removed. Alex's `flowboard-demo-app` and real data were untouched, no global git setting changed, and no model was called.
-- **Not run:** `pnpm test:live`, Windows, the desktop app's window and quit dialog, a real Jira comment, a real GitHub pull request, Jira sign-in on 5267, Slack, any real agent run, the Costs page's spend by day with real spend (no run in the browser pass spent anything), and `pnpm build`, which comes after the final review. The list is in [[Deferred Work#Deferred answers review]].
+- **Not run:** `pnpm test:live`, Windows, the desktop app's window and quit dialog, a real Jira comment, a real GitHub pull request, Jira sign-in on 5267, Slack, any real agent run, and the Costs page's spend by day with real spend (no run in the browser pass spent anything). The list is in [[Deferred Work#Deferred answers review]].
 
 ## Left for later
 
 Entries of [[Deferred Work]] this branch added or rewrote:
 
-- [[Deferred Work#Questions for Alex]]: a fence around Trusted agents on macOS, files a check or app step leaves behind, Jira sites outside atlassian.net, and two things to talk through (rewritten) (G1).
+- [[Deferred Work#Questions for Alex]]: a fence around Trusted agents on macOS, files a check or app step leaves behind, Jira sites outside atlassian.net, and two things to talk through (rewritten) (G1); question 23 now says your yes to answers only through Lamproom wasn't built (rewritten) (final review).
 - [[Deferred Work#Run flow safety and leftovers]]: "Runs going at once may each spend all that is left of the budget, outside Docker" (rewritten) (D7); "Untracked files don't count as uncommitted changes" (rewritten) and "OpenSandbox steps get no snapshot" (added) (C6).
 - [[Deferred Work#Run flow rough edges]]: minor findings from this branch (added) (G1).
 - [[Deferred Work#Projects and the wizard]]: minor findings from this branch (added) (G1).
 - [[Deferred Work#Isolation enforcement]]: no hooks (rewritten) (A2); a relative `PATH` entry (added) (S1); a Trusted run's agent can answer for you (added) (C9, G1); `state.json` is unsigned (rewritten) (C7); a saved shell rule, with the broad prefixes a terminal can save (rewritten) (G1).
 - [[Deferred Work#Analysis agent]], [[Deferred Work#Knowledge assets]] and [[Deferred Work#Project memory]]: B6's two map entries (added), C7's Trusted choice question (rewritten), and minor findings, among them a single forget that leaves the note in an old file (added) (G1).
 - [[Deferred Work#Slack escalation]]: the half about imports, which E9 fixed, is gone (rewritten) (G1).
-- [[Deferred Work#Desktop app]]: a slow server skips the quit dialog (added) (G1).
+- [[Deferred Work#Desktop app]]: a slow server skips the quit dialog (added) (G1); a busy port 5267 goes unnoticed, and `pnpm build` warns that it traces the whole project (added) (final review).
 - [[Deferred Work#Smaller Windows gaps]]: "Suggested commands quote paths for POSIX shells" (added) (S2a), and an unquoted ssh path (added) (G1).
 - [[Deferred Work#Draft mode]]: item 1, draft mode stays until Alex says it ends (rewritten) (G1); item 3 (rewritten) (C1).
 - [[Deferred Work#Artifacts page]]: items 8 and 9 (added) (C3, S1).
@@ -550,9 +560,9 @@ Entries of [[Deferred Work]] this branch added or rewrote:
 - [[Deferred Work#Run engine gaps]]: items 8 (rewritten) (C4) and 31 (added) (C2); item 30 (rewritten) and items 32 to 37 (added); item 34 took in a near-duplicate from SDLC flow (G1).
 - [[Deferred Work#Real runs]]: park and resume (rewritten) (C4); the Import markdown dialog (rewritten) (G1).
 - [[Deferred Work#Docker egress proxy leftovers]]: six entries (added) and the timeouts entry (rewritten) (D5 to D7, S1); the tunnel entry (rewritten) and minor findings (added) (G1).
-- [[Deferred Work#Cost page]]: items 4 and 5 (rewritten) (D1, D7); item 9 (added) (G1).
-- [[Deferred Work#SDLC flow]]: items 6 to 17 (rewritten, added) (F1 to F14); items 4, 15 and 17 (rewritten) and minor findings (added) (G1).
-- [[Deferred Work#Command line]]: decisions 1, 7, 9, 11 and 13 (rewritten); its known limits and [[Deferred Work#Known problems]] (rewritten, added) (E1 to E12, S2a); two of them (rewritten) and minor findings (added) (G1).
+- [[Deferred Work#Cost page]]: items 4 and 5 (rewritten) (D1, D7); item 9 (added) (G1); item 10 (added) (final review).
+- [[Deferred Work#SDLC flow]]: items 6 to 17 (rewritten, added) (F1 to F14); items 4, 15 and 17 (rewritten) and minor findings (added) (G1); item 11's last sentence (rewritten) (final review).
+- [[Deferred Work#Command line]]: decisions 1, 7, 9, 11 and 13 (rewritten); its known limits and [[Deferred Work#Known problems]] (rewritten, added) (E1 to E12, S2a); two of them (rewritten) and minor findings (added) (G1); `settings.json` has another writer (added) (final review).
 - [[Deferred Work#App pages]]: items 5 to 18 (added) (G1).
 - [[Deferred Work#Test suite]]: a new section (added) (G1).
-- [[Deferred Work#Deferred answers review]]: the rulings to review, the checks no one has run, and what is worth knowing (added) (G1). Checks 6 to 10 of [[Deferred Work#Deferred fixes review]], which came from this branch, moved there.
+- [[Deferred Work#Deferred answers review]]: the rulings to review, the checks no one has run, and what is worth knowing (added) (G1). Checks 6 to 10 of [[Deferred Work#Deferred fixes review]], which came from this branch, moved there. Rulings 80 and 85, and check 5 (rewritten) (final review).
