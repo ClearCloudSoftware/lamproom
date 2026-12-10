@@ -56,8 +56,8 @@ function folder() {
 
 interface Result { code: number | null; out: string; err: string }
 /** Runs app-check as a plain `node` child from `cwd`, as a sandbox box does. `times` are the test-only shorter waits. */
-function appCheck(cwd: string, app: object, times: { waitMs?: number; pathMs?: number; pollMs?: number } = {}) {
-  const child = spawn(process.execPath, [APP_CHECK, JSON.stringify(app)], {
+function appCheck(cwd: string, app: object | string, times: { waitMs?: number; pathMs?: number; pollMs?: number } = {}) {
+  const child = spawn(process.execPath, [APP_CHECK, typeof app === 'string' ? app : JSON.stringify(app)], {
     cwd,
     env: { ...process.env, LAMPROOM_APP_CHECK_TEST_TIMES: JSON.stringify({ waitMs: 20_000, pathMs: 5000, pollMs: 50, ...times }) },
   });
@@ -328,12 +328,28 @@ test("app-check's OUTPUT_TAIL is flow-exec's", () => {
   assert.equal(Number(/const OUTPUT_TAIL = ([\d_]+)/.exec(readFileSync(APP_CHECK, 'utf8'))?.[1].replaceAll('_', '')), OUTPUT_TAIL);
 });
 
+test('the argument may be base64url of the JSON, as a flow step passes it, or the JSON itself', sh, async () => {
+  const dir = folder();
+  try {
+    // a backslash and quotes in the command: what Windows quoting would have changed in raw JSON
+    const app = { command: 'node server.js --note "a\\b" # \'x\'', paths: ['/', '/about'] };
+    const r = await appCheck(dir, Buffer.from(JSON.stringify(app)).toString('base64url')).done;
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /\| \/about \| 200 \| \d+ \| About us \|/);
+    const raw = await appCheck(dir, JSON.stringify({ command: 'node server.js' })).done;
+    assert.equal(raw.code, 0, raw.out + raw.err);
+  } finally {
+    cleanup(dir);
+  }
+});
+
 test('a bad argument is a plain message and exit code 2', async () => {
   const dir = folder();
   try {
-    for (const bad of [{ paths: ['/'] }, { command: '' }, { command: 'x', paths: 'no' }, { command: 'a\0b' }]) {
+    const b64 = (s: string) => Buffer.from(s).toString('base64url');
+    for (const bad of [{ paths: ['/'] }, { command: '' }, { command: 'x', paths: 'no' }, { command: 'a\0b' }, '', 'not base64url!', b64('not json'), b64('{"command":'), '{"command":']) {
       const r = await appCheck(dir, bad).done;
-      assert.equal(r.code, 2);
+      assert.equal(r.code, 2, JSON.stringify(bad));
       assert.match(r.err, /app-check: /);
     }
   } finally {

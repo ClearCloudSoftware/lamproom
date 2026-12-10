@@ -6,7 +6,7 @@
  */
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isMap, isScalar, parseDocument } from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, isRework, validateFlow } from '@lamproom/core';
@@ -28,15 +28,18 @@ export const OUTCOME_CLOSING =
  * for and the profile that picked its model, as the run started; absent for a step that named its model. `draft`: the step was moved to OpenCode on `DRAFT_MODEL`.
  */
 export interface AiStep { kind: 'ai'; run: RunConfig; timeoutMinutes?: number; verdict: boolean; resolved?: { class: ModelClass; profile: Profile }; draft?: true }
-/** `fromProject`: the step's `shell:` is empty, so it runs the project's `check_command` (`.lamproom.yaml`). */
 /**
- * `app`: the step runs `app-check.ts` on the project's `app:`, so its box mounts Lamproom's code; `command` names the
- * runner by its host path, and `appStepCommand` gives its path in the box.
+ * `fromProject`: the step's `shell:` is empty, so it runs the project's `check_command` (`.lamproom.yaml`).
+ * `app`: the step runs `app-check.ts` on the project's `app:`, so its box mounts Lamproom's code. `appArg` is the app as
+ * base64url JSON, pinned with the step; a run builds the command from it and the runner's path then (`appStepCommand`),
+ * so `command` is only what is shown.
  */
-export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: number; fromProject?: true; app?: true }
+export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: number; fromProject?: true; app?: true; appArg?: string }
 /** The app check's runner: it starts the project's `app:` and fetches its pages. */
-export const APP_CHECK = fileURLToPath(new URL('./app-check.ts', import.meta.url));
-const NO_APP = 'no app: in .lamproom.yaml; not run';
+export const APP_CHECK = resolve(dirname(fileURLToPath(import.meta.url)), 'app-check.ts'); // not new URL(…): Turbopack bundles this file and reads that form as an asset
+/** The command that runs app-check from `path` on the app `arg` (base64url JSON); each word goes through `q` once. */
+export const appCheckCommand = (path: string, arg: string) => `node ${q(path)} ${q(arg)}`;
+const NO_APP ='no app: in .lamproom.yaml; not run';
 
 /** A person does it: asked Done or Not done, their note is the step's one output. No cost, no timeout. */
 export interface ManualStep { kind: 'manual'; instructions: string }
@@ -263,7 +266,11 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
           else if (!project.settings.app) {
             steps[name] = { kind: 'shell', command: `echo ${q(NO_APP)}`, timeoutMinutes };
             warnings.push(`${at}.app: no app: in ${PROJECT_FILE} of the folder it runs in, so this step does not run the app`);
-          } else steps[name] = { kind: 'shell', command: `node ${q(APP_CHECK)} ${q(JSON.stringify(project.settings.app))}`, timeoutMinutes, app: true };
+          } else {
+            // base64url: one word of A-Za-z0-9_-, which no shell (Git's sh.exe included) can change on the way to node
+            const appArg = Buffer.from(JSON.stringify(project.settings.app)).toString('base64url');
+            steps[name] = { kind: 'shell', command: appCheckCommand(APP_CHECK, appArg), timeoutMinutes, app: true, appArg };
+          }
         }
       } else if (st.shell !== null) steps[name] = { kind: 'shell', command: st.shell!, timeoutMinutes }; // shell or app is set here
       else if (!run || !filesOk) {

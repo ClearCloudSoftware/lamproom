@@ -13,7 +13,7 @@ import type { AgentProvider, FlowState, NormalizedEvent, Question, RunResult, Ru
 import { CREDENTIALS, DOCKER_HOST_NAME, dockerArgs, hostExecHost, ReplayProvider } from '@lamproom/adapters';
 import type { Box, BoxProxy, ProxyEvent, RunProxy, RunProxyOptions } from '@lamproom/adapters';
 import { askBroker } from '@lamproom/ask-user';
-import { processStart } from '../src/flow-exec.ts';
+import { LAMPROOM_CODE, processStart } from '../src/flow-exec.ts';
 import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { versionOf } from '../src/flow-files.ts';
@@ -3095,6 +3095,20 @@ test("a worktree run in a Normal project's box mounts the base repo's maps read-
   assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, true]);
   const maps = join(proj, '.lamproom', 'knowledge');
   assert.ok(mounts.length > 0 && mounts.every((m) => (m as Array<{ source: string; readOnly?: boolean }>).some((x) => x.source === maps && x.readOnly === true)), JSON.stringify(mounts));
+});
+
+test("an app step in a Normal project's box gets Lamproom's code read-only, runs the app check there, and passes", { skip: process.platform === 'win32' }, async () => {
+  const s = setup(`budget_usd: 0\nsandbox: { runtime: docker, image: 'other:1' }\nsteps:\n  run_app: { app: true, produces: [app_output] }\n`);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  writeFileSync(join(s.base, 'proj', '.lamproom.yaml'), `app: { command: "node -e \\"require('http').createServer((q, r) => r.end('<title>ok</title>')).listen(process.env.PORT)\\"" }\n`);
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  const boxes: Array<Array<{ source: string; target: string; readOnly?: boolean }>> = [];
+  s.deps.dockerExecHost = (profile) => (boxes.push(profile.mounts ?? []), { ...hostExecHost, id: 'container' }); // the box is this machine here
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  // the step's own box shows both of Lamproom's code folders, read-only, at their host paths
+  assert.ok(boxes.some((m) => LAMPROOM_CODE.every((c) => m.some((x) => x.source === c && x.target === c && x.readOnly === true))), JSON.stringify(boxes));
+  assert.match(readFileSync(join(s.runDir, 'artifacts', 'app_output.md'), 'utf8'), /\| \/ \| 200 \| \d+ \| ok \|/);
 });
 
 test("a docker box mounts the maps it is given read-only, only while that folder is there and is no link", () => {

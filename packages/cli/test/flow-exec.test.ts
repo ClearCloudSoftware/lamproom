@@ -73,11 +73,16 @@ test("a shell step's mounts reach its sandbox, and none are asked for when it ha
 });
 
 test("an app step names app-check by its path in the box when one maps Lamproom's code, and by its host path when none does", () => {
-  const app = { kind: 'shell' as const, command: `node ${q(APP_CHECK)} ${q('{"command":"x","paths":["/"]}')}`, timeoutMinutes: 30, app: true as const };
+  const arg = Buffer.from('{"command":"x","paths":["/"]}').toString('base64url');
+  const app = { kind: 'shell' as const, command: `node ${q(APP_CHECK)} ${q(arg)}`, timeoutMinutes: 30, app: true as const, appArg: arg };
   const inBox = (p: string) => `/lamproom${p.slice(APP_CHECK.indexOf('/packages'))}`;
   assert.equal(appStepCommand(app, undefined), app.command);
   assert.equal(appStepCommand(app, hostExecHost), app.command, 'a box with no mapPath mounts the code at its host path (docker)');
-  assert.equal(appStepCommand(app, { ...hostExecHost, mapPath: inBox }), `node ${q(inBox(APP_CHECK))} ${q('{"command":"x","paths":["/"]}')}`);
+  assert.equal(appStepCommand(app, { ...hostExecHost, mapPath: inBox }), `node ${q(inBox(APP_CHECK))} ${q(arg)}`);
+  // a run resumed from another checkout: the pinned command names the old runner, and the current one runs
+  const old = { ...app, command: `node ${q('/old/checkout/packages/cli/src/app-check.ts')} ${q(arg)}` };
+  assert.equal(appStepCommand(old, undefined), app.command);
+  assert.equal(appStepCommand(old, { ...hostExecHost, mapPath: inBox }), `node ${q(inBox(APP_CHECK))} ${q(arg)}`);
   // a step that is not an app step, or the skip command, is never touched
   const echo = { kind: 'shell' as const, command: "echo 'no app: in .lamproom.yaml; not run'", timeoutMinutes: 30 };
   assert.equal(appStepCommand(echo, { ...hostExecHost, mapPath: inBox }), echo.command);
@@ -94,7 +99,8 @@ test('an app step runs app-check on this machine when no box runs it, and its re
   const step = loaded.config.steps.run_app;
   assert.ok(step.kind === 'shell' && step.app);
   const s = stepSetup();
-  assert.deepEqual(await execShell(appStepCommand(step, undefined), folder, { ...RUN, step: 'run_app' }, ['app_output'], s.ctx, step.app ? LAMPROOM_CODE : []).ended, { costUsd: 0, outcome: 'pass' });
+  // as if resumed from another checkout: the pinned command names a runner that is gone, and this checkout's runs
+  assert.deepEqual(await execShell(appStepCommand({ ...step, command: `node ${q('/gone/checkout/app-check.ts')} ${q(step.appArg!)}` }, undefined), folder, { ...RUN, step: 'run_app' }, ['app_output'], s.ctx, step.app ? LAMPROOM_CODE : []).ended, { costUsd: 0, outcome: 'pass' });
   assert.match(s.artifact('app_output'), /\| \/ \| 200 \| \d+ \| ok \|/);
 });
 

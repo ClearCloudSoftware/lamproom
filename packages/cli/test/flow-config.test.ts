@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -335,33 +335,34 @@ test("an empty shell: runs the project's check_command, and a run in a folder wi
 // --- app: true, a step that runs the project's app check (app-check.ts)
 
 const APP_FLOW = (step = '{ app: true, produces: [app_output] }') => `budget_usd: 0\nsteps:\n  run_app: ${step}\n`;
+const b64 = (app: object) => Buffer.from(JSON.stringify(app)).toString('base64url');
+const decode = (arg: string) => JSON.parse(Buffer.from(arg, 'base64url').toString('utf8'));
 const loadApp = (step: string, project?: string) => loadFlow('flow.yaml', flowProject(APP_FLOW(step), project === undefined ? {} : { 'proj/.lamproom.yaml': project }), RUN_IN);
 
 test("an app step becomes a shell step that runs app-check on the project's app:", () => {
   const r = loadApp('{ app: true, produces: [app_output] }', 'app: { command: "pnpm dev --port $PORT", paths: ["/", "/about"] }\n');
   assert.ok(r.ok, JSON.stringify(r));
-  assert.deepEqual(r.config.steps.run_app, {
-    kind: 'shell',
-    command: `node ${q(APP_CHECK)} ${q(JSON.stringify({ command: 'pnpm dev --port $PORT', paths: ['/', '/about'] }))}`,
-    timeoutMinutes: 30,
-    app: true,
-  });
+  assert.ok(existsSync(APP_CHECK) && APP_CHECK.endsWith('app-check.ts'), APP_CHECK);
+  const appArg = b64({ command: 'pnpm dev --port $PORT', paths: ['/', '/about'] });
+  assert.deepEqual(r.config.steps.run_app, { kind: 'shell', command: `node ${q(APP_CHECK)} ${q(appArg)}`, timeoutMinutes: 30, app: true, appArg });
   assert.deepEqual(r.config.warnings, []);
   const dflt = loadApp('{ app: true }', 'app: { command: "node server.js" }\n');
-  assert.ok(dflt.ok && dflt.config.steps.run_app.kind === 'shell' && dflt.config.steps.run_app.command.endsWith(q('{"command":"node server.js","paths":["/"]}')), JSON.stringify(dflt));
+  const step = dflt.ok ? dflt.config.steps.run_app : assert.fail(JSON.stringify(dflt));
+  assert.deepEqual(decode(step.kind === 'shell' ? step.appArg! : ''), { command: 'node server.js', paths: ['/'] });
 });
 
-test("the JSON app-check receives is the project's app, whatever quotes, spaces, $PORT and backslashes its command holds", () => {
-  const command = `it's "quoted" $PORT \\ back\\slash 'x'; echo $(not run) \`no\``;
+test("app-check's argument is one word of A-Za-z0-9_- that decodes to the project's app, whatever its command holds", () => {
+  const command = `.\\server.js --port $PORT; it's "quoted" \\ back\\slash 'x'; echo $(not run) \`no\``;
   const r = loadApp('{ app: true }', `app: { command: ${JSON.stringify(command)}, paths: ["/a b", "/it's"] }\n`);
   assert.ok(r.ok, JSON.stringify(r));
   const step = r.config.steps.run_app;
-  assert.ok(step.kind === 'shell');
+  assert.ok(step.kind === 'shell' && step.appArg !== undefined);
+  assert.match(step.appArg, /^[A-Za-z0-9_-]+$/, 'nothing a shell or Windows quoting can change');
+  assert.deepEqual(decode(step.appArg), { command, paths: ['/a b', "/it's"] });
+  // quoted once: the path, then the argument, each as one word; the shell hands node the argument as it is
   const head = `node ${q(APP_CHECK)} `;
-  assert.ok(step.command.startsWith(head), 'quoted once: the path, then the JSON as one word');
-  // the shell reads the command as it will when the step runs; printf shows the one argument app-check would get
-  const shown = spawnSync('sh', ['-c', `printf %s ${step.command.slice(head.length)}`], { encoding: 'utf8' });
-  assert.deepEqual(JSON.parse(shown.stdout), { command, paths: ['/a b', "/it's"] });
+  assert.equal(step.command, `${head}${q(step.appArg)}`);
+  assert.equal(spawnSync('sh', ['-c', `printf %s ${step.command.slice(head.length)}`], { encoding: 'utf8' }).stdout, step.appArg);
 });
 
 test('an app step in a project with no app: echoes that it did not run, passes, and the load warns', () => {

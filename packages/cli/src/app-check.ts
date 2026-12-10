@@ -1,6 +1,7 @@
 /**
  * The app check: starts a project's app, waits until it answers, fetches its pages and prints a report.
  * `node app-check.ts '{"command":"pnpm dev --port $PORT","paths":["/"]}'` (the `app:` of `.lamproom.yaml`).
+ * A flow step passes the same JSON as base64url (one word of `A-Za-z0-9_-`: nothing a shell or Windows quoting can change).
  * Exit 0 when every page answers below 400; 1 when the app never answers, stops first, or a page fails; 2 for a bad argument.
  *
  * It runs inside a sandbox box from a read-only mount of Lamproom's code, with no install and nothing built, so it
@@ -95,12 +96,14 @@ function usage(message: string): never {
   process.exit(2);
 }
 
+/** The argument: the app's JSON as it is (starts with `{`, for a run by hand), or base64url of it, which a flow step passes so no shell quoting can change it. */
 function parseApp(arg: string | undefined): { command: string; paths: string[] } {
   let app: { command?: unknown; paths?: unknown };
   try {
-    app = JSON.parse(arg ?? '');
+    const text = arg?.startsWith('{') ? arg : /^[A-Za-z0-9_-]+$/.test(arg ?? '') ? Buffer.from(arg!, 'base64url').toString('utf8') : '';
+    app = JSON.parse(text);
   } catch {
-    return usage('the argument is not JSON');
+    return usage('the argument is not JSON, or base64url of JSON');
   }
   const { command, paths = ['/'] } = app ?? {};
   if (typeof command !== 'string' || !command.trim()) return usage('"command" is missing');
