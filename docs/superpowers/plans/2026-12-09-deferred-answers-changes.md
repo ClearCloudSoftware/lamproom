@@ -222,7 +222,7 @@ When Update can't tell a stacked task's own commits from its rewritten parent's,
 
 `lr-doctor` and the System status page warn when git is older than 2.38, which landing a workspace needs, and say to install 2.38 or later. `pnpm lr-doctor --help` prints its usage with `pnpm`, as the other commands do.
 
-`lr-workspace land --dry-run` checks what the chosen strategy needs, as the land itself does: it refuses `ff` for a workspace whose folder is gone, an empty `--message`, and a squash whose changes cancel out, instead of saying the land would go through. `lr-workspace list` shows a workspace whose work is already in the base as `landed`, where a squash land used to leave it reading `unmerged`.
+`lr-workspace land --dry-run` checks what the chosen strategy needs, as the land itself does: it refuses `ff` for a workspace whose folder is gone, an empty `--message`, and a squash whose changes cancel out, instead of saying the land would go through. `lr-workspace list` shows an unmerged workspace whose work is already in the base as `landed`, where a squash land used to leave it reading `unmerged`. A workspace whose folder is gone still reads `branch-only`; with `--json`, any such row, `branch-only` included, gets `landed: true`.
 
 `lr-project forget <project> --all --yes` deletes the files a project's memory was kept in before the database even when no memory is left, as removing the project does.
 
