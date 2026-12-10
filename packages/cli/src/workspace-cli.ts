@@ -7,11 +7,10 @@ import type { ParseArgsOptionsConfig } from 'node:util';
 import { printable } from './ask/terminal.ts';
 import { TASK_ID } from '@lamproom/adapters';
 import { afterLand } from './backlog-tick.ts';
-import { cliKit, type Io, parse } from './cli-kit.ts';
+import { cliKit, type Io, parse, shown } from './cli-kit.ts';
 import { toAbs } from './config.ts';
 import { readProjects } from './projects.ts';
-import { shown } from './runs-cli.ts';
-import { branchOf, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
+import { branchOf, CUT, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
 
 export interface WorkspaceDeps { cwd: string; dataDir: string; runsDir: string }
 
@@ -30,7 +29,6 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   clean: { ...SCOPE, force: { type: 'boolean' } },
 };
 const STRATEGIES: readonly string[] = ['merge', 'squash', 'ff'];
-const CUT = 3000; // diffOf cuts a file's patch here
 
 export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps): Promise<number> {
   const { out, err, usage, refused, help } = cliKit('lr-workspace', USAGE, io);

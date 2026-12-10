@@ -17,10 +17,10 @@ import type { Repo } from '../src/workspace-git.ts';
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
 
-/** A repo on main with one commit, a runs folder, and a helper to commit a file in any checkout. */
-function setup() {
+/** A repo on main with one commit, a runs folder, and a helper to commit a file in any checkout. `name`: the repo's folder. */
+function setup(name = 'repo') {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-wsg-')));
-  const root = join(base, 'repo');
+  const root = join(base, name);
   mkdirSync(root);
   git(root, 'init', '-q', '-b', 'main');
   // git's own name and address for the commits land() makes, which run git without -c
@@ -1199,10 +1199,10 @@ for (const [why, stored, fromEnv] of [['saved in jira.json', 'CLIENT-SECRET-XYZ'
 }
 
 /** Stacked tasks: `a` has a commit, `b` is cut from it (so it tracks lr/task-a) with one of its own. Git config is the test's own. */
-async function stack(t: { after: (fn: () => void) => void }) {
+async function stack(t: { after: (fn: () => void) => void }, name?: string) {
   const before = Object.fromEntries(Object.keys(NO_GLOBAL_GIT).map((k) => [k, process.env[k]]));
   Object.assign(process.env, NO_GLOBAL_GIT);
-  const s = setup();
+  const s = setup(name);
   t.after(() => {
     for (const [k, v] of Object.entries(before)) {
       if (v === undefined) delete process.env[k];
@@ -1341,7 +1341,7 @@ test("when git no longer remembers the parent's old commits, Update refuses to g
   // a parent that landed after the rewrite: the same refusal, with the base as where to go
   assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
   const v = updateFromBase(s.root, 'b', s.runs, s.data);
-  assert.ok(!v.ok && v.error.endsWith(`rebase --onto main <that commit>`), JSON.stringify(v));
+  assert.ok(!v.ok && v.error.endsWith(`rebase --onto main <that commit> && git -C ${s.at('b')} branch --unset-upstream lr/task-b`), JSON.stringify(v));
   assert.equal(git(s.at('b'), 'rev-parse', 'HEAD'), before);
   assert.equal(s.upstreamB(), 'refs/heads/lr/task-a');
 });
@@ -1354,6 +1354,45 @@ test('when the stack cannot be cleared after the replay, Update says the branch 
   rmSync(join(s.root, '.git', 'config.lock'));
   assert.ok(!u.ok && u.error.startsWith(`lr/task-b was replayed onto main, but git branch --unset-upstream failed: `) && u.error.endsWith(`run it yourself (git -C ${s.at('b')} branch --unset-upstream lr/task-b), then Update again`), JSON.stringify(u));
   assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one', 'the replay itself was done');
+});
+
+test("the rewritten parent's refusal quotes a path with a space, and its commands, run as printed, take the task off a landed parent so it lands", unix, async (t) => {
+  const s = await stack(t, 'my repo');
+  writeFileSync(join(s.at('a'), 'a1.txt'), 'a1 fixed\n');
+  git(s.at('a'), 'commit', '-qa', '--amend', '-m', 'a one fixed');
+  git(s.root, 'reflog', 'expire', '--expire=now', '--all');
+  const b = `'${s.at('b')}'`;
+  const open = updateFromBase(s.root, 'b', s.runs, s.data);
+  assert.ok(!open.ok && open.error.includes(`(git -C ${b} log --oneline)`) && open.error.endsWith(`then run: git -C ${b} rebase --onto lr/task-a <that commit>`), JSON.stringify(open));
+  assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
+  const u = updateFromBase(s.root, 'b', s.runs, s.data);
+  const run = `git -C ${b} rebase --onto main <that commit> && git -C ${b} branch --unset-upstream lr/task-b`;
+  assert.ok(!u.ok && u.error.endsWith(`then run: ${run}`), JSON.stringify(u));
+  // a's old commit, just under b's own in b's log, is the one the person finds
+  const sh = spawnSync('sh', ['-c', run.replace('<that commit>', git(s.at('b'), 'rev-parse', 'HEAD~1'))], { encoding: 'utf8' });
+  assert.equal(sh.status, 0, sh.stderr);
+  assert.equal(git(s.root, 'log', '--format=%s', 'main..lr/task-b'), 'b one');
+  const l = s.landB();
+  assert.ok(l.ok, JSON.stringify(l));
+});
+
+test("the list's fix hints quote a path the shell would split", async (t) => {
+  const s = setup('my repo');
+  t.after(() => cleanup(s));
+  const ws = worktreeWorkspace(s.root);
+  for (const id of ['plain', 'switched', 'planted']) await ws.create({ id });
+  const at = (id: string) => join(s.root, '.lamproom', 'worktrees', `task-${id}`);
+  rmSync(at('plain'), { recursive: true, force: true });
+  git(s.root, 'worktree', 'prune');
+  mkdirSync(at('plain'));
+  git(at('switched'), 'switch', '-q', '-c', 'other');
+  writeFileSync(join(at('planted'), '.git'), 'gitdir: evil\n');
+  const fix = Object.fromEntries(listWorkspaces(s.repo(), s.runs).map((r) => [r.id, r.fix]));
+  assert.deepEqual(fix, {
+    plain: `mv '${at('plain')}' '${at('plain')}.old'`,
+    planted: `git -C '${s.root}' worktree repair '${at('planted')}'`,
+    switched: `git -C '${at('switched')}' switch lr/task-switched`,
+  });
 });
 
 test('when the parent branch is gone, the stacked task says so, and Update replays it on main (carrying the parent\'s commits) and clears the stack', async (t) => {

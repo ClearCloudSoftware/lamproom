@@ -4,8 +4,12 @@
  */
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { printableLine } from './ask/terminal.ts';
+import { q } from './knowledge.ts';
 
 export type Io = { out: (line: string) => void; err: (line: string) => void };
+
+/** A path or name as a printed command shows it: quoted only when the shell would split or expand it. */
+export const shown = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
 
 /** `name`: the command as typed, like `lr-project`. `out` and `err` take one line each: what they print can come from a run folder or projects.json, which an agent can write. */
 export function cliKit(name: string, usage: string, io: Io) {

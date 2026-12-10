@@ -14,6 +14,7 @@ import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Questi
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
+import { shown as arg } from './cli-kit.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
@@ -40,7 +41,7 @@ import type { Budget, Knowledge, Trust } from './settings.ts';
 import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
 import { commitStep, snapshot } from './workspace-git.ts';
-import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, q, SERENA_PROJECT, serenaTool } from './knowledge.ts';
+import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, SERENA_PROJECT, serenaTool } from './knowledge.ts';
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, OWN_RUNS, stamp } from './run.ts';
 import type { RunDeps } from './run.ts';
@@ -1056,9 +1057,6 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
     { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy: run === undefined || !proxy.envFor || !proxy.routesFor ? proxy : { ...proxy, env: proxy.envFor(run), routes: proxy.routesFor(run) } }) },
   );
 };
-
-/** A path as a printed command shows it: quoted only when the shell would split or expand it. */
-const arg = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
 
 interface Drive {
   config: FlowConfig;

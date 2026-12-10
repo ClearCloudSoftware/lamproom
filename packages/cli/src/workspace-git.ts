@@ -9,6 +9,7 @@ import { hostGit, hostGitAsync, repoGitDirs, TASK_ID, worktreeWorkspace } from '
 import { printableLine } from './ask/terminal.ts';
 import { tickBacklog, workspaceCards } from './backlog-tick.ts';
 import { readAppSettings } from './app-settings.ts';
+import { shown } from './cli-kit.ts';
 import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import type { RunStatus } from './flow-logs.ts';
@@ -144,16 +145,16 @@ function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: 
     const on = registered.get(realpathSync(path));
     if (on === undefined) {
       row.problem = `${path} exists but is not a git worktree`;
-      row.fix = `mv ${path} ${path}.old`;
+      row.fix = `mv ${shown(path)} ${shown(`${path}.old`)}`;
     } else if (on !== branch) {
       row.problem = `the worktree is on ${on || 'no branch'}, not ${branch}`;
-      row.fix = `git -C ${path} switch ${branch}`;
+      row.fix = `git -C ${shown(path)} switch ${branch}`;
     } else {
       // Untracked files are asked for by name, so a `status.showUntrackedFiles=no` in the person's config cannot hide them.
       const st = gitIn(repo.root, path, 'status', '--porcelain', '--untracked-files=normal');
       if (st.refused) {
         row.problem = st.err;
-        row.fix = `git -C ${repo.root} worktree repair ${path}`;
+        row.fix = `git -C ${shown(repo.root)} worktree repair ${shown(path)}`;
       } else {
         row.uncommitted = lines(st.out).map((l) => l.slice(3));
         row.pid = heldBy(join(path, '.lamproom', 'lock'));
@@ -256,6 +257,9 @@ export function review(input: string, id: string, runsDir: string, dataDir: stri
   return { repo, row, cut, commits: commits(repo, `${repo.base}..${row.branch}`), baseCommits: commits(repo, `${row.branch}..${repo.base}`), overlap };
 }
 
+/** Where diffOf cuts one file's patch, in lines. */
+export const CUT = 3000;
+
 /** The diff of the whole branch against the base (`commit` absent), or of one commit on either side. */
 export function diffOf(input: string, id: string, dataDir: string, commit?: string): FileDiff[] | { error: string } {
   const repo = openRepo(input, dataDir);
@@ -277,8 +281,8 @@ export function diffOf(input: string, id: string, dataDir: string, commit?: stri
   return stat.map(([a, d, path], k) => {
     const patch = patches[k] ?? '';
     const at = patch.indexOf('\n@@');
-    // ponytail: a huge file's patch is cut at 3000 lines; the page says so and names the command for the rest
-    const body = at < 0 ? '' : patch.slice(at + 1).split('\n').slice(0, 3000).join('\n');
+    // ponytail: a huge file's patch is cut at CUT lines; the page says so and names the command for the rest
+    const body = at < 0 ? '' : patch.slice(at + 1).split('\n').slice(0, CUT).join('\n');
     return { path: path.replace(/^.*\{(.*) => (.*)\}(.*)$/, (_m, _o, n, rest) => n + rest), a: Number(a) || 0, d: Number(d) || 0, binary: a === '-', patch: body };
   });
 }
@@ -409,7 +413,10 @@ function ownStart(repo: Repo, row: WorkspaceRow, target: string): { sha: string 
   const fork = at('merge-base', '--fork-point', row.on!, 'HEAD');
   if (fork.ok) return { sha: fork.out.trim() };
   if (at('merge-base', '--is-ancestor', row.on!, 'HEAD').ok) return { sha: at('merge-base', row.on!, 'HEAD').out.trim() };
-  return { error: `${row.on} was rewritten after ${row.branch} was cut from it, and git no longer remembers its old commits, so Lamproom can't tell which commits are this task's own; nothing was changed. Find the newest of ${row.on}'s old commits in the log (git -C ${row.path} log --oneline), then run: git -C ${row.path} rebase --onto ${target} <that commit>` };
+  const p = shown(row.path);
+  // Onto the base, the task also leaves its landed parent's stack by hand: Update would refuse the same way before it got there.
+  const off = target === repo.base ? ` && git -C ${p} branch --unset-upstream ${row.branch}` : '';
+  return { error: `${row.on} was rewritten after ${row.branch} was cut from it, and git no longer remembers its old commits, so Lamproom can't tell which commits are this task's own; nothing was changed. Find the newest of ${row.on}'s old commits in the log (git -C ${p} log --oneline), then run: git -C ${p} rebase --onto ${target} <that commit>${off}` };
 }
 
 /**
@@ -436,7 +443,7 @@ export function updateFromBase(input: string, id: string, runsDir: string, dataD
   if (!u.ok) return u;
   if (parent === 'landed' || parent === 'gone') {
     const off = gitIn(repo.root, row.path, 'branch', '--unset-upstream', row.branch);
-    if (!off.ok) return { ok: false, error: `${row.branch} was replayed onto ${repo.base}, but git branch --unset-upstream failed: ${off.err}; run it yourself (git -C ${row.path} branch --unset-upstream ${row.branch}), then Update again` };
+    if (!off.ok) return { ok: false, error: `${row.branch} was replayed onto ${repo.base}, but git branch --unset-upstream failed: ${off.err}; run it yourself (git -C ${shown(row.path)} branch --unset-upstream ${row.branch}), then Update again` };
   }
   return { ok: true, head: gitIn(repo.root, row.path, 'rev-parse', '--short', 'HEAD').out.trim() };
 }

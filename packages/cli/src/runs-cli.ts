@@ -7,11 +7,10 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { askStep } from '../../core/src/hitl/question.ts';
 import { printable, type Prompts, terminalAnswerer } from './ask/terminal.ts';
-import { cliKit, type Io, parse } from './cli-kit.ts';
+import { cliKit, type Io, parse, shown } from './cli-kit.ts';
 import { answerInLamproom } from './escalation.ts';
 import { dismissRun, listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
 import { readInbox } from './inbox.ts';
-import { q } from './knowledge.ts';
 
 /** `tty`: stdin and stdout are both a terminal; `prompts`: stand-ins for @inquirer/prompts (tests). */
 export interface RunsDeps { cwd: string; dataDir: string; runsDir: string; tty: boolean; prompts?: Prompts }
@@ -41,8 +40,6 @@ export function runAt(arg: string, cwd: string, runsDir: string): { runsDir: str
 }
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
-/** A path as lr-run-flow's hints show it: quoted when the shell would split it. */
-export const shown = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
 /** What continues the paused run `name`: the same command `lr-runs` and the inbox both print. */
 const resumeHint = (runsDir: string, name: string) => `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
 /** The asks a person can answer now, oldest first: as the inbox counts them, only while the run waits on the page. */
