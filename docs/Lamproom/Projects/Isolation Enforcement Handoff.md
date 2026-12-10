@@ -92,13 +92,15 @@ Lamproom's next git call **on your machine** (the dirty check, the Workspaces pa
 
 ### How it is fixed
 
-Every git call Lamproom makes in a project's repo goes through `hostGit` (`packages/adapters/src/workspace/host-git.ts`):
+Every git call Lamproom makes in a registered project's repo goes through `hostGit` (`packages/adapters/src/workspace/host-git.ts`):
 
 - **The repo is the project's.** Its top folder comes from the registered project, never from git run in the folder.
 - **The git dir is found without running git.** Walking up from the folder, the first `.git` must be the repo's own (`<repo>/.git`, read-only in a box) or a worktree's `.git` file pointing into `<repo>/.git/worktrees/<name>`, whose own `gitdir` file, written by git, points back to it. Anything else is refused: *"`<path>/.git` was not made by git for `<repo>`; a sandboxed step may have written it. Remove it and check the repo."*
 - **Git is told which.** It runs with `GIT_DIR` and `GIT_WORK_TREE` set, so it never discovers a `.git`, with `core.fsmonitor` off. `git status` and `git diff` get `--ignore-submodules=all` on the command line, which a `.gitmodules` the box wrote cannot override. The OpenSandbox `git archive` at run start goes through it too. Lamproom's own git commands (landing, updating from base, adding a worktree, committing `.lamproom.yaml`) run no hooks (decided 2026-12-09).
 - **Other refusals.** A symlinked `<repo>/.git` (the link sits in the folder a box writes), a folder inside the git dir, and registering a repo inside another project's repo (its `.git` may be one a run made), or a folder whose `.git` names a work tree that does not hold it or a git dir other than `<top>/.git`.
 - **No failing commit.** A squash land whose changes cancel out stops before `git commit` (*"nothing to land: the task's changes cancel out"*): a commit with nothing staged prints a full status, which goes into submodules whatever the command line says.
+
+Registering a repo, and the clones for a new project (`gh repo clone`) and for a skills-library plugin, run git without `hostGit`, and need none of it. Registering runs `git rev-parse --show-toplevel --absolute-git-dir` in the folder you name (`repoRoot`, `packages/cli/src/projects.ts`), which starts no hook and reads no index, so no `core.fsmonitor` runs; the checks under *Other refusals* follow it. A clone makes a new git dir and brings no hooks or config from the remote (a `post-checkout` hook you set up globally still runs), and never recurses into submodules unless asked (`submodule.recurse` doesn't apply to `clone`). Off Windows, all three find git, and what git starts, in `PATH`'s absolute entries only.
 
 A run whose folder holds a planted `.git` is refused before anything runs, `--allow-dirty` or not. A workspace whose `.git` was rewritten shows as broken on the Workspaces page, with `git -C <repo> worktree repair <path>` as the fix. The run page shows the refusal instead of a diff.
 
