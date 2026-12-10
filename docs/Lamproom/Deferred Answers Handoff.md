@@ -399,7 +399,7 @@ The full reference is [[Running Agent Work#Command line]]: each command's usage 
 
 Each choice made on Alex's behalf that decides what Lamproom does, what a person sees, what something costs, what is safe, or what the docs promise: what was decided, why, and what it costs if wrong. The ones that reach your users, data or money come first. The same numbers are in [[Deferred Work#Deferred answers review]].
 
-Left out: the process rulings (which minors joined a fix round, which model reviewed, how commits were grouped, and when each pass ran). They decide nothing a person sees, and the build's ledger, which holds them, is deleted after the final review.
+Left out: the process rulings (which minors joined a fix round, which model reviewed, how commits were grouped, and when each pass ran). They decide nothing a person sees. The build's ledger, which held them, was deleted after the final review. Every ruling it logged, these included, is kept word for word and in order in [[Deferred Answers Ruling Log]].
 
 ### Money
 
