@@ -11,8 +11,9 @@ import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, AnswerValue, Answers, ApprovalCall, ExecHost, Outcome, Parked, PromptParts, Question, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
 import { askAddress, runTemp, startBroker } from './ask/broker.ts';
-import { inside } from './flow-config.ts';
-import type { ManualStep } from './flow-config.ts';
+import { APP_CHECK, inside } from './flow-config.ts';
+import type { ManualStep, ShellStep } from './flow-config.ts';
+import { q } from './knowledge.ts';
 import type { Answerer } from './ask/broker.ts';
 import type { Adapter, RunConfig } from './config.ts';
 import { choicesOf } from './memory.ts';
@@ -162,10 +163,20 @@ function missingInputs(run: RunCommand, ctx: ExecContext): string[] {
 }
 
 /**
+ * An app step's command with app-check at its path in the box: a box that maps Lamproom's code (`mapPath`) says where,
+ * and one that mounts it at its host path (docker) or none at all (this machine) leaves the command as loaded.
+ */
+export function appStepCommand(step: ShellStep, box?: ExecHost): string {
+  const head = `node ${q(APP_CHECK)} `;
+  return step.app && box?.mapPath && step.command.startsWith(head) ? `node ${q(box.mapPath(APP_CHECK))} ${step.command.slice(head.length)}` : step.command;
+}
+
+/**
  * Runs `command` in `folder`: exit 0 is pass, any other exit a fail, except 126, 127, 137 and a death by a signal,
  * which are setup failures. The output's tail is `produces[0]`'s artifact and the run log's last line.
+ * `mounts`: Lamproom's code or other host paths its sandbox shows read-only.
  */
-export function execShell(command: string, folder: string, run: RunCommand, produces: string[], ctx: ExecContext): StepRun {
+export function execShell(command: string, folder: string, run: RunCommand, produces: string[], ctx: ExecContext, mounts: string[] = []): StepRun {
   let logger: ReturnType<typeof runLog> | undefined;
   try {
     logger = runLog(ctx, run);
@@ -181,7 +192,7 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   // In a sandbox, the container is the group: it ends with the shell, and stopping `docker` stops it.
   // stdin is /dev/null (or closed): a check never waits for input. A person's note reaches it as LAMPROOM_NOTE.
   const env = { ...shellEnv(process.env).env, LAMPROOM_ARTIFACTS: ctx.artifactsDir, ...(run.note !== undefined && { LAMPROOM_NOTE: run.note }) };
-  const exec = ctx.sandbox?.({});
+  const exec = ctx.sandbox?.({ mounts });
   // A sandbox runs Linux's `sh`; the host runs this machine's (Git for Windows' on Windows).
   const sh = exec ? 'sh' : posixShell(process.platform, env);
   if (!sh) {

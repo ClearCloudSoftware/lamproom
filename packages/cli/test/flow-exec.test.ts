@@ -12,8 +12,10 @@ import type { AgentProvider, AskReply, ExecHost, NormalizedEvent, Question, RunC
 import type { Choice } from '../src/memory.ts';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
+import { appStepCommand, artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
+import { APP_CHECK, loadFlow } from '../src/flow-config.ts';
+import { q } from '../src/knowledge.ts';
 import { sandboxFor } from '../src/flow-run.ts';
 import { opencodeConfigFor } from '../src/models.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
@@ -60,6 +62,40 @@ test('a check that exits 0 passes, with its output in its artifact', async () =>
   const { run, artifact } = check('echo all good');
   assert.deepEqual(await run.ended, { costUsd: 0, outcome: 'pass' });
   assert.equal(artifact('check_output'), 'all good\n');
+});
+
+test("a shell step's mounts reach its sandbox, and none are asked for when it has none", async () => {
+  const calls: (string[] | undefined)[] = [];
+  const s = stepSetup({ sandbox: (o) => (calls.push(o.mounts), hostExecHost) });
+  await execShell('true', s.folder, RUN, [], s.ctx).ended;
+  await execShell('true', s.folder, RUN, [], s.ctx, LAMPROOM_CODE).ended;
+  assert.deepEqual(calls, [[], LAMPROOM_CODE]);
+});
+
+test("an app step names app-check by its path in the box when one maps Lamproom's code, and by its host path when none does", () => {
+  const app = { kind: 'shell' as const, command: `node ${q(APP_CHECK)} ${q('{"command":"x","paths":["/"]}')}`, timeoutMinutes: 30, app: true as const };
+  const inBox = (p: string) => `/lamproom${p.slice(APP_CHECK.indexOf('/packages'))}`;
+  assert.equal(appStepCommand(app, undefined), app.command);
+  assert.equal(appStepCommand(app, hostExecHost), app.command, 'a box with no mapPath mounts the code at its host path (docker)');
+  assert.equal(appStepCommand(app, { ...hostExecHost, mapPath: inBox }), `node ${q(inBox(APP_CHECK))} ${q('{"command":"x","paths":["/"]}')}`);
+  // a step that is not an app step, or the skip command, is never touched
+  const echo = { kind: 'shell' as const, command: "echo 'no app: in .lamproom.yaml; not run'", timeoutMinutes: 30 };
+  assert.equal(appStepCommand(echo, { ...hostExecHost, mapPath: inBox }), echo.command);
+});
+
+test('an app step runs app-check on this machine when no box runs it, and its report is the output', { skip: process.platform === 'win32' }, async () => {
+  const folder = tmp('app');
+  writeFileSync(join(folder, '.lamproom.yaml'), `app: { command: "node -e \\"require('http').createServer((q, r) => r.end('<title>ok</title>')).listen(process.env.PORT)\\"" }\n`);
+  const base = tmp('flow');
+  writeFileSync(join(base, 'flow.yaml'), 'budget_usd: 0\nsteps:\n  run_app: { app: true, produces: [app_output] }\n');
+  writeFileSync(join(base, 'task.md'), 'x');
+  const loaded = loadFlow('flow.yaml', base, { folder, task: 'task.md' });
+  assert.ok(loaded.ok, JSON.stringify(loaded));
+  const step = loaded.config.steps.run_app;
+  assert.ok(step.kind === 'shell' && step.app);
+  const s = stepSetup();
+  assert.deepEqual(await execShell(appStepCommand(step, undefined), folder, { ...RUN, step: 'run_app' }, ['app_output'], s.ctx, step.app ? LAMPROOM_CODE : []).ended, { costUsd: 0, outcome: 'pass' });
+  assert.match(s.artifact('app_output'), /\| \/ \| 200 \| \d+ \| ok \|/);
 });
 
 test('a failing check fails with a fingerprint of its output', async () => {

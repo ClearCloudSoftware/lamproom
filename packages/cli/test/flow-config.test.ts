@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { q } from '../src/knowledge.ts';
 import type { FlowDef } from '@lamproom/core';
 import { CLOSING } from '../src/config.ts';
 import type { ModelRules } from '../src/config.ts';
-import { agentNeeds, DRAFT_TIMEOUT_MINUTES, loadFlow, NEEDS, OUTCOME_CLOSING, toMermaid } from '../src/flow-config.ts';
+import { agentNeeds, APP_CHECK, DRAFT_TIMEOUT_MINUTES, loadFlow, NEEDS, OUTCOME_CLOSING, toMermaid } from '../src/flow-config.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { modelRules } from '../src/models.ts';
 import { APP_DEFAULTS, DRAFT_MODEL, FREE_WARNING, MODELS_PAGE } from '../src/settings.ts';
@@ -328,6 +330,83 @@ test("an empty shell: runs the project's check_command, and a run in a folder wi
   const r = loadFlow('flow.yaml', flowProject(empty, { 'proj/.lamproom.yaml': 'check_command: node --test\n' }), RUN_IN);
   assert.ok(r.ok, JSON.stringify(r));
   assert.deepEqual(r.config.steps.check, { kind: 'shell', command: 'node --test', timeoutMinutes: 30, fromProject: true });
+});
+
+// --- app: true, a step that runs the project's app check (app-check.ts)
+
+const APP_FLOW = (step = '{ app: true, produces: [app_output] }') => `budget_usd: 0\nsteps:\n  run_app: ${step}\n`;
+const loadApp = (step: string, project?: string) => loadFlow('flow.yaml', flowProject(APP_FLOW(step), project === undefined ? {} : { 'proj/.lamproom.yaml': project }), RUN_IN);
+
+test("an app step becomes a shell step that runs app-check on the project's app:", () => {
+  const r = loadApp('{ app: true, produces: [app_output] }', 'app: { command: "pnpm dev --port $PORT", paths: ["/", "/about"] }\n');
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(r.config.steps.run_app, {
+    kind: 'shell',
+    command: `node ${q(APP_CHECK)} ${q(JSON.stringify({ command: 'pnpm dev --port $PORT', paths: ['/', '/about'] }))}`,
+    timeoutMinutes: 30,
+    app: true,
+  });
+  assert.deepEqual(r.config.warnings, []);
+  const dflt = loadApp('{ app: true }', 'app: { command: "node server.js" }\n');
+  assert.ok(dflt.ok && dflt.config.steps.run_app.kind === 'shell' && dflt.config.steps.run_app.command.endsWith(q('{"command":"node server.js","paths":["/"]}')), JSON.stringify(dflt));
+});
+
+test("the JSON app-check receives is the project's app, whatever quotes, spaces, $PORT and backslashes its command holds", () => {
+  const command = `it's "quoted" $PORT \\ back\\slash 'x'; echo $(not run) \`no\``;
+  const r = loadApp('{ app: true }', `app: { command: ${JSON.stringify(command)}, paths: ["/a b", "/it's"] }\n`);
+  assert.ok(r.ok, JSON.stringify(r));
+  const step = r.config.steps.run_app;
+  assert.ok(step.kind === 'shell');
+  const head = `node ${q(APP_CHECK)} `;
+  assert.ok(step.command.startsWith(head), 'quoted once: the path, then the JSON as one word');
+  // the shell reads the command as it will when the step runs; printf shows the one argument app-check would get
+  const shown = spawnSync('sh', ['-c', `printf %s ${step.command.slice(head.length)}`], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(shown.stdout), { command, paths: ['/a b', "/it's"] });
+});
+
+test('an app step in a project with no app: echoes that it did not run, passes, and the load warns', () => {
+  for (const project of [undefined, 'check_command: pnpm test\n']) {
+    const r = loadApp('{ app: true, produces: [app_output] }', project);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepEqual(r.config.steps.run_app, { kind: 'shell', command: "echo 'no app: in .lamproom.yaml; not run'", timeoutMinutes: 30 });
+    assert.deepEqual(r.config.warnings, ['steps.run_app.app: no app: in .lamproom.yaml of the folder it runs in, so this step does not run the app']);
+    assert.equal(spawnSync('sh', ['-c', (r.config.steps.run_app as { command: string }).command], { encoding: 'utf8' }).stdout, 'no app: in .lamproom.yaml; not run\n');
+  }
+});
+
+test('a recipe checked alone has no project: an app step waits for the folder it runs in, with a warning', () => {
+  const r = loadFlow('flow.yaml', flowProject(APP_FLOW()));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(r.config.steps.run_app, { kind: 'shell', command: '', timeoutMinutes: 30, app: true });
+  assert.deepEqual(r.config.warnings, ['steps.run_app.app: runs the app: in .lamproom.yaml of the folder it runs in; a run where none is set skips it']);
+});
+
+test('an app step takes no shell, manual or agent keys, and app is only ever true', () => {
+  const none = 'app: { command: x }\n';
+  const cases: [string, string][] = [
+    ['{ app: true, shell: pnpm test }', 'steps.run_app: set app or shell, not both'],
+    ['{ app: true, shell: null }', 'steps.run_app: set app or shell, not both'],
+    ['{ app: true, manual: Look at it }', 'steps.run_app: set app or manual, not both'],
+    ['{ app: true, model: sonnet }', 'steps.run_app.model: not used by an app step'],
+    ['{ app: true, prompt: prompts/x.md }', 'steps.run_app.prompt: not used by an app step'],
+    ['{ app: true, write_roots: [src] }', 'steps.run_app.write_roots: not used by an app step'],
+    ['{ app: true, produces: [a, b] }', 'steps.run_app.produces: an app step writes one artifact'],
+  ];
+  for (const [step, line] of cases) {
+    const r = loadApp(step, none);
+    assert.ok(!r.ok && r.errors.some((e) => e.endsWith(`flow.yaml: ${line}`)), `${step}: ${JSON.stringify(r)}`);
+  }
+  const off = loadApp('{ app: false }', none);
+  assert.ok(!off.ok && off.errors.some((e) => e.includes('steps.run_app.app')), JSON.stringify(off));
+});
+
+test('an app step is refused under runtime: opensandbox, and runs under docker', () => {
+  const yaml = (runtime: string) => `sandbox: { runtime: ${runtime}, image: x }\n${APP_FLOW()}`;
+  const files = { 'proj/.lamproom.yaml': 'app: { command: x }\n' };
+  const os = loadFlow('flow.yaml', flowProject(yaml('opensandbox'), files), RUN_IN);
+  assert.ok(!os.ok && os.errors.some((e) => e.endsWith("flow.yaml: steps.run_app.app: not available under runtime: opensandbox; its box does not mount Lamproom's code")), JSON.stringify(os));
+  const docker = loadFlow('flow.yaml', flowProject(yaml('docker'), files), RUN_IN);
+  assert.ok(docker.ok, JSON.stringify(docker));
 });
 
 // --- classes: the profile in use picks a step's model (docs/Lamproom/Agent Providers/Model Catalogue.md, Resolution)

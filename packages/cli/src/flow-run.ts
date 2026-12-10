@@ -17,7 +17,7 @@ import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/te
 import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
-import { artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
+import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
@@ -1475,7 +1475,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const pickedUpBefore = state.runs.some((r) => r.id < cmd.run && r.step === cmd.step && r.resumes === cmd.resumes);
     const resume = was?.parked && { parked: was.parked, answers: was.answers ?? {}, replay: config.sandbox?.runtime === 'docker' || pickedUpBefore };
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
-      : step.kind === 'shell' ? execShell(step.command, config.folder, cmd, produces, runCtx)
+      : step.kind === 'shell' ? execShell(step.app ? appStepCommand(step, runCtx.sandbox?.({})) : step.command, config.folder, cmd, produces, runCtx, step.app ? LAMPROOM_CODE : [])
       : execAi(step.run, cmd, produces, runCtx, {
         verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }),
         // A run saving its place is bounded by its park grace: its clock stops for good, so a timeout cannot fail the park.
