@@ -4,6 +4,7 @@ import http from 'node:http';
 import type https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
+import { gzipSync } from 'node:zlib';
 import { hostAllowed, isInternalAddress, sniOf, startProxy, tagOf } from '../src/exec/egress-proxy.ts';
 import type { Proxy, ProxyEvent } from '../src/exec/egress-proxy.ts';
 
@@ -472,6 +473,20 @@ test('a priced route prices an answer from an unpriced model at the dearest mode
   assert.equal(spends('x/cheap')[had + 1].usd, 0);
 });
 
+test('a route that reads the body refuses a compressed one with 415, gzip or br, and calls nothing; identity is a plain body', NET, async () => {
+  const before = seen.length;
+  const json = '{"model":"claude-sonnet-x"}';
+  // A real gzip body, which the JSON check would call "not JSON", and a plain one that only claims br, which would go on with a false header.
+  for (const [encoding, body] of [['gzip', gzipSync(json)], ['br', json]] as const) {
+    for (const [port, path] of [[routePorts.claude, `${tagged()}/anthropic`], [routePorts.openrouter, `${tagged()}/api/v1/chat/completions`], [routePorts.checked, `${tagged()}/v1/messages`]] as const) {
+      const res = await call(port, 'POST', path, { ...JSON_HEADERS, 'content-encoding': encoding }, body);
+      assert.deepEqual([res.status, res.headers['accept-encoding'], res.body], [415, 'identity', refusal(`the body is ${encoding}-encoded; send it uncompressed`)], `${encoding} to ${path}`);
+    }
+  }
+  assert.equal(seen.length, before, 'upstream was never called');
+  assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic', { ...JSON_HEADERS, 'content-encoding': 'identity' }, json)).status, 200);
+});
+
 test('a priced route refuses a stream that is not true or false, and calls nothing', NET, async () => {
   const before = seen.length;
   for (const stream of ['1', '"true"', 'null', '{}']) {
@@ -605,6 +620,34 @@ test('after spent(), a priced call gets 402 with x-should-retry false, its body 
     // the tag check comes first: a forged call is a 403, not a 402
     assert.equal((await call(port, 'POST', '/anthropic', JSON_HEADERS, '{}')).status, 403);
     assert.deepEqual(mine.filter((e) => e.kind === 'call').at(-2), { kind: 'call', host: 'claude.test', method: 'POST', path: '/anthropic', status: 402 });
+  } finally {
+    await p.close();
+  }
+});
+
+test('a call still sending its body when spent() comes gets 402, and upstream is never called', NET, async () => {
+  const mine: ProxyEvent[] = [];
+  const { port, p } = await ownProxy(mine);
+  try {
+    p.key(KEY);
+    const before = seen.length;
+    const res = await new Promise<{ status: number; retry: unknown; body: string }>((resolve, reject) => {
+      // `100-continue`: the proxy says so once its handler is past the first check and waits for the body.
+      const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `${tagged(2)}/anthropic`, headers: { ...JSON_HEADERS, expect: '100-continue' } }, (r) => {
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => resolve({ status: r.statusCode!, retry: r.headers['x-should-retry'], body: Buffer.concat(chunks).toString() }));
+      });
+      req.on('continue', () => {
+        p.spent();
+        req.end('{"model":"claude-sonnet-x"}');
+      });
+      req.on('error', reject);
+      req.flushHeaders();
+    });
+    assert.deepEqual(res, { status: 402, retry: 'false', body: refusal("this run's budget is spent") });
+    assert.equal(seen.length, before, 'upstream was never called');
+    assert.deepEqual(mine.filter((e) => e.kind === 'call').at(-1), { kind: 'call', host: 'claude.test', method: 'POST', path: '/anthropic', status: 402, 'gen_ai.request.model': 'claude-sonnet-x' });
   } finally {
     await p.close();
   }

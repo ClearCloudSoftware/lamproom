@@ -311,6 +311,7 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       answer(res, 403, reason);
       called(403);
     };
+    const spentRefusal = () => (answer(res, 402, "this run's budget is spent", { 'x-should-retry': 'false' }), called(402));
 
     const prices = route.prices;
     if (prices) {
@@ -325,16 +326,20 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     if (!routeAllows(route.allow, method, path)) return deny(`${method} ${path} is not on this route's list`);
     const secret = env[route.credential];
     if (!secret) return answer(res, 502, `${route.credential} is not set on this machine`), called(502);
+    // A body read here goes on as the proxy's own bytes: a compressed one would fail the JSON check, or go on under a false header.
+    const reads = !!(route.models || route.forbid || prices);
+    const encoding = String(req.headers['content-encoding'] ?? '').trim().toLowerCase();
+    if (reads && encoding && encoding !== 'identity') return answer(res, 415, `the body is ${shown(encoding)}-encoded; send it uncompressed`, { 'accept-encoding': 'identity' }), called(415);
     if (prices) {
       // Refusals that need no body come first: a spent run's call never takes a slot or has its body read.
-      if (budgetSpent) return answer(res, 402, "this run's budget is spent", { 'x-should-retry': 'false' }), called(402);
+      if (budgetSpent) return spentRefusal();
       if (metered >= METERED_MAX) return answer(res, 429, 'too many model calls at once', { 'retry-after': '1' }), called(429);
       metered++;
       // 'close' ends every call: it finished, the box hung up, upstream failed, or the handler threw.
       res.once('close', () => void metered--);
     }
     let body: Buffer | undefined;
-    if (route.models || route.forbid || prices) {
+    if (reads) {
       if (Number(req.headers['content-length']) > BODY_MAX) return deny('the body is over 32 MiB');
       const chunks: Buffer[] = [];
       let size = 0;
@@ -392,6 +397,8 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       }
     }
 
+    // Again: spent() may have come while the body was still arriving.
+    if (prices && budgetSpent) return spentRefusal();
     const headers = without(req.headers, [...HOP, ...BOX_KEYS, 'host']);
     headers.host = host;
     headers.authorization = `Bearer ${secret}`;

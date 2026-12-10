@@ -205,3 +205,5 @@ The SDLC flow now starts the project's app and fetches its pages between the che
 ## Sweep S1
 
 If your `PATH` holds a relative entry, such as `.` or `node_modules/.bin`, Lamproom no longer uses it for its own git calls (a step's commit, the snapshot, landing, registering a repo) or for the programs git starts (a filter, a credential helper, ssh). A Trusted run's agent CLI is started the same way. They are found in the absolute entries only, so a `git` or a filter program a sandboxed step planted in the folder never runs as you. Windows is unchanged, since no sandbox runs there.
+
+A Docker run's model routes refuse a call whose body is sent compressed (`Content-Encoding` gzip, br or any other than `identity`) with 415, before it is counted or sent on; before, a gzip body was refused as not JSON and a plain one claiming gzip went on with a false header. A call still sending its body when the run's budget runs out is refused with 402 too, instead of going on to the model.
