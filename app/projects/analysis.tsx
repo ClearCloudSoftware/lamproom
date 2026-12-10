@@ -22,8 +22,8 @@ const runHref = (run: string) => `/runs?run=${encodeURIComponent(run)}`;
 type Key = 'checkCommand' | 'networkHosts';
 
 /**
- * `wizard`: offers Later, which leaves a proposal for the project page. `auto`: the analysis starts on its own after the
- * knowledge build (the default for a GitHub project; the wizard says when the box was unticked). `hold`: Analyse waits,
+ * `wizard`: offers Later, which leaves a proposal for the project page. `auto`: the wizard's box was ticked, so the analysis starts on its
+ * own after the knowledge build; only the wizard knows that, so the project page never promises it. `hold`: Analyse waits,
  * because the clone has not recorded its knowledge build yet and a click would race the automatic analysis.
  */
 export function Analysis({ projectId, mode, auto, hold = false }: { projectId: string; mode: 'wizard' | 'project'; auto?: boolean; hold?: boolean }) {
@@ -53,7 +53,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
       <Button size="sm" variant="outline" disabled={start.isPending || building || hold} onClick={() => start.mutate()}>
         {start.isPending ? 'Starting…' : label}
       </Button>
-      {building && <span className={small}>after the knowledge build{auto ?? p.source.kind === 'github' ? '; starts on its own' : ''}</span>}
+      {building && <span className={small}>after the knowledge build{auto ? '; starts on its own' : ''}</span>}
     </>
   );
   const errors = [start.error, accept.error].filter(Boolean).map((e) => (
