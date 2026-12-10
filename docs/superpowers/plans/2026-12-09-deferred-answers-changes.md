@@ -247,3 +247,5 @@ The command that deletes a branch Clean up kept now names the repo (`git -C <rep
 When a parked run's resumed pick-up fails for a reason that is not its own (a rate limit, an overload, a network error), the automatic retry continues the agent's earlier session again, as the first pick-up did, instead of starting over from the task and notes; a Retry you press after a failed resume, or a restart, still starts over with the answers.
 
 A run's kept artifacts now keep the time each file was last changed, so the Artifacts page sorts them as it did while the worktree lasted; a task whose worktree is cleaned up with its artifacts folder left empty still shows the kept copy; and a file the agent deleted is dropped from the kept copy the next time artifacts are kept.
+
+A `.lamproom.yaml` with nothing in it (empty, or only comments, as removing its only key leaves it) counts as no project settings, the same as no file; before, it was refused with "(root): must be a mapping" and an app step in that project failed to load instead of saying "no app: in .lamproom.yaml; not run".

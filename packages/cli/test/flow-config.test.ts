@@ -367,7 +367,8 @@ test("app-check's argument is one word of A-Za-z0-9_- that decodes to the projec
 });
 
 test('an app step in a project with no app: echoes that it did not run, passes, and the load warns', () => {
-  for (const project of [undefined, 'check_command: pnpm test\n']) {
+  // an empty file, or one of comments, is what removing the only key leaves: no settings, as a missing file
+  for (const project of [undefined, 'check_command: pnpm test\n', '', '\n', '# the app: was here\n']) {
     const r = loadApp('{ app: true, produces: [app_output] }', project);
     assert.ok(r.ok, JSON.stringify(r));
     assert.deepEqual(r.config.steps.run_app, { kind: 'shell', command: "echo 'no app: in .lamproom.yaml; not run'", timeoutMinutes: 30 });

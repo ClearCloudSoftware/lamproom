@@ -39,10 +39,13 @@ const Schema = z
   })
   .strict();
 
-/** The folder's settings; none when it has no `.lamproom.yaml`. */
+/** The folder's settings; none when it has no `.lamproom.yaml`, or one with nothing in it (empty, or only comments). */
 export function projectSettings(folder: string): { ok: true; settings: ProjectSettings } | { ok: false; errors: string[] } {
   if (!isFile(join(folder, PROJECT_FILE))) return { ok: true, settings: { limits: {} } };
-  const read = readYaml(PROJECT_FILE, folder);
+  const text = readFileSync(join(folder, PROJECT_FILE), 'utf8');
+  const doc = parseDocument(text);
+  if (doc.contents === null && !doc.errors.length) return { ok: true, settings: { limits: {} } }; // removing the only key leaves this
+  const read = readYaml(PROJECT_FILE, folder, text);
   if (!read.ok) return { ok: false, errors: read.errors.map((l) => `${join(folder, l)}`) };
   const r = Schema.safeParse(read.raw);
   if (!r.success) return { ok: false, errors: r.error.issues.flatMap((i) => issueLines(i, read.raw)).map((l) => `${read.abs}: ${l}`) };

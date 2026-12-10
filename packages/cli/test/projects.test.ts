@@ -388,6 +388,18 @@ test('overrides and limits: kept on create, changed on edit, refused when invali
   assert.deepEqual(view.limits, { cpus: 2 });
 });
 
+test('an empty .lamproom.yaml, or one of only comments, is no settings; a broken one still is refused', () => {
+  const r = repo();
+  for (const text of ['', '\n\n', '# nothing set\n']) {
+    writeFileSync(join(r, '.lamproom.yaml'), text);
+    assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {} } }, JSON.stringify(text));
+  }
+  for (const text of ['- a\n', 'check_command: [\n']) {
+    writeFileSync(join(r, '.lamproom.yaml'), text);
+    assert.equal(projectSettings(r).ok, false, JSON.stringify(text));
+  }
+});
+
 test('a repo cannot grant itself trust, network or budget: its file is refused, the record is not touched', () => {
   const r = repo();
   writeFileSync(join(r, '.lamproom.yaml'), 'trust: trusted\nnetwork: [evil.example]\nbudget_usd: 1000\n');
