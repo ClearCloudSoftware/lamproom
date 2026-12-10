@@ -399,3 +399,55 @@ test('land comments on the Jira issue of the card: with no connection it prints 
   const j = await s.run('land', 't2', '--strategy', 'merge', '--json');
   assert.deepEqual(JSON.parse(j.out.join('\n')).notes, ['Jira KAN-8 was not commented on: Jira is not connected']);
 });
+
+test("land --dry-run applies the strategy's own rules: ff on a branch-only workspace, an empty --message and a squash that cancels out are refused, as land refuses them", async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('undo'); // a commit and the one that takes it back: their squash changes nothing
+  s.commit(s.at('undo'), 'b.txt', 'b\n', 'add b');
+  git(s.at('undo'), 'rm', '-q', 'b.txt');
+  git(s.at('undo'), 'commit', '-qm', 'drop b');
+  await s.make('gone'); // work on the branch, its folder deleted
+  s.commit(s.at('gone'), 'c.txt', 'c\n', 'add c');
+  rmSync(s.at('gone'), { recursive: true, force: true });
+  git(s.root, 'worktree', 'prune');
+  const head = git(s.root, 'rev-parse', 'HEAD');
+  const cases: Array<[string[], string]> = [
+    [['undo', '--strategy', 'squash'], "nothing to land: the task's changes cancel out"],
+    [['gone', '--strategy', 'ff'], 'rebase needs the workspace folder; run the task again to bring it back, or pick another strategy'],
+    [['gone', '--strategy', 'merge', '--message', ' '], 'the commit message is empty'],
+  ];
+  for (const [args, why] of cases) {
+    const dry = await s.run('land', ...args, '--dry-run');
+    assert.equal(dry.code, 1, args.join(' '));
+    assert.ok(dry.out.includes(`no  ${why}`), dry.out.join('\n'));
+    assert.deepEqual(dry.err, ['lr-workspace: landing would be refused; see the checks above']);
+    const json = await s.run('land', ...args, '--dry-run', '--json');
+    assert.equal(json.code, 1);
+    assert.ok(JSON.parse(json.out.join('\n')).checks.some((c: { ok: boolean; text: string }) => !c.ok && c.text === why), json.out.join('\n'));
+    const real = await s.run('land', ...args);
+    assert.deepEqual([real.code, real.err], [1, [`lr-workspace: ${why}`]], args.join(' '));
+  }
+  assert.equal(git(s.root, 'rev-parse', 'HEAD'), head);
+  // what land takes still passes
+  for (const args of [['gone', '--strategy', 'merge'], ['undo', '--strategy', 'merge', '--message', 'Land undo'], ['undo', '--strategy', 'ff']]) {
+    const ok = await s.run('land', ...args, '--dry-run');
+    assert.deepEqual([ok.code, ok.out.at(-1)], [0, `-- lr/task-${args[0]} would land in main with no conflicts`], args.join(' '));
+  }
+});
+
+test('list calls a squash-landed workspace landed, and one with commits still to land unmerged', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('done');
+  s.commit(s.at('done'), 'b.txt', 'b\n', 'add b');
+  await s.make('open');
+  s.commit(s.at('open'), 'c.txt', 'c\n', 'add c');
+  assert.equal((await s.run('land', 'done', '--strategy', 'squash')).code, 0);
+  const r = await s.run('list');
+  assert.ok(r.out.includes(`done  landed  +1/-1  lr/task-done  ${s.at('done')}`), r.out.join('\n'));
+  assert.ok(r.out.includes(`open  unmerged  +1/-1  lr/task-open  ${s.at('open')}`), r.out.join('\n'));
+  // --json is what New run's list gets (`/api/workspaces?landed=1`): the state, and `landed` on the one that has
+  const rows = JSON.parse((await s.run('list', '--json')).out.join('\n')).rows as Array<{ id: string; state: string; landed?: true }>;
+  assert.deepEqual(rows.map((x) => [x.id, x.state, x.landed]), [['done', 'unmerged', true], ['open', 'unmerged', undefined]]);
+});

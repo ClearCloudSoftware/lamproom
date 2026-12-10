@@ -221,3 +221,5 @@ A task workspace started with **Builds on** (or `--from`) starts from the other 
 When Update can't tell a stacked task's own commits from its rewritten parent's, the command it prints to run by hand quotes a workspace path that holds a space, and once the parent has landed it ends with `git branch --unset-upstream`, without which Land keeps refusing. The fix commands on the Workspaces page and in `lr-workspace list` quote such paths too.
 
 `lr-doctor` and the System status page warn when git is older than 2.38, which landing a workspace needs, and say to install 2.38 or later. `pnpm lr-doctor --help` prints its usage with `pnpm`, as the other commands do.
+
+`lr-workspace land --dry-run` checks what the chosen strategy needs, as the land itself does: it refuses `ff` for a workspace whose folder is gone, an empty `--message`, and a squash whose changes cancel out, instead of saying the land would go through. `lr-workspace list` shows a workspace whose work is already in the base as `landed`, where a squash land used to leave it reading `unmerged`.

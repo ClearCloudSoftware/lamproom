@@ -71,13 +71,15 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   const id = pos[0];
 
   if (cmd === 'list') {
-    const rows = listWorkspaces(repo, deps.runsDir);
+    // ponytail: marking landed costs a few git calls a workspace (about 0.3 s each, measured on the app's list), fine for a one-shot command; the page's poll skips it.
+    const rows = listWorkspaces(repo, deps.runsDir, { landed: true });
     if (v.json) io.out(printable(JSON.stringify({ repo, rows }, null, 2)));
     else {
       out(`workspaces of ${repo.root} (base ${repo.base} @ ${repo.head})`);
       if (!rows.length) out('no workspaces');
       for (const r of rows) {
-        out([r.id, r.state, `+${r.ahead}/-${r.behind}`, r.branch, r.path].join('  ') + (r.uncommitted.length ? `  uncommitted ${r.uncommitted.length}` : '') + (r.lastRun ? `  last run ${r.lastRun.flow} ${r.lastRun.status}` : ''));
+        // A squash land leaves the branch ahead; its work is in the base all the same.
+        out([r.id, r.landed && r.state === 'unmerged' ? 'landed' : r.state, `+${r.ahead}/-${r.behind}`, r.branch, r.path].join('  ') + (r.uncommitted.length ? `  uncommitted ${r.uncommitted.length}` : '') + (r.lastRun ? `  last run ${r.lastRun.flow} ${r.lastRun.status}` : ''));
         if (r.problem) out(`  ${r.problem}`);
         if (r.fix) out(`  → ${r.fix}`);
       }
@@ -107,9 +109,9 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   }
 
   if (cmd === 'land' && v['dry-run']) {
-    const r = dryRun(input, id, deps.runsDir, deps.dataDir);
+    const r = dryRun(input, id, deps.runsDir, deps.dataDir, { strategy: strategy as Strategy, message: v.message as string | undefined });
     if (v.json) {
-      // The same answer the page gets; exit 1 when landing would be refused or would conflict.
+      // The page's answer, with the strategy's own checks; exit 1 when landing would be refused or would conflict.
       io.out(printable(JSON.stringify(r, null, 2)));
       return r.ok && !r.checks?.some((c) => !c.ok) ? 0 : 1;
     }

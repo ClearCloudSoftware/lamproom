@@ -297,9 +297,11 @@ function landedIn(repo: Repo, branch: string): boolean {
   const [sha, tip] = git(repo.root, 'config', '--get', `branch.${branch}.lamproomLanded`).out.trim().split(' ');
   const hex = /^[0-9a-f]{40,64}$/;
   if (hex.test(sha) && hex.test(tip) && tip === git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).out.trim() && git(repo.root, 'merge-base', '--is-ancestor', sha, repo.base).ok) return true;
-  const m = git(repo.root, 'merge-tree', '--write-tree', repo.base, branch);
-  return m.ok && m.out.split('\n')[0].trim() === git(repo.root, 'rev-parse', `${repo.base}^{tree}`).out.trim();
+  return addsNothing(repo, git(repo.root, 'merge-tree', '--write-tree', repo.base, branch));
 }
+
+/** Whether a `merge-tree --write-tree` of the base and a branch left the base's tree as it is: the branch adds nothing to it. */
+const addsNothing = (repo: Repo, merged: Git) => merged.ok && merged.out.split('\n')[0].trim() === git(repo.root, 'rev-parse', `${repo.base}^{tree}`).out.trim();
 
 /** A stacked task's parent: `open` (there, not landed), `landed`, or `gone` (its branch was deleted); undefined for a task that builds on nothing. */
 function stackOf(repo: Repo, row: WorkspaceRow): 'open' | 'landed' | 'gone' | undefined {
@@ -325,6 +327,12 @@ export function preflight(repo: Repo, row: WorkspaceRow, checkout = true): Array
 export type Strategy = 'merge' | 'squash' | 'ff';
 type Act = { ok: true; head?: string; note?: string } | { ok: false; error: string; conflicts?: string[] };
 
+/** What land refuses for the strategy itself, before it merges; `message` undefined: the caller makes one. */
+const strategyRefusal = (row: WorkspaceRow, strategy: Strategy, message?: string) =>
+  strategy !== 'ff' && message !== undefined && !message.trim() ? 'the commit message is empty'
+  : strategy === 'ff' && row.state === 'branch-only' ? 'rebase needs the workspace folder; run the task again to bring it back, or pick another strategy'
+  : undefined;
+
 function ready(input: string, id: string, runsDir: string, dataDir: string): { repo: Repo; row: WorkspaceRow } | { error: string } {
   const repo = openRepo(input, dataDir);
   if ('error' in repo) return repo;
@@ -334,12 +342,15 @@ function ready(input: string, id: string, runsDir: string, dataDir: string): { r
   return { repo, row };
 }
 
-/** Merges in memory, touching no checkout: whether landing would conflict, and where. */
-export function dryRun(input: string, id: string, runsDir: string, dataDir: string): (Act & { checks?: ReturnType<typeof preflight> }) {
+/** Merges in memory, touching no checkout: whether landing would conflict, and where. `as`: the strategy's own refusals are checks too. */
+export function dryRun(input: string, id: string, runsDir: string, dataDir: string, as?: { strategy: Strategy; message?: string }): (Act & { checks?: ReturnType<typeof preflight> }) {
   const r = ready(input, id, runsDir, dataDir);
   if ('error' in r) return { ok: false, error: r.error };
   const checks = preflight(r.repo, r.row);
   const m = git(r.repo.root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', r.repo.base, r.row.branch);
+  // Land finds a squash that cancels out after `merge --squash`; here the merged tree is the base's own. A branch with nothing to land already failed its check.
+  const no = as && (strategyRefusal(r.row, as.strategy, as.message) ?? (as.strategy === 'squash' && r.row.ahead > 0 && addsNothing(r.repo, m) ? "nothing to land: the task's changes cancel out" : undefined));
+  if (no) checks.push({ ok: false, text: no });
   if (m.code === 0) return { ok: true, checks };
   if (m.code === 1) return { ok: false, error: 'landing would conflict', conflicts: lines(m.out).slice(1), checks };
   return { ok: false, error: `git merge-tree: ${m.err}`, checks };
@@ -352,7 +363,8 @@ export function land(input: string, id: string, strategy: Strategy, message: str
   const { repo, row } = r;
   const failed = preflight(repo, row).filter((c) => !c.ok);
   if (failed.length) return { ok: false, error: failed.map((c) => c.text).join('; ') };
-  if (strategy !== 'ff' && !message.trim()) return { ok: false, error: 'the commit message is empty' };
+  const no = strategyRefusal(row, strategy, message);
+  if (no) return { ok: false, error: no };
   const conflicts = (cwd: string) => lines(gitIn(repo.root, cwd, 'diff', '--name-only', '--diff-filter=U').out);
   if (strategy === 'merge') {
     const m = git(repo.root, 'merge', '--no-ff', '-m', message, row.branch);
@@ -379,7 +391,6 @@ export function land(input: string, id: string, strategy: Strategy, message: str
       return { ok: false, error: `git commit: ${c.err || c.out.trim()}` };
     }
   } else {
-    if (row.state === 'branch-only') return { ok: false, error: 'rebase needs the workspace folder; run the task again to bring it back, or pick another strategy' };
     const u = rebase(repo, row);
     if (!u.ok) return u;
     const f = git(repo.root, 'merge', '--ff-only', row.branch);
