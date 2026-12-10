@@ -178,12 +178,16 @@ export function answersFromView(ask: PageAsk, values: ModalValues): { answers: A
   return Object.keys(errors).length ? { errors } : { answers };
 }
 
-export const answerText = (q: Question, v: AnswerValue | undefined) => {
+export const answerText = (q: Question, v: AnswerValue | undefined): string => {
   if (v == null) return 'skipped';
   const label = (x: string) => q.options?.find((o) => o.value === x)?.label ?? x;
   if (q.kind === 'yes_no') return v ? 'Yes' : 'No';
-  if (Array.isArray(v)) return v.map(label).join(', ');
-  return q.kind === 'single_select' ? label(String(v)) : String(v);
+  try {
+    if (Array.isArray(v)) return v.map(label).join(', ');
+    return q.kind === 'single_select' ? label(String(v)) : String(v);
+  } catch {
+    return 'an answer that cannot be shown'; // an answer file an agent wrote can hold an object whose toString throws: the repaint must still go out
+  }
 };
 
 /** The message once its question is answered (`by`) or no longer waits (`by: null`): what, where, and no buttons. */

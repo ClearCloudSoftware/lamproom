@@ -146,6 +146,14 @@ test('the repaint says where and what, and has no buttons', () => {
   assert.ok(walk(n).some((o) => o.text === 'Already answered in Lamproom.'));
 });
 
+test('the repaint survives an answer whose toString throws', () => {
+  const bad = { toString: 1 } as unknown as string; // as an answer file can hold it
+  const m = closedMessage({ project: 'S', run: RUN, ask: FIVE, by: 'Lamproom', answers: { ok: true, one: bad, twelve: [bad] as unknown as string[], many: ['x'], n: 3 } });
+  const texts = walk(m.blocks).filter((o) => o.type === 'plain_text').map((o) => o.text);
+  assert.ok(texts.includes('Ship it?: Yes') && texts.includes('Which ones?: X'), texts.join(' | '));
+  assert.ok(texts.some((t) => t.endsWith(': an answer that cannot be shown')), texts.join(' | '));
+});
+
 test('an ask of more than 99 questions is answered in Lamproom', () => {
   const v = askModal({ run: RUN, ask: ask(Array.from({ length: 100 }, (_, i) => ({ id: `q${i}`, kind: 'text' as const, prompt: `Question ${i}?` }))) });
   assert.equal(v.submit, undefined);
