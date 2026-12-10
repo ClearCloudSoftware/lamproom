@@ -69,7 +69,7 @@ app:
 - `paths` are the pages to fetch. They default to `["/"]`. Each starts with `/` (not `//`), and you can list up to 20.
 - The check waits up to 120 seconds for the app to answer, then fetches each page, with up to 60 seconds for each.
 - It fails when the app never answers or stops first, or when any page answers with status 400 or more. A redirect inside the app is followed, up to 5 times; a sixth fails the check. A redirect to another site is reported and not followed.
-- It stops the app, then prints a table (path, status, milliseconds, page title) and the app's last 80 lines of output.
+- It stops the app, then prints a table (path, status, milliseconds, page title) and up to the last 80 lines of the app's output (fewer when the report would pass 20,000 characters).
 - The app never outlives the check: when the check is stopped, even killed, the app and what it started end within about a second or two (on Windows, only when the check is stopped, not killed).
 - The check makes no request outside the app. It runs as the `command` does, so the command has the same power as `check_command`.
 
@@ -77,10 +77,10 @@ A flow step with `app: true` runs the check ([[Run Flow Reference#App steps]]). 
 
 What the step needs:
 
-- **The box has no network.** The step runs in the project's sandbox box when it has one, with Lamproom's code mounted read-only, and on the host when the project is Trusted. In a box the app can't fetch anything: an app that loads a font, remote config or a database when it starts fails, and the report shows it.
-- **The dependencies must already be in the folder.** The step installs nothing. In the SDLC flow the `implement` step runs `pnpm install` before the check, and the app step uses what it left in the task's workspace. An app that can't start offline without something else (a database, a service, a download) is not covered: no step prepares it.
+- **A box has no network.** The step runs in the project's sandbox box when it has one, with Lamproom's code mounted read-only, and on the host when the project is Trusted, where the machine's network is open. In a box the app can't fetch anything: an app that loads a font, remote config or a database when it starts fails, and the report shows it.
+- **The dependencies must already be in the folder.** The step installs nothing. In the SDLC flow the `implement` step is told to install them (its prompt asks for `pnpm install` before it finishes; nothing checks that it did), and the app step uses what it left in the task's workspace. An app that can't start without something else (a database, a service, a download) is not covered: no step prepares it.
 - **Memory.** A dev server often wants about 1 GB. Raise `sandbox.memory_mb` in the same file if the app is killed (exit 137).
-- **A build that dirties the workspace.** Files the app writes while it runs and `.gitignore` doesn't list make the workspace dirty, and Land refuses a dirty workspace.
+- **What the app writes.** In a task workspace, Lamproom commits everything an AI step leaves behind except its own `.lamproom` folder. In the SDLC flow an AI step (the review, or `implement` on a rework) follows the app step, so files the app wrote while it ran and `.gitignore` doesn't list (`.next/`, `dist/`, logs, a database file) end up in the task's commits. Put a project's build, log and data output in its `.gitignore`. In a run in your own folder Lamproom commits nothing, and the files stay in the folder.
 - **Node in the image.** A flow's own `sandbox.image` needs Node 22.18 or later ([[Run Flow Reference#App steps]]).
 - **By hand.** Run the check from the project's folder: `node <Lamproom>/packages/cli/src/app-check.ts '{"command":"pnpm dev --port $PORT","paths":["/"]}'`, where `<Lamproom>` is the folder Lamproom is in. The command runs in that folder. This takes raw JSON; the step itself passes the same settings as base64url.
 - **Clean-up.** The app is stopped however the check ends. On macOS and Linux a watchdog also ends it within about a second if the check is killed; Windows has no watchdog.

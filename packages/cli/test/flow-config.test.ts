@@ -603,4 +603,5 @@ test('the shipped SDLC flow runs the app between the check and the review', () =
   assert.ok(flow.steps.find((s) => s.id === 'review')?.requires.includes('app_output'));
   const edges = flow.edges.filter((e) => e.from === 'run_app' || e.to === 'run_app').map((e) => `${e.from}>${e.to}:${e.condition}`);
   assert.deepEqual(edges, ['check>run_app:on_pass', 'run_app>review:on_pass', 'run_app>implement:on_fail']);
+  assert.ok(!flow.edges.some((e) => e.from === 'check' && e.to === 'review'), 'the review comes only after the app step');
 });
