@@ -24,7 +24,7 @@ const text = (x) => {
 };
 const clean = (x) => text(x).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 80);
 // The folder's last part, whichever way the OS writes the path.
-const base = (folder) => clean(String(folder ?? '').split(/[\\/]/).filter(Boolean).pop());
+const base = (folder) => clean(text(folder).split(/[\\/]/).filter(Boolean).pop());
 
 /** The dialog's words for these runs. */
 export function describeRuns(runs) {

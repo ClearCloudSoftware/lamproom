@@ -39,6 +39,11 @@ test('a run folder an agent wrote cannot break the lines: control characters go,
   assert.equal(describeRuns([run('f', 'running', '/work/a\nb')]).detail.split('\n')[0], 'f in a b (running)');
 });
 
+test('a folder whose toString throws still gets a description, so the dialog shows', () => {
+  const { detail } = describeRuns([{ flow: 'f', status: 'running', folder: { toString: 1 } }]);
+  assert.equal(detail.split('\n')[0], 'f in  (running)');
+});
+
 test('liveRuns asks the live list of the app and returns it', async () => {
   const asked = [];
   const list = [run('delivery', 'running')];

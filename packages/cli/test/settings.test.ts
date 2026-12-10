@@ -216,7 +216,7 @@ test('a saved old default address reads as the new default; any other saved addr
   assert.equal(readAppSettings(data).address, 'http://mac.local:3000');
 });
 
-test('the port is written in three files; they all agree', () => {
+test('the port is written in three places; they all agree', () => {
   const root = join(import.meta.dirname, '..', '..', '..');
   const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
   assert.match(scripts.dev, new RegExp(`-p ${APP_PORT}\\b`));
