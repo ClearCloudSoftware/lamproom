@@ -28,7 +28,10 @@ const listenOn = (port) =>
         s.close(() => resolve(got));
       });
   });
-const pickPort = async () => (await listenOn(Number(process.env.LAMPROOM_PORT ?? 5267))) ?? (await listenOn(0));
+const PORT = String(process.env.LAMPROOM_PORT ?? 5267);
+// `listen` throws on a value that is not a port, which would leave the app with no window and no word: checked before it starts.
+const badPort = !/^\d+$/.test(PORT) || Number(PORT) < 1 || Number(PORT) > 65535;
+const pickPort = async () => (await listenOn(Number(PORT))) ?? (await listenOn(0));
 
 const fail = (message) => {
   dialog.showErrorBox('Lamproom could not start', message);
@@ -167,6 +170,7 @@ else {
   app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
     powerMonitor.on('shutdown', () => (quitOk = true)); // a system shutdown must never wait on the dialog
+    if (badPort) return fail(`LAMPROOM_PORT is ${JSON.stringify(PORT)}, which is not a port. Set it to a whole number from 1 to 65535, or remove it to use Lamproom's usual port.`);
     const url = await serve(await pickPort());
     if (url && (await handKey(url))) {
       appUrl = url;

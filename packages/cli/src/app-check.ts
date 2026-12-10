@@ -23,7 +23,17 @@ const GRACE_MS = 5000;
 /** The grace when a signal stops the check: under flow-exec's 2 s between its SIGTERM and SIGKILL of the step, so the app is gone before that. */
 const SIGNAL_GRACE_MS = 1000;
 /** The waits; `LAMPROOM_APP_CHECK_TEST_TIMES` (JSON, set only by tests) shortens them. */
-const TIMES = { waitMs: 120_000, pathMs: 60_000, pollMs: 1000, ...(process.env.LAMPROOM_APP_CHECK_TEST_TIMES ? JSON.parse(process.env.LAMPROOM_APP_CHECK_TEST_TIMES) : {}) };
+const TIMES = { waitMs: 120_000, pathMs: 60_000, pollMs: 1000, ...testTimes(process.env.LAMPROOM_APP_CHECK_TEST_TIMES) };
+
+/** The test waits, or none when the value is unset or anything but a JSON object of numbers from 0 up: a stray value must not break every app step. */
+function testTimes(raw = ''): Record<string, number> {
+  try {
+    const times: unknown = JSON.parse(raw);
+    return typeof times === 'object' && times !== null && !Array.isArray(times) && Object.values(times).every((n) => Number.isFinite(n) && n >= 0) ? (times as Record<string, number>) : {};
+  } catch {
+    return {}; // unset, or not JSON
+  }
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

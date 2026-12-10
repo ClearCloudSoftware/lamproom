@@ -1359,6 +1359,24 @@ test("when git no longer remembers the parent's old commits, Update refuses to g
   assert.equal(s.upstreamB(), 'refs/heads/lr/task-a');
 });
 
+test("a land git can't record still lands, warns, and the landed check falls back to git merge-tree", async (t) => {
+  const s = await stack(t);
+  writeFileSync(join(s.root, '.git', 'config.lock'), '');
+  const a = land(s.root, 'a', 'merge', 'Land a', s.runs, s.data);
+  rmSync(join(s.root, '.git', 'config.lock'));
+  assert.ok(a.ok, JSON.stringify(a));
+  assert.match(a.note ?? '', /^warning: the land was not recorded \(git config: [^\n]+\), so Lamproom falls back to git merge-tree to tell that lr\/task-a landed, which misses it once main changes the same lines$/);
+  assert.equal(git(s.root, 'log', '-1', '--format=%s'), 'Land a', 'the land itself stands');
+  assert.equal(spawnSync('git', ['config', '--get', 'branch.lr/task-a.lamproomLanded'], { cwd: s.root, encoding: 'utf8' }).stdout, '');
+  assert.deepEqual(s.landB(), { ok: false, error: 'lr/task-a landed; update this branch first' }, 'merge-tree still sees the land');
+  // a squash's own note stays, with the warning after it
+  const s2 = await stack(t);
+  writeFileSync(join(s2.root, '.git', 'config.lock'), '');
+  const sq = land(s2.root, 'a', 'squash', 'Land a', s2.runs, s2.data);
+  rmSync(join(s2.root, '.git', 'config.lock'));
+  assert.ok(sq.ok && sq.note?.startsWith('git cannot tell a squashed branch was merged, so clean up keeps lr/task-a; warning: the land was not recorded (git config: '), JSON.stringify(sq));
+});
+
 test('when the stack cannot be cleared after the replay, Update says the branch was replayed and what to run', async (t) => {
   const s = await stack(t);
   assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);

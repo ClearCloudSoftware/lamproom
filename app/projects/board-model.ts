@@ -14,15 +14,19 @@ export function taskText(t: TaskRow): string {
 
 /**
  * A workspace id from the import key: letters, digits, `_` and `-` only, at most 40, starting with a letter or digit
- * (the rule of `TASK_ID` in `packages/adapters`, which this client file cannot import). A key with nothing usable
- * gets `task-` and a short code of the key, so two such keys do not share a workspace.
+ * (the rule of `TASK_ID` in `packages/adapters`, which this client file cannot import, and short for Windows paths).
+ * A key that is already such an id is the id. Any other key is cleaned and cut, and a short code of the whole key
+ * goes on the end, so keys that clean or cut to the same text (`feat.login`, `feat-login`) don't share a workspace;
+ * a key with nothing usable gets `task-` and the code.
  */
 export function workspaceIdOf(t: Pick<TaskRow, 'importKey'>): string {
-  const clean = t.importKey.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, 40).replace(/[-_]+$/, '');
-  if (clean !== '') return clean;
+  const key = t.importKey;
+  if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(key)) return key;
   let h = 5381;
-  for (const c of t.importKey) h = (Math.imul(h, 33) + c.codePointAt(0)!) >>> 0;
-  return `task-${h.toString(36)}`;
+  for (const c of key) h = (Math.imul(h, 33) + c.codePointAt(0)!) >>> 0;
+  const code = h.toString(36); // djb2, at most 7 characters
+  const clean = key.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, 39 - code.length).replace(/[-_]+$/, '');
+  return `${clean || 'task'}-${code}`;
 }
 
 const RUN_WORDS: Record<NonNullable<TaskRow['runStatus']>, string> = {

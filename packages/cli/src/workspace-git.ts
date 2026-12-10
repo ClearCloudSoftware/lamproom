@@ -395,10 +395,15 @@ export function land(input: string, id: string, strategy: Strategy, message: str
     if (!f.ok) return { ok: false, error: `git merge --ff-only: ${f.err}` };
   }
   // The land is recorded, which the merge check cannot see once the base edits the same lines; a stack left on the branch is cleared, so clean-up's `-d` checks against the base.
-  git(repo.root, 'config', `branch.${row.branch}.lamproomLanded`, `${git(repo.root, 'rev-parse', 'HEAD').out.trim()} ${git(repo.root, 'rev-parse', `refs/heads/${row.branch}`).out.trim()}`);
+  // A record git refuses (a locked config) doesn't undo the land: the note says so, and `landedIn` falls back to its merge check.
+  const recorded = git(repo.root, 'config', `branch.${row.branch}.lamproomLanded`, `${git(repo.root, 'rev-parse', 'HEAD').out.trim()} ${git(repo.root, 'rev-parse', `refs/heads/${row.branch}`).out.trim()}`);
   if (git(repo.root, 'config', '--get', `branch.${row.branch}.merge`).ok) git(repo.root, 'branch', '--unset-upstream', row.branch);
   const head = git(repo.root, 'rev-parse', '--short', 'HEAD').out.trim();
-  return { ok: true, head, ...(strategy === 'squash' && { note: `git cannot tell a squashed branch was merged, so clean up keeps ${row.branch}` }) };
+  const notes = [
+    ...(strategy === 'squash' ? [`git cannot tell a squashed branch was merged, so clean up keeps ${row.branch}`] : []),
+    ...(recorded.ok ? [] : [`warning: the land was not recorded (git config: ${printableLine(recorded.err || `exit ${recorded.code}`)}), so Lamproom falls back to git merge-tree to tell that ${row.branch} landed, which misses it once ${repo.base} changes the same lines`]),
+  ];
+  return { ok: true, head, ...(notes.length > 0 && { note: notes.join('; ') }) };
 }
 
 /** `git rebase <args>` in the workspace (the base by default); a conflict is undone in full and named, `onto` being where it was replaying. */

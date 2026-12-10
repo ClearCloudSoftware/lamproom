@@ -143,16 +143,30 @@ test('taskText leaves out a section that is empty', () => {
 
 test('workspaceIdOf always matches the workspace id rule, at most 40 characters', () => {
   const key = (k: string) => workspaceIdOf({ ...t(k, 'task', 'backlog'), importKey: k });
-  assert.equal(key('feat.login v2'), 'feat-login-v2');
+  assert.match(key('feat.login v2'), /^feat-login-v2-[0-9a-z]{1,7}$/);
   assert.equal(key('PROJ-123'), 'PROJ-123');
-  assert.equal(key('-leading'), 'leading');
-  assert.equal(key('._x'), 'x');
-  assert.equal(key('x'.repeat(100)), 'x'.repeat(40));
-  for (const k of ['feat.login v2', '-leading', '!!!', '...', '', 'é', '---', '_1', 'a'.repeat(100), '#'.repeat(100), '-' + 'a'.repeat(100)]) {
+  assert.match(key('-leading'), /^leading-[0-9a-z]{1,7}$/);
+  assert.match(key('._x'), /^x-[0-9a-z]{1,7}$/);
+  assert.match(key('x'.repeat(100)), /^x+-[0-9a-z]{1,7}$/);
+  assert.equal(key('x'.repeat(100)).length, 40, 'a cut key keeps as much of itself as fits');
+  for (const k of ['feat.login v2', '-leading', '!!!', '...', '', 'é', '---', '_1', 'a'.repeat(100), '#'.repeat(100), '-' + 'a'.repeat(100), 'a'.repeat(41), `${'a'.repeat(38)}..`]) {
     const id = key(k);
     assert.match(id, TASK_ID, JSON.stringify(k));
     assert.ok(id.length <= 40, JSON.stringify(k));
   }
+});
+
+test('keys that clean or cut to the same text get different workspaces; a key that is already an id stays as it is', () => {
+  const key = (k: string) => workspaceIdOf({ ...t(k, 'task', 'backlog'), importKey: k });
+  assert.equal(key('feat-login'), 'feat-login');
+  assert.notEqual(key('feat.login'), key('feat-login'));
+  assert.notEqual(key('feat.login'), key('feat login'));
+  const [a, b] = [`${'k'.repeat(40)}${'a'.repeat(10)}`, `${'k'.repeat(40)}${'b'.repeat(10)}`];
+  assert.notEqual(key(a), key(b), 'two 50-character keys that share their first 40');
+  assert.equal(key('x'.repeat(40)), 'x'.repeat(40), 'a clean key of 40 characters is its own id');
+  assert.equal(key('PROJ_7-b'), 'PROJ_7-b');
+  assert.equal(key('feat.login'), key('feat.login'), 'the same key always gives the same id');
+  for (const k of ['feat.login', 'feat login', a, b]) assert.match(key(k), TASK_ID, k);
 });
 
 test('a key of only symbols gets a fallback that still matches, and different keys get different ones', () => {

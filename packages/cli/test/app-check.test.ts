@@ -55,11 +55,11 @@ function folder() {
 }
 
 interface Result { code: number | null; out: string; err: string }
-/** Runs app-check as a plain `node` child from `cwd`, as a sandbox box does. `times` are the test-only shorter waits. */
-function appCheck(cwd: string, app: object | string, times: { waitMs?: number; pathMs?: number; pollMs?: number } = {}) {
+/** Runs app-check as a plain `node` child from `cwd`, as a sandbox box does. `times` are the test-only shorter waits; a string is passed as it is. */
+function appCheck(cwd: string, app: object | string, times: { waitMs?: number; pathMs?: number; pollMs?: number } | string = {}) {
   const child = spawn(process.execPath, [APP_CHECK, typeof app === 'string' ? app : JSON.stringify(app)], {
     cwd,
-    env: { ...process.env, LAMPROOM_APP_CHECK_TEST_TIMES: JSON.stringify({ waitMs: 20_000, pathMs: 5000, pollMs: 50, ...times }) },
+    env: { ...process.env, LAMPROOM_APP_CHECK_TEST_TIMES: typeof times === 'string' ? times : JSON.stringify({ waitMs: 20_000, pathMs: 5000, pollMs: 50, ...times }) },
   });
   let out = '';
   let err = '';
@@ -138,6 +138,20 @@ test('a command that exits at once fails with "stopped before it answered" and i
     assert.match(out, /stopped before it answered \(exit code 3\)/);
     assert.match(out, /starting up/);
     assert.match(out, /no such module/);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('a malformed LAMPROOM_APP_CHECK_TEST_TIMES is ignored: the check still runs, with its own waits', sh, async () => {
+  const dir = folder();
+  try {
+    for (const times of ['{oops', '{"waitMs":"soon"}', '{"pollMs":-5}', 'null', '"fast"']) {
+      const { code, out, err } = await appCheck(dir, { command: 'exit 3' }, times).done;
+      assert.equal(code, 1, times);
+      assert.match(out, /^App check on http:\/\/localhost:\d+: FAILED/, `${times}: ${err}`);
+      assert.match(out, /stopped before it answered \(exit code 3\)/, times);
+    }
   } finally {
     cleanup(dir);
   }
