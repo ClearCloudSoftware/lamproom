@@ -151,7 +151,7 @@ test('the repaint survives an answer whose toString throws', () => {
   const m = closedMessage({ project: 'S', run: RUN, ask: FIVE, by: 'Lamproom', answers: { ok: true, one: bad, twelve: [bad] as unknown as string[], many: ['x'], n: 3 } });
   const texts = walk(m.blocks).filter((o) => o.type === 'plain_text').map((o) => o.text);
   assert.ok(texts.includes('Ship it?: Yes') && texts.includes('Which ones?: X'), texts.join(' | '));
-  assert.ok(texts.some((t) => t.endsWith(': an answer that cannot be shown')), texts.join(' | '));
+  assert.ok(texts.some((t) => String(t).endsWith(': an answer that cannot be shown')), texts.join(' | '));
 });
 
 test('an ask of more than 99 questions is answered in Lamproom', () => {
