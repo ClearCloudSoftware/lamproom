@@ -22,6 +22,10 @@ const at = (id: string) => `/api/workspaces/${encodeURIComponent(id)}`;
 export const workspacesQuery = (folder: string) =>
   queryOptions({ queryKey: ['workspaces', folder], queryFn: () => call<{ repo: Repo; rows: WorkspaceRow[] }>(`/api/workspaces?${q(folder)}`), refetchInterval: 4000, enabled: folder !== '' });
 
+/** The same list with `landed` marked, for New run's "Builds on": read when the sheet opens and on focus, never polled (marking costs git calls a row). */
+export const landedWorkspacesQuery = (folder: string) =>
+  queryOptions({ queryKey: ['workspaces', folder, 'landed'], queryFn: () => call<{ repo: Repo; rows: WorkspaceRow[] }>(`/api/workspaces?${q(folder)}&landed=1`), enabled: folder !== '' });
+
 export const previewQuery = (folder: string, id: string) =>
   queryOptions({ queryKey: ['workspace-preview', folder, id], queryFn: () => call<Preview>(`/api/workspace-preview?${q(folder)}&id=${encodeURIComponent(id)}`), enabled: folder !== '' });
 

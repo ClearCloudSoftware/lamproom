@@ -83,7 +83,7 @@ export interface WorkspaceRow {
   /** The task branch this one builds on (its upstream, when that is `lr/task-*`), and whether that branch no longer exists. */
   on?: string;
   onGone?: true;
-  /** The branch's work is already in the base (a squash keeps the branch, so `ahead` stays above 0); set by `listWorkspaces` only, for a branch with commits. */
+  /** The branch's work is already in the base (a squash keeps the branch, so `ahead` stays above 0); set by `listWorkspaces` only when asked (`landed: true`), for a branch with commits. */
   landed?: true;
   pid?: number;
   /** What is wrong with a broken one, and the command that fixes it. */
@@ -94,15 +94,16 @@ export interface WorkspaceRow {
 }
 
 /** Every task workspace in the repo: a folder under .lamproom/worktrees/, a branch lr/task-*, or both. */
-export function listWorkspaces(repo: Repo, runsDir: string): WorkspaceRow[] {
+export function listWorkspaces(repo: Repo, runsDir: string, opts: { landed?: boolean } = {}): WorkspaceRow[] {
   const dir = join(repo.root, '.lamproom', 'worktrees');
   const ids = new Set<string>();
   if (existsSync(dir)) for (const n of readdirSync(dir)) if (n.startsWith('task-')) ids.add(n.slice(5));
   for (const b of lines(git(repo.root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/lr/').out)) if (b.startsWith('lr/task-')) ids.add(b.slice(8));
   const runs = runFolders(runsDir);
   const registered = worktrees(repo);
-  // `landed` costs a merge in memory, so only for a branch with commits: New run's "Builds on" skips what has landed.
-  return [...ids].filter((id) => TASK_ID.test(id)).sort().map((id) => inspect(repo, id, registered, runs)).map((row) => (row.ahead && landedIn(repo, row.branch) ? { ...row, landed: true as const } : row));
+  const rows = [...ids].filter((id) => TASK_ID.test(id)).sort().map((id) => inspect(repo, id, registered, runs));
+  // `landed` costs several synchronous git calls a row, so only when asked (New run's "Builds on" skips what has landed), never on the Workspaces page's poll.
+  return opts.landed ? rows.map((row) => (row.ahead && landedIn(repo, row.branch) ? { ...row, landed: true as const } : row)) : rows;
 }
 
 /** One task's workspace, whether or not it exists yet; undefined state fields mean "no such workspace". */

@@ -1233,10 +1233,11 @@ test('a stacked task cannot land while the task it builds on has not landed', as
 
 test('the list marks a task that has landed, though its branch is kept and still ahead', async (t) => {
   const s = await stack(t);
-  const row = (id: string) => listWorkspaces(s.repo(), s.runs).find((r) => r.id === id)!;
+  const row = (id: string) => listWorkspaces(s.repo(), s.runs, { landed: true }).find((r) => r.id === id)!;
   assert.equal(row('a').landed, undefined);
   assert.ok(land(s.root, 'a', 'squash', 'Land a', s.runs, s.data).ok);
   assert.equal(row('a').landed, true);
+  assert.equal(listWorkspaces(s.repo(), s.runs).find((r) => r.id === 'a')!.landed, undefined, 'the default list never marks it');
   assert.ok(row('a').ahead > 0, 'a squash keeps the branch ahead');
   assert.equal(row('b').landed, undefined, 'b has not landed');
 });

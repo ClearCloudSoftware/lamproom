@@ -47,9 +47,13 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
   const res = open.data;
   const refusal = res && !res.ok ? res : undefined;
   const files = refusal?.githubFiles;
-  const offer = refusal ? updateOffer({ texts: [refusal.error], on: r.row.on, conflicts: false, base: r.repo.base, path: r.row.path }).update : undefined;
+  const offer = refusal ? updateOffer({ texts: [refusal.error], on: r.row.on, conflicts: false, base: r.repo.base, path: r.row.path, branch: r.row.branch, state: r.row.state }) : undefined;
   const updateFailed = update.data && !update.data.ok ? update.data : undefined;
   const allow = consented(res, ticked);
+  const push = () => {
+    update.reset();
+    open.mutate(allow);
+  };
   const bodyTooLong = body.length > BODY_MAX;
   const tooLong = title.trim().length > TITLE_MAX;
   const noTitle = title.trim() === '';
@@ -99,14 +103,19 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
                   </label>
                 </>
               ) : null}
-              {offer && (
+              {offer?.update && (
                 <div className="ws-acts">
                   <button type="button" className="act" disabled={update.isPending} onClick={() => update.mutate()}>
-                    {update.isPending ? 'Replaying…' : offer.label}
+                    {update.isPending ? 'Replaying…' : offer.update.label}
                   </button>
-                  <code className="ws-cmd">$ {offer.command}</code>
+                  {offer.update.commands.map((c) => (
+                    <code key={c} className="ws-cmd">
+                      $ {c}
+                    </code>
+                  ))}
                 </div>
               )}
+              {offer?.blocked && <p className="sans">{offer.blocked}.</p>}
             </div>
           )}
           {updateFailed && (
@@ -124,10 +133,7 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
             </p>
           )}
           <div className="ws-acts">
-            <button type="button" className="act primary" disabled={open.isPending || noTitle || tooLong || bodyTooLong || (!!files?.length && !allow)} onClick={() => {
-                update.reset();
-                open.mutate(allow);
-              }}>
+            <button type="button" className="act primary" disabled={open.isPending || update.isPending || noTitle || tooLong || bodyTooLong || (!!files?.length && !allow)} onClick={push}>
               <GitPullRequest size={13} aria-hidden />
               {open.isPending ? 'Pushing…' : res?.ok ? 'Push again' : 'Push and open a pull request'}
             </button>

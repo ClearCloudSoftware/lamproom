@@ -350,14 +350,22 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
   const blocked = dry?.checks?.filter((c) => !c.ok) ?? [];
   const clean = dry?.ok && blocked.length === 0;
   const conflicts = !!dry && !dry.ok && !!dry.conflicts?.length;
-  const offer = updateOffer({ texts: blocked.map((c) => c.text), on: r.row.on, conflicts, base: r.repo.base, path: r.row.path });
+  const offer = updateOffer({ texts: blocked.map((c) => c.text), on: r.row.on, conflicts, base: r.repo.base, path: r.row.path, branch: r.row.branch, state: r.row.state });
   // Update's own button: `update()` re-runs the dry run after it, so the checks above are read again.
-  const updateButton = offer.update && (
+  const updateButton = (offer.update || offer.blocked) && (
     <>
-      <button type="button" className="act" disabled={!!busy} onClick={() => void update()}>
-        {busy === 'update' ? 'Replaying…' : offer.update.label}
-      </button>
-      <code className="ws-cmd">$ {offer.update.command}</code>
+      {offer.update && (
+        <button type="button" className="act" disabled={!!busy} onClick={() => void update()}>
+          {busy === 'update' ? 'Replaying…' : offer.update.label}
+        </button>
+      )}
+      {offer.update?.commands.map((c) => (
+        <code key={c} className="ws-cmd">
+          $ {c}
+        </code>
+      ))}
+      {offer.note && <p className="sans">{offer.note}</p>}
+      {offer.blocked && <p className="sans">{offer.blocked}.</p>}
     </>
   );
   return (

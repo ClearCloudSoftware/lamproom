@@ -32,12 +32,12 @@ steps:
     produces: [check_output]
   review:                          # reads the branch's diff, never the implementer's notes
     class: deep                    # another model than implement's
-    prompt: prompts/sdlc-review.md
+    prompt: prompts/sdlc-review.md  # the prompt asks which branch this one tracks (rev-parse only reads)
     requires: [triage, spec, check_output]
     produces: [review]
     write_roots: []
     permissions:
-      allow: [Read, Grep, Glob, Write, "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]
+      allow: [Read, Grep, Glob, Write, "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git rev-parse:*)"]
       deny: [WebFetch, WebSearch]
     limits: { max_turns: 30 }
 edges:

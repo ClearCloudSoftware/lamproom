@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useDebouncedValue } from '@tanstack/react-pacer';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ApiError, flowQuery, libraryQuery } from '../flows/api.ts';
-import { FOLDER_KEY, previewQuery, rememberedFolder as remembered, workspacesQuery } from '../workspaces/api.ts';
+import { FOLDER_KEY, previewQuery, rememberedFolder as remembered, landedWorkspacesQuery } from '../workspaces/api.ts';
 import type { Preview } from '../workspaces/api.ts';
 import { startRun } from './api.ts';
 import { buildsOn } from './builds-on.ts';
@@ -35,7 +35,7 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
   const [asked] = useDebouncedValue(`${folder.trim()}\n${id}`, { wait: 250 });
   const [askedFolder, askedId] = asked.split('\n');
   const preview = useQuery({ ...previewQuery(askedFolder, askedId), enabled: askedFolder !== '' && (mode === 'folder' || askedId !== '') });
-  const existing = useQuery({ ...workspacesQuery(askedFolder), enabled: askedFolder !== '' && mode === 'workspace' });
+  const existing = useQuery({ ...landedWorkspacesQuery(askedFolder), enabled: askedFolder !== '' && mode === 'workspace' });
   // The task to build on: only for a new workspace, so what the select would send is worked out from the typed id and the workspaces there.
   const stack = buildsOn(existing.data?.rows ?? [], id, builds);
   const from = mode === 'workspace' ? stack.from : '';
