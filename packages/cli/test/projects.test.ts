@@ -399,6 +399,21 @@ test('an empty .lamproom.yaml, or one of only comments, is no settings; a broken
   }
 });
 
+test('saving settings on a file holding only ---, null or ~ writes the value, and keeps a comment', () => {
+  for (const text of ['---\n', 'null\n', '~\n', '--- # c\n', '# c\n']) {
+    const r = repo();
+    writeFileSync(join(r, '.lamproom.yaml'), text);
+    assert.deepEqual(setCheckCommand(r, undefined), { ok: true }, JSON.stringify(text)); // nothing to remove: the file stays as it was
+    assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), text);
+    assert.deepEqual(setCheckCommand(r, 'pnpm test'), { ok: true }, JSON.stringify(text));
+    assert.deepEqual(setLimits(r, { memoryMb: 1024 }), { ok: true }, JSON.stringify(text));
+    assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: { memoryMb: 1024 }, checkCommand: 'pnpm test' } }, JSON.stringify(text));
+    const out = readFileSync(join(r, '.lamproom.yaml'), 'utf8');
+    if (text.includes('# c')) assert.ok(out.includes('# c'), out);
+    assert.ok(!/^(null|~)$/m.test(out), out);
+  }
+});
+
 test('a repo cannot grant itself trust, network or budget: its file is refused, the record is not touched', () => {
   const r = repo();
   writeFileSync(join(r, '.lamproom.yaml'), 'trust: trusted\nnetwork: [evil.example]\nbudget_usd: 1000\n');

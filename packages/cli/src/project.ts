@@ -5,7 +5,7 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Document, isMap, isScalar, parseDocument } from 'yaml';
+import { type Document, isMap, isScalar, parseDocument, YAMLMap } from 'yaml';
 import { z } from 'zod';
 import { isFile, issueLines, readYaml } from './config.ts';
 
@@ -69,7 +69,16 @@ function editProjectFile(folder: string, edit: (doc: Document) => void): { ok: t
   if (!now.ok) return now;
   const path = join(folder, PROJECT_FILE);
   const doc = parseDocument(isFile(path) ? readFileSync(path, 'utf8') : '');
+  // No file, an empty one, or `---`, `null` or `~` alone: an empty mapping to add to, with the comments the file held (the yaml
+  // library cannot set or delete in a document with no mapping). An edit that adds nothing leaves the file as it was.
+  const bare = doc.contents == null || (isScalar(doc.contents) && doc.contents.value === null);
+  if (bare) {
+    const note = isScalar(doc.contents) ? [doc.contents.commentBefore, doc.contents.comment].filter(Boolean).join('\n') : '';
+    doc.contents = doc.createNode({}) as YAMLMap.Parsed; // from the document, so a nested set (sandbox.memory_mb) knows its schema
+    if (note) doc.commentBefore = [doc.commentBefore, note].filter(Boolean).join('\n');
+  }
   edit(doc);
+  if (bare && isMap(doc.contents) && !doc.contents.items.length) return { ok: true };
   const text = String(doc);
   if (text.trim() !== '{}') writeFileSync(path, text);
   else if (isFile(path)) unlinkSync(path);
