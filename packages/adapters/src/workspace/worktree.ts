@@ -39,7 +39,7 @@ export function excludeLamproom(repo: string): void {
 /**
  * One git worktree per task: `<repo>/.lamproom/worktrees/task-<id>` on branch `lr/task-<id>`, cut from the
  * repo's current HEAD, or another task's branch with `create`'s `from`. `repo` is the repository's top folder. See docs/Lamproom/Workspaces/Workspace Naming.md.
- * `making` is told the worktree's path just before `git worktree add`, which can take a while; never for one picked up as it is.
+ * `making` is told the worktree's path just before git makes the branch and the worktree, which can take a while; never for one picked up as it is.
  */
 export function worktreeWorkspace(repo: string, making?: (path: string) => void): Workspace {
   const at = (task: TaskRef) => {
@@ -71,14 +71,20 @@ export function worktreeWorkspace(repo: string, making?: (path: string) => void)
         return { path, branch, reused: true };
       }
       git(repo, repo, 'worktree', 'prune'); // a worktree folder deleted by hand stays registered until pruned
-      // `--track` records the other task's branch as the upstream, which is where the stack lives. Its full name: a tag called lr/task-<from> makes the short one ambiguous.
-      const cut = from === undefined ? ['-b', branch, path] : ['--track', '-b', branch, path, `refs/heads/lr/task-${from}`];
       making?.(path);
-      const add = git(repo, repo, 'worktree', 'add', '--quiet', ...(reused ? [path, branch] : cut));
-      if (!add.ok) {
-        // `add -b` makes the branch before it checks out, and a retry would take one left behind for the task's earlier work.
+      if (!reused) {
+        // The branch first, on its own and writing no config, so a failed cut made nothing: a branch there by now is another create's, and this one deletes nothing.
+        // The other task's branch by its full name: a tag called lr/task-<from> makes the short one ambiguous.
+        const cut = git(repo, repo, 'branch', '--no-track', branch, ...(from === undefined ? [] : [`refs/heads/lr/task-${from}`]));
+        if (!cut.ok) throw new Error(`git branch: ${cut.err}`);
+      }
+      // The other task's branch is the upstream, which is where the stack lives; then the worktree.
+      const up = from === undefined ? undefined : git(repo, repo, 'branch', `--set-upstream-to=refs/heads/lr/task-${from}`, branch);
+      const add = up?.ok === false ? undefined : git(repo, repo, 'worktree', 'add', '--quiet', path, branch);
+      if (!add?.ok) {
+        // Only a branch this call made: a retry would take it for the task's earlier work.
         if (!reused) git(repo, repo, 'branch', '-D', branch);
-        throw new Error(`git worktree add: ${add.err}`);
+        throw new Error(add ? `git worktree add: ${add.err}` : `git branch --set-upstream-to: ${up!.err}`);
       }
       return { path, branch, reused };
     },

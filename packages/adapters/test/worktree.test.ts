@@ -191,6 +191,27 @@ test('a failed add takes back the branch it made, so the next create cuts it aga
   rmSync(r, { recursive: true, force: true });
 });
 
+test('a branch another create made after this one looked is not this one to delete', async () => {
+  const { r, a } = await stacked();
+  // the other create has cut lr/task-b and not yet added its worktree
+  const other = () => git(r, 'branch', 'lr/task-b', 'lr/task-a');
+  await assert.rejects(worktreeWorkspace(r, other).create({ id: 'b' }, { from: 'a' }), /a branch named 'lr\/task-b' already exists/);
+  assert.equal(git(r, 'rev-parse', 'lr/task-b'), git(a.path, 'rev-parse', 'HEAD'), "the other create's branch is still there");
+  assert.equal(existsSync(join(r, '.lamproom', 'worktrees', 'task-b')), false);
+  rmSync(r, { recursive: true, force: true });
+});
+
+test('an upstream git cannot record takes back the branch it was for, so the retry tracks the other task', async () => {
+  const { r } = await stacked();
+  const lock = join(r, '.git', 'config.lock'); // another git writing the config: the branch is made, its upstream is not
+  await assert.rejects(worktreeWorkspace(r, () => writeFileSync(lock, '')).create({ id: 'b' }, { from: 'a' }), /git branch --set-upstream-to: /);
+  assert.equal(git(r, 'branch', '--list', 'lr/task-b'), '');
+  rmSync(lock);
+  await worktreeWorkspace(r).create({ id: 'b' }, { from: 'a' });
+  assert.equal(git(r, 'config', '--get', 'branch.lr/task-b.merge'), 'refs/heads/lr/task-a');
+  rmSync(r, { recursive: true, force: true });
+});
+
 test('`from` is checked before anything is written: a refused one leaves the exclude file and the registered worktrees as they were', async () => {
   const r = repo();
   git(r, 'branch', 'lr/task-a'); // a task branch, with Lamproom never run in this repo

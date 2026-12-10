@@ -216,7 +216,7 @@ A run the project's monthly cap paused no longer ends with `$-Infinity` when the
 
 ## Sweep S2a
 
-A task workspace started with **Builds on** (or `--from`) starts from the other task's branch even when a tag has the same name; before, the start failed with "ambiguous". Such a tag no longer makes the other task look landed or hides that the task builds on it, and Update replays the task onto the other task's branch, not onto the tag. A start that fails while git adds the workspace no longer leaves the new branch behind, so the next start cuts the branch again instead of picking it up as earlier work. A `--from` that names no task branch is refused before Lamproom writes anything in the repo.
+A task workspace started with **Builds on** (or `--from`) starts from the other task's branch even when a tag has the same name; before, the start failed with "ambiguous". Such a tag no longer makes the other task look landed or hides that the task builds on it, and Update replays the task onto the other task's branch, not onto the tag. A start that fails while git adds the workspace no longer leaves the new branch behind, so the next start cuts the branch again instead of picking it up as earlier work, and it never deletes a branch that another start made at the same moment. A `--from` that names no task branch is refused before Lamproom writes anything in the repo.
 
 When Update can't tell a stacked task's own commits from its rewritten parent's, the command it prints to run by hand quotes a workspace path that holds a space, and once the parent has landed it ends with `git branch --unset-upstream`, without which Land keeps refusing. The fix commands on the Workspaces page and in `lr-workspace list` quote such paths too.
 
