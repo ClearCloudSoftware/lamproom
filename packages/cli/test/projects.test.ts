@@ -11,7 +11,7 @@ import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
 import { getImport, listTasks, openDb, recordImport, upsertTasks } from '../src/storage.ts';
-import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, slugify, updateProject, viewProjects } from '../src/projects.ts';
+import { addApproval, createProject, ownerOf, type Project, projectByRef, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
@@ -72,6 +72,14 @@ test('creating: the slug comes from the name, numbered past one in use; a repo o
   assert.deepEqual(createProject(data, lib, { type: 'software', name: 'X', repoPath: repo(), slug: 'Bad Slug' }), { ok: false, status: 400, error: 'a slug may only use lowercase letters, digits and -' });
   assert.deepEqual(createProject(data, lib, { type: 'software', name: ' ', repoPath: repo() }), { ok: false, status: 400, error: 'name the project' });
   assert.deepEqual(readProjects(data).map((p) => p.slug), ['billing', 'billing-2']);
+});
+
+test('projectByRef finds a project by its slug or its id, not by its name or its folder', () => {
+  const data = temp();
+  writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'p1', name: 'Billing', slug: 'billing', repoPath: '/r/billing' }]));
+  assert.equal(projectByRef(data, 'billing')?.id, 'p1');
+  assert.equal(projectByRef(data, 'p1')?.slug, 'billing');
+  for (const ref of ['Billing', '/r/billing', 'nope']) assert.equal(projectByRef(data, ref), undefined, ref);
 });
 
 test("the check command lives in the repo's .lamproom.yaml, beside what is there, and goes when emptied", () => {

@@ -71,6 +71,9 @@ export function readProjects(dataDir: string): Project[] {
   return projects.map((p) => ({ ...p, type: p.type ?? 'software', source: p.source ?? { kind: 'local' }, overrides: p.overrides ?? {} }) as Project);
 }
 
+/** The project a command's `--project` (or `<project>`) names: by its slug or its id. `findProject` (isolation.ts) finds one by a folder. */
+export const projectByRef = (dataDir: string, ref: string): Project | undefined => readProjects(dataDir).find((p) => p.slug === ref || p.id === ref);
+
 // ponytail: read, change, write with no lock; the app, lr-run-flow (addApproval) and the knowledge scheduler all write, so a rare simultaneous write could be lost
 const writeProjects = (dataDir: string, projects: Project[]) => writeJsonFile(fileOf(dataDir), projects);
 

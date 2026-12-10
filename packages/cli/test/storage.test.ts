@@ -180,6 +180,18 @@ test('finishImport state=failed carries the redacted error', async () => {
   assert.equal(after?.error, 'boom [redacted]');
 });
 
+test('finishImport ends a running import only: an owner finishing after its import was failed for it leaves the failure as it was', async () => {
+  const db = await freshDb();
+  const row = recordImport(db, 'p', 'markdown', new Date(), null);
+  assert.equal(failRunningImports(db, 'Lamproom restarted during the import; import again'), 1);
+  const failed = getImport(db, row.id);
+  assert.equal(failed?.state, 'failed');
+  finishImport(db, row.id, 'done', { note: 'late' });
+  assert.deepEqual(getImport(db, row.id), failed);
+  finishImport(db, row.id, 'failed', { error: 'late too' });
+  assert.deepEqual(getImport(db, row.id), failed);
+});
+
 test('an import a restart cut off ends as failed with the reason; finished ones keep theirs', async () => {
   const db = await freshDb();
   const cut = recordImport(db, 'p', 'markdown', new Date(), null);

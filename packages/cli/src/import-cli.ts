@@ -14,7 +14,7 @@ import { isFile, toAbs } from './config.ts';
 import { startIntake } from './intake.ts';
 import { jiraSiteUrl, saveApiToken, type JiraCredential } from './jira.ts';
 import { collectJiraTokens, ensureFreshCredential, jiraImportSource, oauthSecretMissing, readJiraSettings } from './jira-import.ts';
-import { readProjects, type Project } from './projects.ts';
+import { projectByRef, type Project } from './projects.ts';
 import { failRunning, findLiveImport, getImport, openDb } from './storage.ts';
 
 /**
@@ -93,7 +93,7 @@ export async function importCli(args: string[], io: Io, deps: ImportCliDeps): Pr
   // A wrong call is a bad argument (2) whatever the project is: these come before the lookup.
   if (cmd === 'jira' && pos.length) return usage('jira takes no file; --project and --jql name what to import');
   if (cmd === 'markdown' && pos.length !== 1) return usage('give the backlog file');
-  const project = readProjects(deps.dataDir).find((p) => p.slug === v.project || p.id === v.project);
+  const project = projectByRef(deps.dataDir, v.project as string);
   if (!project) return refused(`no project ${v.project}; pnpm lr-project list names them`);
   const db = openDb(join(deps.dataDir, 'lamproom.db'));
   const signals = deps.signals ?? process;

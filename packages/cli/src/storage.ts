@@ -413,7 +413,8 @@ export function finishImport(
       error: opts.error ?? null,
       note: opts.note ?? null,
     })
-    .where(eq(importsTable.id, id))
+    // A running import only: one failed for its owner meanwhile (a restart, or its process looked gone) stays failed.
+    .where(and(eq(importsTable.id, id), eq(importsTable.state, 'running')))
     .run();
 }
 

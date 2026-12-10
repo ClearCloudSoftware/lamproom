@@ -9,7 +9,7 @@ import { TASK_ID } from '@lamproom/adapters';
 import { afterLand } from './backlog-tick.ts';
 import { cliKit, type Io, parse, shown } from './cli-kit.ts';
 import { toAbs } from './config.ts';
-import { readProjects } from './projects.ts';
+import { projectByRef } from './projects.ts';
 import { branchOf, CUT, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
 
 export interface WorkspaceDeps { cwd: string; dataDir: string; runsDir: string }
@@ -44,7 +44,7 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   // The folder the repo is found from: the project's repo, or --folder (default: where pnpm ran).
   let input: string;
   if (v.project !== undefined) {
-    const p = readProjects(deps.dataDir).find((x) => x.slug === v.project || x.id === v.project);
+    const p = projectByRef(deps.dataDir, v.project as string);
     if (!p) return refused(`no project ${v.project}; pnpm lr-project list names them`);
     input = p.repoPath;
   } else input = toAbs((v.folder as string | undefined) ?? deps.cwd, deps.cwd);

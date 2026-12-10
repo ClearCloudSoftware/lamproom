@@ -225,3 +225,5 @@ When Update can't tell a stacked task's own commits from its rewritten parent's,
 `lr-workspace land --dry-run` checks what the chosen strategy needs, as the land itself does: it refuses `ff` for a workspace whose folder is gone, an empty `--message`, and a squash whose changes cancel out, instead of saying the land would go through. `lr-workspace list` shows a workspace whose work is already in the base as `landed`, where a squash land used to leave it reading `unmerged`.
 
 `lr-project forget <project> --all --yes` deletes the files a project's memory was kept in before the database even when no memory is left, as removing the project does.
+
+An import that Lamproom marked failed while it ran (after a restart, or when its process looked gone) stays failed in the import history when that process finishes later, instead of turning to done.

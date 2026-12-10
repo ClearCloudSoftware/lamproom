@@ -11,7 +11,7 @@ import { cliKit, type Io, parse } from './cli-kit.ts';
 import { listRuns } from './flow-logs.ts';
 import { forgetAll, forgetMemory, readMemories } from './memory.ts';
 import { projectSettings } from './project.ts';
-import { createProject, readProjects, removeProject, repoProblems, repoRoot, updateProject } from './projects.ts';
+import { createProject, projectByRef, readProjects, removeProject, repoProblems, repoRoot, updateProject } from './projects.ts';
 import { buildEdit, FROM, parseFlags, SET_FLAGS, SET_OPTIONS, trustLine } from './project-set.ts';
 import { budgetText, resolveSettings, TRUST, type Trust } from './settings.ts';
 
@@ -90,7 +90,7 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       if (r.value.notCommitted) out(`-- .lamproom.yaml is not committed: ${r.value.notCommitted}`);
       return 0;
     }
-    const p = readProjects(deps.dataDir).find((x) => x.slug === pos[0] || x.id === pos[0]);
+    const p = projectByRef(deps.dataDir, pos[0]);
     if (!p) return refused(`no project ${pos[0]}; pnpm lr-project list names them`);
     if (cmd === 'remove') {
       if (!v.yes) return refused(`removing ${p.name} forgets its memory, imported tasks and import history; its repo, runs and .lamproom.yaml stay. Add --yes to remove it`);
