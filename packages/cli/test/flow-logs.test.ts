@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, keepArtifacts, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, runStatus, stopRun, waitingOf } from '../src/flow-logs.ts';
@@ -344,6 +345,61 @@ test('keepArtifacts copies the top-level markdown files, overwriting, and never 
   assert.equal(readFileSync(join(runDir, 'artifacts', 'plan.md'), 'utf8'), '# Plan 2');
 });
 
+test('keepArtifacts never writes through a link in the run folder: a linked artifacts folder is refused, and a link in it is replaced, its target untouched', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-link-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  const elsewhere = join(root, 'elsewhere');
+  mkdirSync(live);
+  mkdirSync(runDir);
+  mkdirSync(elsewhere);
+  writeFileSync(join(live, 'plan.md'), '# Plan');
+  symlinkSync(elsewhere, join(runDir, 'artifacts'));
+  assert.throws(() => keepArtifacts(live, runDir), { message: `${join(runDir, 'artifacts')} is a link; remove it: Lamproom keeps its lock, artifacts and maps there` });
+  assert.deepEqual(readdirSync(elsewhere), []);
+  unlinkSync(join(runDir, 'artifacts'));
+  mkdirSync(join(runDir, 'artifacts'));
+  writeFileSync(join(root, 'outside.md'), 'private');
+  symlinkSync(join(root, 'outside.md'), join(runDir, 'artifacts', 'plan.md'));
+  keepArtifacts(live, runDir);
+  assert.equal(readFileSync(join(root, 'outside.md'), 'utf8'), 'private');
+  assert.ok(lstatSync(join(runDir, 'artifacts', 'plan.md')).isFile());
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'plan.md'), 'utf8'), '# Plan');
+});
+
+test('keepArtifacts never follows a link an agent swaps in for an artifact after it is listed', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-swap-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  mkdirSync(live);
+  mkdirSync(runDir);
+  writeFileSync(join(root, 'secret.md'), 'private');
+  const plan = join(live, 'plan.md');
+  writeFileSync(plan, '# Plan');
+  // keepArtifacts lists the folder with lstatSync, then copies: the swap lands in between.
+  const fs = createRequire(import.meta.url)('node:fs') as { lstatSync: typeof lstatSync };
+  const real = fs.lstatSync;
+  t.after(() => {
+    fs.lstatSync = real;
+    syncBuiltinESMExports();
+  });
+  let swapped = false;
+  fs.lstatSync = ((p: string, o?: { throwIfNoEntry?: boolean }) => {
+    const at = real(p, o);
+    if (p === plan && !swapped) {
+      swapped = true; // rmSync looks too
+      rmSync(plan);
+      symlinkSync(join(root, 'secret.md'), plan);
+    }
+    return at;
+  }) as typeof lstatSync;
+  syncBuiltinESMExports();
+  keepArtifacts(live, runDir);
+  assert.ok(swapped && lstatSync(plan).isSymbolicLink(), 'the swap happened');
+  const copy = join(runDir, 'artifacts', 'plan.md');
+  assert.ok(!existsSync(copy), `copied through the link: ${existsSync(copy) && readFileSync(copy, 'utf8')}`);
+});
+
 test("a run whose flow.json is a bare pin is skipped, not counted as gone, and doesn't break the project's artifacts", () => {
   const root = mkdtempSync(join(tmpdir(), 'lr-arts-bare-'));
   const runs = join(root, 'runs');
@@ -409,6 +465,18 @@ test('a paused run dismissed from the inbox counts no cards, until its state cha
   assert.deepEqual([isDismissed(dir), listRuns(runs)[0].inbox], [false, 1]);
   assert.equal(dismissRun(runs, '../x'), false);
   assert.equal(dismissRun(runs, 'nope'), false);
+  // A `dismissed` a run folder planted as a link is replaced, never written through: to a file, or to none yet.
+  writeFileSync(join(runs, 'outside'), 'keep');
+  rmSync(join(dir, 'dismissed'));
+  symlinkSync(join(runs, 'outside'), join(dir, 'dismissed'));
+  assert.equal(dismissRun(runs, 'r1'), true);
+  assert.equal(readFileSync(join(runs, 'outside'), 'utf8'), 'keep');
+  assert.ok(lstatSync(join(dir, 'dismissed')).isFile());
+  rmSync(join(dir, 'dismissed'));
+  symlinkSync(join(runs, 'made'), join(dir, 'dismissed'));
+  assert.equal(dismissRun(runs, 'r1'), true);
+  assert.ok(!existsSync(join(runs, 'made')));
+  assert.ok(lstatSync(join(dir, 'dismissed')).isFile());
 });
 
 test('answerAsk: blank answers are refused when required, stored as null when not; numbers need to be finite', () => {

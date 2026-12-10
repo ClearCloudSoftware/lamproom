@@ -2,7 +2,7 @@
  * The flow designer's view of lr-run-flow's run folders: `runs/<stamp>-<flow>/`, each with its pinned `flow.json`,
  * its `state.json`, and one `<NNN>-<step>.jsonl` log per step run, a line per event as the adapter emitted it.
  */
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Stats } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
 import type { Question } from '../../core/src/hitl/question.ts';
@@ -13,6 +13,7 @@ import { costTime, dayOf, startOf } from './budget.ts';
 import { isDir, isFile, readPlain } from './config.ts';
 import type { FlowConfig } from './flow-config.ts';
 import { findProject } from './isolation.ts';
+import { linkRefusal } from './lock.ts';
 
 /**
  * `running`: its host is alive. `queued`: alive, with every run waiting for a free slot on this machine (Runs at once).
@@ -82,8 +83,22 @@ export const isDismissed = (dir: string): boolean => mtime(join(dir, 'dismissed'
 export function dismissRun(runsDir: string, name: string): boolean {
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json')) || statusOf(dir) !== 'paused') return false;
-  writeFileSync(join(dir, 'dismissed'), '');
+  writeFresh(join(dir, 'dismissed'), ''); // a new file each time, so a second dismissal is newer too
   return true;
+}
+
+/**
+ * Writes `data` as a new file at `path`, in a folder a run's agents may have written: what is there goes first (a link
+ * itself, never what it points to; rmSync leaves a dangling link in place and refuses one to a folder), and `wx` refuses a
+ * link planted in between.
+ */
+function writeFresh(path: string, data: string | Buffer) {
+  try {
+    unlinkSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  writeFileSync(path, data, { flag: 'wx' });
 }
 
 /**
@@ -291,15 +306,34 @@ function artifactFiles(dir: string): { name: string; file: string; at: Stats }[]
 
 /**
  * Copies a run's artifacts into `<runDir>/artifacts/`, overwriting, so cleaning up its workspace doesn't delete the only
- * copy. The same files the page lists: an agent wrote them, so a link is skipped, never followed.
+ * copy. The same files the page lists: an agent wrote them, so a link is skipped, never followed. Nothing is written through
+ * a link either: a linked `<runDir>/artifacts` is refused (a throw), and a link in it is replaced.
  */
 export function keepArtifacts(artifactsDir: string, runDir: string): void {
   const files = artifactFiles(artifactsDir);
   if (!files?.length) return;
   const kept = join(runDir, 'artifacts');
+  const link = linkRefusal(kept);
+  if (link) throw new Error(link);
   mkdirSync(kept, { recursive: true });
   // ponytail: no size limit, so a big artifacts folder is copied whole; cap it here if one ever is.
-  for (const f of files) copyFileSync(f.file, join(kept, f.name));
+  // ponytail: `kept` is checked once, so a link swapped in for it during the copies is followed; no box sees the run folder,
+  // so only a process on this machine could. Write through a folder fd if one ever does.
+  for (const f of files) {
+    let fd: number;
+    try {
+      // As listed, never through a link: an agent may have swapped one in since.
+      fd = openSync(f.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch {
+      continue; // gone, or now a link
+    }
+    try {
+      if (!fstatSync(fd).isFile()) continue; // now a FIFO or a folder
+      writeFresh(join(kept, f.name), readFileSync(fd));
+    } finally {
+      closeSync(fd);
+    }
+  }
 }
 
 /** A run's artifacts in step order (those no step makes last, then by type): its live folder, else the copy in its run folder; undefined when both are gone. */
