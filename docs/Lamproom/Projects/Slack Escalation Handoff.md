@@ -64,7 +64,7 @@ The same steps are in the app: the round **?** beside Slack on Settings → Conn
 3. In *Basic Information* → **App-Level Tokens**, **Generate Token and Scopes** with the scope `connections:write`, and copy it (`xapp-…`).
 4. In Lamproom, Settings → Connections → Escalation channels: paste both, **Save**, then **Test**. The state should read *Connected to <workspace>* within a few seconds.
 5. In Slack, invite the bot to each channel a project escalates to (`/invite @Lamproom`); the default is `#lamproom`. A channel the bot isn't in shows as a problem on the project.
-6. If you open Lamproom on another address than `http://127.0.0.1:5267`, set **Lamproom address** on the same page, so the links in Slack work.
+6. If you open Lamproom on another address than `http://127.0.0.1:5267`, set **Lamproom address** on the same page, so the links in Slack work. An address of `http://localhost:3000` or `http://127.0.0.1:3000` (with or without a trailing slash) is always read back as `http://127.0.0.1:5267`, even when you saved it on purpose. It was the old default. Use another port, or the machine's name, for an address of your own.
 
 ## What was checked
 

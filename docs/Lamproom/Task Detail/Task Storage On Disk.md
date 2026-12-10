@@ -49,7 +49,7 @@ Paths from PRD §3 (`data/lamproom.db`), §6, §7, §9 and §11, the drawio *Har
 | Thing | Lives until | Source |
 |---|---|---|
 | Worktree and branch | you clean up (the branch too, by the guide's account) | PRD §11; guide |
-| Artifacts | the worktree goes (they are inside it) | PRD §6 |
+| Artifacts | the worktree goes (they are inside it). A copy of what the run ended with stays in the run's own folder (`<run folder>/artifacts/`), until that folder is deleted | PRD §6; see the note below |
 | Sandbox container | the end of the run | *"One container per run/attempt, destroyed on completion"* (`08`) |
 | DB rows | the task row is deleted (`ON DELETE CASCADE`) | PRD §5 |
 | Pinned capability commit dir | no non-terminal task pins it and it is not the installed commit | [[Capability Library Decisions]] D11 |

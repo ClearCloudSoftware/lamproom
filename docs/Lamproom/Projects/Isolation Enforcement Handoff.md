@@ -236,7 +236,7 @@ These are the decisions taken while building, in the order they were made. They 
 | 18 | Writes to the run's own output folder don't ask | They are Lamproom's files; asking nudged you toward "every file edit" | None |
 | 19 | A Trusted run with agent steps and no one to answer is refused; a failed question logs "no one could be asked" | Otherwise every edit was denied silently while the run spent budget | Trusted runs in CI need `--page` |
 | 20 | A Resume refused from the page shows lr-run-flow's reason | It returned ok and nothing happened | None |
-| 21 | Removed 2026-12-09: Lamproom no longer makes a Scratch project | | |
+| 21 | Removed 2026-12-09: Lamproom no longer makes a Scratch project | Q9 | None |
 | 22 | Small fixes before merge: `git` or a package manager followed by a flag saves no rule; the package-manager check ignores case; the flow designer no longer says "the flow has no sandbox" | A bare `git` or `npm` rule allowed `git -c core.fsmonitor=…` or `npm install` | None |
 | 23 | A test-only hook `RunDeps.canAsk`; the no-one-to-answer refusal applies only to flows with agent steps; Ctrl+C at a question isn't logged as "no one could be asked" | Shell steps never ask, and Ctrl+C is your own choice | None |
 | 24 | The `.git` escape is fixed by never letting Lamproom's git use a git dir outside the repo's real one, found without running git, instead of a `-c` blocklist | A git dir the box controls controls all of git's config | A repo whose `<repo>/.git` is a file or a link is refused |

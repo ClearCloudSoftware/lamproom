@@ -34,7 +34,7 @@ The commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM
 pnpm dev
 ```
 
-The first time, open the link it prints, `Lamproom: open http://127.0.0.1:5267/?key=<key>`. After that, open [http://127.0.0.1:5267/flows](http://127.0.0.1:5267/flows). Use 127.0.0.1, not localhost: it is the address the server listens on, and the saved links use it. The web app and the desktop app share port 5267, so only one runs at a time; set `LAMPROOM_PORT` to run both. `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported.
+The first time, open the link it prints, `Lamproom: open http://127.0.0.1:5267/?key=<key>`. After that, open [http://127.0.0.1:5267/flows](http://127.0.0.1:5267/flows). Use 127.0.0.1, not localhost: it is the address the server listens on, and the saved links use it. `pnpm dev` and `pnpm start` always use port 5267: the script's `-p 5267` wins, so the `PORT` variable has no effect, and the server stops with an error when the port is taken. The desktop app also asks for 5267, but falls back to a free port when it is taken (`LAMPROOM_PORT` changes the port it asks for), so you can run both: start the web app first. `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported.
 
 The designer edits the recipes in `flows/`, the YAML files that `pnpm lr-run-flow` runs. Set `LAMPROOM_FLOWS_DIR` to edit another folder.
 

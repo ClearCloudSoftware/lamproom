@@ -100,7 +100,7 @@ A Docker run now counts what its agents' model calls cost as they are spent, and
 
 ## E1
 
-`lr-project`, `lr-runs`, `lr-inbox`, `lr-doctor`, `lr-run-flow` and `lr-run-agent` answer `--help` (or `-h`) with their usage lines on screen and exit 0, wherever you type it in the command, even next to a mistake. Before, `--help` was an error. `lr-clean-workspace` does not; `lr-workspace` replaces it.
+`lr-project`, `lr-runs`, `lr-inbox`, `lr-doctor`, `lr-run-flow` and `lr-run-agent` answer `--help` (or `-h`) with their usage lines on screen and exit 0, wherever you type it in the command, even next to a mistake. Before, `--help` was an error. `lr-workspace`, which has replaced `lr-clean-workspace` (see E5), answers it too.
 
 ## E2
 

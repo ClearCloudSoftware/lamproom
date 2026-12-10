@@ -8,7 +8,7 @@ module: Projects
 > [!warning] Removed on 2026-12-09: Lamproom no longer makes a Scratch project.
 > The rest of this note is history. A Scratch project already on a machine is an ordinary project: you can remove it, and `<data>/scratch` stays on disk.
 
-Lamproom ships with one project so the app is alive on first run. This note covers that project's own fields (repo, flow, check command). The seed as a whole, including sample tasks and artifact types, is documented in Intake And Import's [[Seed Data]] note; the scratch repo as a place to cut worktrees from is in [[Seed Scratch Repo]].
+Lamproom shipped with one project so the app was alive on first run. This note covers that project's own fields (repo, flow, check command). The seed as a whole, including sample tasks and artifact types, is documented in Intake And Import's [[Seed Data]] note; the scratch repo as a place to cut worktrees from is in [[Seed Scratch Repo]].
 
 | Source | Wording |
 |---|---|

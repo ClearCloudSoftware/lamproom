@@ -73,7 +73,7 @@ Scheduled shell-step flows are also the proposed way to refresh knowledge assets
 > [!check] Answered by lr-run-flow, 2026-10-23
 > Validation ignores dependencies the contract cannot see: only `requires` is checked (Claude's call, 2026-10-23, open to Alex's review). A check reads the folder as earlier steps left it, and their outputs through `$LAMPROOM_ARTIFACTS`; a `requires` input that was never written is said aloud (`-- check: missing input notes; it runs without it`). See [[Run Flow Reference#Rules this command settles]].
 
-- Fingerprinting is defined only for shell steps. *"Review failures get no fingerprint"* (PRD §8).
+- Fingerprinting is defined only for shell steps. *"Review failures get no fingerprint"* (PRD §8). As built, a manual step answered *Not done* also gets one, the same for every *Not done* (`flow-exec.ts`, `execManual`; [[Stuck Detection And Fingerprints]]).
 
 ## Related
 

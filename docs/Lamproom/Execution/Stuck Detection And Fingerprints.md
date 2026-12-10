@@ -17,6 +17,9 @@ PRD §8: escalate *"when a shell step fails with the **same fingerprint** as its
 
 > *"**Fingerprint.** For a failing shell step, take the last 20 non-empty lines of its output. Strip digits, hex ids, absolute paths and timestamps, then hash the result. Store it on `runs.fingerprint`. Fewer failing tests or a different error gives a different fingerprint, and the loop continues. Review failures get no fingerprint: model output varies too much to compare, so the review loop is bounded by `max_attempts` alone."* (PRD §8)
 
+> [!info] As built
+> A failing shell step is not the only step with a fingerprint. A manual (person) step answered *Not done* also gets one, and it is the same for every *Not done*, whatever the note says (`fingerprint('not done')` in `flow-exec.ts`, `execManual`). So a person step marked *Not done* twice in a row stops the loop and goes to you at once, as a check does. A review step still gets none.
+
 ```mermaid
 flowchart LR
   O[check_output] --> L[last 20 non-empty lines]
@@ -47,7 +50,7 @@ The output lines are invented for illustration. In this example the loop would a
 
 ## Scope
 
-- **Shell steps only.** *"Review failures get no fingerprint"* (PRD §8).
+- **Shell steps only.** *"Review failures get no fingerprint"* (PRD §8). As built, a manual step answered *Not done* gets one too (see the note under [[#The fingerprint]]); AI steps get none.
 - **Previous failed run of the same step.** The comparison is with *"its previous failed run"*, not across steps. After a rework, `check` and every other step downstream of the target are re-created (*"downstream `done` → `skipped` so they re-instantiate"*, `02` §3). So the previous failed run sits on an *earlier instance* of the same step definition. No source says how the lookup crosses instances ([[Execution Open Questions]] #58). As built in lr-run-flow (2026-10-23), run records outlive the instances a rework deletes, so the lookup runs over all of the step's runs: it compares with the step's latest earlier failing run that has a fingerprint (the lr-run-flow plan, Execution #58).
 - **"Twice in a row" or "previous failed run".** The feature map stops on *"exactly the same error twice in a row"*; PRD §8 compares with *"its previous failed run"*, and `02` §3 with *"its previous failure"*. They differ when a passing check sits between two failures. For example, `check` fails, `implement` fixes it, `check` passes, `review` sends the work back, and `check` then fails with the first error again. The PRD wording escalates; "in a row" does not ([[Execution Open Questions]] #67). As built in lr-run-flow (2026-10-23), the PRD wording holds: that example escalates, and a blank failure in between does not break the match either (the lr-run-flow plan, Execution #67).
 - **Infra retries.** These never produce a check verdict, so they never fingerprint. As built in lr-run-flow (2026-10-23), a run that ends with an error, a check's timeout or setup failure included, records neither an outcome nor a fingerprint.
