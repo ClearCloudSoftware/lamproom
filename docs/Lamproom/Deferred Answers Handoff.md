@@ -82,9 +82,11 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 - The analyst uses the first approved local model, else the first approved free one, else Claude up to its budget, as before. If you set the analyst to OpenCode yourself, your choice is kept.
 - A free or local analysis that can't start stays stopped. It never switches to a paid model.
 - Unticked, the clone skips the analysis. The done card says no analysis runs and points at the **Analyse** button, and the clone log reads "analysis not started: unticked in the wizard".
-- The done card shows **Analyse** as soon as the clone is done, greyed until the knowledge build has started, so a click can't race the automatic analysis.
+- The done card shows **Analyse** as soon as the clone is done. While the code maps build, it stays greyed, with *after the knowledge build* beside it: 69 seconds for a small repo in the browser pass. So a click can't race the automatic analysis, or be refused because the build holds the project's folder.
+- With no maps to build there is nothing to wait for: Analyse can be pressed at once, or the analysis has already started.
 - Only the done card, which knows the box was ticked, says the analysis starts on its own. The project page never promises an analysis that won't come.
 - When the analysis or a knowledge build can't start, the clone log and the scheduler give the real reason, such as `CLAUDE_CODE_OAUTH_TOKEN` not being set.
+- The server's log of a clone no longer doubles its dashes (`-- clone x: -- analysis`).
 - The project page and the Internal steps settings describe the analysis price the same way the wizard does.
 
 ### Settings pages
@@ -106,7 +108,7 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 - Before each agent step that runs on this machine or in Docker, Lamproom records your project folder as a git snapshot. New files are included, ignored ones are not.
 - The snapshot touches nothing of yours: not your staged changes, your stash or your branches.
 - The step's launch line ends with the snapshot's first 7 characters. The first one also prints how to bring a file back: `git restore --source=<snapshot> -- <file>`.
-- Git removes a snapshot after about two weeks.
+- A snapshot lasts at least two weeks, git's default (`gc.pruneExpire`). After that, git may remove it the next time it cleans up (`git gc`, which git also runs on its own now and then).
 - A folder outside git, and an OpenSandbox step, get no snapshot. A snapshot that fails prints a warning, and the step starts anyway.
 - When a run ends, a pause included, Lamproom copies its artifacts into the run's own folder. Cleaning up a workspace no longer deletes them.
 - The kept copy keeps each file's time, so the Artifacts page sorts as it did. A file the agent deleted is dropped from the copy the next time artifacts are kept.
@@ -126,7 +128,7 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 - A run paused before this update keeps none of its earlier answers.
 - Notes you wrote at manual steps appear on the Memory card as your answer.
 - The Trusted choice on a project's settings page says that agents run as you, and that a command you allow can do anything you can, including answering Lamproom's questions.
-- The docs say the same: only a sandbox stops an agent from answering for you, and boxed runs can't, as long as nothing on this machine runs a `.git` the box planted.
+- The docs say the same: only a sandbox stops an agent from answering for you, and boxed runs can't, as long as nothing on this machine runs a `.git` the box planted (an open gap: *No scan for a planted `.git` after a run*, in [[Deferred Work#Isolation enforcement]]).
 - The docs also say that a Trusted agent may edit `package.json` or a `Makefile` without asking, and that a plugin's tool a flow allows by name runs without asking.
 
 ### Spend and the budget
@@ -156,6 +158,7 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 - A call still sending its body when the budget runs out gets 402 too.
 - Lamproom waits 5 seconds at most for each answer from the proxy, so a proxy that is up but silent can't hold up a step's end or a stop. It prints `-- sandbox: the egress proxy did not answer <op> in time; Lamproom stopped waiting for it`.
 - After a `flush`, that line adds `, so a step's cost may be short: egress.jsonl holds every call the proxy priced`.
+- A port the proxy was opening for the boxes, which Lamproom stopped waiting for, is closed again, so no box can reach it later.
 
 ### Where runs live
 
@@ -214,7 +217,8 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 - On the Land page, the commit message follows the branch until you edit it. After an **Update**, it lists only the task's own commits.
 - The review says "1 commit", not "1 commits".
 - A diff the page says was cut at N lines uses the same number the server cuts at.
-- Every path and file name in a command the Land and Workspaces pages show is quoted as `pnpm lr-workspace` quotes it. A file name an agent chose, such as `$(…)`, pastes as one safe word.
+- A link to another task's Land page opens that task on Review, with none of the first task's choices.
+- Every path and file name in a command the Land and Workspaces pages show, or that `pnpm lr-workspace list` gives to fix a broken workspace, is quoted as `pnpm lr-workspace` quotes it. A file name an agent chose, such as `$(…)`, pastes as one safe word.
 - The command that deletes a branch Clean up kept names the repo and quotes both (`git -C <repo> branch -D <branch>`), on the pages and in `pnpm lr-workspace clean`, so it works from any folder.
 - On Windows every path in these commands prints in single quotes, which cmd.exe doesn't read.
 
@@ -237,12 +241,12 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
   - or `Lamproom opened <url>`, with the address as a link.
 - This holds on the Land page and in `pnpm lr-workspace land`.
 - Pushing more commits to an open pull request adds no comment. A task from a markdown backlog gets none.
-- A comment goes only to the Jira site the task was imported from. A task imported from another site is skipped. One imported before sites were recorded is commented on as before; import it again to record its site.
-- A comment that fails is a note on the Land page and a `-- Jira <key> was not commented on: <why>` line in the terminal. It never undoes the land or the pull request.
+- A comment goes only to the Jira site the task was imported from. A task imported from another site is skipped, with `it was imported from another Jira site`. One imported before sites were recorded is commented on as before; import it again to record its site.
+- A comment fails when Jira isn't connected, doesn't answer within 10 seconds, or refuses. It is a note on the Land page and a `-- Jira <key> was not commented on: <why>` line in the terminal. It never undoes the land or the pull request.
 - The note fits the connection: an API-token 401 says to save the token again, and an OAuth refusal says to connect Jira again and that the Atlassian app must allow `write:jira-work`. A timeout says the comment `may not have been` made.
 - To allow comments, connect Jira again. Sign in with Atlassian now asks for `write:jira-work`, so Lamproom's Atlassian app must allow it. An API-token connection needs only a Jira user who may comment.
 - When Atlassian turns a sign-in down, the Jira settings page says `Atlassian refused the sign-in: <code>. Lamproom's Atlassian app may not allow write:jira-work yet.`
-- A failed token refresh is reported in fixed words, never with Atlassian's answer or the client secret.
+- A failed token refresh is reported in fixed words (`the Jira sign-in could not be refreshed (status N); connect Jira again`), never with Atlassian's answer or the client secret.
 
 ### Stacked tasks
 
@@ -251,20 +255,24 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 - The default, **None**, starts from the base. The preview says `builds on lr/task-<id>` when you pick one.
 - The select is greyed out, with *the workspace exists; it keeps its own start*, when the task already has a workspace.
 - From a terminal: `pnpm lr-run-flow --workspace <id> --from <other task id> …`. It prints `-- workspace <path> on branch lr/task-<id>, new, building on lr/task-<other>`, and the new branch tracks the other one.
-- `--from` needs `--workspace` (exit 2 without it), refuses a task with no branch, and refuses a task building on itself. A workspace that exists ignores `--from` and says so.
+- `--from` needs `--workspace` (exit 2 without it), and refuses a task building on itself.
+- A task with no branch is refused (`task <id> has no branch lr/task-<id> to build on`) before Lamproom writes anything in the repo.
+- A workspace that exists ignores `--from` and says so: `picked up again (--from ignored: the workspace exists)`.
 - A tag with the same name as a task branch no longer gets in the way of starting, of the landed check, or of Update.
-- A start that fails while git adds the workspace no longer leaves the new branch behind.
+- A start that fails while git adds the workspace no longer leaves the new branch behind, so the next start cuts it again. It never deletes a branch another start made at the same moment.
 - A stacked task lands after the task it builds on. Until then, Land says `builds on lr/task-<A>, which hasn't landed; land it first`, with a link to the first task's Land page.
 - Once the first task has landed, Land says `lr/task-<A> landed; update this branch first`. A first task that landed outside Lamproom, such as a pull request merged on GitHub and pulled, counts too.
+- If the first task's branch is gone, Land says `lr/task-<A> is gone; update this branch first`.
 - A first task that gained a commit after it landed counts as not landed, and must land again.
 - **Update** follows the stack:
   - while the first task hasn't landed, it replays the second task on the first task's branch, so its new commits arrive;
   - once it has landed, it replays only the second task's own commits on the base and takes it off the stack;
   - if the first task's branch is gone, it replays the whole branch on the base.
 - The Land page and its pull request way offer **Update** for those refusals and on a conflict. The label and the commands beside it say what it does.
+- While the first task is open, the note beside Update says it brings in the first task's new commits but doesn't fix a conflict that comes from the base moving: land the first task first, then update.
 - Where Update would be refused (a run in the workspace, uncommitted work, a broken or removed folder), the page gives the reason in place of the button. After Update, the dry run runs again.
 - A conflict during Update leaves the workspace as it was.
-- Update follows a first task that was rewritten (amended or rebased). If git no longer remembers the old commits, it refuses and prints the `rebase --onto` command to run by hand, followed by `git branch --unset-upstream` once the first task has landed. The command quotes a path that holds a space.
+- Update follows a first task that was rewritten (amended or rebased), whatever your `rebase.forkPoint` setting says. If git no longer remembers the old commits, it refuses and prints the `rebase --onto` command to run by hand, followed by `git branch --unset-upstream` once the first task has landed. The command quotes a path that holds a space.
 - A pull request for the second task goes into the first task's branch while that one's pull request is open, and into the base otherwise. The page names both possible bases before you push, and the success line says which one a new pull request went into.
 - Once the first task has landed or is gone, the pull request is refused with the same texts until you update, and nothing is pushed.
 - The SDLC flow's review compares a stacked task with the branch it builds on, not with `main`.
@@ -292,7 +300,7 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 
 ### Terminal commands
 
-The full reference is [[Running Agent Work#Command line]]. The new commands print `-- ` lines for what they did, and show control characters in text an agent wrote as `?`.
+The full reference is [[Running Agent Work#Command line]]: each command's usage lines, as `--help` prints them, and what its exit codes mean. The new commands print `-- ` lines for what they did, and show control characters in text an agent wrote as `?`.
 
 - **Help.** `lr-project`, `lr-runs`, `lr-inbox`, `lr-doctor`, `lr-run-flow`, `lr-run-agent` and the new commands answer `--help` or `-h` with their usage and exit 0, wherever it is in the command, even next to a mistake. Before, `--help` was an error.
 - **`lr-settings`.**
@@ -309,49 +317,78 @@ The full reference is [[Running Agent Work#Command line]]. The new commands prin
   - `remove <name> --yes` refuses while a flow uses the plugin or an unfinished run has it mounted.
 - **`lr-workspace`.**
   - It lists, diffs, updates, lands and cleans task workspaces, with the same checks as the Workspaces and Land pages.
+  - Every command takes `--folder <dir>` (default: where you ran `pnpm`) or `--project <slug|id>`, not both.
   - It refuses a checkout with uncommitted changes, a workspace a run works in or that holds uncommitted work, nothing to land, a broken workspace, and a conflict (undone in full, with the files named).
-  - `land` needs `--strategy merge|squash|ff`, uses the page's commit message unless you give `--message`, and with `--dry-run` prints the checks and changes nothing. The dry run checks what the strategy needs, as the land does.
+  - `diff --patch` prints the patches, with control characters shown as `?`.
+  - `land` needs `--strategy merge|squash|ff`, uses the page's commit message unless you give `--message`, and with `--dry-run` prints the checks and changes nothing.
+  - The dry run checks what the strategy needs, as the land does. It refuses `ff` for a workspace whose folder is gone, an empty `--message`, and a squash whose changes cancel out.
   - `land` also ticks the backlog box, comments on Jira, finishes the card, and takes `--json`.
-  - `list` shows a workspace whose work is already in the base as `landed`.
+  - `list` shows a workspace whose work is already in the base as `landed`. With `--json`, every such row gets `landed: true`, whatever its state, `branch-only` included.
   - It replaces `lr-clean-workspace`, with no alias: use `pnpm lr-workspace clean <task id> [--force]`.
   - `clean`, here and on the pages, also refuses while a live run works in a subfolder of the workspace.
-  - A refusal exits 1, as does a `--folder` outside every registered project; a malformed task id is a bad argument (exit 2).
+  - A refusal exits 1, as does a `--folder` outside every registered project. A malformed task id is a bad argument (exit 2).
 - **`lr-project set`.** It now changes everything the project's settings pages change, except the name, the default flow and the base branch, with the pages' rules.
   - Memory and draft mode: `--memory on|off|inherit`, `--draft on|off|inherit`.
   - Escalation: `--escalation-channel`, `--escalation-nudge-min`.
   - The code maps: `--knowledge-serena`, `--knowledge-graphify`, `--knowledge-rebuild push|daily|manual`.
   - The budget: `--budget-alert-at`, `--budget-on-limit pause|ask` (the project needs a monthly cap).
-  - `inherit` drops the project's own value. `--escalation inherit`, `--knowledge inherit` and `--budget-usd inherit` do it for a whole group. A field you don't give keeps its value.
-  - The sandbox limits: `--memory-mb <n>|none` and `--cpus <n>|none`, saved in the repo's `.lamproom.yaml` and committed when the base branch is checked out. On another branch the file is left uncommitted, with a warning.
-  - The hosts a sandbox may reach: `--allow-host` and `--drop-host`, repeatable, at most 20.
-  - Saved approvals: `--allow-edits`, `--revoke-edits`, `--allow-shell <prefix>`, `--revoke-shell <prefix>` and `--clear-approvals`. A rule the app wouldn't save is a bad argument (exit 2), with the reason and the rule named.
-  - `--trust` prints the page's warnings for that tier on this machine.
+  - `inherit` drops the project's own value. `--escalation inherit`, `--knowledge inherit` and `--budget-usd inherit` do it for a whole group.
+  - A field of a group that you don't give keeps its value. If that value was inherited, it is now saved in the project, as the page does when you turn an override on.
+  - The sandbox limits: `--memory-mb <n>|none` (64 or more) and `--cpus <n>|none` (more than 0), saved in the repo's `.lamproom.yaml`. `none` removes one limit and leaves the other. It prints `-- limits: 2048 MB · 1.5 CPUs`.
+  - A `.lamproom.yaml` that doesn't pass refuses a limits change, and says why.
+  - The file is committed when the base branch is checked out. On another branch it is left uncommitted, and the command prints `-- warning: .lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits`. `--check-command` warns the same way.
+  - The hosts a sandbox may reach: `--allow-host` and `--drop-host`, repeatable. Hosts are kept in lower case, once each, at most 20. It prints `-- network hosts: a.com, b.org (2 of 20)`.
+  - Saved approvals: `--allow-edits`, `--revoke-edits`, `--allow-shell <prefix>`, `--revoke-shell <prefix>`, and `--clear-approvals`, which can't go with another approvals flag.
+  - A rule the app wouldn't save is a bad argument (exit 2), with the reason and the rule named.
+  - It prints only what is saved, such as `-- approvals: every file edit; commands starting "pnpm test", without options`. A saved rule that no longer passes is named in a `-- warning: dropped …` line.
+  - Naming a host or a rule both to add and to remove, or `--allow-edits` with `--revoke-edits`, is a bad argument.
+  - A bad value is a bad argument (exit 2) even when the project name is wrong.
+  - `--trust` prints the page's warnings for that tier on this machine. Trusted: agents stop before each file edit and shell command until you allow it. Untrusted, on a machine that isn't Linux: every run is refused. On Windows, any tier but Trusted: every run is refused.
   - Each change prints a `-- <setting>: <value> (where it comes from)` line, in the settings pages' words.
+  - The `-- budget:` line that `set` always prints now gives the alert and what happens at the limit: `$20 a month · alert at 50% · then ask me first`. With no cap it says `no cap: only each flow’s own budget`.
 - **Project memory.**
-  - `pnpm lr-project memory <project> [--json]` lists what runs saved about a project, newest first. The first line says how many there are, and whether memory is on for the project.
-  - `pnpm lr-project forget <project> <memory id>` removes one, by its id or its first 8 or more characters.
+  - `pnpm lr-project memory <project> [--json]` lists what runs saved about a project, newest first: each memory's short id, date, run and whole text. `--json` prints them as the app does.
+  - The first line says how many there are, and whether memory is on for the project and why: `3 memories of demo; memory is off for this project (Lamproom settings)`.
+  - `pnpm lr-project forget <project> <memory id>` removes one, by its id or its first 8 or more characters. Fewer is a bad argument (exit 2). An id that matches several memories, or none, is refused.
   - `pnpm lr-project forget <project> --all --yes` removes them all, and the files memory was kept in before the database, which can't be undone. Without `--yes` it says how many it would forget and stops.
-  - With no memories, `--all` says `nothing to forget` and exits 0.
-- **Imports.**
-  - `pnpm lr-import markdown <file> --project <project> [--json]` imports a markdown backlog file, as the app's dialog does, and records the file's path for ticks. The file can be anywhere on this machine, up to 256 KB.
-  - `pnpm lr-import jira-login --base-url https://<site>.atlassian.net --email <email>` saves a Jira API token, in the file the app's Jira page uses. Type the token at the hidden prompt; it is never an argument and is printed nowhere.
-  - `LAMPROOM_JIRA_TOKEN` is for scripts that read the token from a secret store.
-  - `pnpm lr-import jira --project <project> [--jql <query>] [--json]` imports Jira issues, with `--jql` or the default query saved.
-  - Ctrl+C marks your import failed and exits 130. A markdown importer's run keeps going, and can still spend up to its budget.
+  - The project stays. With no memories, `--all` says `nothing to forget` and exits 0.
+- **Markdown imports.**
+  - `pnpm lr-import markdown <file> --project <project> [--json]` imports a markdown backlog file, as the app's dialog does, and records the file's path for ticks. The file can be anywhere on this machine.
+  - It refuses, naming the file, one that is missing, can't be read, is empty or is over 256 KB.
+  - It prints `-- importing <file> into <project> (import <id>); the importer agent reads it first, the parser if it can't`, then `-- imported: <n> created, <n> updated`. When the importer says why the parser read the file, that note follows as a `-- ` line.
+  - A failed import exits 1 with its error.
+- **Jira from the terminal.**
+  - `pnpm lr-import jira-login --base-url https://<site>.atlassian.net --email <email> [--jql <default query>]` saves a Jira API token, in the file the app's Jira page uses. `--jql` saves a default query.
+  - An address that breaks the rule in [[#Imports in the app]] is refused before the token is asked for.
+  - The token is never an argument, so it stays out of the process list. Type it at the hidden prompt (shown as `*`) to keep it out of your shell history too. It is printed nowhere, not even in an error.
+  - `LAMPROOM_JIRA_TOKEN` is for scripts that read the token from a secret store. Typed by hand, as in `LAMPROOM_JIRA_TOKEN=… pnpm lr-import jira-login …`, it goes into your shell history, and the same user can read a process's environment.
+  - With neither a terminal nor `LAMPROOM_JIRA_TOKEN`, it exits 2 and asks for nothing. Ctrl+C at the prompt saves nothing.
+  - Once saved, it prints `-- Jira credentials saved for <email> at <site>`.
+  - `pnpm lr-import jira --project <project> [--jql <query>] [--json]` imports Jira issues, with `--jql` or the default query saved. It prints `-- importing Jira issues into <project> (import <id>); JQL: <query>`, then `-- imported: <n> created, <n> updated`.
+  - With no credentials saved it exits 1: `no Jira credentials saved; pnpm lr-import jira-login …, or connect Jira in the app`. With no `--jql` and no default saved, it exits 1 too.
+  - If refreshing a Jira sign-in fails because no OAuth client secret is saved, the error says to save it on the app's Jira page.
+- **Both imports.**
+  - A project that doesn't exist is refused.
+  - `--json` prints only the final import row, with none of the `--` lines.
+  - Ctrl+C marks your import failed (`interrupted from the terminal`) and exits 130. A markdown importer's run keeps going, and can still spend up to its budget; `pnpm lr-runs list` shows it.
 
 ### Imports in the app
 
 - A project runs one import per source at a time. A Jira import and a markdown import can run together.
-- A second start of the same source shows the import that is running instead of starting another. The dialog closes and keeps what you typed, and the toast says yours was not started.
+- A second start of the same source shows the import that is running instead of starting another. The dialog closes and keeps what you typed, and the toast says yours was not started. Import again when it ends.
 - A terminal start in the same case doesn't wait: it exits 1, naming the process and the import.
+- After a second markdown start, Lamproom watches the import that was running. If its process dies, that import is failed within seconds, with `its process is gone`, and the toast shows it. A second Jira start doesn't watch it ([[Deferred Work#App pages]] item 18).
 - Restarting the app no longer fails an import that another process is still running. Only imports whose process is gone, or that started more than an hour ago, are failed, with `its process is gone`.
+- Imports that were running before this update count as gone.
 - An import failed that way stays failed when its process finishes later.
-- The Jira address must be exactly `https://<site>.atlassian.net`, on the Jira page and in the terminal, so the token can only ever go to an Atlassian site. An address saved earlier that breaks the rule is refused when you import, and in the Jira page's preview.
+- The Jira address must be exactly `https://<site>.atlassian.net`, on the Jira page and in the terminal, so the token can only ever go to an Atlassian site. `http:`, another host, a user part (`https://x@evil.example`), a path, a port and a trailing dot are refused.
+- An address saved earlier that breaks the rule is refused when you import and in the Jira page's preview: `the saved Jira address is not https://<site>.atlassian.net; save the credentials again`.
+- A Jira sign-in saved earlier whose site id isn't an Atlassian one is refused the same way: `the saved Jira cloud id is not an Atlassian site id; connect Jira again`.
 - A token refresh during an import no longer overwrites credentials you saved meanwhile.
 
 ### The machine check
 
-- `lr-doctor` and the System status page warn when git is older than 2.38, which landing a workspace needs.
+- `lr-doctor` and the System status page warn when git is older than 2.38, which landing a workspace needs, and say to install 2.38 or later.
 - `pnpm lr-doctor --help` prints its usage with `pnpm`, as the other commands do.
 
 ## Calls made without asking
@@ -392,7 +429,7 @@ Left out: the process rulings (which minors joined a fix round, which model revi
 25. **Every host git call runs with submodule recursion off** (F5). With a global `submodule.recurse=true`, a box-planted submodule's config ran on the host during a push; this was verified. If wrong: a repo that relies on recursing into submodules on land or push does that step by hand.
 26. **No hooks for Lamproom's own git calls, but no flag on `gh repo clone` or the skills library's git** (A2, your Q19 pick). On `gh repo clone` the flag would be written into the new repo's own config, so your own git there would skip hooks too; the library's git only fetches into Lamproom's own folder. If wrong: a hook your global git settings name can run during a new project's clone or a library fetch. The docs say hooks are off, so it can be revisited.
 27. **Only absolute `PATH` entries are searched for Lamproom's git, what git starts, and a Trusted agent's CLI; Windows is unchanged** (S1). A relative entry such as `.` would find a planted `git`. What the agent CLI starts, and an absolute entry inside the project folder, are left as they are and documented. If wrong: a person who relies on a relative entry for git finds it ignored.
-28. **The snapshot is a git tree, kept about two weeks, taken before agent steps only, and never stops a step** (C6, your Q1 pick). A tree is cheap and touches nothing of yours; a failed snapshot warns. If wrong: after two weeks git may prune a snapshot, and a step whose snapshot failed can't be undone.
+28. **The snapshot is a git tree with no branch, kept at least two weeks by git's default, taken before agent steps only, and never stops a step** (C6, your Q1 pick). A tree is cheap and touches nothing of yours; a failed snapshot warns. If wrong: once two weeks have passed, git's next clean-up may remove a snapshot, and a step whose snapshot failed can't be undone.
 29. **The snapshot includes untracked files but leaves out the run's own folder and the runs folder** (C6). Untracked work is what an agent's `rm` can wipe. If wrong: large untracked files are hashed before each agent step.
 30. **Each run keeps its own snapshot index** (C6). A shared index would collide on its lock when two runs share a folder. If wrong: each run hashes the folder from scratch once.
 31. **The restore hint prints `<snapshot>` literally, once, and each step's line ends with its own** (C6). A concrete sha would be the first step's only. If wrong: you copy the sha from the step's line.
@@ -443,7 +480,7 @@ Left out: the process rulings (which minors joined a fix round, which model revi
 
 65. **A Jira task gets one comment, on land or on a new pull request, and only on the site it was imported from** (F8). A reconnect may pick another site, where the same key is another issue. If wrong: a task imported before sites were recorded is still commented on.
 66. **Sign in with Atlassian asks for `write:jira-work`** (F8). Commenting needs it, and reconnecting is the opt-in. If wrong: signing in fails until the scope is added to Lamproom's Atlassian app, the first thing for Alex.
-67. **A saved Jira address must be exactly `https://<site>.atlassian.net`** (E11). API tokens work only with Jira Cloud, and the rule closed a leak: `https://x@evil.example` passed the old check, and the token would have gone there. If wrong: a legacy `*.jira.com` site can't save a token. This is a question for Alex.
+67. **A saved Jira address must be exactly `https://<site>.atlassian.net`** (E11). API tokens work only with Jira Cloud, and the rule closed a leak: `https://x@evil.example` passed the old check, and the token would have gone there. If wrong: a Jira site with another address, such as `<site>.jira.com` if any are still in use, can't save a token. This is question 25 for Alex.
 
 ### Terminal commands and imports
 
@@ -467,7 +504,14 @@ Left out: the process rulings (which minors joined a fix round, which model revi
 82. **On Windows, a new project records Trusted as its own setting at creation** (B2, your Q21 pick). A default that changed later would flip old projects. If wrong: a Windows project stays Trusted after Windows sandboxes arrive, until you change it.
 83. **The analysis still waits for the maps' build; the card shows no percentage; the done card's maps line shows only when a map is on** (B3, your Q8 pick). The analyst reads the maps. If wrong: on a big repo the analysis starts later.
 84. **The wizard's analysis box is a plain checkbox; `/settings/llm-providers` redirects to its first page** (B5). The shadcn checkbox comes with another branch, `feature/remove-project-purge`, and the plan's link had no page. If wrong: cosmetic.
-85. **Only the wizard's done card promises an analysis; Analyse waits until the build is recorded; the folder lock stops a second analysis** (S2b, S2d). The project page can't know the box was ticked. If wrong: nothing known.
+85. **Only the wizard's done card promises an analysis; Analyse waits until the build is recorded; the folder lock stops a second analysis** (S2b, S2d). The project page can't know the box was ticked. If wrong: nothing known for the promise. The wait is longer than it looks: with the maps on, Analyse stays greyed for the whole build, about a minute ([[Deferred Work#App pages]] item 17).
+
+### Added after review: the board and landing
+
+Two calls the list above missed, numbered after it so the numbers cited elsewhere stay.
+
+86. **A card's run counts as ended when it is done, failed, dismissed or its folder is gone; "dismissed" follows the inbox's rule** (F2, F3). A run is dismissed while its `dismissed` file is at least as new as its `state.json`, so a run resumed after a dismiss is live again, and its card stays in progress. A run that died before its first `state.json`, with no live host, counts as failed, so its card goes back to Ready for human; the runs page still shows it paused. The inbox already worked this way. If wrong: the board and the runs page disagree about such a run ([[Deferred Work#Run engine gaps]] item 34).
+87. **Lamproom records each land in git config, and finds a land made elsewhere with `git merge-tree`** (F10). A land writes `branch.lr/task-<id>.lamproomLanded`: the land's commit and the branch's tip. The stack's checks trust that record while the base still holds the land and the branch hasn't moved. Otherwise they merge the branch with the base in memory, which also finds a pull request merged on GitHub and pulled. The merge check alone would say "hasn't landed" once the base changed the same lines. If wrong: a parent landed outside Lamproom, whose lines the base then changed, can still block its child ([[Deferred Work#SDLC flow]] item 11).
 
 ## How it was checked
 
@@ -477,14 +521,14 @@ Left out: the process rulings (which minors joined a fix round, which model revi
 - **Counts at b4e9f5c:** `pnpm test:packages` 1719 tests, 1711 pass, 0 fail, 8 skipped (the OpenSandbox tests, which need its server); `pnpm test:app` 171.
 - **Counts after S2d (61bad93):** `pnpm test:packages` 1720 tests, 1712 pass, 0 fail, 8 skipped; `pnpm test:app` 172. Run again with this note (docs only): the same counts, all passing, and `pnpm lint` clean.
 - **The browser pass, 2026-12-10,** ran against a dev server on 127.0.0.1:5267 with a scratch data folder, a stand-in `gh`, and scratch repos. No AI ran and no outside network was reached. A real Docker box did run, for the app step in Part 2.
-  - **Part 1** (the address, the designer, the docs page, the import dialogs): 17 PASS, 3 FAIL, 6 NOT CHECKED. The three FAILs were the import dialogs' wording, ruled not defects (call 72).
-  - **Part 2** (the board and runs): 27 PASS, 2 FAIL, 2 NOT CHECKED. The browser's container died partway, which left one check of the knowledge build unread.
+  - **Part 1** (the address, the designer, the docs page, the import dialogs): 17 PASS, 3 FAIL, 6 NOT CHECKED. The three FAILs were the import dialogs' wording, ruled not defects (call 72). Of its NOT CHECKED, the wizard steps behind GitHub were walked in Part 4. Pressing Import, and the Costs page's spend by day with real spend, were checked nowhere.
+  - **Part 2** (the board and runs): 27 PASS, 2 FAIL, 2 NOT CHECKED. The browser's container died partway, which left one check of the knowledge build unread. Part 4 checked both NOT CHECKED items.
   - **Part 3** (pull requests, stacks, ticks), scripted with Playwright: 44 PASS, 1 FAIL.
   - The three FAILs of Parts 2 and 3 (a double Start, the wizard's unticked done card, and the card's missing pull request line) were fixed in S2b.
   - **Part 4** (the pages the sweeps fixed): 13 PASS, 0 FAIL, 0 NOT CHECKED. A pasted per-file command with `$(…)` in a file name made no `PWNED` file. The status page with git 2.30 warns, and doesn't count it as a problem that stops runs: PASS.
   - **Part 4b** checked S2d's three wizard and project page changes: all PASS.
 - **A slip in Part 4:** a script misread a wizard step and cloned a scratch repo into `~/Lamproom/projects/demo-wiz-a`, with the analysis ticked. The analyst was refused before it started (`CLAUDE_CODE_OAUTH_TOKEN is not set`), so no AI ran. The folder and the scratch project were removed. Alex's `flowboard-demo-app` and real data were untouched, no global git setting changed, and no model was called.
-- **Not run:** `pnpm test:live`, Windows, the desktop app's window and quit dialog, a real Jira comment, a real GitHub pull request, Jira sign-in on 5267, Slack, any real agent run, and `pnpm build`, which comes after the final review. The list is in [[Deferred Work#Deferred answers review]].
+- **Not run:** `pnpm test:live`, Windows, the desktop app's window and quit dialog, a real Jira comment, a real GitHub pull request, Jira sign-in on 5267, Slack, any real agent run, the Costs page's spend by day with real spend (no run in the browser pass spent anything), and `pnpm build`, which comes after the final review. The list is in [[Deferred Work#Deferred answers review]].
 
 ## Left for later
 
@@ -502,12 +546,12 @@ Entries of [[Deferred Work]] this branch added or rewrote:
 - [[Deferred Work#Draft mode]]: item 1, draft mode stays until Alex says it ends (rewritten) (G1); item 3 (rewritten) (C1).
 - [[Deferred Work#Artifacts page]]: items 8 and 9 (added) (C3, S1).
 - [[Deferred Work#Skills library]]: item 4 (rewritten) (D3); item 6 (rewritten) and item 20 (added) (G1).
-- [[Deferred Work#Run engine gaps]]: items 8 (rewritten) (C4) and 31 (added) (C2); item 30 (rewritten) and items 32 to 37 (added) (G1).
+- [[Deferred Work#Run engine gaps]]: items 8 (rewritten) (C4) and 31 (added) (C2); item 30 (rewritten) and items 32 to 37 (added); item 34 took in a near-duplicate from SDLC flow (G1).
 - [[Deferred Work#Real runs]]: park and resume (rewritten) (C4); the Import markdown dialog (rewritten) (G1).
 - [[Deferred Work#Docker egress proxy leftovers]]: six entries (added) and the timeouts entry (rewritten) (D5 to D7, S1); the tunnel entry (rewritten) and minor findings (added) (G1).
 - [[Deferred Work#Cost page]]: items 4 and 5 (rewritten) (D1, D7); item 9 (added) (G1).
 - [[Deferred Work#SDLC flow]]: items 6 to 17 (rewritten, added) (F1 to F14); items 4, 15 and 17 (rewritten) and minor findings (added) (G1).
 - [[Deferred Work#Command line]]: decisions 1, 7, 9, 11 and 13 (rewritten); its known limits and [[Deferred Work#Known problems]] (rewritten, added) (E1 to E12, S2a); two of them (rewritten) and minor findings (added) (G1).
-- [[Deferred Work#App pages]]: items 5 to 16 (added) (G1).
+- [[Deferred Work#App pages]]: items 5 to 18 (added) (G1).
 - [[Deferred Work#Test suite]]: a new section (added) (G1).
 - [[Deferred Work#Deferred answers review]]: the rulings to review, the checks no one has run, and what is worth knowing (added) (G1). Checks 6 to 10 of [[Deferred Work#Deferred fixes review]], which came from this branch, moved there.

@@ -83,7 +83,7 @@ After each AI step in a task's workspace, Lamproom commits everything new. If a 
 The Jira page and `lr-import jira-login` now take only an address shaped `https://<site>.atlassian.net`. That closed a hole: an address like `https://x@evil.example` used to pass, and Lamproom would have sent your Jira token there. Jira Cloud's API tokens only work on Atlassian's cloud anyway.
 
 - **a.** Keep the rule.
-- **b.** Also allow `https://<site>.jira.com`, an older name some Jira Cloud sites still use.
+- **b.** Also allow `https://<site>.jira.com`. Some older Jira Cloud sites may have such an address; that wasn't checked. The cost: your Jira token could then go to any `<name>.jira.com` as well, a second set of hosts to trust.
 
 **Claude's pick: a,** until someone has a `jira.com` site. Signing in with Atlassian doesn't use the address, so it isn't affected. More: [[#Deferred answers review]], ruling 67.
 
@@ -120,7 +120,7 @@ These need your money, your accounts or a Windows machine. Say yes and Claude ru
 
 ### Nothing to answer unless you disagree
 
-These calls are already made, and they stand unless you overturn one: the inbox calls 1 to 14 ([[#Inbox]]), the command-line decisions 1 to 13 and the 7 calls in [[#Kept in the app]], "no flow-level status is stored" ([[#Run flow engine]]), the 22 rulings in [[#Deferred fixes review]], and the 85 rulings in [[#Deferred answers review]].
+These calls are already made, and they stand unless you overturn one: the inbox calls 1 to 14 ([[#Inbox]]), the command-line decisions 1 to 13 and the 7 calls in [[#Kept in the app]], "no flow-level status is stored" ([[#Run flow engine]]), the 22 rulings in [[#Deferred fixes review]], and the 87 rulings in [[#Deferred answers review]].
 
 ## Run flow engine
 
@@ -535,7 +535,7 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 31. **A recipe that uses a library skill still fails its check when the database cannot open.** The check reads the skill from the database (`installedDir` in `cli/src/library.ts`) and nothing catches the error, so Save answers 500 for such a recipe, though one without a library skill saves with a warning. It needs a broken database and a library skill at once, and the draft stays in the editor.
 32. **No test that the file's record works while the designer's fails** (Save with a broken database).
 33. **The [[Run Engine Gaps Handoff]]'s test counts are from 2026-12-07.**
-34. **The runs page shows a run that died before its first `state.json` as paused for good** (`statusOf`). `--resume` refuses it, and Dismiss doesn't count without a `state.json`. The board reads such a run as failed.
+34. **The runs page shows a run that died before its first `state.json` as paused for good** (`statusOf`). `--resume` refuses it, and Dismiss doesn't count without a `state.json`: the inbox's rule (`isDismissed` in `flow-logs.ts`) compares the `dismissed` file's time with `state.json`'s. The board reads such a run as failed, so its card ends. The case is narrow.
 35. **A Not done answered in the same poll as a Pause keeps its fingerprint** on the run the Pause interrupted, as a check's failure does, so it can count toward "failed the same way" after a resume.
 36. **A failure before the agent starts is blamed on a gone session.** When a resumed step can't spawn, or its server fails, before the agent's first message, the terminal line still says the session is gone.
 37. **Untested in the resume path:** the replay's log line; a transient or host-stopped failure before the agent starts, which must skip the start-over fallback; and keying per step in a flow with several agent steps.
@@ -637,7 +637,6 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 - **A stacked task's first pull request takes its parent's commit as its title,** and its description lists the parent's commits too, though it goes into the parent's branch (seen in the browser pass). Item 12 covers the base an open pull request keeps.
-- **A dismissed run with no `state.json` reads as paused,** so its card stays in progress (`isDismissed` in `flow-logs.ts`, the inbox's rule). The case is narrow.
 - **The board's run line:** its tests don't cover starting, queued, paused, or done with no workspace; `app/projects/api.ts` copies the `RunStatus` union instead of importing the type; Play shows for queued, waiting and paused; and a refused Start doesn't refresh the project's task list.
 - **A push that times out stops git only,** so an ssh it started that ignores the signal can outlive it. The server isn't held up.
 - **The pull request form:** text typed before the review loads loses the review from the description; switching the radio away and back resets the edited text; and the `.github/` tick, like the app's other checkboxes, is a native one, not shadcn's.
@@ -734,7 +733,7 @@ Problems in the app's pages, and the routes behind them, that no one feature own
 2. **At 1280 px the run log shows only its first tab.** With the runs list and the side panel open, the log's tab strip shrinks to about 55 px beside its filter chips and scrolls sideways, so only the first tab shows; at 1900 px all four show. The strip's styles (`.lg-tabs`, `app/flows/flows.css`) predate `fix/deferred-batches-1-3`. Let the tabs wrap, or keep the strip's width and let the chips give way.
 3. **An unreadable prompt file empties the flow library.** The library checks every flow, and a check reads each step's prompt file (`loadFlow`, `packages/cli/src/flow-config.ts`), so one prompt file Lamproom may not read fails the whole list: GET `/api/flows` answers a 500 with no body, the library says "GET /api/flows answered HTTP 500 with no reason", and its footer counts 0 flows. Opening that prompt fails the same way (GET `/api/prompts`, `readPrompt` in `packages/cli/src/flow-files.ts`). Both predate `fix/deferred-batches-1-3`. Wrap both routes in `withReason` (`app/api/flows/local.ts`) so a failure says why, and have the check count an unreadable prompt as a problem of its flow, as it does a missing one, instead of failing the list.
 4. **The run routes' error wrapper would also catch Next's own throws.** `withReason` (`app/api/flows/local.ts`) answers any error a run route throws as a 500 with its message, and that would include the errors Next throws to steer a request: `notFound()`, `redirect()`, and a build's prerender stopped at request data. None reaches it today: no wrapped route calls `notFound()` or `redirect()`, and `next build` runs none of them, as each takes a run's name or, like GET `/api/runs`, shares its file with a POST, which Next never prerenders. Its build log is clean (checked 2026-12-09). Before a wrapped route can meet one, call `unstable_rethrow(e)` first in the catch, imported in a way both runners accept: `next/navigation` doesn't load in the app's tests, which run in plain Node (`next` has no `exports` map), and `next/navigation.js` fails `next build` ("Could not parse module … app-router-context.js").
-5. **Builds on is slow with many workspaces.** The list behind it (`GET /api/workspaces?…&landed=1`) took 181 ms with one workspace and 2.4 to 3.4 s with nine, in the 2026-12-10 browser pass. Until it answers, the select reads "None: start from the base" with no other choice. Once, 2.5 s after a reload, the command still showed `<flow.yaml>`.
+5. **Builds on is slow with many workspaces.** The list behind it (`GET /api/workspaces?…&landed=1`) took 181 ms with one workspace and 2.4 to 3.4 s with nine, in the 2026-12-10 browser pass: the landed check costs about 0.3 s a workspace. Until it answers, the select reads "None: start from the base" with no other choice. Once, 2.5 s after a reload, the command still showed `<flow.yaml>`.
 6. **`GET /api/projects` gets slow as projects grow,** and the project page asks for it every 2 s during a knowledge build: 270 to 460 ms of the server's own time with 2 projects (once 565 ms), 570 to 630 ms with 3, and 850 to 1210 ms with 9.
 7. **A manual step's wait counts as agent time.** With sign-off waiting 4 min 17 s, the run page showed "agent time 4m 17s" and "waiting on you 0s". A gate's wait counts as waiting.
 8. **Escape on an in-progress card's sheet first closes a tooltip,** because the focus lands on a tooltip's button when the sheet opens.
@@ -746,6 +745,8 @@ Problems in the app's pages, and the routes behind them, that no one feature own
 14. **The import dialogs say little about a running import.** They show one only after you press Import, Cancel keeps what you typed (markdown and JQL), and nothing says one import runs at a time. Ruled not a defect on `feature/deferred-answers`: the server refuses safely, and the toast says why.
 15. **New run's preview command puts the folder in bare** (`app/runs/new-run.tsx`), where the Land and Workspaces pages quote every path. A folder with a space breaks the pasted command.
 16. **Test gaps:** `withoutFiles`'s test sits in `commands.test.ts`, and the single-flight test covers the latch, not the Start button's wiring.
+17. **The wizard's Analyse waits out the whole knowledge build.** With the maps on, the done card's Analyse stays greyed until the build ends: 69 s for a small repo in the 2026-12-10 browser pass, where with no maps it could be pressed at 2.9 s. Beside it the card says only *after the knowledge build*, not that the build holds the project's folder, or how long it takes. The wait itself is meant: a click during the build would be refused by the folder lock (`building` in `app/projects/analysis.tsx`, older than `feature/deferred-answers`). The branch made it show by ending the wizard before the build (B3). No code change was made: a known problem for Alex.
+18. **After a second Jira start, nothing watches the import that was running.** If that import's process dies without failing it (a crash, or a kill), it reads as running, in the toast too, until the project's next Jira import start or a restart. A second markdown start watches it (`importEnded` in `packages/cli/src/storage.ts`) and fails it within seconds. The Jira route answers a running import before it claims one (`app/api/import/jira/route.ts`).
 
 ## Test suite
 
@@ -840,7 +841,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 25. **Every host git call runs with submodule recursion off** (F5): a planted submodule's config ran on the host during a push. If wrong: a repo that recurses into submodules does it by hand.
 26. **No hooks for Lamproom's own git, but no flag on `gh repo clone` or the library's git** (A2, Q19 a): on a clone the flag would be written into the new repo's config. If wrong: a hook your global git settings name can run during a clone or a library fetch.
 27. **Only absolute `PATH` entries are searched for Lamproom's git, what git starts and a Trusted agent's CLI; Windows unchanged** (S1). If wrong: a relative entry someone relies on for git is ignored.
-28. **The snapshot is a git tree, kept about two weeks, taken before agent steps only, never stopping one** (C6, Q1 b). If wrong: an old or failed snapshot can't undo a wipe.
+28. **The snapshot is a git tree with no branch, kept at least two weeks by git's default, taken before agent steps only, never stopping one** (C6, Q1 b). If wrong: a snapshot git cleaned up after two weeks, or one that failed, can't undo a wipe.
 29. **The snapshot includes untracked files but not the run's folder or the runs folder** (C6). If wrong: big untracked files are hashed before each step.
 30. **Each run keeps its own snapshot index** (C6): a shared one collides on its lock. If wrong: each run hashes the folder from scratch once.
 31. **The restore hint prints `<snapshot>` literally, once; each step's line ends with its own** (C6). If wrong: you copy the sha from the step's line.
@@ -891,7 +892,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 
 65. **One comment per Jira task, on land or a new pull request, only on the site it came from** (F8). If wrong: a task imported before sites were recorded is still commented on.
 66. **Sign in with Atlassian asks for `write:jira-work`** (F8). If wrong: sign-in fails until the scope is added (see [[#Questions for Alex]]).
-67. **A Jira address must be exactly `https://<site>.atlassian.net`** (E11): it closed a token leak. If wrong: a `*.jira.com` site can't save a token (question 25).
+67. **A Jira address must be exactly `https://<site>.atlassian.net`** (E11): it closed a token leak. If wrong: a `*.jira.com` site, if any are still in use, can't save a token (question 25).
 
 **Terminal commands and imports**
 
@@ -915,7 +916,12 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 82. **A new Windows project records Trusted as its own setting** (B2, Q21 b). If wrong: it stays Trusted after Windows sandboxes arrive.
 83. **The analysis waits for the maps; no percentage; the maps line only when a map is on** (B3, Q8 a). If wrong: big repos are analysed later.
 84. **The wizard's box is a native checkbox; `/settings/llm-providers` redirects to its first page** (B5). If wrong: cosmetic.
-85. **Only the wizard's done card promises an analysis; Analyse waits for the build** (S2b, S2d). If wrong: nothing known.
+85. **Only the wizard's done card promises an analysis; Analyse waits until the build is recorded** (S2b, S2d). If wrong: nothing known for the promise; with the maps on, Analyse stays greyed for the whole build, about a minute ([[#App pages]] item 17).
+
+**Added after review: the board and landing**
+
+86. **A card's run has ended when it is done, failed, dismissed or its folder is gone; dismissed by the inbox's rule** (F2, F3): the `dismissed` file must be at least as new as `state.json`, so a resume makes the run live again, and a run with no `state.json` and no live host counts as failed. If wrong: the board and the runs page disagree on such a run ([[#Run engine gaps]] item 34).
+87. **Each land is recorded in git config, with `git merge-tree` as the fallback for lands made elsewhere** (F10): the record holds while the base keeps the land and the branch stays put. If wrong: a parent landed outside Lamproom and then changed on the base can block its child ([[#SDLC flow]] item 11).
 
 ### Checks no one has run
 
@@ -937,6 +943,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
    - Keeping a run's artifacts, which sets file times with `lutimes`.
 8. **Import, pressed in a browser.** The browser pass opened both import dialogs but pressed Import in neither, so no import, and no refusal of a second one, was seen there.
 9. **`pnpm test:live`,** not run on this branch, and **`pnpm build`,** which comes after the final review.
+10. **The Costs page's spend by day, with real spend.** No run in the browser pass spent anything, so it only loaded `/costs`. A run spread over two days should show its cost on both, and the project's week and month figures should count the same days.
 
 ### Worth knowing
 
