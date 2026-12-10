@@ -1438,7 +1438,12 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     if (step.kind === 'ai' && !d.box) {
       // The run's folder, and the runs folder when it is a proper subfolder, stay out of the tree. Real paths, as config.folder is:
       // a start through a symlink (macOS /tmp) would otherwise look outside the folder.
-      const realRun = realpathSync.native(d.runDir);
+      let realRun: string;
+      try {
+        realRun = realpathSync.native(d.runDir);
+      } catch (e) {
+        throw new Error(`cannot read the run folder ${d.runDir}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`);
+      }
       const out = [realRun, dirname(realRun)].filter((p) => p !== config.folder && inside(config.folder, p)).map((p) => relative(config.folder, p));
       const r = snapshot(d.repoPath, config.folder, join(d.runDir, 'snapshot.index'), out);
       if (r && 'tree' in r) saved = r.tree;

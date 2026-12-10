@@ -597,6 +597,21 @@ test('every agent step in a git repo gets a snapshot: logged, in the launch line
   assert.equal(out.some((l) => l.includes('no snapshot')), false);
 });
 
+test('a run folder that cannot be resolved fails the launch with a plain error naming it, and the run can be resumed', async (t) => {
+  const { out, deps, runDir, state } = setup(ONE_BUILD);
+  const native = realpathSync.native;
+  t.after(() => {
+    realpathSync.native = native;
+  });
+  realpathSync.native = ((p: string, o?: object) => {
+    if (p === runDir) throw Object.assign(new Error(`EACCES: permission denied, lstat '${p}'`), { code: 'EACCES' });
+    return native(p, o);
+  }) as typeof native;
+  await assert.rejects(runFlow([...RUN, 'flow.yaml'], deps), { message: `cannot read the run folder ${runDir}: EACCES` });
+  assert.ok(out.includes(`-- continue with: pnpm lr-run-flow --resume ${runDir}`) || out.some((l) => l.startsWith('-- continue with: ')), out.join('\n'));
+  assert.equal(state().status, 'running');
+});
+
 test("a runs folder inside the repo is not in a snapshot, and neither is the run's own index", async (t) => {
   const { base, out, deps } = setup(LINEAR);
   const proj = gitProj(base);
