@@ -42,7 +42,7 @@ const draftMode: SpecTransform = s => ({ ...s, model: 'fast-cheap', effort: 'low
 > No `mcp.json` or `settings.json` is written (2026-10-18). The Claude adapter passes MCP servers, the guard hook and `settingSources: []` to the Agent SDK in memory; the OpenCode adapter puts one per-run config in `OPENCODE_CONFIG_CONTENT`. See [[Claude Code Adapter]], [[OpenCode Adapter]] and [[Agent Providers Open Questions]] #4.
 
 > [!info] As built
-> Draft mode is not a `RunSpec` transformer applied before `launch()`. It is one branch in `loadFlow` (`flow-config.ts`): when the run's project is in draft mode, each AI step's adapter becomes `opencode`, its model becomes `DRAFT_MODEL` and its effort is dropped, whatever class, model or effort the step named. It has no model-and-effort pair like the `fast-cheap` and `low` above, and the sketch below shows the sources' idea, not the code.
+> Draft mode is not a `RunSpec` transformer applied before `launch()`. It is one branch in `loadFlow` (`flow-config.ts`): when the run's project is in draft mode, each AI step's adapter becomes `opencode`, its model becomes `DRAFT_MODEL` and its effort is dropped, whatever class, model or effort the step named. It has no model-and-effort pair like the `fast-cheap` and `low` above, and the diagram below shows the sources' idea, not the code.
 
 ```mermaid
 flowchart LR
@@ -58,7 +58,7 @@ flowchart LR
 Backlog 1.1: *"`runs.model`, `runs.effort` (draft mode must not corrupt cost views)"*. `06` §12: draft mode *"overrides model/effort *and records the actual ones used* so `runs.model` / `runs.effort` keep the rollups honest."* Without it, the *model × effort* rollup would book haiku spend to opus. See [[Spend Rollups]].
 
 > [!info] As built
-> A draft step's start line in the run log ends with `, draft mode`, after the adapter and model (`flow-run.ts`, the `attempt` line), and the free router is priced at 0 in and 0 out, so a draft step books no spend. A run whose AI steps are all in draft mode skips the project's monthly cap check (`flow-run.ts`, the `this run spends nothing` line).
+> A draft step's start line in the run log carries `, draft mode`, after the adapter and model (`flow-run.ts`, the `attempt` line), and the free router is priced at 0 in and 0 out, so a draft step books no spend. A run whose AI steps are all in draft mode skips the project's monthly cap check (`flow-run.ts`, the `this run spends nothing` line).
 
 ## In the flow designer
 

@@ -18,7 +18,7 @@ PRD §8: escalate *"when a shell step fails with the **same fingerprint** as its
 > *"**Fingerprint.** For a failing shell step, take the last 20 non-empty lines of its output. Strip digits, hex ids, absolute paths and timestamps, then hash the result. Store it on `runs.fingerprint`. Fewer failing tests or a different error gives a different fingerprint, and the loop continues. Review failures get no fingerprint: model output varies too much to compare, so the review loop is bounded by `max_attempts` alone."* (PRD §8)
 
 > [!info] As built
-> A failing shell step is not the only step with a fingerprint. A manual (person) step answered *Not done* also gets one, and it is the same for every *Not done*, whatever the note says (`fingerprint('not done')` in `flow-exec.ts`, `execManual`). So a person step marked *Not done* twice in a row stops the loop and goes to you at once, as a check does. A review step still gets none.
+> A failing shell step is not the only step with a fingerprint. A manual (person) step answered *Not done* also gets one, and it is the same for every *Not done*, whatever the note says (`fingerprint('not done')` in `flow-exec.ts`, `execManual`). So a person step marked *Not done* the same way as its last failure (compared with its last earlier failed run, so a pass in between does not reset it) stops the loop and goes to you at once, as a check does. A review step still gets none.
 
 ```mermaid
 flowchart LR

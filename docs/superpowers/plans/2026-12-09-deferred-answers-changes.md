@@ -72,7 +72,7 @@ A manual step marked **Not done** twice is now flagged to you like a check that 
 
 ## C9
 
-The Trusted choice on a project's settings page now says that agents run as you and that a command you allow can do anything you can, including answering Lamproom's questions. The docs say the same: only a sandbox stops an agent from answering for you, and boxed runs can't. They also state that a Trusted agent may edit `package.json` or a `Makefile` without asking, and that a plugin's tool a flow allows by name runs without asking.
+The Trusted choice on a project's settings page now says that agents run as you and that a command you allow can do anything you can, including answering Lamproom's questions. The docs say the same: only a sandbox stops an agent from answering for you, and boxed runs can't, as long as nothing on this machine runs a `.git` the box planted; see Deferred Work, "No scan for a planted `.git` after a run". They also state that a Trusted agent may edit `package.json` or a `Makefile` without asking, and that a plugin's tool a flow allows by name runs without asking.
 
 ## D1
 
