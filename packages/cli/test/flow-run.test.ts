@@ -1150,6 +1150,20 @@ test('a resume cut off and picked up again on restart replays, not forks', { tim
   assert.ok(script.specs[2].prompt.preamble.includes('Colour?: red'), script.specs[2].prompt.preamble);
 });
 
+test("a transient retry of a parked run's first pick-up forks again; a later pick-up after a failed resume replays", async () => {
+  const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'busy', 'busy', 'error', 'busy', 'pass'] });
+  deps.parkAfterMs = 50;
+  deps.infraBackoffMs = [10, 10, 10];
+  deps.answer = parkThenRetry();
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.deepEqual(state().runs.map((r) => [r.resumes, r.retry]), [[undefined, undefined], [1, undefined], [1, 1], [1, 2], [1, undefined], [1, 1]]);
+  for (const n of [1, 2, 3]) assert.deepEqual(script.specs[n].resume, { sessionId: 's-1', fork: true }, `run ${n + 1}: the first pick-up and its retries fork`);
+  for (const n of [4, 5]) {
+    assert.equal(script.specs[n].resume, undefined, `run ${n + 1}: a later pick-up, and its retry, replay`);
+    assert.ok(script.specs[n].prompt.preamble.includes('Colour?: red'), script.specs[n].prompt.preamble);
+  }
+});
+
 test('a resumed run whose session is gone starts over with the answers, in the same run and without a gate', async () => {
   const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'gone', 'pass'] });
   deps.parkAfterMs = 50;

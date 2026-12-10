@@ -1485,8 +1485,9 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const capUsd = mayStill === Infinity ? undefined : mayStill;
     // A run that picks a parked one up: a fork of its session on the first pick-up, except in a Docker box, which took the session with it.
     // Any later pick-up (a Retry after the resume failed, a restart after it was cut off) replays: a fork that failed once may fail the same way.
+    // The automatic retries of a pick-up are not later ones: they are the runs just before this one, `retry` of them, and they fork again.
     const was = cmd.resumes ? state.runs.find((r) => r.id === cmd.resumes) : undefined;
-    const pickedUpBefore = state.runs.some((r) => r.id < cmd.run && r.step === cmd.step && r.resumes === cmd.resumes);
+    const pickedUpBefore = state.runs.filter((r) => r.id < cmd.run && r.step === cmd.step && r.resumes === cmd.resumes).length > (cmd.retry ?? 0);
     const resume = was?.parked && { parked: was.parked, answers: was.answers ?? {}, replay: config.sandbox?.runtime === 'docker' || pickedUpBefore };
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
       : step.kind === 'shell' ? execShell(step.app ? appStepCommand(step, runCtx.sandbox?.({})) : step.command, config.folder, cmd, produces, runCtx, step.app ? LAMPROOM_CODE : [])
