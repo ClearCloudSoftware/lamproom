@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { endWithProcess, killTree } from '@lamproom/adapters';
+import { absolutePath, endWithProcess, killTree } from '@lamproom/adapters';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
 import { printableLine } from './ask/terminal.ts';
 import { isDir, isFile, toAbs } from './config.ts';
@@ -94,12 +94,13 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
   jobs.set(job.id, job);
 
   // Its own process group, so stopping it stops the git that gh runs too; on Windows the tree kill reaches git, and gh
-  // left attached dies with the server. No prompts: ssh asks on the terminal otherwise.
+  // left attached dies with the server. No prompts: ssh asks on the terminal otherwise. PATH's absolute entries only: the
+  // git gh runs starts a filter (git-lfs) from the new work tree, where a relative entry would find one the repo ships.
   const detached = process.platform !== 'win32';
   const child = spawn(gh, ['repo', 'clone', input.repo, folder, '--', '--progress'], {
     detached,
     windowsHide: true,
-    env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' },
+    env: absolutePath({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
   });
   if (detached) endWithProcess(child); // the server's end ends the clone's group too
   const end = (patch: Partial<CloneJob>) => Object.assign(job, patch, { finishedAt: Date.now() });

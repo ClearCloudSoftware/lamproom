@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { absolutePath } from '@lamproom/adapters';
 
 const run = promisify(execFile);
 
@@ -18,8 +19,10 @@ export function gitUrlProblem(url: string): string | undefined {
   return 'not a git URL Lamproom can clone: use https://…, ssh://…, git@host:path or file:///…';
 }
 
-// ssh asks on /dev/tty for a passphrase or an unknown host, which GIT_TERMINAL_PROMPT=0 does not stop: BatchMode makes it fail, a blank askpass keeps a GUI prompt from opening, GCM_INTERACTIVE=never stops Git Credential Manager's own window, and skipping the LFS smudge keeps a clone from running a filter on untrusted files.
-const ENV = {
+// ssh asks on /dev/tty for a passphrase or an unknown host, which GIT_TERMINAL_PROMPT=0 does not stop: BatchMode makes it fail, a blank askpass keeps a GUI prompt from opening, GCM_INTERACTIVE=never stops Git Credential Manager's own window, and skipping the LFS smudge keeps git-lfs, which git still starts, from fetching what an untrusted repo's pointers name.
+// PATH's absolute entries only: `rev-parse` runs in the fresh clone, and git starts a filter (git-lfs) from its work tree, so a
+// relative entry would find a `git` or a filter program the plugin repo ships, before anyone trusts it.
+const env = () => absolutePath({
   ...process.env,
   GIT_TERMINAL_PROMPT: '0',
   GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || 'ssh'} -o BatchMode=yes`,
@@ -27,12 +30,12 @@ const ENV = {
   SSH_ASKPASS: '',
   GCM_INTERACTIVE: 'never',
   GIT_LFS_SKIP_SMUDGE: '1',
-};
+});
 
 /** git with `args`, ending after `seconds`; on failure an Error whose message is git's reason. */
 async function git(args: string[], seconds: number, cwd?: string): Promise<string> {
   try {
-    const { stdout } = await run('git', [...SAFE, ...args], { cwd, env: ENV, timeout: seconds * 1000 });
+    const { stdout } = await run('git', [...SAFE, ...args], { cwd, env: env(), timeout: seconds * 1000 });
     return stdout;
   } catch (e) {
     const err = e as { killed?: boolean; stderr?: string; message: string };

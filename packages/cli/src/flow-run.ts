@@ -436,9 +436,11 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
       }
     },
     // A proxy that is up but silent must not hold a step's end or a stop: each call stops waiting after a while, and this says so.
+    // A flush given up on leaves the step's cost booked without the spend lines still on the way: those count nowhere but
+    // egress.jsonl (feed drops the run's meter entry, and meteredNow skips a run that is no longer live).
     onSilent: (op) => {
       try {
-        print(`-- sandbox: the egress proxy did not answer ${op} in time; Lamproom stopped waiting for it`);
+        print(`-- sandbox: the egress proxy did not answer ${op} in time; Lamproom stopped waiting for it${op === 'flush' ? ", so a step's cost may be short: egress.jsonl holds every call the proxy priced" : ''}`);
       } catch {
         // as onEvent
       }
@@ -1750,8 +1752,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   if (status === 'paused' && overProject) {
     // The cap is read again: it may have been raised, or taken off (none, or 0), since the run paused.
     const cap = projectCapUsd();
-    const spent = usd(projectSpent(spentMonth));
-    print(cap ? `-- the project's budget for ${monthName(spentMonth)} is spent: ${spent} of ${usd(cap)}` : `-- the project's budget for ${monthName(spentMonth)} was spent: ${spent}; the project has no monthly cap now`);
+    const n = projectSpent(spentMonth);
+    const head = `-- the project's budget for ${monthName(spentMonth)}`;
+    if (!cap) print(`${head} was spent: ${usd(n)}; the project has no monthly cap now`);
+    else if (n >= cap) print(`${head} is spent: ${usd(n)} of ${usd(cap)}`);
+    else print(`${head} was spent: ${usd(n)}; the project's monthly cap is ${usd(cap)} now`);
   }
   if (d.box && (status === 'done' || status === 'failed')) {
     const patchPath = join(d.runDir, 'changes.patch');

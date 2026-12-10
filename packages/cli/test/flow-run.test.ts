@@ -1835,7 +1835,12 @@ function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[]; exit?: string
           opts.onSilent?.('end'); // as the real one does once its wait is up
           throw new Error('egress proxy: no answer to end in 5 s');
         },
-        flush: async () => void calls.push('flush'),
+        flush: async () => {
+          calls.push('flush');
+          if (!o.silent) return;
+          opts.onSilent?.('flush');
+          throw new Error('egress proxy: no answer to flush in 5 s');
+        },
         inbound: { url: 'http://127.0.0.1:1', token: 't' },
         missing: o.missing ?? [],
         allow: async (hosts) => void calls.push(`allow:${hosts.join(',')}`),
@@ -2058,10 +2063,11 @@ test('a proxy that stops on its own says so with what it said; a run whose proxy
   assert.ok(!quiet.out.some((l) => l.includes('egress proxy stopped')), quiet.out.join('\n'));
 });
 
-test('a proxy that does not answer a step\'s end in time says so, and the step ends anyway', async (t) => {
+test("a proxy that does not answer a step's end and flush in time says so, and that the step's cost may be short, and the step ends anyway", async (t) => {
   const s = normalSetup(t, ONE_BUILD, {}, fakeProxy({ silent: true }));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.ok(s.out.includes('-- sandbox: the egress proxy did not answer end in time; Lamproom stopped waiting for it'), s.out.join('\n'));
+  assert.ok(s.out.includes("-- sandbox: the egress proxy did not answer flush in time; Lamproom stopped waiting for it, so a step's cost may be short: egress.jsonl holds every call the proxy priced"), s.out.join('\n'));
   assert.ok(s.out.includes('-- build attempt 1: no outcome, $0.10'), s.out.join('\n'));
   assert.deepEqual(s.proxy.calls.filter((c) => c.startsWith('end:') || c === 'flush'), ['end:1', 'flush']);
 });
@@ -2782,8 +2788,13 @@ test("a docker step's metered spend counts against the project's cap in the mont
   assert.ok(s.out.includes("-- the project's budget for October 2026 is spent: $1.05 of $1.00"), s.out.join('\n'));
 });
 
-test("the end line of a run the project's cap paused makes sense when the cap is taken off meanwhile, or set to 0", { timeout: 10_000 }, async (t) => {
-  for (const [capUsd, how] of [[0, 'set to 0'], [null, 'taken off']] as const) {
+test("the end line of a run the project's cap paused makes sense when the cap is taken off meanwhile, set to 0, or raised", { timeout: 10_000 }, async (t) => {
+  const none = "-- the project's budget for October 2026 was spent: $1.05; the project has no monthly cap now";
+  for (const [capUsd, how, line] of [
+    [0, 'set to 0', none],
+    [null, 'taken off', none],
+    [5, 'raised', "-- the project's budget for October 2026 was spent: $1.05; the project's monthly cap is $5.00 now"],
+  ] as const) {
     const s = normalSetup(t, ONE_BUILD, { build: ['long'] });
     const open = s.deps.openRunProxy!;
     s.deps.openRunProxy = async (opts) => {
@@ -2803,7 +2814,7 @@ test("the end line of a run the project's cap paused makes sense when the cap is
     spentRun(s, '2026-10-01T08-00-00-other', 0.85);
     meterWhenStarted(s, 'build', spendOf(1, 0.2));
     assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
-    assert.ok(s.out.includes("-- the project's budget for October 2026 was spent: $1.05; the project has no monthly cap now"), `${how}:\n${s.out.join('\n')}`);
+    assert.ok(s.out.includes(line), `${how}:\n${s.out.join('\n')}`);
   }
 });
 

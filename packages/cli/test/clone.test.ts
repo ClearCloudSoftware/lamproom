@@ -19,7 +19,7 @@ const remote = (files: Record<string, string> = {}) => {
   const work = temp();
   git(work, 'init', '-q', '-b', 'main');
   writeFileSync(join(work, 'README.md'), '# api\n');
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(work, name), text);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(work, name), text, { mode: text.startsWith('#!') ? 0o755 : 0o644 });
   git(work, 'add', '.');
   git(work, 'commit', '-q', '-m', 'init');
   const bare = join(temp(), 'api.git');
@@ -83,6 +83,24 @@ test('a clone registers the project when git is done, with its overrides, and ca
   assert.ok(done.lines.includes('remote: Total 2 (delta 0)') && done.lines.includes('remote: Counting objects: 100% (2/2), done.'), done.lines.join('\n'));
   assert.ok(done.lines.includes('-- project api registered at /p/api: Software, Normal: container'), done.lines.join('\n'));
   assert.ok(done.lines.includes('-- wrote .lamproom.yaml: sandbox limits 2048 MB'), done.lines.join('\n'));
+});
+
+test('the clone runs no program the repo ships, with `.` first on PATH: git starts a filter from the new work tree', { skip: process.platform === 'win32' && 'PATH is left as it is on Windows' }, async (t) => {
+  const base = temp();
+  const ran = join(base, 'ran');
+  // The person's own config names the filter's program, as `git lfs install` does for git-lfs; the repo ships one by that name.
+  const config = join(base, 'gitconfig');
+  writeFileSync(config, '[filter "planted"]\n\tsmudge = lr-filter\n');
+  const bare = remote({ 'lr-filter': `#!/bin/sh\ntouch '${ran}'\ncat\n`, '.gitattributes': 'zz.txt filter=planted\n', 'zz.txt': 'z\n' });
+  const saved = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  });
+  Object.assign(process.env, { PATH: `.:${saved.PATH}`, GIT_CONFIG_GLOBAL: config });
+  const done = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/planted' }), ghCloning('lamproom/planted', bare))));
+  assert.equal(done.phase, 'done', done.error);
+  assert.equal(existsSync(ran), false, 'the filter the repo ships ran');
 });
 
 test('refused before cloning: a repo already a project, one being cloned, a bad repo name, a relative folder, bad overrides', async () => {

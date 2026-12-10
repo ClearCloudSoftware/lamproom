@@ -226,7 +226,13 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
     try {
       await held.ready;
     } catch (e) {
-      if (--held.held === 0 && forwards.get(port) === held) forwards.delete(port);
+      if (--held.held === 0 && forwards.get(port) === held) {
+        forwards.delete(port);
+        // A forward given up on is still opened when the proxy gets to its line, and no one would close it: this unforward,
+        // sent after it, does (the proxy reads its lines in order). Its answer is ignored; after a refusal, or once the
+        // proxy exited, it does nothing.
+        write({ id: ++seq, op: 'unforward', port });
+      }
       throw e;
     }
     let released = false;

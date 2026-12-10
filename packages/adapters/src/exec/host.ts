@@ -34,10 +34,12 @@ const runnable = (p: string) => {
 
 /**
  * `env` with only PATH's absolute entries, off Windows: for a program Lamproom starts in a folder a box may write (a task
- * worktree, or a repo a box works in). A relative entry (`.`, an empty one, `node_modules/.bin`) is looked up from the
- * spawn's cwd, where it finds a program the box planted. Node looks a bare name up in the env's PATH, and the program's own
- * children inherit it. With no absolute entry, no PATH: an empty one would be the cwd, and Node then looks in /usr/bin:/bin.
- * Windows: unchanged, as isolation.ts refuses every non-Trusted run there, so no box writes a folder.
+ * worktree, or a repo a box works in), or in a fresh clone of a repo no one has trusted yet. A relative entry (`.`, an
+ * empty one, `node_modules/.bin`) is looked up from the spawn's cwd, where it finds a program a box planted or the repo
+ * ships. Node looks a bare name up in the env's PATH, and the program's own children inherit it. With no absolute entry,
+ * no PATH: an empty one would be the cwd, and Node then looks in /usr/bin:/bin.
+ * Windows: unchanged. isolation.ts refuses every non-Trusted run there, so no box writes a folder; a fresh clone there
+ * still gets the whole PATH.
  */
 export function absolutePath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   if (platform === 'win32' || env.PATH === undefined) return env;
