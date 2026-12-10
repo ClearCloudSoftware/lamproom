@@ -315,8 +315,12 @@ test("a run whose artifacts folder was cleaned up reads the copy in its run fold
   assert.deepEqual(artifacts.map((a) => [a.run.slice(0, 10), a.type]), [['2026-12-01', 'plan']]);
   assert.equal(gone, 1);
 
-  // The live folder, while it exists, is read first.
+  // A live folder with nothing in it (a cleaned worktree's) does not hide the copy.
   mkdirSync(join(repo, '.lamproom', '2026-12-01T10-00-00-delivery'), { recursive: true });
+  assert.equal(readRun(runs, '2026-12-01T10-00-00-delivery')!.artifacts[0].type, 'plan');
+  assert.equal(readArtifact(runs, '2026-12-01T10-00-00-delivery', 'plan')!.text, '# Kept plan');
+
+  // The live folder, while it holds files, is read first.
   writeFileSync(join(repo, '.lamproom', '2026-12-01T10-00-00-delivery', 'plan.md'), '# Live plan');
   assert.equal(readArtifact(runs, '2026-12-01T10-00-00-delivery', 'plan')!.text, '# Live plan');
 });
@@ -345,6 +349,24 @@ test('keepArtifacts copies the top-level markdown files, overwriting, and never 
   rmSync(live, { recursive: true });
   keepArtifacts(live, runDir); // nothing to copy is not an error, and the copy stays
   assert.equal(readFileSync(join(runDir, 'artifacts', 'plan.md'), 'utf8'), '# Plan 2');
+});
+
+test("keepArtifacts keeps each file's modified time, and drops a kept file the agent deleted since", () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-time-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  mkdirSync(live);
+  mkdirSync(runDir);
+  writeFileSync(join(live, 'plan.md'), '# Plan');
+  writeFileSync(join(live, 'old.md'), '# Old');
+  const then = new Date('2026-01-02T03:04:05Z');
+  utimesSync(join(live, 'plan.md'), then, then);
+  keepArtifacts(live, runDir);
+  assert.equal(lstatSync(join(runDir, 'artifacts', 'plan.md')).mtimeMs, then.getTime());
+  rmSync(join(live, 'old.md'));
+  writeFileSync(join(runDir, 'artifacts', 'notes.txt'), 'not an artifact: left alone');
+  keepArtifacts(live, runDir);
+  assert.deepEqual(readdirSync(join(runDir, 'artifacts')).sort(), ['notes.txt', 'plan.md']);
 });
 
 test('keepArtifacts never writes through a link in the run folder: a linked artifacts folder is refused, and a link in it is replaced, its target untouched', () => {

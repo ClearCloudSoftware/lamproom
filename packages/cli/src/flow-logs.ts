@@ -2,7 +2,7 @@
  * The flow designer's view of lr-run-flow's run folders: `runs/<stamp>-<flow>/`, each with its pinned `flow.json`,
  * its `state.json`, and one `<NNN>-<step>.jsonl` log per step run, a line per event as the adapter emitted it.
  */
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, lutimesSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
 import type { Question } from '../../core/src/hitl/question.ts';
@@ -330,17 +330,31 @@ export function keepArtifacts(artifactsDir: string, runDir: string): void {
       continue; // gone, or now a link
     }
     try {
-      if (!fstatSync(fd).isFile()) continue; // now a FIFO or a folder
-      writeFresh(join(kept, f.name), readFileSync(fd));
+      const at = fstatSync(fd);
+      if (!at.isFile()) continue; // now a FIFO or a folder
+      const copy = join(kept, f.name);
+      writeFresh(copy, readFileSync(fd));
+      lutimesSync(copy, at.atime, at.mtime); // the Artifacts page sorts on the time it was changed, not on when it was kept
     } finally {
       closeSync(fd);
+    }
+  }
+  // A file the agent deleted since an earlier keep is not kept either: the page would show it back once the worktree is gone.
+  const now = new Set(files.map((f) => f.name));
+  for (const name of readdirSync(kept)) {
+    if (!name.endsWith('.md') || now.has(name)) continue;
+    try {
+      unlinkSync(join(kept, name)); // a link is removed, never followed
+    } catch {
+      /* gone already, or not ours to remove: the copy is only a convenience */
     }
   }
 }
 
 /** A run's artifacts in step order (those no step makes last, then by type): its live folder, else the copy in its run folder; undefined when both are gone. */
 function artifactsOf(pin: Pin, runDir: string): ArtifactView[] | undefined {
-  const files = artifactFiles(pin.artifactsDir) ?? artifactFiles(join(runDir, 'artifacts'));
+  const live = artifactFiles(pin.artifactsDir);
+  const files = live?.length ? live : (artifactFiles(join(runDir, 'artifacts')) ?? live); // a live folder with nothing in it (a cleaned worktree) is not the answer
   if (!files) return undefined;
   const { flow, steps } = pin.config;
   const order = (a: ArtifactView) => (a.by ? flow.steps.findIndex((s) => s.id === a.by) : flow.steps.length);

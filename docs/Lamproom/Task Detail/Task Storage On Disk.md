@@ -55,7 +55,7 @@ Paths from PRD §3 (`data/lamproom.db`), §6, §7, §9 and §11, the drawio *Har
 | Pinned capability commit dir | no non-terminal task pins it and it is not the installed commit | [[Capability Library Decisions]] D11 |
 
 > [!check] Cleanup keeps a copy (decided 2026-12-09)
-> Artifacts live inside the worktree, and **Clean up workspace** removes the folder. When a run ends, Lamproom copies its artifacts into the run's own folder in `runs/` (`<run folder>/artifacts/`), and the run page and the Artifacts page read that copy once the worktree is gone. Runs that ended before the copy existed show as lost. See [[Task Detail Open Questions]].
+> Artifacts live inside the worktree, and **Clean up workspace** removes the folder. When a run ends, Lamproom copies its artifacts into the run's own folder in `runs/` (`<run folder>/artifacts/`), and the run page and the Artifacts page read that copy once the worktree is gone (or its artifacts folder is empty). The copy keeps each file's modified time, and a file the agent deleted after an earlier copy is removed from it at the next one. Runs that ended before the copy existed show as lost. See [[Task Detail Open Questions]].
 
 ## Related
 
