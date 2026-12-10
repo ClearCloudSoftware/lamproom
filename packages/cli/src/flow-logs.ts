@@ -23,8 +23,8 @@ import { linkRefusal } from './lock.ts';
 export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** The recipe version a run started on: its file's path and the version number (flow-versions.ts); absent when none was recorded. */
 export interface RunRecipe { path: string; version: number }
-/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `spentByDay`: the same by the local day each cost was spent on (`'2026-12-06'`), positive sums only (`costTime`, `budget.ts`); `inbox`: the cards the run puts in the inbox (`inboxOf`). */
-export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; spentByDay: Record<string, number>; inbox: number; recipe?: RunRecipe }
+/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `spentByDay`: the same by the local day each cost was spent on (`'2026-12-06'`), positive sums only (`costTime`, `budget.ts`); `inbox`: the cards the run puts in the inbox (`inboxOf`); `appPid`: in `liveRuns` only, the desktop app whose quit stops the run, absent when no app started it. */
+export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; spentByDay: Record<string, number>; inbox: number; recipe?: RunRecipe; appPid?: number }
 
 /** `recipe` of a run's pin, read for the pages; undefined for a run from before versions, or one whose database failed. */
 function recipeOf(pin: { config?: { yamlPath?: string }; recipe?: { version?: unknown } } | undefined): RunRecipe | undefined {
@@ -168,7 +168,7 @@ const asksOf = (dir: string): PageAsk[] =>
           return a.success ? [a.data] : [];
         })
     : [];
-const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean; pausing?: boolean; queued?: boolean } | undefined;
+const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean; pausing?: boolean; queued?: boolean; appPid?: unknown } | undefined;
 
 function statusOf(dir: string): RunStatus {
   const state = json(join(dir, 'state.json')) as { status?: string } | undefined;
@@ -274,8 +274,17 @@ export const jsonl = (path: string): Record<string, unknown>[] =>
 const PATCH_MAX = 300_000;
 export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
 
-/** The runs with a host going right now: what quitting the desktop app would stop. */
-export const liveRuns = (runsDir: string): RunSummary[] => listRuns(runsDir).filter((r) => LIVE.has(r.status));
+/**
+ * The runs with a host going right now, each with `appPid` when the desktop app started it: quitting that app stops it.
+ * A run started from a terminal or by another server has none, and keeps going.
+ */
+export const liveRuns = (runsDir: string): RunSummary[] =>
+  listRuns(runsDir)
+    .filter((r) => LIVE.has(r.status))
+    .map((r) => {
+      const appPid = hostOf(join(runsDir, r.name))?.appPid; // an agent can write host.json: only a pid counts
+      return typeof appPid === 'number' && Number.isSafeInteger(appPid) && appPid > 0 ? { ...r, appPid } : r;
+    });
 
 type Pin = { config: FlowConfig; artifactsDir: string; recipe?: { version?: unknown } };
 

@@ -454,6 +454,29 @@ test('with --page, a stop file from the runs page stops the flow so --resume can
   assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
 });
 
+test("host.json records the app pid the run watches, from the start and while it runs, only when the desktop app started it", async (t) => {
+  /** host.json as the run folder line is printed, and once the run asks the page (by then the drive loop wrote it). */
+  const hosts = async () => {
+    const { out, deps, runDir } = setup(GATE, { review: ['none'] });
+    const seen: unknown[] = [];
+    deps.print = (l) => {
+      if (l.startsWith('-- run folder ')) seen.push(JSON.parse(readFileSync(join(runDir, 'host.json'), 'utf8')));
+      out.push(l);
+    };
+    void (async () => {
+      while (!existsSync(join(runDir, 'asks')) || !readdirSync(join(runDir, 'asks')).length) await delay(20);
+      seen.push(JSON.parse(readFileSync(join(runDir, 'host.json'), 'utf8')));
+      writeFileSync(join(runDir, 'stop'), '');
+    })();
+    assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
+    return seen;
+  };
+  withEnv(t, 'LAMPROOM_APP_PID', undefined); // a terminal's run
+  assert.deepEqual(await hosts(), [{ pid: process.pid, page: true }, { pid: process.pid, page: true }]);
+  process.env.LAMPROOM_APP_PID = String(process.pid); // the app's: this process, alive throughout; withEnv puts the old value back
+  assert.deepEqual(await hosts(), [{ pid: process.pid, page: true, appPid: process.pid }, { pid: process.pid, page: true, appPid: process.pid }]);
+});
+
 test('a run started by the app stops as a Stop would once the app is gone', async (t) => {
   const app = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
   t.after(() => app.kill());
@@ -2154,6 +2177,7 @@ test('a proxy that cannot start stops the run before any step', async (t) => {
 });
 
 test('host.json names the host before the run folder is printed', async (t) => {
+  withEnv(t, 'LAMPROOM_APP_PID', undefined); // as from a terminal, even when these tests run under the desktop app
   const s = normalSetup(t, ONE_BUILD);
   let seen: unknown;
   s.deps.print = (l) => {

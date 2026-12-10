@@ -911,7 +911,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 
 78. **Port 5267, address `http://127.0.0.1:5267`** (A1, Q20): uncommon, and the key cookie's origin matches. If wrong: links show the IP; Windows may reserve the port.
 79. **The exact old default reads as the new address, without rewriting `settings.json`** (A1). If wrong: nothing.
-80. **The quit dialog lists every live run, terminal ones too, with no "keep running" button** (A3, Q12). If wrong: you can't quit and keep runs going.
+80. **The quit dialog lists the runs this app started, which quitting stops, and says how many others keep going; no "keep running" button** (A3, Q12): a run from a terminal or another server doesn't watch the app. If wrong: you can't quit the app and keep its own runs going.
 81. **An existing Scratch project is left alone** (B1, Q9). If wrong: you remove it yourself.
 82. **A new Windows project records Trusted as its own setting** (B2, Q21 b). If wrong: it stays Trusted after Windows sandboxes arrive.
 83. **The analysis waits for the maps; no percentage; the maps line only when a map is on** (B3, Q8 a). If wrong: big repos are analysed later.
@@ -929,7 +929,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 2. **One real GitHub pull request** from the Land page, with your own git and `gh` logins.
 3. **One Docker run each with Claude and with OpenCode,** to confirm both accept the step's tagged address (the tag is a path in the address the box gets), that a spent run's 402 stops the agent, and whether each retries the proxy's 429 `too many model calls at once`.
 4. **Inside a Docker box:** that `localhost` reaches the app over IPv4 and IPv6, and a real dev server's memory and process count within the box's limits. A real box did run the app step in the browser pass, with a small Node server.
-5. **The desktop app's quit dialog,** on macOS (Cmd+Q, the close button, Cancel; Cmd+Q twice shows one dialog; Cmd+Q while the server lists a run as `null`) and on Windows (the close button, Alt+F4, Cancel). It was written from Electron's documented behaviour; the desktop app wasn't run.
+5. **The desktop app's quit dialog,** on macOS (Cmd+Q, the close button, Cancel; Cmd+Q twice shows one dialog; Cmd+Q while the server lists a run as `null`) and on Windows (the close button, Alt+F4, Cancel). Also a run started from a terminal with `pnpm lr-run-flow` while the app runs: alone, it brings no dialog; next to one of the app's runs, the dialog counts it as going on; and it is still running after the app quits. It was written from Electron's documented behaviour; the desktop app wasn't run.
 6. **A saved Slack address of `http://localhost:3000` or `http://127.0.0.1:3000`** reads as `http://127.0.0.1:5267` without rewriting `settings.json`; check the Slack page shows the new address.
 7. **Windows,** where nothing of this branch has run. [[#How to check a Windows fix]] says how.
    - That Windows reserves no port range holding 5267: `netsh interface ipv4 show excludedportrange protocol=tcp`.

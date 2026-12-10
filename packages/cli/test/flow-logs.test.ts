@@ -689,6 +689,24 @@ test('liveRuns keeps running and waiting runs and drops done, failed and paused 
   assert.deepEqual(liveRuns(runs).map((r) => [r.name, r.status]).sort(), [['a-running', 'running'], ['b-waiting', 'waiting']]);
 });
 
+test("a live run carries the desktop app's pid its host.json records; one started elsewhere, an old host.json or a forged value carries none", () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const config = { name: 'delivery', folder: '/repo', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  const make = (name: string, host: Record<string, unknown>) => {
+    const dir = join(runs, name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
+    writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true, ...host }));
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  };
+  make('a-app', { appPid: 4242 });
+  make('b-terminal', {});
+  for (const [name, appPid] of [['c-text', '4242'], ['d-negative', -1], ['e-fraction', 1.5], ['f-object', { pid: 1 }]] as const) make(name, { appPid });
+  const pids = Object.fromEntries(liveRuns(runs).map((r) => [r.name, 'appPid' in r ? r.appPid : 'none']));
+  assert.deepEqual(pids, { 'a-app': 4242, 'b-terminal': 'none', 'c-text': 'none', 'd-negative': 'none', 'e-fraction': 'none', 'f-object': 'none' });
+  assert.ok(listRuns(runs).every((r) => !('appPid' in r)), 'only the live list reads it');
+});
+
 test('listRuns splits a run\'s spend by the local day of each record\'s costAt; a bad or missing costAt lands on the start day and never throws', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const name = '2026-10-31T12-00-00-delivery';

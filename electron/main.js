@@ -90,20 +90,22 @@ function open(url) {
   win.loadURL(url);
 }
 
-// Quitting stops the runs the app started (`will-quit`, below), so with runs going it asks first.
-let quitOk = false; // the person agreed, or nothing was going: let the quit through
+// Quitting stops the runs the app started (`will-quit`, below), so with any of them going it asks first. Runs started
+// from a terminal or by another server don't watch this app and keep going: the dialog only counts them.
+let quitOk = false; // the person agreed, or none of the app's runs was going: let the quit through
 let asking = false; // a dialog is open: a second Cmd+Q does not stack another
 async function askBeforeQuit() {
   const runs = await liveRuns(appUrl);
-  if (runs.length) {
-    // A sheet needs a window that is on screen; a hidden or minimized parent could keep it from ever showing.
-    const win = mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !mainWin.isMinimized() ? mainWin : undefined;
-    try {
-      const options = { type: 'warning', title: 'Lamproom', ...describeRuns(runs), buttons: ['Stop them and quit', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
+  try {
+    const words = describeRuns(runs, process.pid); // undefined when no run would stop: nothing to ask
+    if (words) {
+      // A sheet needs a window that is on screen; a hidden or minimized parent could keep it from ever showing.
+      const win = mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !mainWin.isMinimized() ? mainWin : undefined;
+      const options = { type: 'warning', title: 'Lamproom', ...words, buttons: ['Stop them and quit', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
       const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
       if (response !== 0) return;
-    } catch {} // a dialog that fails (its window went away), or a list that can't be described (a null run), must not leave Cmd+Q dead: quit, as when the list can't be read
-  }
+    }
+  } catch {} // a dialog that fails (its window went away), or a list that can't be described, must not leave Cmd+Q dead: quit, as when the list can't be read
   quitOk = true;
   app.quit();
 }

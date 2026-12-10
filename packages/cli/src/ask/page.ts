@@ -89,14 +89,20 @@ export function either(a: (q: Question[], s: AbortSignal, h?: string) => Promise
   };
 }
 
+/** The pid of the desktop app that started this run (`LAMPROOM_APP_PID`, set by the desktop shell); undefined for a run started anywhere else. */
+export function appPidOf(): number | undefined {
+  const pid = Number(process.env.LAMPROOM_APP_PID);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+
 /**
  * Calls `on.stop` once `<runDir>/stop` appears (the file is taken away), and once when the app that started the run
- * (`LAMPROOM_APP_PID`, set by the desktop shell) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that
+ * (`appPidOf`) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that
  * appears (also taken away); calls `on.pause` once `<runDir>/pause` appears (taken away too). A `pause` file or
  * `stops/` folder a host that crashed left behind is removed first, so it cannot hit the run that resumes.
  * Returns the function that stops watching.
  */
-export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void }, appPid = Number(process.env.LAMPROOM_APP_PID) || undefined): () => void {
+export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void }, appPid = appPidOf()): () => void {
   const file = join(runDir, 'stop');
   const stops = join(runDir, 'stops');
   const pause = join(runDir, 'pause');

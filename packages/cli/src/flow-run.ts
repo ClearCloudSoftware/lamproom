@@ -12,7 +12,7 @@ import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapt
 import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
-import { either, pageAnswerer, watchStop } from './ask/page.ts';
+import { appPidOf, either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
 import { shown as arg } from './page-shared.ts';
 import { isDir, isFile, toAbs } from './config.ts';
@@ -342,8 +342,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     }
 
     // The host is named before the folder line: startRun returns at that line, and a run with a host and no state yet reads as starting.
+    // `appPid`: the desktop app whose quit stops this run (left out, as undefined, for a run started anywhere else).
     const hostFile = join(runDir, 'host.json');
-    publish(hostFile, JSON.stringify({ pid: process.pid, page: !!v.page }) + '\n', true);
+    publish(hostFile, JSON.stringify({ pid: process.pid, page: !!v.page, appPid: appPidOf() }) + '\n', true);
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
     print(`-- run folder ${shown}`);
@@ -1625,8 +1626,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const signals = deps.signals ?? process;
   const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const sig of STOP_SIGNALS) signals.on(sig, interrupt);
-  // The page sees which host drives this run, and stops it as a first Ctrl+C would.
-  const writeHost = () => publish(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page, ...(pausing && { pausing }), ...(hostQueued && { queued: true }) }) + '\n', true); // whole, so a reader never sees it half-written
+  // The page sees which host drives this run, and stops it as a first Ctrl+C would; the desktop app sees whether its quit stops it (`appPid`, as watchStop watches it).
+  const writeHost = () => publish(join(d.runDir, 'host.json'), JSON.stringify({ pid: process.pid, page: d.page, appPid: appPidOf(), ...(pausing && { pausing }), ...(hostQueued && { queued: true }) }) + '\n', true); // whole, so a reader never sees it half-written
   writeHost();
   // A second Stop on the page is a repeat, not a second Ctrl+C: the page promises --resume can continue the run.
   const unwatch = watchStop(d.runDir, {

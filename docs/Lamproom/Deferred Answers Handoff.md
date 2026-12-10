@@ -53,9 +53,10 @@ After the tasks came a browser pass in four parts and six sweeps of the leftover
 - Lamproom opens at `http://127.0.0.1:5267`, in the browser and in the desktop app. Slack's *Open in Lamproom* link points there by default.
 - A saved address of `http://localhost:3000` or `http://127.0.0.1:3000`, the old default, reads as the new one. Any other saved address is kept.
 - To keep signing in to Jira with Atlassian, add `http://127.0.0.1:5267/api/jira/auth/callback` to Lamproom's app in the Atlassian developer console.
-- Quitting the desktop app while runs are going shows a dialog. It lists what is still running: the flow, the project folder and the status, up to six, then "and N more".
+- Quitting the desktop app while runs it started are going shows a dialog. It lists those runs: the flow, the project folder and the status, up to six, then "and N more". Quitting stops them; **Resume**, on each run's page, continues it later.
+- A run started outside the app, from a terminal (`pnpm lr-run-flow`) or by another Lamproom server such as `pnpm dev`, keeps going when the app quits. The dialog doesn't list such runs. It says how many there are, in one line: "1 other run keeps going after you quit".
 - Choose **Stop them and quit**, or **Cancel** to keep the app and its window open. Closing the window asks the same way.
-- With no runs going, the app quits at once.
+- With none of its own runs going, the app quits at once, even while runs started elsewhere go on.
 - `pnpm dev` has no dialog: stopping the server leaves its runs going.
 
 ### Git hooks and your `PATH`
@@ -499,7 +500,7 @@ Left out: the process rulings (which minors joined a fix round, which model revi
 
 78. **The port is 5267, and the address is `http://127.0.0.1:5267`** (A1, your Q20 pick). It is uncommon and spells LAMP on a phone keypad; the server listens on 127.0.0.1, so the key cookie's origin matches. If wrong: links show the IP instead of `localhost`, and Windows may reserve the port on some machine (a check no one has run).
 79. **A saved address that is exactly the old default reads as the new one, without rewriting `settings.json`** (A1). Your saved settings shouldn't keep a dead address. If wrong: nothing; any other address is kept.
-80. **The quit dialog lists every live run, terminal-started ones too, and has no "keep running" button** (A3, your Q12 pick). Quitting stops them all. If wrong: you can't quit the app and keep runs going.
+80. **The quit dialog lists the runs this app started, which quitting stops, and says how many others keep going; it has no "keep running" button** (A3, your Q12 pick; corrected after the final review). A run started from a terminal or by another Lamproom server doesn't watch the app, so quitting can't stop it, and the dialog says it goes on. With none of the app's own runs going, there is no dialog. If wrong: you can't quit the app and keep its own runs going.
 81. **A Scratch project already on a machine is left alone** (B1, your Q9 answer). It may hold work. If wrong: you remove it yourself.
 82. **On Windows, a new project records Trusted as its own setting at creation** (B2, your Q21 pick). A default that changed later would flip old projects. If wrong: a Windows project stays Trusted after Windows sandboxes arrive, until you change it.
 83. **The analysis still waits for the maps' build; the card shows no percentage; the done card's maps line shows only when a map is on** (B3, your Q8 pick). The analyst reads the maps. If wrong: on a big repo the analysis starts later.
