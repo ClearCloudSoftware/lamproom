@@ -15,7 +15,14 @@ export async function liveRuns(url, fetchFn = fetch) {
 }
 
 // A run folder's flow.json can be written by an agent, and a folder name can hold a newline: one line, no control characters, bounded.
-const clean = (x) => (typeof x === 'string' ? x : '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 80);
+const text = (x) => {
+  try {
+    return String(x ?? '');
+  } catch {
+    return ''; // an object whose toString throws
+  }
+};
+const clean = (x) => text(x).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 80);
 // The folder's last part, whichever way the OS writes the path.
 const base = (folder) => clean(String(folder ?? '').split(/[\\/]/).filter(Boolean).pop());
 

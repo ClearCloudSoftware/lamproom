@@ -98,11 +98,11 @@ async function askBeforeQuit() {
   if (runs.length) {
     // A sheet needs a window that is on screen; a hidden or minimized parent could keep it from ever showing.
     const win = mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !mainWin.isMinimized() ? mainWin : undefined;
-    const options = { type: 'warning', title: 'Lamproom', ...describeRuns(runs), buttons: ['Stop them and quit', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
     try {
+      const options = { type: 'warning', title: 'Lamproom', ...describeRuns(runs), buttons: ['Stop them and quit', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
       const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
       if (response !== 0) return;
-    } catch {} // a dialog that fails (its window went away) must not leave Cmd+Q dead: quit, as when the list can't be read
+    } catch {} // a dialog that fails (its window went away), or a list that can't be described (a null run), must not leave Cmd+Q dead: quit, as when the list can't be read
   }
   quitOk = true;
   app.quit();

@@ -30,10 +30,11 @@ test('Windows folders show their last part too', () => {
 });
 
 test('a run folder an agent wrote cannot break the lines: control characters go, parts are cut at 80, missing fields read empty', () => {
-  const { detail } = describeRuns([run('evil\nflow x', 'running', `/work/${'a'.repeat(200)}`), { flow: { x: 1 }, status: 'running' }]);
-  const [a, b, blank] = detail.split('\n');
+  const { detail } = describeRuns([run('evil\nflow x', 'running', `/work/${'a'.repeat(200)}`), { flow: 7, status: 'running' }, { flow: { toString: 1 }, status: 'running' }]);
+  const [a, b, c, blank] = detail.split('\n');
   assert.equal(a, `evil flow x in ${'a'.repeat(80)} (running)`);
-  assert.equal(b, ' in  (running)');
+  assert.equal(b, '7 in  (running)', 'a number reads as its digits, a missing folder as empty');
+  assert.equal(c, ' in  (running)', 'an object whose toString throws reads empty');
   assert.equal(blank, '');
   assert.equal(describeRuns([run('f', 'running', '/work/a\nb')]).detail.split('\n')[0], 'f in a b (running)');
 });
