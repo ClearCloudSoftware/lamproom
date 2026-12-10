@@ -233,7 +233,7 @@ test('clean keeps an unmerged branch and says how to delete it', async (t) => {
   s.commit(s.at('k1'), 'b.txt', 'b\n', 'add b');
   const r = await s.run('clean', 'k1');
   assert.equal(r.code, 0, r.err.join('\n'));
-  assert.equal(r.out[1], '-- kept branch lr/task-k1: it has commits not merged into HEAD; delete it with git branch -D lr/task-k1');
+  assert.equal(r.out[1], `-- kept branch lr/task-k1: it has commits not merged into HEAD; delete it with git -C ${s.root} branch -D lr/task-k1`);
 });
 
 test('diff prints the stat, --patch the hunks, and a control character in a patch prints escaped', async (t) => {

@@ -8,7 +8,7 @@ import { printable } from './ask/terminal.ts';
 import { TASK_ID } from '@lamproom/adapters';
 import { afterLand } from './backlog-tick.ts';
 import { cliKit, type Io, parse } from './cli-kit.ts';
-import { CUT, shown } from './page-shared.ts';
+import { CUT, deleteBranchCommand, shown } from './page-shared.ts';
 import { toAbs } from './config.ts';
 import { projectByRef } from './projects.ts';
 import { branchOf, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
@@ -63,7 +63,7 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
     const r = await removeWorkspace(repo.root, repo.sub, pos[0], !!v.force, deps.runsDir);
     if (!r.ok) return refused(r.error);
     out(`-- removed the workspace of task ${pos[0]}`);
-    if (r.branchKept) out(`-- kept branch ${r.branchKept}: it has commits not merged into HEAD; delete it with git branch -D ${r.branchKept}`);
+    if (r.branchKept) out(`-- kept branch ${r.branchKept}: it has commits not merged into HEAD; delete it with ${deleteBranchCommand(repo.root, r.branchKept)}`);
     return 0;
   }
 

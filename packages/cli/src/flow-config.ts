@@ -39,7 +39,7 @@ export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: num
 export const APP_CHECK = resolve(dirname(fileURLToPath(import.meta.url)), 'app-check.ts'); // not new URL(…): Turbopack bundles this file and reads that form as an asset
 /** The command that runs app-check from `path` on the app `arg` (base64url JSON); each word goes through `q` once. */
 export const appCheckCommand = (path: string, arg: string) => `node ${q(path)} ${q(arg)}`;
-const NO_APP ='no app: in .lamproom.yaml; not run';
+const NO_APP = 'no app: in .lamproom.yaml; not run';
 
 /** A person does it: asked Done or Not done, their note is the step's one output. No cost, no timeout. */
 export interface ManualStep { kind: 'manual'; instructions: string }

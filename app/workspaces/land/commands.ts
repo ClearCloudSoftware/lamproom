@@ -2,7 +2,7 @@
  * The commands the Land page prints for a person to run by hand. Every path and name goes through `shown`, the CLI's own
  * quoting: a file name is chosen by the task's agent, so a name like `$(…)` must not run when it is pasted.
  */
-import { shown } from '../../../packages/cli/src/page-shared.ts';
+import { deleteBranchCommand, shown } from '../../../packages/cli/src/page-shared.ts';
 import type { Review } from '../api.ts';
 
 type Where = Pick<Review, 'repo'> & { row: Pick<Review['row'], 'branch' | 'on'> };
@@ -26,5 +26,5 @@ export const prCommands = (r: Where) => {
   ];
 };
 
-/** The command that deletes a branch Clean up kept because it holds commits the base lacks; from any folder. */
-export const deleteBranchCommand = (root: string, branch: string) => `git -C ${shown(root)} branch -D ${shown(branch)}`;
+/** The command that deletes a branch Clean up kept: the CLI's own, so the page and `lr-workspace clean` print the same. */
+export { deleteBranchCommand };
