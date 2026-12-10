@@ -406,7 +406,7 @@ test('open PR pushes the task branch and returns the pull request gh makes, a dr
   const s = await prSetup();
   t.after(() => cleanup(s));
   assert.equal(s.remoteRef(), '', 'nothing pushed yet');
-  assert.deepEqual(await s.open(), { ok: true, url: PR, updated: false });
+  assert.deepEqual(await s.open(), { ok: true, url: PR, updated: false, base: 'main' });
   assert.equal(s.remoteRef(), s.tip());
   assert.equal(git(s.bare, 'for-each-ref', '--format=%(refname)').trim(), 'refs/heads/lr/task-t1', 'only that branch went up');
 });
@@ -462,7 +462,7 @@ test("open PR takes the task's own pull request, never a fork's from a branch of
   assert.deepEqual(await s.open({}, gh({ 'pr list *': rows })), { ok: true, url: PR, updated: true });
   // only a fork's: not the task's, so a pull request is made
   const only = gh({ 'pr list *': `echo '[{"url":"${fork}","isCrossRepository":true}]'`, 'pr create *': `echo ${PR}` });
-  assert.deepEqual(await s.open({}, only), { ok: true, url: PR, updated: false });
+  assert.deepEqual(await s.open({}, only), { ok: true, url: PR, updated: false, base: 'main' });
 });
 
 test('open PR refuses a dirty workspace, a branch with nothing to land, a repo with no GitHub origin, and a gh that is missing or signed out, and says so', unix, async (t) => {
@@ -525,7 +525,7 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   assert.ok(!refused.ok && refused.error.includes('.github/workflows/ci.yml') && /1 file\(s\) under \.github\//.test(refused.error), JSON.stringify(refused));
   assert.deepEqual(!refused.ok && refused.githubFiles, ['.github/workflows/ci.yml'], 'the files, as a list a page can show');
   assert.equal(s.remoteRef(), '', 'nothing was pushed');
-  assert.deepEqual(await s.open({ allowGithubChanges: true }), { ok: true, url: PR, updated: false });
+  assert.deepEqual(await s.open({ allowGithubChanges: true }), { ok: true, url: PR, updated: false, base: 'main' });
   assert.equal(s.remoteRef(), s.tip());
 
   // many files, one with a control character in its name
@@ -631,7 +631,7 @@ test("open PR refuses a GitHub origin that is not the project's own repo, before
   const c = await prSetup({ origin: 'git@github.com:O/R.git' });
   t.after(() => cleanup(c));
   git(c.root, 'config', `url.${c.bare}.insteadOf`, 'git@github.com:O/R.git'); // the push goes to the bare repo, not the network
-  assert.deepEqual(await c.open(), { ok: true, url: PR, updated: false });
+  assert.deepEqual(await c.open(), { ok: true, url: PR, updated: false, base: 'main' });
   assert.equal(c.remoteRef(), c.tip());
 });
 
@@ -784,7 +784,7 @@ test("the push never recurses into a submodule, so a repo a box planted in the c
     writeFileSync(file, cfg);
     const r = await withEnv({ GIT_CONFIG_GLOBAL: file, GIT_CONFIG_NOSYSTEM: '1' }, () => s.openRaw());
     assert.equal(existsSync(marker), false, `no command ran on the host with ${cfg.trim().replace(/\s+/g, ' ')}`);
-    assert.deepEqual(r, { ok: true, url: PR, updated: false });
+    assert.deepEqual(r, { ok: true, url: PR, updated: false, base: 'main' });
   }
   assert.equal(s.remoteRef(), s.tip());
 });
@@ -910,8 +910,8 @@ test('an unknown key, a box already ticked, a missing file, an untracked file an
   const ghost = 'the backlog box for ghost was not ticked: no task with that key or title is in the file';
   assert.deepEqual(await s.after(), [ghost]);
   assert.equal(s.backlog(), TICKED_B, 'only add-b was ticked; the Jira card was left alone');
-  // again: the box is already ticked
-  assert.deepEqual(await s.after(), ['the backlog box for add-b was not ticked: the box is already ticked', ghost]);
+  // again: the box is already ticked, which is no problem to report
+  assert.deepEqual(await s.after(), [ghost]);
   // the file is gone from the checkout
   git(s.root, 'rm', '-q', 'BACKLOG.md');
   git(s.root, 'commit', '-qm', 'drop');
@@ -927,7 +927,7 @@ test('open PR ticks the box on the branch before the push, and a re-push changes
   t.after(() => cleanup(s));
   s.commit(s.wt, 'BACKLOG.md', BACKLOG, 'backlog');
   cards(s);
-  assert.deepEqual(await s.open(), { ok: true, url: PR, updated: false });
+  assert.deepEqual(await s.open(), { ok: true, url: PR, updated: false, base: 'main' });
   assert.equal(readFileSync(join(s.wt, 'BACKLOG.md'), 'utf8'), TICKED_B);
   assert.equal(git(s.wt, 'log', '-1', '--format=%s'), 'backlog: tick add-b');
   assert.equal(git(s.wt, 'show', '--format=', '--name-only', 'HEAD'), 'BACKLOG.md', 'the tick commit holds that file alone');
@@ -935,7 +935,7 @@ test('open PR ticks the box on the branch before the push, and a re-push changes
   assert.equal(git(s.bare, 'show', 'refs/heads/lr/task-t1:BACKLOG.md'), TICKED_B.trim());
   const tip = s.tip();
   const again = await s.open({}, gh({ 'pr list *': OWN(PR) }));
-  assert.deepEqual(again, { ok: true, url: PR, updated: true, notes: ['the backlog box for add-b was not ticked: the box is already ticked'] });
+  assert.deepEqual(again, { ok: true, url: PR, updated: true });
   assert.equal(s.tip(), tip, 'no new commit');
 });
 
@@ -1055,7 +1055,7 @@ test('open PR leaves a backlog under .github/ unticked, with a note, unless the 
   assert.equal(updateFromBase(s.root, 't1', s.runs, s.data).ok, true);
   cards(s, { path: '.github/BACKLOG.md' });
   const first = await s.open();
-  assert.deepEqual(first, { ok: true, url: PR, updated: false, notes: ['the backlog box for add-b was not ticked: .github/BACKLOG.md is under .github/, which a pull request needs your say-so to change'] });
+  assert.deepEqual(first, { ok: true, url: PR, updated: false, base: 'main', notes: ['the backlog box for add-b was not ticked: .github/BACKLOG.md is under .github/, which a pull request needs your say-so to change'] });
   assert.equal(readFileSync(join(s.wt, '.github', 'BACKLOG.md'), 'utf8'), BACKLOG);
   const allowed = await s.open({ allowGithubChanges: true }, gh({ 'pr list *': OWN(PR) }));
   assert.deepEqual(allowed, { ok: true, url: PR, updated: true });
@@ -1455,11 +1455,11 @@ test("open PR targets the parent's branch while the parent's pull request is ope
     const log = join(s.base, 'gh.log');
     const create = `echo "$*" >> '${log}'; echo ${PR}`;
     const open = (parent: string) => gh({ 'pr list * --head lr/task-t1 *': parent, 'pr list * --head lr/task-t2 *': "echo '[]'", 'pr create *': create });
-    assert.deepEqual(await s.openRaw({}, open(OWN('https://github.com/o/r/pull/3')), 't2'), { ok: true, url: PR, updated: false });
+    assert.deepEqual(await s.openRaw({}, open(OWN('https://github.com/o/r/pull/3')), 't2'), { ok: true, url: PR, updated: false, base: 'lr/task-t1' }, 'the base it used comes back');
     assert.match(readFileSync(log, 'utf8'), /^pr create --repo o\/r --base lr\/task-t1 --head lr\/task-t2 /);
     rmSync(log);
     // the parent has no open pull request (or only a fork's): the base
-    assert.ok((await s.openRaw({}, open("echo '[]'"), 't2')).ok);
+    assert.equal((await s.openRaw({}, open("echo '[]'"), 't2') as { base?: string }).base, 'main');
     assert.match(readFileSync(log, 'utf8'), /^pr create --repo o\/r --base main --head lr\/task-t2 /);
   });
 });

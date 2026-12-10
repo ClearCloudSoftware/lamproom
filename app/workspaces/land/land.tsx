@@ -9,28 +9,30 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { cleanUp, cli, diffQuery, dryRun, landBranch, reviewQuery, updateFromBase } from '../api.ts';
-import type { ActResult, Commit, DryRun, Review, Strategy } from '../api.ts';
+import type { ActResult, Commit, DryRun, OpenedPr, Review, Strategy } from '../api.ts';
 import { Diff } from '../diff.tsx';
-import { PullRequest, prCommands } from './pull-request.tsx';
+import { fileCommand, prCommands } from './commands.ts';
+import { PullRequest } from './pull-request.tsx';
 import { updateOffer } from './stack-update.ts';
 import { Loader } from '@/components/loader';
 import { landMessage } from '../../../packages/cli/src/land-message.ts';
+import { shown } from '../../../packages/cli/src/page-shared.ts';
 
 const STRATS: Record<Strategy, { name: string; says: (base: string) => string; cmd: (root: string, base: string, branch: string, path: string) => string }> = {
   merge: {
     name: 'Merge commit',
     says: (base) => `One new commit on ${base} joins the branch in; its commits keep their history. Clean up can delete the branch afterwards: git sees it as merged.`,
-    cmd: (root, _b, branch) => `git -C ${root} merge --no-ff -m <message> ${branch}`,
+    cmd: (root, _b, branch) => `git -C ${shown(root)} merge --no-ff -m <message> ${shown(branch)}`,
   },
   squash: {
     name: 'Squash',
     says: (base) => `The whole branch becomes one commit on ${base}. git cannot tell the branch was merged, so clean up keeps it and tells you how to delete it.`,
-    cmd: (root, _b, branch) => `git -C ${root} merge --squash ${branch} && git -C ${root} commit -m <message>`,
+    cmd: (root, _b, branch) => `git -C ${shown(root)} merge --squash ${shown(branch)} && git -C ${shown(root)} commit -m <message>`,
   },
   ff: {
     name: 'Rebase, then fast-forward',
     says: (base) => `The commits are replayed on top of ${base} in the workspace, then ${base} moves forward to them. No commit of its own, so the message is not used.`,
-    cmd: (root, base, branch, path) => `git -C ${path} rebase ${base} && git -C ${root} merge --ff-only ${branch}`,
+    cmd: (root, base, branch, path) => `git -C ${shown(path)} rebase ${shown(base)} && git -C ${shown(root)} merge --ff-only ${shown(branch)}`,
   },
 };
 
@@ -40,12 +42,17 @@ export function Land() {
   const params = useSearchParams();
   const folder = params.get('folder') ?? '';
   const id = params.get('id') ?? '';
+  // Keyed on the task, so a link to another task's Land page starts that page on Review, with none of this one's choices.
+  return <LandTask key={`${folder}\n${id}`} folder={folder} id={id} />;
+}
+
+function LandTask({ folder, id }: { folder: string; id: string }) {
   const queryClient = useQueryClient();
   const rv = useQuery(reviewQuery(folder, id));
   const [stage, setStage] = useState<Stage>(1);
   const [skipped, setSkipped] = useState(false);
   const [landed, setLanded] = useState<{ head: string; strategy: Strategy; note?: string; notes: string[] } | undefined>();
-  const [opened, setOpened] = useState<{ url: string; updated: boolean; notes: string[] } | undefined>();
+  const [opened, setOpened] = useState<OpenedPr | undefined>();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['workspace', folder, id] }).then(() => queryClient.invalidateQueries({ queryKey: ['workspace-diff', folder, id] }));
 
   // An effect event reads the latest state, so the listener is added once rather than on every render.
@@ -115,7 +122,7 @@ export function Land() {
               setStage(3);
             }}
             onUpdated={() => void refresh()}
-            onOpened={(url, updated, notes) => setOpened({ url, updated, notes })}
+            onOpened={setOpened}
             onNext={() => setStage(3)}
           />
         )}
@@ -187,7 +194,7 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
         <div className="ln-list">{r.commits.map(commitRow)}</div>
         {r.commits.length === 0 && <p className="in-empty">Nothing to land: the branch has no commits {r.repo.base} lacks.</p>}
         <p className="lbl plain">pick a commit to see only what it changed</p>
-        <code className="ws-cmd">$ git -C {r.repo.root} log --oneline {r.repo.base}..{r.row.branch}</code>
+        <code className="ws-cmd">$ git -C {shown(r.repo.root)} log --oneline {shown(r.repo.base)}..{shown(r.row.branch)}</code>
         {r.baseCommits.length > 0 && (
           <div className="ln-moved">
             <p className="sans">
@@ -229,7 +236,7 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
             <>
               <span>All changes</span>
               <span className="lbl plain">
-                {r.repo.base}...{r.row.branch} · {r.commits.length} commits
+                {r.repo.base}...{r.row.branch} · {r.commits.length} commit{r.commits.length === 1 ? '' : 's'}
               </span>
             </>
           )}
@@ -273,13 +280,13 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
                 <Diff
                   patch={f.patch}
                   binary={f.binary}
-                  command={picked ? `$ git -C ${r.repo.root} show ${picked.sha} -- ${f.path}` : `$ git -C ${r.repo.root} diff ${r.repo.base}...${r.row.branch} -- ${f.path}`}
+                  command={fileCommand(r, picked?.sha, f.path)}
                 />
               )}
             </div>
           );
         })}
-        <code className="ws-cmd">$ {picked ? `git -C ${r.repo.root} show --stat ${picked.sha}` : `git -C ${r.repo.root} diff --stat ${r.repo.base}...${r.row.branch}`}</code>
+        <code className="ws-cmd">$ {picked ? `git -C ${shown(r.repo.root)} show --stat ${shown(picked.sha)}` : `git -C ${shown(r.repo.root)} diff --stat ${shown(r.repo.base)}...${shown(r.row.branch)}`}</code>
       </section>
 
       {r.row.lastRun && (
@@ -317,9 +324,11 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
 
 /* ── 2 Land ──────────────────────────────────────────────── */
 
-function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Review; folder: string; onLanded: (head: string, s: Strategy, note: string | undefined, notes: string[]) => void; onUpdated: () => void; onOpened: (url: string, updated: boolean, notes: string[]) => void; onNext: () => void }) {
+function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Review; folder: string; onLanded: (head: string, s: Strategy, note: string | undefined, notes: string[]) => void; onUpdated: () => void; onOpened: (opened: OpenedPr) => void; onNext: () => void }) {
   const [way, setWay] = useState<Strategy | 'pr'>('merge');
-  const [message, setMessage] = useState(() => landMessage(r));
+  // Follows the review as it is refetched (after Update the task's own commits are fewer) until the person edits it.
+  const [edited, setEdited] = useState<string | undefined>();
+  const message = edited ?? landMessage(r);
   const [dry, setDry] = useState<DryRun | undefined>();
   const [busy, setBusy] = useState<'' | 'dry' | 'update' | 'land'>('');
   const [result, setResult] = useState<ActResult | undefined>();
@@ -396,7 +405,7 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
           <h2>
             Commit message <span className="lbl plain">for the commit on {r.repo.base}</span>
           </h2>
-          <textarea className="ln-msg sans" rows={8} value={message} onChange={(e) => setMessage(e.target.value)} />
+          <textarea className="ln-msg sans" rows={8} value={message} onChange={(e) => setEdited(e.target.value)} />
         </section>
       )}
       {way !== 'pr' && (
@@ -411,7 +420,7 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
               </button>
             </div>
             <code className="ws-cmd">
-              $ git -C {r.repo.root} merge-tree --write-tree --name-only {r.repo.base} {r.row.branch}
+              $ git -C {shown(r.repo.root)} merge-tree --write-tree --name-only {shown(r.repo.base)} {shown(r.row.branch)}
             </code>
             {dry?.checks && (
               <ul className="ln-checks">
@@ -492,7 +501,7 @@ function BacklogNotes({ notes }: { notes: string[] }) {
   ));
 }
 
-function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; landed?: { head: string; strategy: Strategy; note?: string; notes: string[] }; opened?: { url: string; updated: boolean; notes: string[] } }) {
+function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; landed?: { head: string; strategy: Strategy; note?: string; notes: string[] }; opened?: OpenedPr }) {
   const [res, setRes] = useState<ActResult | undefined>();
   const [busy, setBusy] = useState(false);
   // landed here, or already in the base before this page opened (nothing left to land)
@@ -510,12 +519,12 @@ function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; 
       {opened && (
         <section className="ln-sec">
           <p className="ln-ok">
-            <GitPullRequest size={13} aria-hidden /> {opened.updated ? 'Updated the pull request: ' : 'Opened a draft pull request: '}
+            <GitPullRequest size={13} aria-hidden /> {opened.updated ? 'Updated the pull request: ' : `Opened a draft pull request${opened.base ? ` into ${opened.base}` : ''}: `}
             <a href={opened.url} target="_blank" rel="noreferrer">
               {opened.url} <ExternalLink size={11} aria-hidden />
             </a>
           </p>
-          <BacklogNotes notes={opened.notes} />
+          <BacklogNotes notes={opened.notes ?? []} />
           {keep && (
             <>
               <p className="sans">

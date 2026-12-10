@@ -346,6 +346,9 @@ function sliceSource(content: string, nodes: MdastNode[]): string {
   return content.slice(start, end).replace(/\s+$/, '');
 }
 
+/** `tickBoxOrWhy`'s `why` for a box that is ticked already: not a problem, so a caller may leave it unsaid. */
+export const ALREADY_TICKED = 'the box is already ticked';
+
 /**
  * Ticks the box of the task `key` (else the one whose title makes the same slug as `title`, when exactly one does) in
  * `content`: `- [ ] **Title**` becomes `- [x] **Title**`, and no other byte changes. `why` when it does not: no such
@@ -366,7 +369,7 @@ export function tickBoxOrWhy(content: string, key: string, title: string): { tex
   }
   if (!hit) return { why: 'no task with that key or title is in the file' };
   if (!hit.box) return { why: 'the task has no box to tick' };
-  if (hit.box.ticked) return { why: 'the box is already ticked' };
+  if (hit.box.ticked) return { why: ALREADY_TICKED };
   const at = hit.box.at + (content.startsWith('\uFEFF') ? 1 : 0); // offsets count from after a BOM
   return { text: `${content.slice(0, at + 1)}x${content.slice(at + 2)}` };
 }

@@ -39,7 +39,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!opened.ok) return Response.json(opened, { status: 422 });
     // The cards are done; a new pull request is told to Jira. A database error is logged and a failed comment is a note: the pull request stands.
     const jira = await afterPullRequest(dataDir(), a.folder, id, opened.url, opened.updated);
-    return Response.json({ ok: true, url: opened.url, updated: opened.updated, notes: [...(opened.notes ?? []), ...jira] });
+    return Response.json({ ok: true, url: opened.url, updated: opened.updated, ...(opened.base && { base: opened.base }), notes: [...(opened.notes ?? []), ...jira] });
   }
   const r =
     a.action === 'update' ? updateFromBase(a.folder, id, runsDir(), dataDir())

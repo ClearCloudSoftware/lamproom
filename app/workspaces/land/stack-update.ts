@@ -1,3 +1,5 @@
+import { shown } from '../../../packages/cli/src/page-shared.ts';
+
 /** What a Land or pull-request page offers for a branch that may need Update, from the refusals it was given (see `preflight` in `packages/cli/src/workspace-git.ts`). */
 export interface UpdateOffer {
   /** The Update button: its words, and every command a person would type for the same thing (Update also takes the task off the stack, which is a second command). */
@@ -37,13 +39,14 @@ export function updateOffer({ texts, on, conflicts, base, path, branch, state = 
   const why = refusal(state);
   const offer = (label: string, commands: string[], note?: string): UpdateOffer =>
     why ? { blocked: why, ...(landFirst && { landFirst }) } : { update: { label, commands }, ...(landFirst && { landFirst }), ...(note && { note }) };
-  const off = `git -C ${path} branch --unset-upstream ${branch}`;
-  if (landed) return offer(`Update: replay this task's own commits onto ${base}`, [`git -C ${path} rebase --onto ${base} ${WHERE}`, off]);
-  if (gone) return offer(`Update: replay the branch onto ${base}`, [`git -C ${path} rebase ${base}`, off]);
+  const [p, b] = [shown(path), shown(branch)];
+  const off = `git -C ${p} branch --unset-upstream ${b}`;
+  if (landed) return offer(`Update: replay this task's own commits onto ${base}`, [`git -C ${p} rebase --onto ${shown(base)} ${WHERE}`, off]);
+  if (gone) return offer(`Update: replay the branch onto ${base}`, [`git -C ${p} rebase ${shown(base)}`, off]);
   if (!conflicts) return landFirst ? { landFirst } : {};
   if (on && waits) {
     const note = `This brings in ${on}'s new commits. It does not fix a conflict that comes from ${base} moving: land ${landFirst!.id} first, then update this branch.`;
-    return offer(`Update the branch onto ${on}`, [`git -C ${path} rebase --onto ${on} ${WHERE}`], note);
+    return offer(`Update the branch onto ${on}`, [`git -C ${p} rebase --onto ${shown(on)} ${WHERE}`], note);
   }
-  return offer(`Update the branch from ${base}`, [`git -C ${path} rebase ${base}`]);
+  return offer(`Update the branch from ${base}`, [`git -C ${p} rebase ${shown(base)}`]);
 }

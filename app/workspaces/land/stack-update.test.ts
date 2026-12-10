@@ -65,3 +65,8 @@ test('no Update where the server would refuse it: the reason is shown instead', 
   assert.equal(updateOffer({ ...at, texts: [], conflicts: false, state: 'dirty' }).blocked, undefined, 'nothing to update, nothing to explain');
   assert.ok(updateOffer({ ...landed, state: 'unmerged' }).update);
 });
+
+test('a workspace path with a space is quoted in every command Update shows', () => {
+  const o = updateOffer({ ...at, path: '/my work/task-b', texts: ['lr/task-a landed; update this branch first'], conflicts: false });
+  assert.ok(o.update!.commands.every((c) => c.startsWith("git -C '/my work/task-b' ")), o.update!.commands.join(' | '));
+});

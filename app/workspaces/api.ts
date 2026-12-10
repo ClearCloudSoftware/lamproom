@@ -1,6 +1,7 @@
 /** The workspaces API, as TanStack Query options and calls. Types are the server's own (`packages/cli/src/workspace-git.ts`). */
 import { queryOptions } from '@tanstack/react-query';
 import type { Commit, FileDiff, Preview, Repo, Review, Strategy, WorkspaceRow, WorkspaceState } from '../../packages/cli/src/workspace-git.ts';
+import { shown } from '../../packages/cli/src/page-shared.ts';
 import { call } from '../flows/api.ts';
 
 export type { Commit, FileDiff, Preview, Repo, Review, Strategy, WorkspaceRow, WorkspaceState };
@@ -51,13 +52,14 @@ async function act<T>(id: string, payload: Record<string, unknown>): Promise<T> 
 export const dryRun = (folder: string, id: string) => act<DryRun>(id, { action: 'dry-run', folder });
 export const updateFromBase = (folder: string, id: string) => act<ActResult>(id, { action: 'update', folder });
 export const landBranch = (folder: string, id: string, strategy: Strategy, message: string) => act<ActResult>(id, { action: 'land', folder, strategy, message });
-/** `githubFiles`: the refusal for a branch that changes `.github/`: those files, so the page can ask before pushing them. */
-export type PrResult = { ok: true; url: string; updated: boolean; notes?: string[] } | { ok: false; error: string; githubFiles?: string[] };
+/** `base`: the branch a new pull request was opened into (not given for one that was already open). `githubFiles`: the refusal for a branch that changes `.github/`: those files, so the page can ask before pushing them. */
+export type PrResult = { ok: true; url: string; updated: boolean; base?: string; notes?: string[] } | { ok: false; error: string; githubFiles?: string[] };
+export type OpenedPr = Extract<PrResult, { ok: true }>;
 export const openPr = (folder: string, id: string, p: { title: string; body: string; allowGithubChanges?: boolean }) => act<PrResult>(id, { action: 'pr', folder, draft: true, ...p });
 export const cleanUp = (folder: string, id: string, force: boolean) => act<ActResult>(id, { action: 'clean', folder, force });
 
 /** The command a person would type for the same thing; every action on these pages shows its own. */
 export const cli = {
-  clean: (folder: string, id: string, force: boolean) => `pnpm lr-workspace clean --folder ${folder}${force ? ' --force' : ''} ${id}`,
-  run: (folder: string, id: string) => `pnpm lr-run-flow --folder ${folder} --task <file> --workspace ${id} <flow.yaml>`,
+  clean: (folder: string, id: string, force: boolean) => `pnpm lr-workspace clean --folder ${shown(folder)}${force ? ' --force' : ''} ${shown(id)}`,
+  run: (folder: string, id: string) => `pnpm lr-run-flow --folder ${shown(folder)} --task <file> --workspace ${shown(id)} <flow.yaml>`,
 };

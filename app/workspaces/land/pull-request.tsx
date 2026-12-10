@@ -9,17 +9,12 @@ import { useState } from 'react';
 import { artifactQuery } from '../../runs/api.ts';
 import { prMessage } from '../../../packages/cli/src/land-message.ts';
 import { openPr, updateFromBase } from '../api.ts';
-import type { ActResult, PrResult, Review } from '../api.ts';
-import { BODY_MAX, TITLE_MAX, consented } from './pr-consent.ts';
+import type { ActResult, OpenedPr, PrResult, Review } from '../api.ts';
+import { prTarget } from './commands.ts';
+import { BODY_MAX, TITLE_MAX, consented, withoutFiles } from './pr-consent.ts';
 import { updateOffer } from './stack-update.ts';
 
-/** The two commands `openPullRequest` runs, as a person would type them. `<owner/repo>` is the project's GitHub repo. */
-export const prCommands = (r: Review) => [
-  `git -C ${r.repo.root} push --no-verify --no-recurse-submodules --force-with-lease --force-if-includes origin refs/heads/${r.row.branch}:refs/heads/${r.row.branch}`,
-  `gh pr create --repo <owner/repo> --base ${r.repo.base} --head ${r.row.branch} --title <title> --body-file <body> --draft`,
-];
-
-export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Review; folder: string; onOpened: (url: string, updated: boolean, notes: string[]) => void; onUpdated: () => void; onNext: () => void }) {
+export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Review; folder: string; onOpened: (opened: OpenedPr) => void; onUpdated: () => void; onNext: () => void }) {
   // The run's review, when it wrote one: asked for once, and its absence is no error (the page just leaves it out).
   const run = r.row.lastRun?.name ?? '';
   const review = useQuery({ ...artifactQuery(run, 'review'), enabled: run !== '', retry: false });
@@ -32,7 +27,7 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
   const open = useMutation({
     mutationFn: (allow: boolean): Promise<PrResult> => openPr(folder, r.row.id, { title: title.trim(), body, ...(allow && { allowGithubChanges: true }) }),
     onSuccess: (res) => {
-      if (res.ok) onOpened(res.url, res.updated, res.notes ?? []);
+      if (res.ok) onOpened(res);
     },
   });
   // A stale stacked task is refused until it is updated: Update, then the refusal is gone and Push is tried again by hand.
@@ -80,7 +75,7 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
       </section>
       <div className="ln-ask">
         <div className="ln-ask-h">
-          <AlertTriangle size={13} aria-hidden /> wants you · Push {r.row.branch} and open a draft pull request against {r.repo.base}?
+          <AlertTriangle size={13} aria-hidden /> wants you · Push {r.row.branch} and open a draft pull request against {prTarget(r)}?
         </div>
         <div className="ln-ask-b">
           <p className="sans">
@@ -88,7 +83,7 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
           </p>
           {refusal && (
             <div className="ws-problem">
-              <b>{refusal.error}</b>
+              <b>{withoutFiles(refusal.error, files)}</b>
               {files?.length ? (
                 <>
                   <ul className="ln-checks">
@@ -126,7 +121,7 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
           )}
           {res?.ok && (
             <p className="ln-ok">
-              <GitPullRequest size={13} aria-hidden /> {res.updated ? 'Updated the pull request that was already open: ' : 'Opened a draft pull request: '}
+              <GitPullRequest size={13} aria-hidden /> {res.updated ? 'Updated the pull request that was already open: ' : `Opened a draft pull request${res.base ? ` into ${res.base}` : ''}: `}
               <a href={res.url} target="_blank" rel="noreferrer">
                 {res.url} <ExternalLink size={11} aria-hidden />
               </a>

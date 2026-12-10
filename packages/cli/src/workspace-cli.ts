@@ -7,10 +7,11 @@ import type { ParseArgsOptionsConfig } from 'node:util';
 import { printable } from './ask/terminal.ts';
 import { TASK_ID } from '@lamproom/adapters';
 import { afterLand } from './backlog-tick.ts';
-import { cliKit, type Io, parse, shown } from './cli-kit.ts';
+import { cliKit, type Io, parse } from './cli-kit.ts';
+import { CUT, shown } from './page-shared.ts';
 import { toAbs } from './config.ts';
 import { projectByRef } from './projects.ts';
-import { branchOf, CUT, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
+import { branchOf, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
 
 export interface WorkspaceDeps { cwd: string; dataDir: string; runsDir: string }
 

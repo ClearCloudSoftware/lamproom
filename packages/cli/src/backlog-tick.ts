@@ -6,7 +6,7 @@
  */
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { hostGit, tickBoxOrWhy } from '@lamproom/adapters';
+import { ALREADY_TICKED, hostGit, tickBoxOrWhy } from '@lamproom/adapters';
 import { printableLine } from './ask/terminal.ts';
 import { expandHome } from './config.ts';
 import { findProject } from './isolation.ts';
@@ -27,7 +27,7 @@ export type Commit = (file: string, message: string) => string | undefined;
  * the repo at `root`, and commits each with `commit`. The file is the card's `extras.path`, or `BACKLOG.md` at the top
  * of `dir`; its real path must lie inside `dir`, and be a file git tracks, in UTF-8 (a file in another encoding would
  * be rewritten). Cards from another source (Jira) are left alone. `blocked(rel)`: why a file may not be ticked here.
- * A tick that is skipped says why in `notes`. One that cannot be committed is put back, in the file and in the index,
+ * A tick that is skipped says why in `notes`; a box that is ticked already (a re-push) is left without a word. One that cannot be committed is put back, in the file and in the index,
  * unless the file changed since. Every path goes to git as a literal pathspec: a file name can come from an agent.
  */
 export function tickBacklog(cards: TaskRow[], root: string, dir: string, commit: Commit, blocked?: (rel: string) => string | undefined): string[] {
@@ -70,7 +70,7 @@ export function tickBacklog(cards: TaskRow[], root: string, dir: string, commit:
     }
     const ticked = tickBoxOrWhy(text, card.importKey, card.title);
     if ('why' in ticked) {
-      skip(ticked.why);
+      if (ticked.why !== ALREADY_TICKED) skip(ticked.why); // a re-push finds it ticked: nothing to say
       continue;
     }
     const after = Buffer.from(ticked.text, 'utf8');

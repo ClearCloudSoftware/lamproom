@@ -229,3 +229,9 @@ When Update can't tell a stacked task's own commits from its rewritten parent's,
 An import that Lamproom marked failed while it ran (after a restart, or when its process looked gone) stays failed in the import history when that process finishes later, instead of turning to done.
 
 `lr-settings set '{}'` says `nothing to set; give at least one key`. Updating a plugin with `lr-library add` names the commit installed now and its skills as `-- <commit> has: a, b`. The Jira settings page's preview refuses a saved address that isn't `https://<site>.atlassian.net` as a bad request, as the import does, rather than as a failure on Jira's side.
+
+## Sweep S2b
+
+On the Land page the commit message follows the branch until you edit it, so after an Update it lists only the task's own commits, not a parent's that already landed. A link to another task's Land page opens that task on Review, with none of the first task's choices. A pull request for a task that builds on another names both possible bases before you push (the parent's branch while its pull request is open, otherwise the base), and the success line says which one a new pull request went into. Pushing a second time no longer reports "the box is already ticked" as a skipped backlog box. The `.github/` refusal lists its files once. The review says "1 commit", not "1 commits".
+
+Every path and file name in a command the Land and Workspaces pages show to run by hand is quoted as `pnpm lr-workspace` quotes it, so a file name an agent chose, such as `$(…)`, is one safe word when pasted. A diff the page says was cut at N lines uses the same number the server cuts at.

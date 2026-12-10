@@ -118,7 +118,7 @@ The exact `bd` commands are illustrative, as in the board mockup.
   - `ready-for-agent → needs-context`: the check fails.
   - `ready-for-agent → in progress`: Start run. Built for `backlog`, `ready-for-agent` and `ready-for-human`, with no check yet, because the triage agent isn't built.
   - `in progress → done`: the run lands. As built, a card whose run ended goes to `ready-for-human` first, and landing then moves it to `done`.
-  - **A markdown card also ticks its box.** When the task lands, or its pull request opens, the card's box in the backlog file is ticked: on the base after a land, on the task branch before the push for a pull request. It is the card's imported file, or `BACKLOG.md` at the top of the repo. A box that cannot be ticked (the file is outside the repo, is missing, has no such task, or is ticked already) is a note, never a failure. A card from Jira is not ticked. And a ticked box imports as `done`. See [[Backlog File Shapes#Ticking the box when a task lands]].
+  - **A markdown card also ticks its box.** When the task lands, or its pull request opens, the card's box in the backlog file is ticked: on the base after a land, on the task branch before the push for a pull request. It is the card's imported file, or `BACKLOG.md` at the top of the repo. A box that cannot be ticked (the file is outside the repo, is missing, or has no such task) is a note, never a failure. A box that is ticked already is left without a word. A card from Jira is not ticked. And a ticked box imports as `done`. See [[Backlog File Shapes#Ticking the box when a task lands]].
 - The status graph hides free moves. A toggle draws them, which shows why Jira users stop drawing them.
 
 ## Task types

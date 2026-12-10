@@ -14,7 +14,7 @@ import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Questi
 import type { Answerer } from './ask/broker.ts';
 import { either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
-import { shown as arg } from './cli-kit.ts';
+import { shown as arg } from './page-shared.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';

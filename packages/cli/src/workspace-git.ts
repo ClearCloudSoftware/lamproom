@@ -9,7 +9,7 @@ import { hostGit, hostGitAsync, repoGitDirs, TASK_ID, worktreeWorkspace } from '
 import { printableLine } from './ask/terminal.ts';
 import { tickBacklog, workspaceCards } from './backlog-tick.ts';
 import { readAppSettings } from './app-settings.ts';
-import { shown } from './cli-kit.ts';
+import { CUT, shown } from './page-shared.ts';
 import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import type { RunStatus } from './flow-logs.ts';
@@ -258,9 +258,6 @@ export function review(input: string, id: string, runsDir: string, dataDir: stri
   return { repo, row, cut, commits: commits(repo, `${repo.base}..${row.branch}`), baseCommits: commits(repo, `${row.branch}..${repo.base}`), overlap };
 }
 
-/** Where diffOf cuts one file's patch, in lines. */
-export const CUT = 3000;
-
 /** The diff of the whole branch against the base (`commit` absent), or of one commit on either side. */
 export function diffOf(input: string, id: string, dataDir: string, commit?: string): FileDiff[] | { error: string } {
   const repo = openRepo(input, dataDir);
@@ -505,8 +502,8 @@ function sshCommand(root: string): string | undefined {
 }
 const SSH_OPTIONS = '-o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15';
 
-/** `githubFiles`: with the refusal for a branch that changes `.github/`, those files (cleaned, at most 20), so a page can ask for the person's say-so. */
-type Opened = { ok: true; url: string; updated: boolean; notes?: string[] } | { ok: false; error: string; githubFiles?: string[] };
+/** `base`: the branch a new pull request was opened into (not given for one already open, which keeps the base it has). `githubFiles`: with the refusal for a branch that changes `.github/`, those files (cleaned, at most 20), so a page can ask for the person's say-so. */
+type Opened = { ok: true; url: string; updated: boolean; base?: string; notes?: string[] } | { ok: false; error: string; githubFiles?: string[] };
 
 /**
  * Pushes the task branch to the repo's GitHub origin and opens a pull request for it with gh, on the person's own git
@@ -618,7 +615,7 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   const done = notes.length ? { notes } : {};
   if (found.url) return { ok: true, url: found.url, updated: true, ...done };
   const made = await ghPrCreate({ slug, base, head: branch, title, body: opts.body, draft: opts.draft ?? true }, gh);
-  return made.ok ? { ok: true, url: made.url, updated: false, ...done } : fail(made.error);
+  return made.ok ? { ok: true, url: made.url, updated: false, base, ...done } : fail(made.error);
 }
 
 /**
