@@ -1796,7 +1796,7 @@ test('a missing credential is a warning, not an error', async () => {
 
 // --- runtime: docker, with a fake egress proxy: every call is recorded, and `events` reach the run as it opens.
 
-function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[]; exit?: string } = {}) {
+function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[]; exit?: string; silent?: true } = {}) {
   const opened: RunProxyOptions[] = [];
   const calls: string[] = [];
   const deps: Pick<RunDeps, 'openRunProxy' | 'pruneProxyNetworks'> = {
@@ -1816,7 +1816,12 @@ function fakeProxy(o: { missing?: string[]; events?: ProxyEvent[]; exit?: string
         routesFor: () => ({}),
         envFor: (run) => ({ TAG: String(run) }),
         spent: async () => void calls.push('spent'),
-        end: async (run) => void calls.push(`end:${run}`),
+        end: async (run) => {
+          calls.push(`end:${run}`);
+          if (!o.silent) return;
+          opts.onSilent?.('end'); // as the real one does once its wait is up
+          throw new Error('egress proxy: no answer to end in 5 s');
+        },
         flush: async () => void calls.push('flush'),
         inbound: { url: 'http://127.0.0.1:1', token: 't' },
         missing: o.missing ?? [],
@@ -1860,15 +1865,17 @@ const spendOf = (run: number, usd: number): ProxyEvent => ({ kind: 'spend', run,
 const meterWhenStarted = (s: ReturnType<typeof normalSetup>, step: string, ...events: ProxyEvent[]) =>
   when(() => s.proxy.opened.length > 0 && s.script.timeline.includes(`start:${step}`), () => events.forEach((e) => s.proxy.opened[0].onEvent(e)));
 
-test("a docker step that reports $0.10 with $0.30 metered records $0.30; one that reports $0.30 with $0.10 metered records $0.30 too: never the sum", async (t) => {
+test("a docker step that reports $0.10 with $0.30 metered records $0.30; one that reports $0.30 with $0.10 metered records $0.30 too: never the sum, and its end line shows what it records", async (t) => {
   const low = normalSetup(t, ONE_BUILD, { build: ['slow'] });
   meterWhenStarted(low, 'build', spendOf(1, 0.2), spendOf(1, 0.1));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], low.deps), 0, low.out.join('\n'));
   assert.ok(Math.abs(low.state().runs[0].costUsd! - 0.3) < 1e-9, JSON.stringify(low.state().runs));
+  assert.ok(low.out.includes('-- build attempt 1: no outcome, $0.30'), low.out.join('\n'));
   const high = normalSetup(t, ONE_BUILD, { build: ['dear'] });
   meterWhenStarted(high, 'build', spendOf(1, 0.1));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], high.deps), 0, high.out.join('\n'));
   assert.ok(Math.abs(high.state().runs[0].costUsd! - 0.3) < 1e-9, JSON.stringify(high.state().runs));
+  assert.ok(high.out.includes('-- build attempt 1: no outcome, $0.30'), high.out.join('\n'));
   assert.equal(high.out.at(-1), '-- flow done: 1 run, $0.30 spent, $0.00 wasted');
 });
 
@@ -2036,6 +2043,14 @@ test('a proxy that stops on its own says so with what it said; a run whose proxy
   const quiet = normalSetup(t, ONE_BUILD);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], quiet.deps), 0, quiet.out.join('\n'));
   assert.ok(!quiet.out.some((l) => l.includes('egress proxy stopped')), quiet.out.join('\n'));
+});
+
+test('a proxy that does not answer a step\'s end in time says so, and the step ends anyway', async (t) => {
+  const s = normalSetup(t, ONE_BUILD, {}, fakeProxy({ silent: true }));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.out.includes('-- sandbox: the egress proxy did not answer end in time; Lamproom stopped waiting for it'), s.out.join('\n'));
+  assert.ok(s.out.includes('-- build attempt 1: no outcome, $0.10'), s.out.join('\n'));
+  assert.deepEqual(s.proxy.calls.filter((c) => c.startsWith('end:') || c === 'flush'), ['end:1', 'flush']);
 });
 
 test("the proxy's models are the approved OpenRouter ids without openrouter/ at their prices, plus the router in draft mode at 0, once each; Claude is priced from the one family table; Ollama is forwarded for a local step only", async (t) => {

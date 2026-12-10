@@ -349,6 +349,42 @@ test("a call through routesFor(run)'s prefix reaches the proxy under the key ope
   assert.equal(upstreamUrls.length, 3);
 });
 
+// A stand-in for `docker` whose proxy starts and answers its key and a forward, then nothing: up but silent, like one whose event loop is blocked.
+const SILENT_DOCKER = `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+const args = process.argv.slice(2);
+if (args[0] === 'port') console.log('127.0.0.1:9000');
+if (args[0] !== 'run') process.exit(0);
+console.log(JSON.stringify({ kind: 'ready' }));
+createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l);
+  if (m.op === 'key' || m.op === 'forward') console.log(JSON.stringify({ id: m.id, ok: true }));
+});
+`;
+
+test("a proxy that is up but silent holds a call 5 s at most (spent, end, flush and a forward's release: a step's end and a stop wait on those), and onSilent hears each", { skip: process.platform === 'win32' && 'the stand-in for docker is a shell script' }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-silent-docker-'));
+  const fake = join(dir, 'docker');
+  writeFileSync(fake, SILENT_DOCKER, { mode: 0o755 });
+  const silent: string[] = [];
+  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: [], models: {}, claudePrices: [], forwards: [], onEvent() {}, onSilent: (op) => silent.push(op) });
+  t.after(async () => {
+    await rp.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const release = await rp.forward(4321);
+  const start = Date.now();
+  const settled = await Promise.allSettled([rp.spent(), rp.end(3), rp.flush(), release(), rp.allow(['x.test'])]);
+  const took = Date.now() - start;
+  assert.ok(took >= 4900 && took < 8000, `took ${took} ms`);
+  const ops = ['spent', 'end', 'flush', 'unforward', 'allow'];
+  assert.deepEqual(
+    settled.map((s) => s.status === 'rejected' && (s.reason as Error).message),
+    ops.map((op) => `egress proxy: no answer to ${op} in 5 s`),
+  );
+  assert.deepEqual(silent, ops);
+});
+
 test("a step run's env and routes carry its tag, no env or argument of the proxy container is the key the tag is made with, and spent(), flush() and end() are answered", { skip: noDocker }, async (t) => {
   const saved = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   t.after(() => (saved === undefined ? delete process.env.CLAUDE_CODE_OAUTH_TOKEN : (process.env.CLAUDE_CODE_OAUTH_TOKEN = saved)));

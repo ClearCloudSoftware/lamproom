@@ -435,6 +435,14 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
         // as onEvent: a closed terminal must not end lr-run-flow
       }
     },
+    // A proxy that is up but silent must not hold a step's end or a stop: each call stops waiting after a while, and this says so.
+    onSilent: (op) => {
+      try {
+        print(`-- sandbox: the egress proxy did not answer ${op} in time; Lamproom stopped waiting for it`);
+      } catch {
+        // as onEvent
+      }
+    },
   });
   return {
     proxy,
@@ -1115,6 +1123,14 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     return n;
   };
   const spentNow = () => sumCost(state.runs) + meteredNow();
+  /**
+   * What step run `run` costs, `reported` by its CLI: behind the proxy, what the proxy priced or what the CLI reported,
+   * whichever is more. The proxy sees every call the CLI reports, so the two are never added.
+   */
+  const booked = (run: number, reported: number | null) => {
+    const metered = d.meter?.usd.get(run);
+    return metered === undefined ? reported : Math.max(reported ?? 0, metered);
+  };
   // One check is one month: `m` is read once and used for the others' spend and this run's own.
   const projectLeft = (m?: string) => {
     const cap = projectCapUsd();
@@ -1367,9 +1383,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   };
   const feed = (event: FlowEvent) => {
     const at = now().toISOString();
-    // A step run behind the proxy costs what the proxy priced or what its CLI reported, whichever is more: the proxy sees every call the CLI reports, so the two are never added.
-    const metered = event.type === 'run_ended' ? d.meter?.usd.get(event.run) : undefined;
-    const folded = event.type === 'run_ended' && metered !== undefined ? { ...event, costUsd: Math.max(event.costUsd ?? 0, metered) } : event;
+    const folded = event.type === 'run_ended' ? { ...event, costUsd: booked(event.run, event.costUsd) } : event;
     const r = advance(config.flow, state, folded.type === 'run_ended' ? { ...folded, at } : folded); // the host's clock: the engine stays pure; this is the day the cost counts on
     mkdirSync(d.runDir, { recursive: true });
     appendFileSync(join(d.runDir, 'flow.jsonl'), JSON.stringify({ at, event: folded, commands: r.commands }) + '\n');
@@ -1504,7 +1518,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         }
         live.delete(cmd.run);
         if (pausedManual.has(cmd.run)) return post({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }); // paused, not failed: --resume asks it again
-        show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.parked ? 'parked' : end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(end.costUsd)}`);
+        show(`-- ${cmd.step} attempt ${cmd.attempt}: ${end.parked ? 'parked' : end.error ? `failed: ${end.error}` : (end.outcome ?? 'no outcome')}, ${cost(booked(cmd.run, end.costUsd))}`);
         // The host commits what an agent step left in a task worktree, before the next step starts from that tree. A stopped or parked step's
         // work stays for its rerun; a failed step's is committed, as the next step builds on it. Never in the person's own folder.
         if (wsRoot && step.kind === 'ai' && !end.parked && end.error !== STOPPED_BY_YOU) {
@@ -1572,6 +1586,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     runs.forEach((x) => parking.has(x) || x.run.stop());
     const ends = await Promise.all(runs.map((x) => x.run.ended));
     if (d.proxy && runs.some((x) => config.steps[x.cmd.step].kind === 'ai')) {
+      // ponytail: one end at a time, each given up only after 5 s on a silent proxy (run-proxy.ts), so a stop of n agent
+      // runs waits n × 5 s more there; send the ends all at once if that bites
       for (const x of runs) if (config.steps[x.cmd.step].kind === 'ai') await d.proxy.end(x.cmd.run).catch(() => {});
       await d.proxy.flush().catch(() => {}); // each one's last spend line is in before its end is fed
     }

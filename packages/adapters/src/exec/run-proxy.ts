@@ -40,6 +40,8 @@ export interface RunProxyOptions {
   onEvent(e: ProxyEvent): void;
   /** The proxy exited on its own, after it started: not the exit `close()` causes. `stderr` is the tail of what it said. */
   onExit?(stderr: string): void;
+  /** The proxy is up but did not answer a call (`op`: spent, end, flush, unforward, ...) within 5 s: the call stopped waiting and rejected. */
+  onSilent?(op: string): void;
   docker?: string;
 }
 
@@ -72,6 +74,8 @@ export interface RunProxy {
 }
 
 const LABELS = ['--label', 'lamproom=proxy', '--label', `${COMPOSE_PROJECT_LABEL}=lamproom`];
+/** How long close() waits for the proxy to exit, and each call for its answer. */
+const WAIT_MS = 5000;
 const run = async (docker: string, args: string[]) => (await promisify(execFile)(docker, args)).stdout.trim();
 
 export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
@@ -164,20 +168,29 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
     if (!exited) child.stdin.write(`${JSON.stringify(line)}\n`);
   };
   let seq = 0;
-  // ponytail: no reply timeout; a hung proxy is caught by the run's own step timeout, and an exit rejects all.
-  const send = (op: object) =>
-    new Promise<void>((resolve, reject) => {
+  // An exit rejects every call waiting. A proxy that is up but silent (its event loop blocked) would hold them forever, and a
+  // step's end and every stop wait on spent, end, flush and unforward: each call stops waiting after WAIT_MS, as close() does.
+  // The proxy still acts on a call it answers late (it reads its stdin in order); only the answer is dropped.
+  const send = (op: { op: string; [k: string]: unknown }) => {
+    let timer: NodeJS.Timeout | undefined;
+    return new Promise<void>((resolve, reject) => {
       if (exited) return reject(exitedError());
       const n = ++seq;
       pending.set(n, { resolve, reject });
       write({ id: n, ...op });
-    });
+      timer = setTimeout(() => {
+        pending.delete(n);
+        reject(new Error(`egress proxy: no answer to ${op.op} in ${WAIT_MS / 1000} s`));
+        o.onSilent?.(op.op);
+      }, WAIT_MS);
+    }).finally(() => clearTimeout(timer)); // else lr-run-flow lingers until it fires
+  };
 
   const close = () =>
     (closing ??= (async () => {
       child.stdin.end();
       let timer: NodeJS.Timeout | undefined;
-      await Promise.race([exit, new Promise((r) => (timer = setTimeout(r, 5000)))]);
+      await Promise.race([exit, new Promise((r) => (timer = setTimeout(r, WAIT_MS)))]);
       clearTimeout(timer); // else lr-run-flow lingers until it fires
       await run(docker, ['rm', '-f', hostName]).catch(() => {});
       await run(docker, ['network', 'rm', network]).catch(() => {});
