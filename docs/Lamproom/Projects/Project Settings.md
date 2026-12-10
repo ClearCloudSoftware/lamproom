@@ -48,11 +48,31 @@ Steps run without permission prompts by default, and that is allowed only inside
 | **Network hosts** the sandbox may reach beyond the AI service (npm, PyPI, crates.io) | The allowlist is *"the model endpoint and the package registries a build needs"* ([[Egress Allowlist]]), so it depends on the repo. | Project record, never the repo: a repo file that widens network access is a route out for its code. | Built, 2026-11-13. The repo analyst proposes the hosts after a clone; **Accept** adds them to the record's `networkHosts` (`PATCH /api/projects/:id`, host names only, at most 20). An OpenSandbox box's egress is the flow's own hosts plus these (`isolationFor` in `isolation.ts`). Docker boxes, the Normal default, take the same hosts through the run's egress proxy (built 2026-12-06, [[Docker Egress Proxy Handoff]]). |
 | **Resource limits** (memory, CPUs) | — | The repo's `.lamproom.yaml` | Built ([[Run Flow Reference#Project file]]). |
 | **Check command** | `projects.check_command` | The repo's `.lamproom.yaml` | Built. The repo analyst proposes it after a clone, and **Accept** writes it to `.lamproom.yaml` (`setCheckCommand`); the wizard doesn't ask for it ([[Project Check Command]]). |
+| **App check**: how to start the app, and which pages to fetch | — | The repo's `.lamproom.yaml` | Built, 2026-12-10: the `app:` key and the runner. A step to run it in a flow comes with the flow work. See [[#The app check]]. |
 | **Escalation**: Slack channel and minutes before a question goes there | The data model records a channel per question (`questions.slack_channel`), so a channel per project fits. PRD §10 fixes the wait at 5 minutes; elsewhere it's a setting. | Project record | Built, 2026-11-15. A question a run asks the page, unanswered for the project's minutes (resolved at each check, so a change applies to questions already waiting), is posted to its channel in Slack and can be answered there; the first answer, in Lamproom, Slack or the terminal, wins, and the message is repainted. The budget alert and cap are posted to the same channel once a month each. Without Slack connected (Settings → Connections → Escalation channels) each question is logged once and waits in Lamproom. See [[Slack Escalation Handoff]]. |
 | **Memory**: whether to remember facts about this codebase (the `project` scope) | *"Recall `user` into every run; `project` … per step"*. The adapter and endpoint stay app-wide. | Project record; the memories in the `memories` table of `<data>/lamproom.db`, never the repo or a run folder. | Built, 2026-11-15. After a run of the project ends done, lr-run-flow saves notes from its agent steps' summary and review artifacts (types named `summary` or `review`, alone or as a `_` part, like `review_notes`) and the choices a person made (`Q: … A: …`; typed answers are never kept) and the notes written at manual steps; before each agent attempt it recalls the notes sharing words with the step, as a 7th prompt part labelled background, at most 6,000 characters. Read at every recall and at the commit, so a change applies to a run already going. The project page's Memory card lists them, with **Forget** and **Forget all**, also while memory is off. Lamproom's own runs neither save nor recall ([[Project Memory Handoff]]). |
 | **Knowledge assets**: Serena, graphify, and when to rebuild (on push, daily, by hand) | No source; Alex's direction. Both are free: graphify's code map is parsed, with no AI calls (`graphify update`); its paid document extraction is not used. | Project record; the maps go in the repo's `.lamproom/knowledge/`, out of commits; the record keeps the last build's run and commit (`knowledgeBuild`). | Built, 2026-11-15. A build is a run of the project, one shell step (`startKnowledgeBuild` in `knowledge-run.ts`), so it runs in the project's sandbox: on this machine through `uvx` when Trusted, else in a box from the image, offline. It starts after a clone (before the repo analyst), from **Build**/**Rebuild** on the project page, and from the server's scheduler (`instrumentation.ts`, every 10 minutes): *on push* when the checked-out base branch has moved past the commit last mapped, *daily* a day after the last build. Agent steps in the repo's own folder get Serena as a read-only MCP server and a line pointing at graphify's report ([[Knowledge Assets Handoff]]). |
 | **Draft mode**: every AI step on OpenRouter's free router | A global setting (PRD §11.1). | Project record | Acted on since 2026-11-30: every AI step runs on OpenCode with OpenRouter's free router. |
 | **Base branch** | — | Not a setting | Follows GitHub's default branch. |
+
+## The app check
+
+A project can tell Lamproom how to start its app. Put an `app:` key in `.lamproom.yaml`:
+
+```yaml
+app:
+  command: pnpm dev --port $PORT
+  paths: ["/", "/about"]
+```
+
+- `command` starts the app. It must serve on `$PORT`: Lamproom picks a free port and sets `PORT` before it runs the command. Vite ignores `PORT`, so pass `--port $PORT` as above.
+- `paths` are the pages to fetch. They default to `["/"]`. Each starts with `/` (not `//`), and you can list up to 20.
+- The check waits up to 120 seconds for the app to answer, then fetches each page, with up to 60 seconds for each.
+- It fails when the app never answers or stops first, or when any page answers with status 400 or more. A redirect inside the app is followed, up to 5 times. A redirect to another site is reported and not followed.
+- It prints a table (path, status, milliseconds, page title) and the app's last 80 lines of output, then stops the app.
+- The check makes no request outside the app. It runs as the `command` does, so the command has the same power as `check_command`.
+
+A flow step that runs the check comes with the flow work. Until then you can run it by hand: `node packages/cli/src/app-check.ts '{"command":"pnpm dev --port $PORT","paths":["/"]}'`.
 
 ## App settings a project does not override
 

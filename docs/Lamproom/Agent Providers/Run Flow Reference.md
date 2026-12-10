@@ -124,6 +124,9 @@ A sandboxed run reads `.lamproom.yaml` in `--folder`, the repo it works in, as i
 
 ```yaml
 check_command: pnpm lint && pnpm test   # what a step with an empty shell: runs
+app:
+  command: pnpm dev --port $PORT        # starts the app; it must serve on $PORT
+  paths: [/, /about]                    # pages the app check fetches; default [/]
 sandbox:
   memory_mb: 4096   # every container (Docker) or the box (OpenSandbox); a whole number, 64 or more
   cpus: 2           # 1.5 is a CPU and a half
@@ -132,6 +135,7 @@ sandbox:
 | Key | Default | Meaning |
 |---|---|---|
 | `check_command` | none | The project's check: what a shell step whose `shell:` is empty runs (`shell:` or `shell: null`). A run with such a step in a folder whose file sets none is refused: `steps.check.shell: empty, so it runs the project's check_command, and <folder>/.lamproom.yaml sets none`. `--check` without `--folder` has no project, so it passes. The project page sets it (see [[Projects Index]]) |
+| `app.command`, `app.paths` | none; `paths` is `[/]` | What the app check starts and fetches: [[Project Settings#The app check|the app check]]. `command` is run with `sh -c` and must serve on `$PORT`. Each path starts with `/` (not `//`), at most 20 paths. A step to run it comes with the flow work |
 | `sandbox.memory_mb` | Docker: a quarter of what `docker info` reports, or no limit when it reports nothing. OpenSandbox: the SDK's 2 GiB | `--memory` on each Docker container, agents' and checks' alike; the box's `memory` under OpenSandbox |
 | `sandbox.cpus` | Docker: no limit. OpenSandbox: the SDK's 1 | `--cpus`; the box's `cpu` |
 

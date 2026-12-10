@@ -603,3 +603,25 @@ test('createProject: a new project with no overrides starts Trusted on Windows; 
   assert.deepEqual(make({}, 'win32').overrides, {});
   assert.deepEqual(make({ trust: 'normal' }, 'win32').overrides, { trust: 'normal' });
 });
+
+test('.lamproom.yaml app: command and paths, paths default to /, and a path that could leave the app is refused', () => {
+  const r = repo();
+  const file = (text: string) => writeFileSync(join(r, '.lamproom.yaml'), text);
+  file('app:\n  command: pnpm dev --port $PORT\n');
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {}, app: { command: 'pnpm dev --port $PORT', paths: ['/'] } } });
+  file('app:\n  command: node server.js\n  paths: [/, /about]\n');
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {}, app: { command: 'node server.js', paths: ['/', '/about'] } } });
+  const accepted = (text: string) => {
+    file(text);
+    return projectSettings(r).ok;
+  };
+  assert.equal(accepted('app:\n  command: x\n  paths: ["//evil.example"]\n'), false);
+  assert.equal(accepted('app:\n  command: x\n  paths: ["/\\\\evil.example"]\n'), false);
+  assert.equal(accepted('app:\n  command: x\n  paths: [about]\n'), false);
+  assert.equal(accepted('app:\n  command: x\n  paths: [http://evil.example/]\n'), false);
+  assert.equal(accepted(`app:\n  command: x\n  paths: [${Array.from({ length: 21 }, (_, i) => `/p${i}`).join(', ')}]\n`), false);
+  assert.equal(accepted(`app:\n  command: x\n  paths: [${Array.from({ length: 20 }, (_, i) => `/p${i}`).join(', ')}]\n`), true);
+  assert.equal(accepted('app:\n  command: ""\n'), false);
+  assert.equal(accepted(`app:\n  command: ${'x'.repeat(2001)}\n`), false);
+  assert.equal(accepted('app:\n  command: x\n  port: 3000\n'), false); // strict: no other key
+});

@@ -13,12 +13,27 @@ export const PROJECT_FILE = '.lamproom.yaml';
 
 /** What every container of a run may use: memory in MB, CPUs as a count (1.5 is a CPU and a half). */
 export interface Limits { memoryMb?: number; cpus?: number }
-/** `checkCommand`: what a shell step with an empty `shell:` runs, such as `pnpm lint && pnpm test`. */
-export interface ProjectSettings { limits: Limits; checkCommand?: string }
+/** What `app-check.ts` starts: `command` serves on `$PORT`, and `paths` are fetched once it answers. */
+export interface AppSettings { command: string; paths: string[] }
+/** `checkCommand`: what a shell step with an empty `shell:` runs, such as `pnpm lint && pnpm test`. `app`: what the app check runs. */
+export interface ProjectSettings { limits: Limits; checkCommand?: string; app?: AppSettings }
+
+const PATH_ERROR = 'a path on the app: starts with / (not // or a backslash), no control characters, at most 200 characters';
+const AppSchema = z
+  .object({
+    command: z.string().trim().min(1).max(2000),
+    paths: z
+      .array(z.string().max(200, { error: PATH_ERROR }).regex(/^\/(?![\/\\])[^\x00-\x1f\x7f\\]*$/, { error: PATH_ERROR }))
+      .min(1)
+      .max(20)
+      .default(['/']),
+  })
+  .strict();
 
 const Schema = z
   .object({
     check_command: z.string().trim().min(1).optional(),
+    app: AppSchema.optional(),
     sandbox: z.object({ memory_mb: z.number().int().min(64).optional(), cpus: z.number().positive().optional() }).strict().optional(),
   })
   .strict();
@@ -32,7 +47,7 @@ export function projectSettings(folder: string): { ok: true; settings: ProjectSe
   if (!r.success) return { ok: false, errors: r.error.issues.flatMap((i) => issueLines(i, read.raw)).map((l) => `${read.abs}: ${l}`) };
   const sb = r.data.sandbox ?? {};
   const limits = { ...(sb.memory_mb !== undefined && { memoryMb: sb.memory_mb }), ...(sb.cpus !== undefined && { cpus: sb.cpus }) };
-  return { ok: true, settings: { limits, ...(r.data.check_command && { checkCommand: r.data.check_command }) } };
+  return { ok: true, settings: { limits, ...(r.data.check_command && { checkCommand: r.data.check_command }), ...(r.data.app && { app: r.data.app }) } };
 }
 
 /** The folder's limits; none when it has no `.lamproom.yaml`. */
