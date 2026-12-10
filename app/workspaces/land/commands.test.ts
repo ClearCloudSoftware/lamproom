@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileCommand, prCommands, prTarget } from './commands.ts';
+import { deleteBranchCommand, fileCommand, prCommands, prTarget } from './commands.ts';
 import { withoutFiles } from './pr-consent.ts';
 
 const at = (root: string, on?: string) => ({ repo: { root, sub: '', base: 'main', head: 'abc1234' }, row: { id: 'a', path: `${root}/w`, branch: 'lr/task-a', ...(on && { on }) } });
@@ -25,6 +25,9 @@ test('the pull request preview names the base, and both bases for a stacked task
   const stacked = at('/r', 'lr/task-parent');
   assert.equal(prTarget(stacked), 'lr/task-parent while its pull request is open, otherwise main');
   assert.match(prCommands(stacked)[1], / --base <lr\/task-parent while its pull request is open, otherwise main> /);
+  // a ref name may hold $(…): inside the placeholder it is quoted too, since a shell expands a <word> before it fails
+  const evil = at('/r', 'lr/task-$(touch pwned)');
+  assert.match(prCommands(evil)[1], / --base <'lr\/task-\$\(touch pwned\)' while its pull request is open, otherwise main> /);
 });
 
 test('the .github/ refusal names its files once on the page: the sentence loses its list', () => {
@@ -34,4 +37,9 @@ test('the .github/ refusal names its files once on the page: the sentence loses 
   assert.equal(withoutFiles(`${error}, and 3 more`, files), `${error.slice(0, error.indexOf('allow it:') + 9)} the first 2 are listed below, and 3 more`);
   assert.equal(withoutFiles('no gh', undefined), 'no gh');
   assert.equal(withoutFiles('something else: x', ['y']), 'something else: x');
+});
+
+test('the command that deletes a kept branch names the repo, so it works from any folder, and quotes both', () => {
+  assert.equal(deleteBranchCommand('/r', 'lr/task-a'), 'git -C /r branch -D lr/task-a');
+  assert.equal(deleteBranchCommand('/my repo', "lr/task-it's"), String.raw`git -C '/my repo' branch -D 'lr/task-it'\''s'`);
 });

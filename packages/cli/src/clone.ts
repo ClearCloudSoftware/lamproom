@@ -45,8 +45,8 @@ export function recentParents(projects: Pick<Project, 'repoPath' | 'createdAt' |
 
 /** `parent`: the folder the clone goes inside, absolute or from `~/`; `makeDefault`: save it as the projects folder. */
 export interface CloneInput { repo: string; type: ProjectTypeId; parent: string; makeDefault: boolean; overrides: Overrides; limits: Limits }
-/** `lines`: git's output, a progress line replaced as it moves, then Lamproom's own `-- …` lines. */
-export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; notCommitted?: string; error?: string; projectFile?: 'new' | 'changed'; finishedAt?: number }
+/** `lines`: git's output, a progress line replaced as it moves, then Lamproom's own `-- …` lines. `followUp`: set at done when an analysis follows; it always ends with a `-- analysis …` line, which the wizard waits for. */
+export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; notCommitted?: string; error?: string; projectFile?: 'new' | 'changed'; finishedAt?: number; followUp?: true }
 
 // ponytail: jobs live in this process; a restart mid-clone loses the job (the wizard says so) and may leave a partial folder
 const jobs: Map<string, CloneJob> = ((globalThis as { __lrClones?: Map<string, CloneJob> }).__lrClones ??= new Map());
@@ -160,7 +160,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
       ...(notCommitted ? [`-- .lamproom.yaml is not committed: ${notCommitted}`] : []),
       ...(!limits ? [] : wrote ? [`-- wrote .lamproom.yaml: sandbox limits ${limits}`] : ['-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why']),
     );
-    end({ phase: 'done', project: p }); // the wizard stops here; the build and the analysis go on without it
+    end({ phase: 'done', project: p, ...(analyse && { followUp: true as const }) }); // the wizard stops here; the build and the analysis go on without it
     if (!analyse) return;
     const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${r.error.split('\n')[0]}`);
     // detached; the async wrapper turns a synchronous throw into a rejection, and the catch keeps any rejection from reaching the server

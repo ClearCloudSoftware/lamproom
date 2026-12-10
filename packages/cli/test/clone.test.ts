@@ -252,6 +252,11 @@ test('a clone is done once the project is registered; the repo analyst starts in
   const bad = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, boom, log)));
   assert.equal(bad.phase, 'done', bad.error);
   assert.equal(await analysisLine(bad), '-- analysis not started: serena fell over');
+  // every way the follow-up can end leaves a settling line, and the job says one is coming (the wizard holds Analyse on it)
+  for (const j of [ok, no, bad]) assert.deepEqual([j.followUp, j.lines.some((l) => l.startsWith('-- analysis ') || l.startsWith('-- knowledge build '))], [true, true]);
+  // a clone with no analyser has nothing to wait for
+  const bare = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a4' }), ghCloning('lamproom/a4', remote()), undefined, undefined, log)));
+  assert.deepEqual([bare.phase, bare.followUp], ['done', undefined]);
   // a clone that fails never starts it
   const calls: Project[] = [];
   const gone = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/gone2' }), fakeGh({ 'repo clone lamproom/gone2 *': 'echo "GraphQL: Could not resolve to a Repository" >&2; exit 1' }), undefined, async (p) => (calls.push(p), { ok: true as const, run: 'x' }))));

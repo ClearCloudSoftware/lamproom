@@ -206,3 +206,12 @@ export const nextAfterClone = (analyse: boolean): string =>
  * `startKnowledgeBuild` has recorded the build: until then an Analyse click would race the automatic analysis.
  */
 export const analysisSettled = (lines: string[]): boolean => lines.some((l) => /^-- (knowledge build|analysis) /.test(l));
+
+type Clone = { phase: string; lines: string[]; followUp?: true };
+/** A done clone with an analysis to follow that has not said anything yet: the log is still filling, and Analyse waits. */
+export const awaitingFollowUp = (j: Clone): boolean => j.phase === 'done' && !!j.followUp && !analysisSettled(j.lines);
+/**
+ * How soon the wizard reads the clone again: not once it failed, the server forgot it, or it is done with nothing more
+ * to say; a done clone keeps being read until its follow-up has written its first line (it always does: see `followUp`).
+ */
+export const clonePollMs = (j: Clone | undefined, lost: boolean): number | false => (lost || (j && (j.phase === 'failed' || (j.phase === 'done' && !awaitingFollowUp(j)))) ? false : 500);

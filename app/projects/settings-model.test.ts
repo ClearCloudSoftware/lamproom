@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { analysisPrice, analysisSettled, describe, draftFrom, nextAfterClone, newProjectDraft, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -122,4 +122,16 @@ test('the done card follows the wizard\'s analysis choice, and the Analyse butto
   assert.equal(analysisSettled(['-- project x registered', '-- knowledge build started: run r1']), true);
   assert.equal(analysisSettled(['-- knowledge build not started: no uvx']), true);
   assert.equal(analysisSettled(['-- analysis not started: unticked in the wizard']), true);
+});
+
+test('the wizard keeps reading a done clone until its follow-up has said something, and never for one that has none', () => {
+  const job = (phase: string, lines: string[], followUp?: true) => ({ phase, lines, ...(followUp && { followUp }) });
+  const quiet = job('done', ['-- project x registered'], true);
+  const said = job('done', ['-- project x registered', '-- knowledge build started: run r'], true);
+  assert.deepEqual([clonePollMs(quiet, false), clonePollMs(said, false)], [500, false]); // done without the line: keep polling; with it: stop
+  assert.equal(clonePollMs(job('done', ['-- project x registered']), false), false); // nothing follows a clone with no analyser: no hold, no polling
+  assert.equal(clonePollMs(job('failed', [], true), false), false);
+  assert.equal(clonePollMs(quiet, true), false); // the server forgot the job
+  assert.deepEqual([clonePollMs(job('cloning', []), false), clonePollMs(undefined, false)], [500, 500]);
+  assert.deepEqual([awaitingFollowUp(quiet), awaitingFollowUp(said), awaitingFollowUp(job('done', [])), awaitingFollowUp(job('cloning', [], true))], [true, false, false, false]);
 });

@@ -7,6 +7,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { cleanUp, cli, rememberedFolder, workspacesQuery } from './api.ts';
 import type { ActResult, WorkspaceRow, WorkspaceState } from './api.ts';
+import { deleteBranchCommand } from './land/commands.ts';
+import { shown } from '../../packages/cli/src/page-shared.ts';
 
 const NEEDS: ReadonlySet<WorkspaceState> = new Set(['dirty', 'unmerged', 'broken']);
 const SAYS: Record<WorkspaceState, (r: WorkspaceRow) => string> = {
@@ -50,7 +52,7 @@ export function Workspaces() {
     setConfirm(undefined);
     const cmd = cli.clean(folder, r.id, force);
     if (!res.ok) return setOutcome({ id: r.id, text: res.error, bad: true, cmd });
-    setOutcome({ id: r.id, bad: false, cmd, text: res.branchKept ? `removed ${r.id}; kept branch ${res.branchKept}: it has commits not merged into ${list.data?.repo.base}. Delete it with git branch -D ${res.branchKept}` : `removed ${r.id} and its branch` });
+    setOutcome({ id: r.id, bad: false, cmd, text: res.branchKept ? `removed ${r.id}; kept branch ${res.branchKept}: it has commits not merged into ${list.data?.repo.base}. Delete it with ${list.data ? deleteBranchCommand(list.data.repo.root, res.branchKept) : `git branch -D ${shown(res.branchKept)}`}` : `removed ${r.id} and its branch` });
     void refresh();
   }
   async function cleanMerged() {

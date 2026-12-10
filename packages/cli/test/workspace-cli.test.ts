@@ -266,6 +266,17 @@ test('diff names the command for a patch cut at 3000 lines', async (t) => {
   assert.equal(r.out.at(-1), `-- cut at 3000 lines; the rest: git -C ${s.root} diff main...lr/task-big -- 'my file.txt'`);
 });
 
+test('the command for a cut patch quotes a base branch with a character the shell expands', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  git(s.root, 'branch', '-m', 'main', 'rel-$x');
+  await s.make('big');
+  s.commit(s.at('big'), 'f.txt', Array.from({ length: 3500 }, (_, i) => `line ${i}`).join('\n') + '\n', 'big');
+  const r = await s.run('diff', 'big', '--patch');
+  assert.equal(r.code, 0, r.err.join('\n'));
+  assert.equal(r.out.at(-1), `-- cut at 3000 lines; the rest: git -C ${s.root} diff 'rel-$x'...lr/task-big -- f.txt`);
+});
+
 test('landMessage lists the commits oldest first', async (t) => {
   const s = setup();
   t.after(() => rmSync(s.base, { recursive: true, force: true }));

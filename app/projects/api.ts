@@ -13,6 +13,7 @@ import type { SocketState } from '../../packages/cli/src/slack.ts';
 import type { Memory } from '../../packages/cli/src/memory.ts';
 import type { ProviderModel } from '../../packages/core/src/ports/agent-provider.ts';
 import { ApiError, call } from '../flows/api.ts';
+import { clonePollMs } from './settings-model.ts';
 
 /**
  * Mirrors `JiraStatus` and `ImportRow` from `packages/cli/src/{jira,schema}.ts`.
@@ -154,12 +155,12 @@ export const targetQuery = (parent: string, name: string) =>
 export const startClone = (input: CloneInput & { analyse: boolean }) => call<CloneJob>('/api/projects/clone', { method: 'POST', body: JSON.stringify(input) });
 /** The server no longer knows the clone: it restarted. Any other error is passing, and polling goes on. */
 export const cloneLost = (e: Error | null) => e instanceof ApiError && e.status === 404;
-/** A clone as it goes, polled until it is done or failed, or the server has forgotten it. */
+/** A clone as it goes, polled until it has failed, the server has forgotten it, or it is done and its follow-up has said its first line. */
 export const cloneJobQuery = (id: string) =>
   queryOptions({
     queryKey: ['clone', id],
     queryFn: () => call<CloneJob>(`/api/projects/clone/${id}`),
-    refetchInterval: (q) => ((q.state.data && ['done', 'failed'].includes(q.state.data.phase)) || cloneLost(q.state.error) ? false : 500),
+    refetchInterval: (q) => clonePollMs(q.state.data, cloneLost(q.state.error)),
     retry: false,
   });
 

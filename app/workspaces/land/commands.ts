@@ -22,6 +22,9 @@ export const prCommands = (r: Where) => {
   const branch = shown(r.row.branch);
   return [
     `git -C ${shown(r.repo.root)} push --no-verify --no-recurse-submodules --force-with-lease --force-if-includes origin refs/heads/${branch}:refs/heads/${branch}`,
-    `gh pr create --repo <owner/repo> --base ${r.row.on ? `<${prTarget(r)}>` : shown(r.repo.base)} --head ${branch} --title <title> --body-file <body> --draft`,
+    `gh pr create --repo <owner/repo> --base ${r.row.on ? `<${shown(r.row.on)} while its pull request is open, otherwise ${shown(r.repo.base)}>` : shown(r.repo.base)} --head ${branch} --title <title> --body-file <body> --draft`,
   ];
 };
+
+/** The command that deletes a branch Clean up kept because it holds commits the base lacks; from any folder. */
+export const deleteBranchCommand = (root: string, branch: string) => `git -C ${shown(root)} branch -D ${shown(branch)}`;

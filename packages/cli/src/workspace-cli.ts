@@ -97,7 +97,7 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
       if (!v.patch || f.binary) continue;
       io.out(printable(f.patch)); // agent-written files: a control character in one must not reach the terminal raw
       const rows = f.patch.split('\n');
-      if (rows.length >= CUT && rows[CUT - 1] !== '') out(`-- cut at ${CUT} lines; the rest: git -C ${shown(repo.root)} ${v.commit === undefined ? `diff ${repo.base}...${branchOf(id)}` : `show ${shown(v.commit as string)}`} -- ${shown(f.path)}`);
+      if (rows.length >= CUT && rows[CUT - 1] !== '') out(`-- cut at ${CUT} lines; the rest: git -C ${shown(repo.root)} ${v.commit === undefined ? `diff ${shown(repo.base)}...${shown(branchOf(id))}` : `show ${shown(v.commit as string)}`} -- ${shown(f.path)}`);
     }
     return 0;
   }

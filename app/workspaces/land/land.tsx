@@ -11,7 +11,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { cleanUp, cli, diffQuery, dryRun, landBranch, reviewQuery, updateFromBase } from '../api.ts';
 import type { ActResult, Commit, DryRun, OpenedPr, Review, Strategy } from '../api.ts';
 import { Diff } from '../diff.tsx';
-import { fileCommand, prCommands } from './commands.ts';
+import { deleteBranchCommand, fileCommand, prCommands } from './commands.ts';
 import { PullRequest } from './pull-request.tsx';
 import { updateOffer } from './stack-update.ts';
 import { Loader } from '@/components/loader';
@@ -605,7 +605,7 @@ function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; 
                 <p className="ws-problem">
                   <b>
                     Kept branch {res.branchKept}: it has commits not merged into {r.repo.base}. The work survives there; a run with task id {r.row.id} picks it up again. Delete it
-                    with git branch -D {res.branchKept}
+                    with {deleteBranchCommand(r.repo.root, res.branchKept)}
                   </b>
                 </p>
               )}

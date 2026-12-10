@@ -865,7 +865,7 @@ pnpm lr-settings set '{\"maxRuns\":8}'
 
 Both rely on the Windows rule that a backslash before a quote is a quote in the text. On macOS the text this leaves, `{"maxRuns":8}`, was checked to parse as JSON and to save. These two forms have not been run on Windows. If one fails there, change the setting on the Settings page.
 
-The commands that suggest a next command quote a path with a space in single quotes, as a POSIX shell does. PowerShell and Git Bash accept that; cmd.exe doesn't, so there quote that path with double quotes yourself.
+The commands that suggest a next command quote a path with a space, and every Windows path (`C:\…`), in single quotes, as a POSIX shell does. PowerShell and Git Bash accept that; cmd.exe doesn't, so there quote the path with double quotes yourself. A name that holds a `'` is escaped the POSIX way, which PowerShell may not read as one word.
 
 ### lr-doctor
 
