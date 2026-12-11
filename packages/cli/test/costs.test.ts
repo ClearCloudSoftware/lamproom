@@ -125,7 +125,7 @@ test('burnOf: what the running agents spent in the last 10 minutes, per hour', (
   mkRun(runs, '2026-12-06T11-58-00-e', { ...going, steps: { plan: claude('opus') }, runs: [{ ...live(1, 'plan'), live: false, costUsd: 2 }] }); // waiting at a gate
   mkRun(runs, '2026-12-06T11-59-00-f', { ...going, steps: { '../../../../x': claude('sonnet') }, runs: [live(1, '../../../../x')] });
   const b = burnOf(runs, listRuns(runs), now);
-  assert.equal(b.usdPerHour.toFixed(2), '3.90'); // (0.90 - 0.30) x 6 + 0.05 x 6
+  assert.equal(b.usdPerHour.toFixed(2), '2.70'); // (0.60 - 0.20) x 6 + 0.05 x 6, at Sonnet 5.5's $2/$10
   assert.deepEqual([b.running, b.unpriced], [3, 1]); // A's plan, B and C; not the shell step, D, E or F
 });
 

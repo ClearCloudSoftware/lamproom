@@ -99,7 +99,7 @@ On 2026-12-09 you said "later" to these. Nothing to answer: each waits until you
 - **Artifacts page:** a diff when you compare two versions, a filter by type, and Mermaid diagrams ([[#Artifacts page]] items 2 to 4).
 - **Skills library:** install from a branch, tag or subfolder URL, and let one step use a second plugin ([[#Skills library]] items 2 and 5).
 - **Discard a run:** throw away one parked run by its id ([[#Run engine gaps]] item 11, [[#Skills library]] item 19).
-- **Prices** for more Claude models, and for the OpenCode models Lamproom can't price ([[#Cost page]] items 3, 5 and 10).
+- **Prices that keep themselves current,** for Claude and for the OpenCode models Lamproom can't price ([[#Cost page]] items 3 and 5). Claude's prices per model were added before the merge, because Docker spend now counts by them.
 - **A memory payoff meter:** does project memory actually help? ([[#Project memory]])
 - **Checking hand-offs for prompt injection** ([[#Run flow safety and leftovers]], the last row).
 - **A packaged desktop app** with Node built in, which also fixes the Windows `nvm` problem ([[#Smaller Windows gaps]]).
@@ -120,7 +120,7 @@ These need your money, your accounts or a Windows machine. Say yes and Claude ru
 
 ### Nothing to answer unless you disagree
 
-These calls are already made, and they stand unless you overturn one: the inbox calls 1 to 14 ([[#Inbox]]), the command-line decisions 1 to 13 and the 7 calls in [[#Kept in the app]], "no flow-level status is stored" ([[#Run flow engine]]), the 22 rulings in [[#Deferred fixes review]], and the 87 rulings in [[#Deferred answers review]].
+These calls are already made, and they stand unless you overturn one: the inbox calls 1 to 14 ([[#Inbox]]), the command-line decisions 1 to 13 and the 7 calls in [[#Kept in the app]], "no flow-level status is stored" ([[#Run flow engine]]), the 22 rulings in [[#Deferred fixes review]], and the 90 rulings in [[#Deferred answers review]].
 
 ## Run flow engine
 
@@ -615,21 +615,18 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Pat
 
 Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/specs/2026-12-06-costs-page-design.md`. Left open:
 
-3. **Claude's live price is a list price by family.** A Claude model outside `haiku`, `sonnet` and `opus` shows as without a live price, and the burn rate leaves it out. The Pricing Service design is the fix.
+3. **Claude's prices are a hand-kept list.** `CLAUDE_PRICES` (`packages/cli/src/live-cost.ts`) holds Anthropic's list prices of November 2026 for each Claude model it serves, by the model's whole id, cache reads included. The run page, the burn rate and the Docker proxy all price Claude from it. A new model or a price change needs an entry there. Until then, an id the list doesn't hold counts at the newest price of the family it names (`haiku`, `sonnet`, `opus`, `fable` or `mythos`). An id that names none has no price: no live estimate, and a Docker run refuses its calls. Some calls count low, and the CLI's own figure sets the step's cost right when it ends:
+   - A one-hour cache write costs twice the input price, but counts at the five-minute price, a quarter more than input. The meter reads only the total of cache writes.
+   - Haiku 5.5 costs five times more for a prompt over 100K tokens. The proxy prices each call at its own rate, but the run page and the burn rate price a step's running totals, so they always use the lower rate.
+   - Extras the token counts don't show: web search, which is billed per search; fast mode, which costs twice as much on Opus 5.5; and inference kept in the US.
+   - Retired and deprecated models that aren't listed, such as Opus 4.1 and Mythos Preview, count at their family's newest price.
+
+   The Pricing Service design is the fix.
 4. **Each poll reads every run folder**, plus the whole log of each live agent run, every 10 s. This is fine at hundreds of runs and logs of a few MB (Budget deferred findings). `/costs` also reads every run's `state.json` for its per-step days, as the cap does. If that gets slow, skip a run that started before the window and whose `state.json` was last written before it: every cost write rewrites that file, and `isDismissed` already relies on its mtime. Before building that, know the skip can be forged: a file's mtime is whatever `utimes` sets, so an agent that can write `state.json` can also backdate it, and `/costs` would then leave that run's spend out of the window. This is the same class as the unsigned `state.json` (an agent that can write the file can lower a cost anyway, item 8 below).
 5. **OpenCode's $0 for a model it can't price counts as free outside Docker**, in spend and in the burn rate. The run warns about it as it ends (`flow-exec.ts`). In a Docker run the proxy counts each call at the price saved when the model was approved, but the burn rate still reads the CLI's figure, so it stays $0 there. A rate table, or OpenRouter's own price list, would fix it.
 8. **From the final review (minors, left as they are):**
    - A `state.json` record without `id`, `step` or `attempt` adds its cost to the budget (`listRuns`) but not to `/costs` (`spendOf`). The engine never writes one, and an agent that can write the file can lower a cost anyway.
 9. **No test for a far-future or far-past `costAt`** (from `feature/deferred-answers`). A forged date isn't clamped, by ruling 11 in [[#Deferred answers review]].
-10. **One price per family, while a step runs and at the Docker proxy** (from the final review of `feature/deferred-answers`). Checked against Anthropic's list prices of November 2026:
-    - `CLAUDE_PRICES` (`packages/cli/src/live-cost.ts`) holds one price per family: `haiku` $1/$5, `sonnet` $3/$15 and `opus` $5/$25 per million tokens in and out, with cache reads at a tenth of the input price and cache writes a quarter more. A model whose name holds the family's word gets that price. These are the prices of Haiku 4.5, Sonnet 4.6, and Opus 4.6 to 5.
-    - Opus 4 and 4.1 cost more and would count low, but Anthropic retired both in 2026, so no step runs them now.
-    - The newest models cost less, so they count high: Opus 5.5 ($4/$20) by a quarter, Sonnet 5 and 5.5 ($2/$10) by half, and Haiku 5.5 ($0.10/$0.50 for prompts up to 100K tokens) up to ten times. Opus 5.5's and Sonnet 5.5's cache reads cost a twentieth of their input price, not a tenth. Fable and Mythos match no family (item 3).
-    - On a host, the table counts only while a step runs: on the run page until the CLI reports its own cost, and in the Costs page's burn rate. The step's cost is the CLI's own figure.
-    - In a Docker run, the proxy prices every Claude call from the same table. The flow's budget and the project's monthly cap read that meter while the step runs, and the step's cost is the larger of the CLI's figure and the meter's (`booked` in `packages/cli/src/flow-run.ts`). So a model the table prices low is set right when the step ends, but one it prices high stays high: in the budget, the cap, the run's total and the Costs page.
-    - The proxy refuses a call to a model the table can't price (`model … has no price`), so a Claude step on Fable or Mythos fails in a Docker box.
-
-    Prices per model are a feature you said later to ([[#Features you said later to]]).
 
 ## SDLC flow
 
@@ -938,6 +935,12 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 
 86. **A card's run has ended when it is done, failed, dismissed or its folder is gone; dismissed by the inbox's rule** (F2, F3): the `dismissed` file must be at least as new as `state.json`, so a resume makes the run live again, and a run with no `state.json` and no live host counts as failed. If wrong: the board and the runs page disagree on such a run ([[#Run engine gaps]] item 34).
 87. **Each land is recorded in git config, with `git merge-tree` as the fallback for lands made elsewhere** (F10): the record holds while the base keeps the land and the branch stays put. If wrong: a parent landed outside Lamproom and then changed on the base can block its child ([[#SDLC flow]] item 11).
+
+**Added before the merge: Claude's prices**
+
+88. **Claude is priced per model, by its whole id, at Anthropic's list prices of November 2026, cache reads included** (price fix): the Docker proxy's count now holds budgets and the monthly cap, so the family prices of the older models paused runs early and refused Fable and Mythos. If wrong: a model counts at the wrong price until its entry in `CLAUDE_PRICES` is fixed.
+89. **An id the list doesn't hold gets the newest price of the family it names** (price fix, after review): the CLI's alias, such as `opus`, runs the newest model, and a new point release such as a made-up `claude-opus-5-6` more likely costs what the newest does than what an older generation did. A first version matched by part of the id, so `opus-5` would have priced that point release as Opus 5, a quarter high and never corrected. If wrong: a newer model that costs more counts low until its step ends, when the CLI's own figure sets the cost right ([[#Cost page]] item 3).
+90. **Haiku 5.5's rate for a prompt over 100K tokens counts that prompt's cache reads and writes, and covers the whole call** (price fix). This follows Anthropic's long-context billing; the model notes say only "a prompt over 100K tokens". If wrong: the proxy prices a call near the line at the wrong rate.
 
 ### Checks no one has run
 

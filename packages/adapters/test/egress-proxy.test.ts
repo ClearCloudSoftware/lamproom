@@ -163,8 +163,8 @@ before(async () => {
         { port: routePorts.unset, upstream: 'https://unset.test', credential: 'NOT_SET_HERE', allow: ['POST /v1/messages'] },
         // As run-proxy.ts's Anthropic route.
         { port: routePorts.checked, upstream: 'https://checked.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] }, prices: { ids: { m: { in: 1, out: 2 } } } },
-        // As run-proxy.ts's Anthropic route, which prices by family.
-        { port: routePorts.claude, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold', 'POST /drop', 'POST /fail'], prices: { families: [['claude-sonnet', 3, 15], ['claude-hold', 1, 1]] } },
+        // As run-proxy.ts's Anthropic route (CLAUDE_PRICES), here priced by family only.
+        { port: routePorts.claude, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold', 'POST /drop', 'POST /fail'], prices: { families: [['claude-sonnet', { in: 3, out: 15 }], ['claude-hold', { in: 1, out: 1 }]] } },
       ],
       forwardHost: '127.0.0.1',
       forwards: [startForwardPort],
@@ -594,7 +594,7 @@ test('an unpriced route ignores tags: a tagged path is just a path that is not o
 async function ownProxy(events: ProxyEvent[]) {
   const port = await freePort();
   const p = await startProxy(
-    { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-s-', egress: [], routes: [{ port, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold'], prices: { families: [['claude-sonnet', 3, 15], ['claude-hold', 1, 1]] } }], forwardHost: '127.0.0.1', forwards: [] },
+    { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-s-', egress: [], routes: [{ port, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold'], prices: { families: [['claude-sonnet', { in: 3, out: 15 }], ['claude-hold', { in: 1, out: 1 }]] } }], forwardHost: '127.0.0.1', forwards: [] },
     ENV,
     (e) => events.push(e),
     { request: ((o: http.RequestOptions, cb?: (res: http.IncomingMessage) => void) => http.request({ ...o, hostname: '127.0.0.1', port: upstreamPort }, cb)) as unknown as typeof https.request },

@@ -626,7 +626,7 @@ const noImage = noDocker || (spawnSync('docker', ['image', 'inspect', 'lamproom:
 test("a shim in an agent box reaches the host broker over TCP, through its run's proxy and Lamproom code mounted at its host path", { skip: noImage }, async () => {
   const { events } = { events: { onQuestion() {}, onAnswer() {}, onWithdrawn() {}, onDone() {}, onInterrupt() {}, onParked() {}, onFailed() {} } };
   const broker = await startBroker({ token: 't0k' }, async () => ({ a: 'from the host' }), events);
-  const proxy = await openRunProxy({ image: 'lamproom:cli', packagesDir: LAMPROOM_CODE[0], egress: [], credentials: [], models: {}, claudePrices: [], forwards: [], onEvent: () => {} });
+  const proxy = await openRunProxy({ image: 'lamproom:cli', packagesDir: LAMPROOM_CODE[0], egress: [], credentials: [], models: {}, claudePrices: {}, forwards: [], onEvent: () => {} });
   try {
     const root = resolve(SHIM_ENTRY, '../../../..');
     const client = join(root, 'packages/ask-user/src/broker-client.ts');

@@ -134,7 +134,7 @@ after(() => {
 });
 
 async function open(extra: Partial<RunProxyOptions> = {}): Promise<RunProxy> {
-  const rp = await openRunProxy({ image: IMAGE, packagesDir: PACKAGES, egress: [], credentials: [], models: {}, claudePrices: [], forwards: [], onEvent: () => {}, ...extra });
+  const rp = await openRunProxy({ image: IMAGE, packagesDir: PACKAGES, egress: [], credentials: [], models: {}, claudePrices: {}, forwards: [], onEvent: () => {}, ...extra });
   ids.add(rp.id);
   return rp;
 }
@@ -309,7 +309,7 @@ test("a call through routesFor(run)'s prefix reaches the proxy under the key ope
   const saved = { ...process.env };
   Object.assign(process.env, { D6_LOG: join(dir, 'log'), D6_PRELOAD: join(dir, 'preload.mjs'), D6_UPSTREAM: String(await listen(upstream)), D6_ROUTE_PORT: String(routePort), CLAUDE_CODE_OAUTH_TOKEN: 'real-probe-value' });
   const events: ProxyEvent[] = [];
-  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: ['CLAUDE_CODE_OAUTH_TOKEN'], models: {}, claudePrices: [['claude-sonnet', 3, 15]], forwards: [], onEvent: (e) => events.push(e) });
+  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: ['CLAUDE_CODE_OAUTH_TOKEN'], models: {}, claudePrices: { families: [['claude-sonnet', { in: 3, out: 15 }]] }, forwards: [], onEvent: (e) => events.push(e) });
   t.after(async () => {
     await rp.close();
     upstream.close();
@@ -370,7 +370,7 @@ test("a proxy that is up but silent holds a call 5 s at most (spent, end, flush 
   const fake = join(dir, 'docker');
   writeFileSync(fake, SILENT_DOCKER, { mode: 0o755 });
   const silent: string[] = [];
-  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: [], models: {}, claudePrices: [], forwards: [], onEvent() {}, onSilent: (op) => silent.push(op) });
+  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: [], models: {}, claudePrices: {}, forwards: [], onEvent() {}, onSilent: (op) => silent.push(op) });
   t.after(async () => {
     await rp.close();
     rmSync(dir, { recursive: true, force: true });
@@ -457,7 +457,7 @@ test('onExit hears a proxy that stops on its own, and not the stop close() makes
 
 test('a killed lr-run-flow takes its proxy with it, and the next start prunes the network', { skip: noDocker }, async () => {
   const code = `import { openRunProxy } from ${JSON.stringify(RUN_PROXY)};
-const rp = await openRunProxy({ image: ${JSON.stringify(IMAGE)}, packagesDir: ${JSON.stringify(PACKAGES)}, egress: [], credentials: [], models: {}, claudePrices: [], forwards: [], onEvent() {} });
+const rp = await openRunProxy({ image: ${JSON.stringify(IMAGE)}, packagesDir: ${JSON.stringify(PACKAGES)}, egress: [], credentials: [], models: {}, claudePrices: {}, forwards: [], onEvent() {} });
 console.log(rp.id);
 setInterval(() => {}, 1e6);`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });

@@ -8,9 +8,14 @@
  * plain `.ts` syntax (no enums, no parameter properties), no `node:` imports.
  */
 
-/** USD per million tokens. */
-export type Price = { in: number; out: number };
-export type Prices = { ids?: Record<string, Price>; families?: [string, number, number][] };
+/**
+ * USD per million tokens. `cacheRead`: a cache read's share of `in`, 0.1 when absent; a cache write costs 1.25x `in`.
+ * `over`: the rates of a call whose prompt (its input, cache reads and cache writes) is longer than `over.prompt`
+ * tokens, for every token of that call.
+ */
+export type Price = { in: number; out: number; cacheRead?: number; over?: { prompt: number; in: number; out: number } };
+/** `ids`: whole model ids. `families`: for an id not listed, a part of it and its price; the first part it includes wins. */
+export type Prices = { ids?: Record<string, Price>; families?: [string, Price][] };
 export type Usage = { model?: string; input: number; output: number; cacheRead: number; cacheWrite: number };
 
 /**
@@ -23,17 +28,18 @@ export type Usage = { model?: string; input: number; output: number; cacheRead: 
 const MAX_LINE = 2 << 20;
 const MAX_MODEL = 200;
 
-/** An id matches exactly; a family matches when the model id includes it. An inherited name (`constructor`) is no id. */
+/** An id matches exactly; else the first family the model id includes. An inherited name (`constructor`) is no id. */
 export function priceOf(prices: Prices, model: string): Price | undefined {
   const { ids, families } = prices;
-  if (ids && Object.hasOwn(ids, model)) return { in: ids[model].in, out: ids[model].out };
-  for (const [family, inp, out] of families ?? []) if (family && model.includes(family)) return { in: inp, out };
+  if (ids && Object.hasOwn(ids, model)) return ids[model];
+  for (const [family, price] of families ?? []) if (family && model.includes(family)) return price;
   return undefined;
 }
 
-/** The same formula as `estimateUsd` in packages/cli/src/live-cost.ts: cache reads cost 0.1x, cache writes 1.25x. */
+/** One call's cost. `estimateUsd` in packages/cli/src/live-cost.ts prices a step's running totals with it. */
 export function usdOf(u: Usage, p: Price): number {
-  return ((u.input + u.cacheRead * 0.1 + u.cacheWrite * 1.25) * p.in + u.output * p.out) / 1e6;
+  const { in: inp, out } = p.over && u.input + u.cacheRead + u.cacheWrite > p.over.prompt ? p.over : p;
+  return ((u.input + u.cacheRead * (p.cacheRead ?? 0.1) + u.cacheWrite * 1.25) * inp + u.output * out) / 1e6;
 }
 
 const asObject = (v: unknown): Record<string, unknown> | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);

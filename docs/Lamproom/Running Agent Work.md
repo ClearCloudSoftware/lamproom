@@ -776,7 +776,7 @@ The **Cost** page (`/costs`, in the rail's All projects scope) shows what your r
 | Wasted | Spend on step runs the engine marked `wasted` ([[#Execution]], *Wasted spend*). Runs that **Fail the flow** stops aren't wasted. |
 | Burn rate | What the agent step runs going now spent in the last 10 minutes, per hour. |
 | Unpriced | A step run whose `costUsd` is `null`: a Claude run stopped before its result. It counts as $0, and the page says how many the window has. |
-| Without a live price | A live agent run with tokens but no price: a Claude model outside the `haiku`, `sonnet` and `opus` families. The burn rate leaves it out. |
+| Without a live price | A live agent run with tokens but no price: a Claude model whose id names none of `haiku`, `sonnet`, `opus`, `fable` and `mythos`. The burn rate leaves it out. |
 
 ### How it works
 
@@ -790,7 +790,7 @@ The **Cost** page (`/costs`, in the rail's All projects scope) shows what your r
   | `redone` | `wasted: true` with no `error`, or `error: 'superseded'` | A rework, an escalation or a **Retry this step** at a verdict gate discarded it; `superseded` is a run still going when the rework came. |
 
   A wasted step run that cost nothing (a shell step, or one that never launched) isn't listed.
-- **The burn rate** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run is live when its record says `live`, it isn't `queued`, and its run's host is alive (`running` or `waiting`). Shell steps aren't agents. A step run's cost at a moment is its last `usage` event's `costUsd` up to then, which OpenCode reports as it runs. Claude reports cost only with its result, so until then it is priced from tokens at list price by family (`packages/cli/src/live-cost.ts`, which the run page's footer uses too). Before any tokens, the cost is 0. A run waiting at a gate or a question adds nothing, so the rate falls to $0 when agents wait on you.
+- **The burn rate** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run is live when its record says `live`, it isn't `queued`, and its run's host is alive (`running` or `waiting`). Shell steps aren't agents. A step run's cost at a moment is its last `usage` event's `costUsd` up to then, which OpenCode reports as it runs. Claude reports cost only with its result, so until then it is priced from tokens at Anthropic's list price for its model (`packages/cli/src/live-cost.ts`, which the run page's footer and the Docker proxy use too). Before any tokens, the cost is 0. A run waiting at a gate or a question adds nothing, so the rate falls to $0 when agents wait on you.
 - **OpenCode's own figure is taken as given** outside Docker, including the $0 it reports for a model it can't price; the run warns about that as it ends. In a Docker run the proxy's count is used when it is higher, and it prices each call at the price saved when the model was approved, so that $0 no longer hides spend. The burn rate above still reads the CLI's live figures, not the proxy's. A Trusted run, an OpenSandbox run, Ollama and a box with a real key of its own are not counted by the proxy.
 - **Only the app's `runs/` folder is read.** A run you put elsewhere with `LAMPROOM_RUNS_DIR` isn't counted. In Windows `cmd.exe`, set it as `set "LAMPROOM_RUNS_DIR=D:\runs"`, so no space lands in the value.
 

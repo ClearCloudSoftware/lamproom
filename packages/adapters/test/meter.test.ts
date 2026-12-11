@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { priceOf, usageOf, usdOf } from '../src/exec/meter.ts';
+import { priceOf, usageOf, usdOf, type Price, type Prices } from '../src/exec/meter.ts';
 import { estimateUsd } from '../../cli/src/live-cost.ts';
 
 const sse = (...events: [string, unknown][]) => events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
 const anthropic = sse(
-  ['message_start', { type: 'message_start', message: { model: 'claude-sonnet-4-5', usage: { input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 400, output_tokens: 1 } } }],
+  ['message_start', { type: 'message_start', message: { model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 400, output_tokens: 1 } } }],
   ['content_block_delta', { type: 'content_block_delta', delta: { type: 'text_delta', text: 'hi' } }],
   ['message_delta', { type: 'message_delta', usage: { output_tokens: 150 } }],
   ['message_delta', { type: 'message_delta', usage: { output_tokens: 300 } }],
@@ -19,7 +19,7 @@ const readAll = (chunks: (Buffer | string)[]) => {
 const split = (s: string, n: number) => Array.from({ length: Math.ceil(s.length / n) }, (_, i) => s.slice(i * n, (i + 1) * n));
 
 test('an Anthropic stream split mid-line gives the right tokens and dollars', () => {
-  const want = { model: 'claude-sonnet-4-5', input: 1000, output: 300, cacheRead: 2000, cacheWrite: 400 };
+  const want = { model: 'claude-sonnet-4-6', input: 1000, output: 300, cacheRead: 2000, cacheWrite: 400 };
   for (const n of [1, 7, 50, anthropic.length]) assert.deepEqual(readAll(split(anthropic, n).map((c) => Buffer.from(c))), want, `chunks of ${n}`);
   const usd = usdOf(want, { in: 3, out: 15 });
   assert.equal(usd, ((1000 + 2000 * 0.1 + 400 * 1.25) * 3 + 300 * 15) / 1e6);
@@ -158,7 +158,7 @@ test('result can be read before the end and again after', () => {
 });
 
 test('priceOf matches an id exactly and a family by substring', () => {
-  const prices = { ids: { 'deepseek/x': { in: 1, out: 2 }, free: { in: 0, out: 0 } }, families: [['sonnet', 3, 15], ['opus', 5, 25]] as [string, number, number][] };
+  const prices: Prices = { ids: { 'deepseek/x': { in: 1, out: 2 }, free: { in: 0, out: 0 } }, families: [['sonnet', { in: 3, out: 15 }], ['opus', { in: 5, out: 25 }]] };
   assert.deepEqual(priceOf(prices, 'deepseek/x'), { in: 1, out: 2 });
   assert.deepEqual(priceOf(prices, 'free'), { in: 0, out: 0 });
   assert.equal(priceOf(prices, 'deepseek/x:extended'), undefined);
@@ -170,5 +170,23 @@ test('priceOf matches an id exactly and a family by substring', () => {
   // inherited names are not ids
   for (const m of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) assert.equal(priceOf(prices, m), undefined, m);
   // an empty family would match every model; it matches none
-  assert.equal(priceOf({ families: [['', 1, 1]] }, 'x'), undefined);
+  assert.equal(priceOf({ families: [['', { in: 1, out: 1 }]] }, 'x'), undefined);
+  // the first that matches wins, so a generation goes before its family
+  const generations: Prices = { families: [['opus-5-5', { in: 4, out: 20, cacheRead: 0.05 }], ['opus', { in: 5, out: 25 }]] };
+  assert.deepEqual(priceOf(generations, 'claude-opus-5-5'), { in: 4, out: 20, cacheRead: 0.05 });
+  assert.deepEqual(priceOf(generations, 'claude-opus-5'), { in: 5, out: 25 });
+  // an id keeps its whole price
+  const haiku: Price = { in: 0.1, out: 0.5, cacheRead: 0.1, over: { prompt: 100_000, in: 0.5, out: 2.5 } };
+  assert.deepEqual(priceOf({ ids: { 'claude-haiku-5-5': haiku } }, 'claude-haiku-5-5'), haiku);
+});
+
+test("usdOf: a model's own cache-read share, and a long prompt's dearer rate for the whole call", () => {
+  assert.equal(usdOf({ input: 0, output: 0, cacheRead: 1_000_000, cacheWrite: 0 }, { in: 4, out: 20, cacheRead: 0.05 }), 0.2);
+  const haiku: Price = { in: 0.1, out: 0.5, over: { prompt: 100_000, in: 0.5, out: 2.5 } };
+  // a prompt of 100K tokens, counting cache reads and writes, is still the low rate
+  const at = { input: 60_000, output: 1_000, cacheRead: 30_000, cacheWrite: 10_000 };
+  assert.equal(usdOf(at, haiku), ((60_000 + 30_000 * 0.1 + 10_000 * 1.25) * 0.1 + 1_000 * 0.5) / 1e6);
+  // one token more prices every token of the call at the high rate
+  const over = { ...at, input: 60_001 };
+  assert.equal(usdOf(over, haiku), ((60_001 + 30_000 * 0.1 + 10_000 * 1.25) * 0.5 + 1_000 * 2.5) / 1e6);
 });

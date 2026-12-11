@@ -152,7 +152,8 @@ After the tasks came a browser pass in four parts, six sweeps of the leftovers (
 - A step's cost is the higher of what the proxy counted and what its agent reported. The step's end line shows that figure.
 - This doesn't cover Trusted runs, OpenSandbox runs, Ollama, or a box with a real key of its own.
 - A boxed run refuses a model call whose model has no price, and names the model.
-- Claude models are priced by family (haiku, sonnet, opus), and OpenRouter models by the price saved when you approved them.
+- Claude models are priced at Anthropic's list price for each model, cache reads included: Opus 5.5 at $4 per million tokens in and $20 out, for example (call 88). A Claude model Lamproom doesn't list gets its family's newest price. OpenRouter models are priced at the price saved when you approved them.
+- A Claude step on Fable or Mythos runs in Docker; before the price fix, the proxy refused it.
 - An OpenCode step in Docker no longer warns that its model has no price, because the proxy prices it.
 - A run's boxes together can have at most 16 model calls going at once. The next one is told to retry.
 - Each step's calls carry that step's tag in their address, and `egress.jsonl` records their spend per step. A call with no valid tag is refused.
@@ -517,6 +518,14 @@ Two calls the list above missed, numbered after it so the numbers cited elsewher
 86. **A card's run counts as ended when it is done, failed, dismissed or its folder is gone; "dismissed" follows the inbox's rule** (F2, F3). A run is dismissed while its `dismissed` file is at least as new as its `state.json`, so a run resumed after a dismiss is live again, and its card stays in progress. A run that died before its first `state.json`, with no live host, counts as failed, so its card goes back to Ready for human; the runs page still shows it paused. The inbox already worked this way. If wrong: the board and the runs page disagree about such a run ([[Deferred Work#Run engine gaps]] item 34).
 87. **Lamproom records each land in git config, and finds a land made elsewhere with `git merge-tree`** (F10). A land writes `branch.lr/task-<id>.lamproomLanded`: the land's commit and the branch's tip. The stack's checks trust that record while the base still holds the land and the branch hasn't moved. Otherwise they merge the branch with the base in memory, which also finds a pull request merged on GitHub and pulled. The merge check alone would say "hasn't landed" once the base changed the same lines. If wrong: a parent landed outside Lamproom, whose lines the base then changed, can still block its child ([[Deferred Work#SDLC flow]] item 11).
 
+### Added before the merge: Claude's prices
+
+The final review left one load-bearing problem: Lamproom priced Claude by family, at the older models' rates. Since this branch, the Docker proxy's count holds a flow's budget and the project's cap, so Docker runs counted the newest models high: Opus 5.5 by a quarter, Sonnet 5.5 by half, and Haiku 5.5 up to ten times. That paused runs early, and the proxy refused Fable and Mythos outright. Fixed on 2026-12-11, at your request.
+
+88. **Claude is priced per model, by its whole id, at Anthropic's list prices of November 2026, cache reads included.** `CLAUDE_PRICES` (`packages/cli/src/live-cost.ts`) lists every model Anthropic serves: Fable and Mythos 5.2 at $8/$40 per million tokens in and out, 5.1 and 5 at $10/$50; Opus 5.5 at $4/$20, Opus 5 and 4.5 to 4.8 at $5/$25; Sonnet 5.5 and 5 at $2/$10, Sonnet 4.6 at $3/$15; Haiku 5.5 at $0.10/$0.50 and Haiku 4.5 at $1/$5. A cache read costs a tenth of the input price, except on Opus 5.5 and Sonnet 5.5 (a twentieth) and on Fable and Mythos 5.1 and 5.2 (a fortieth). The run page's estimate now calls the proxy's own lookup and formula, so the two can't drift apart. If wrong: a model counts at the wrong price until its entry is fixed.
+89. **An id the list doesn't hold gets the newest price of the family it names.** The CLI's alias, such as `opus`, runs the newest model of its family, so the run page prices it that way. In Docker the request names the full model id, so the proxy prices the model the CLI really runs. A model newer than the list, such as a made-up `claude-opus-5-6`, also gets its family's newest price: a new release more likely costs what the newest does than what an older generation did. The first version of this fix matched by part of the id, so it would have priced that release as Opus 5, a quarter high; the fresh review caught it. If wrong: a newer model that costs more counts low until its step ends, when the CLI's own figure sets the cost right ([[Deferred Work#Cost page]] item 3).
+90. **Haiku 5.5's rate for a prompt over 100K tokens ($0.50/$2.50) counts the prompt's cache reads and writes, and covers the whole call.** That is how Anthropic bills long prompts; the model notes say only "a prompt over 100K tokens". The proxy prices each call at its own rate. The run page and the burn rate see only a step's running totals, so they use the lower rate. If wrong: the proxy prices a call near the line at the wrong rate.
+
 ## How it was checked
 
 - **Every task:** tests written first and seen failing, then the four checks: `pnpm typecheck:packages`, `pnpm test:packages`, `pnpm test:app` and `pnpm lint`, plus the app's TypeScript check when app code changed.
@@ -539,6 +548,11 @@ Two calls the list above missed, numbered after it so the numbers cited elsewher
   - **Part 4** (the pages the sweeps fixed): 13 PASS, 0 FAIL, 0 NOT CHECKED. A pasted per-file command with `$(…)` in a file name made no `PWNED` file. The status page with git 2.30 warns, and doesn't count it as a problem that stops runs: PASS.
   - **Part 4b** checked S2d's three wizard and project page changes: all PASS.
 - **A slip in Part 4:** a script misread a wizard step and cloned a scratch repo into `~/Lamproom/projects/demo-wiz-a`, with the analysis ticked. The analyst was refused before it started (`CLAUDE_CODE_OAUTH_TOKEN is not set`), so no AI ran. The folder and the scratch project were removed. Alex's `flowboard-demo-app` and real data were untouched, no global git setting changed, and no model was called.
+- **The price fix, 2026-12-11** (calls 88 to 90):
+  - Written test first: a test pins every model id Anthropic serves, and each family's alias, to its list price. It was seen failing on the old table.
+  - A fresh review checked every price against Anthropic's model notes. It found no wrong price, but one Important problem: a future point release would have been priced as its older generation. That was fixed by listing whole ids (call 89). It also found four minors: a commit that failed a test on its own, stale doc lines, extras the token counts don't show, and an id's price losing its cache and long-prompt fields. All were fixed.
+  - A second review approved the fixes.
+  - **Counts after the price fix:** `pnpm test:packages` 1725 tests, 1717 pass, 0 fail, 8 skipped; `pnpm test:app` 176. `pnpm typecheck:packages`, `pnpm lint`, the app's TypeScript check and `pnpm build` pass. The build still prints the same 14 tracing warnings.
 - **Not run:** `pnpm test:live`, Windows, the desktop app's window and quit dialog, a real Jira comment, a real GitHub pull request, Jira sign-in on 5267, Slack, any real agent run, and the Costs page's spend by day with real spend (no run in the browser pass spent anything). The list is in [[Deferred Work#Deferred answers review]].
 
 ## Left for later
@@ -560,9 +574,9 @@ Entries of [[Deferred Work]] this branch added or rewrote:
 - [[Deferred Work#Run engine gaps]]: items 8 (rewritten) (C4) and 31 (added) (C2); item 30 (rewritten) and items 32 to 37 (added); item 34 took in a near-duplicate from SDLC flow (G1).
 - [[Deferred Work#Real runs]]: park and resume (rewritten) (C4); the Import markdown dialog (rewritten) (G1).
 - [[Deferred Work#Docker egress proxy leftovers]]: six entries (added) and the timeouts entry (rewritten) (D5 to D7, S1); the tunnel entry (rewritten) and minor findings (added) (G1).
-- [[Deferred Work#Cost page]]: items 4 and 5 (rewritten) (D1, D7); item 9 (added) (G1); item 10 (added) (final review).
+- [[Deferred Work#Cost page]]: items 4 and 5 (rewritten) (D1, D7); item 9 (added) (G1); item 10 (added) (final review), fixed and removed before the merge, with item 3 (rewritten) (price fix).
 - [[Deferred Work#SDLC flow]]: items 6 to 17 (rewritten, added) (F1 to F14); items 4, 15 and 17 (rewritten) and minor findings (added) (G1); item 11's last sentence (rewritten) (final review).
 - [[Deferred Work#Command line]]: decisions 1, 7, 9, 11 and 13 (rewritten); its known limits and [[Deferred Work#Known problems]] (rewritten, added) (E1 to E12, S2a); two of them (rewritten) and minor findings (added) (G1); `settings.json` has another writer (added) (final review).
 - [[Deferred Work#App pages]]: items 5 to 18 (added) (G1).
 - [[Deferred Work#Test suite]]: a new section (added) (G1).
-- [[Deferred Work#Deferred answers review]]: the rulings to review, the checks no one has run, and what is worth knowing (added) (G1). Checks 6 to 10 of [[Deferred Work#Deferred fixes review]], which came from this branch, moved there. Rulings 80 and 85, and check 5 (rewritten) (final review).
+- [[Deferred Work#Deferred answers review]]: the rulings to review, the checks no one has run, and what is worth knowing (added) (G1). Checks 6 to 10 of [[Deferred Work#Deferred fixes review]], which came from this branch, moved there. Rulings 80 and 85, and check 5 (rewritten) (final review). Rulings 88 to 90 (added) (price fix).

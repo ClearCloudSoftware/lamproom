@@ -6,6 +6,7 @@ Every call the build of `feature/deferred-answers` made without asking Alex, as 
 - Most lines here are about how the work was run: which review findings were fixed at once and which were left for later, the order of the work, and which model did what. None of those changes what Lamproom does.
 - Each line says what was decided, why, and what it costs if wrong. The names in parentheses (A1, C9, F13, S2b and the like) are the build plan's tasks and sweeps; the handoff's tables say what each one built.
 - The lines stand as they were written, so a later line can amend an earlier one. The two lines that start with "Correction" do that.
+- One line was overtaken after the log closed: the price problem it leaves "not fixed" (pointing at Cost item 10) was fixed before the merge, and that item is gone. See [[Deferred Answers Handoff#Added before the merge: Claude's prices]].
 
 ## The log
 

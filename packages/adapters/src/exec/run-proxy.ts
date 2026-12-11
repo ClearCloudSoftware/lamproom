@@ -11,7 +11,7 @@ import { CREDENTIALS } from './credentials.ts';
 import { COMPOSE_PROJECT_LABEL, DOCKER_HOST_NAME, SANDBOX_USER } from './docker.ts';
 import { tagOf } from './egress-proxy.ts';
 import type { ProxyConfig, ProxyEvent, Route } from './egress-proxy.ts';
-import type { Price } from './meter.ts';
+import type { Price, Prices } from './meter.ts';
 
 export const PROXY_PORTS = { connect: 3128, anthropic: 8081, openrouter: 8082, inbound: 9000 } as const;
 
@@ -33,8 +33,8 @@ export interface RunProxyOptions {
   credentials: string[];
   /** The OpenRouter ids the OpenRouter route allows, without "openrouter/", each with its price. */
   models: Record<string, Price>;
-  /** What the Anthropic route prices a Claude model by: `[family, input, output]`, a family matching a model id that includes it. Claude is priced by family, so a route refuses a family not listed. */
-  claudePrices: [string, number, number][];
+  /** What the Anthropic route prices a Claude model by (`CLAUDE_PRICES`): its whole id, else a family its id names. A route refuses a model neither prices. */
+  claudePrices: Prices;
   /** This machine's ports, open from the start (Ollama's). */
   forwards: number[];
   onEvent(e: ProxyEvent): void;
@@ -94,7 +94,7 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
     credential: c,
     allow: ROUTES[c].allow,
     ...(ROUTES[c].checksModels ? { models: Object.keys(o.models), prices: { ids: o.models } } : {}),
-    ...(ROUTES[c].claude ? { prices: { families: o.claudePrices } } : {}),
+    ...(ROUTES[c].claude ? { prices: o.claudePrices } : {}),
     ...(ROUTES[c].forbid && { forbid: ROUTES[c].forbid }),
   }));
   const config: ProxyConfig = {
