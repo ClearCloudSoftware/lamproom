@@ -44,6 +44,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Test suite]]
 - [[#Deferred fixes review]]
 - [[#Deferred answers review]]
+- [[#Batch 6 review]]
 
 ## Questions for Alex
 
@@ -184,7 +185,6 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 - **`clone.test.ts` waits a fixed 2300 ms** to show that a timer didn't fire. It passes, but costs time and leans on the machine's speed.
 - **An analyser that never returns keeps the wizard polling** every 500 ms while the wizard stays open. Finished clone jobs are dropped only when the next clone starts. Unlikely: the first line comes from `startKnowledgeBuild`'s own return.
 - **`refusalLine`'s edges** (`packages/cli/src/flow-start.ts`): an empty error gives an empty line, and a reason that itself starts with `-- ` would be taken for a progress line. Neither happens today. `\r\n` works but is untested.
-- **The wizard's Analyse placeholder stays greyed with no text** if `/api/projects` keeps failing (`app/projects/analysis.tsx`). It also repeats the button's markup.
 - **Saving a setting into a bare `.lamproom.yaml` moves a comment on its `---` line** above the marker. The comment and the YAML stay valid.
 
 ## Isolation enforcement
@@ -222,12 +222,6 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 - **An invalid `trust` or `budget` key in `settings.json` falls back to its default** (Normal, no cap), which quietly lowers protection. A key that guards something could refuse the run instead of falling back.
 - **Bad `agents` or `internal` values are replaced by the defaults without a warning.** `upgradeOld` turns a value that is not an object into the defaults first, so the "must be an object" branch in `packages/cli/src/app-settings.ts` is dead.
 - **Any settings key that falls back freezes two readers.** `budget()` in `packages/cli/src/flow-run.ts` keeps the last good value for the rest of the run, and `listAllAgentModels` (`packages/cli/src/agent-models.ts`) stops listing models, even when the key that fell back is not theirs. A key Lamproom does not know freezes neither.
-
-### Electron window
-
-- **`appUrl` is not origin-normalised.** With `LAMPROOM_PORT=80` the app's own links count as external.
-- **`will-redirect` is not guarded.** An own-origin route that redirects out, such as the Jira auth start, loads inside the window.
-- **`will-attach-webview` and `setPermissionCheckHandler` are not set.**
 
 ## Analysis agent
 
@@ -267,7 +261,6 @@ From [[Project Budget Handoff]]. Decision numbers refer to its *Decisions open t
 Minor problems the review found and that were left unfixed.
 
 - **Every check reads every run folder.** `listRuns` also checks each run's status (a second `state.json` read, `host.json`, a process probe), plus a `realpath` per run of the month, on every pass of `drive`'s loop. A Docker run adds a pass, and a `listRuns` for a capped project, for every priced model call. Fine at hundreds of runs; a lighter reader, or a cache by modification time, past that.
-- **The project page's run list and the sidebar's scope count a nested project's runs under the outer project.** `inProject` (defined in `app/projects/api.ts`, used in `app/projects/project.tsx` and `app/sidebar.tsx`) is a path-prefix test, so a project inside another's folder shows its runs in both lists, while the card counts each run once, by its innermost owner (`ownerOf` in `cli/src/projects.ts`). Filter by the owner the server reports, if nested projects become common.
 
 ## Project memory
 
@@ -316,8 +309,6 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 
 What `feature/deferred-answers` (2026-12-09) left for later in the desktop app: its quit dialog and its port, in `electron/main.js` and `electron/quit.js`, and the production build it runs on (`pnpm build`).
 
-- **A slow server skips the quit dialog.** Before it asks, the app reads the live runs from its server and gives up after 3 seconds (`liveRuns`). A server that hasn't answered by then counts as no runs going, so the app quits without asking, and the runs it started stop. A dialog that says the list couldn't be read would fix it.
-- **No test of `liveRuns` giving up.** The tests cover a server that throws, answers 500 or sends something else, not one that never answers.
 - **A busy port 5267 goes unnoticed** (from the final review of `feature/deferred-answers`). When another program holds 5267, the app starts on a free port instead (`pickPort` in `electron/main.js`), and nothing tells you. Slack's *Open in Lamproom* buttons and the budget alerts still link to the saved address, on 5267, where the app isn't. *Sign in with Atlassian* sends Atlassian the new port's sign-in address, which Lamproom's Atlassian app doesn't list, so the sign-in fails. And the pages' saved state, which the browser keeps per address, starts empty. A line in the window saying which port the app is on, or a refusal to start, would fix it.
 - **`pnpm build` warns that it traces the whole project** (from the final review of `feature/deferred-answers`). The build passes, but Turbopack prints 14 warnings, *Dynamic filesystem access causes tracing of the whole project*. Each is a file call or a spawn on a path the build can't work out:
   - in `packages/adapters/src/`: `exec/docker.ts:92`, `exec/run-proxy.ts:114`, and `workspace/worktree.ts:55`, `:68` and `:93`;
@@ -508,7 +499,6 @@ Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs
 2. **Compare has no diff.** Two runs' plans are read side by side, not diffed.
 3. **No type filter.**
 4. **Mermaid blocks show as code.** The docs page draws them; artifacts don't.
-6. **Nested projects on the project page.** Its run list and the rail's counts use `inProject`, a prefix test, so they include a nested project's runs; the Artifacts page uses `ownerOf` and doesn't.
 7. **The renderer leans on marked's internals.** `renderArtifact` resets marked 16.4.2's `escaped` flag on text tokens (`walkTokens`), because text after an inline `<pre>`, `<code>`, `<kbd>` or `<script>` comes out raw otherwise. A `marked` upgrade needs the spike again.
 8. **The kept copy is the run's last end, and only the artifacts.** A resume after **Clean up workspace** is refused (*folder not found*, `flow-run.ts`, the resume's first check on the pinned folder), so the kept copy is never needed for one. What is left is a run whose workspace stays but whose `.lamproom/<run>` folder was deleted by hand: its resume writes into a new, empty artifacts folder and doesn't copy the kept files back, so its earlier inputs show as missing. `.parked/` notes aren't copied, so a replay after a cleanup can't read them. While the live folder exists it wins, even if someone edited it by hand later. The copy has no size limit (`keepArtifacts`, `packages/cli/src/flow-logs.ts`).
 9. **A kept artifact can be written through a swapped `artifacts` folder.** `keepArtifacts` (`packages/cli/src/flow-logs.ts`) checks once, before it copies, that the run folder's `artifacts` is not a link, so a link swapped in for it during the copies is followed. No box sees the run folder, so only a process on this machine could swap it. Writing through a handle on the folder would close it.
@@ -529,10 +519,6 @@ Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/
 10. **Git's own ssh settings are overridden.** `GIT_SSH_COMMAND` is always set, to keep ssh from prompting, so git's `core.sshCommand` and `GIT_SSH` are overridden; a user's own `GIT_SSH_COMMAND` is kept, with `-o BatchMode=yes` appended. The user's `~/.ssh/config` still applies (`packages/cli/src/library-git.ts`).
 11. **`lr-doctor` doesn't see the library.** It builds its own rules without it, so it doesn't flag a step naming a plugin the library lacks (`packages/cli/src/doctor-needs.ts`).
 12. **Remove knows two run statuses.** It counts a run as unfinished unless it is `done` or `failed`. A future terminal status would block Remove until it is added (`packages/cli/src/library.ts`, `removePlugin`).
-13. **A pending confirm survives Cancel and Esc.** Its late `onOpenChange(false)` can close a dialog opened since (`app/library/install.tsx`).
-14. **"Select a plugin." shows for a moment after an install.** The detail pane has no selection until the list refetches (`app/library/install.tsx`, `library.tsx`).
-15. **Reopening the install dialog during its exit animation keeps the old state** (`app/library/install.tsx`).
-16. **The page borrows the runs screen's `rn-list` class for its layout** (`app/library/library.tsx`).
 17. **An unexpected error after the clone is answered `400`, not `500`** (`packages/cli/src/library.ts`).
 18. **A URL holding credentials is shown as is.** `https://user:token@…` is stored in the `plugins` row and printed on the page (`packages/cli/src/library.ts`, `app/library/library.tsx`).
 19. **A paused run blocks Remove until it ends.** A stopped, parked or crashed run can still be resumed onto the plugin's folder, so Remove waits for it (Alex's call, 2026-12-07). The app can't discard a run, so a run that will never be resumed has to be deleted from the runs folder by hand (`packages/cli/src/library.ts`, `removePlugin`).
@@ -561,13 +547,12 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
 21. **A retry prints "waits its turn" again for each of its runs**.
 23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
-24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
-25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
+24. **Restored text goes through the draft,** so its comments and layout may differ from the old version: Save lays the old version's values over the file as it is now. Keeping the old text as written needs a save that takes text, not a draft.
 26. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
 27. **Not checked on Windows:** the pid check, the stop and pause files, and the quit path in item 7. The test of two processes claiming the last slot at once (`cli/test/run-queue.test.ts`) has run on macOS only.
 28. **A Stop and a Pause in the same 400 ms poll turn a stopped manual step into an interrupted one.** `watchStop` (`cli/src/ask/page.ts`) handles `stops/<id>` then `pause` in one tick; the pause loop still finds the stopped manual run live and records it interrupted, so `--resume` asks it again instead of opening the *run failed* gate. Skip runs that have already ended in the pause loop.
 29. **`host.json` is now written by rename** (`publish` in `cli/src/pin.ts`). On Windows a rename refused by a handle opened without share-delete (an antivirus scan) throws inside `watchStop`'s unguarded interval and crashes the host; `save()` has the same exposure for `state.json`. Catch and retry the write, or guard the interval (see item 16).
-30. **Most of the new screens have not been seen in a browser.** The 2026-12-10 browser pass of `feature/deferred-answers` pressed **Pause** on the run page, and saw a manual step's repeated **Not done** flagged there. Not seen yet: **Stop this run**, **Resume**, the queued banner, the **Done** and **Not done** buttons themselves, **History** with **View** and **Restore**, the inspector's new groups and the **Runs at once** field. Check them against a copy of the data folder ([[Run Engine Gaps Handoff#Merging]]).
+30. **Some of the new screens have not been seen in a browser.** The 2026-12-10 browser pass of `feature/deferred-answers` pressed **Pause** on the run page, and saw a manual step's repeated **Not done** flagged there; Batch 6's pass (2026-12-14) pressed a manual step's **Done**, and saw the step inspector's groups (**Agent**, **Limits**, **Prompt** and the rest). Not seen yet: **Stop this run**, **Resume**, the queued banner, **Not done** pressed, **History** with **View** and **Restore**, and the **Runs at once** field. Check them against a copy of the data folder ([[Run Engine Gaps Handoff#Merging]]); the browser tool died before Batch 6 reached them.
 31. **A recipe that uses a library skill still fails its check when the database cannot open.** The check reads the skill from the database (`installedDir` in `cli/src/library.ts`) and nothing catches the error, so Save answers 500 for such a recipe, though one without a library skill saves with a warning. It needs a broken database and a library skill at once, and the draft stays in the editor.
 32. **No test that the file's record works while the designer's fails** (Save with a broken database).
 33. **The [[Run Engine Gaps Handoff]]'s test counts are from 2026-12-07.**
@@ -610,7 +595,7 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 Known limits, and the final review's minor findings, not fixed:
 
 - A dismissed paused run comes back if anything rewrites its `state.json` without resuming it.
-- An agent's question left unanswered for 20 minutes parks, and its run asks it again under a new ask id: its card moves down the queue as if newly asked, and an answer typed into it but not sent is lost (the page keeps what you type by card key).
+- An agent's question left unanswered for 20 minutes parks, and its run asks it again under a new ask id: its card moves down the queue as if newly asked, and an answer typed into it but not sent is lost (the page keeps what you type by card key). Batch 6 left it: keeping the card's place needs the time the question was first asked kept through the park (`Parked` in `packages/core/src/flow/engine.ts`, `execAi` in `flow-exec.ts`, `pageAnswerer` in `ask/page.ts`, `askPark` in `flow-run.ts`), and Batch 1 was changing those same paths. Do it once Batch 1 has merged: the re-ask then reuses the first ask's id and `at`.
 
 ## Docker egress proxy leftovers
 
@@ -678,10 +663,7 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 - **A stacked task's first pull request takes its parent's commit as its title,** and its description lists the parent's commits too, though it goes into the parent's branch (seen in the browser pass). Item 12 covers the base an open pull request keeps.
-- **The board's run line:** its tests don't cover starting, queued, paused, or done with no workspace; `app/projects/api.ts` copies the `RunStatus` union instead of importing the type; Play shows for queued, waiting and paused; and a refused Start doesn't refresh the project's task list.
 - **A push that times out stops git only,** so an ssh it started that ignores the signal can outlive it. The server isn't held up.
-- **The pull request form:** text typed before the review loads loses the review from the description; switching the radio away and back resets the edited text; and the `.github/` tick, like the app's other checkboxes, is a native one, not shadcn's.
-- **The default pull request description can pass 60,000 characters,** with 200 long commit subjects and a 50,000-character review. The page then says "description too long" and keeps the button off until you shorten it.
 - **A cosmetic nit** in `app/api/workspaces/[id]/route.ts`: the `;` sits inside the trailing comment. And the land test's clean-up would set `HOME` to "undefined" if `HOME` were ever unset.
 
 ## Command line
@@ -770,24 +752,14 @@ These are Claude's calls from the same review, open to Alex's review. None of th
 
 Problems in the app's pages, and the routes behind them, that no one feature owns, from the final review of `fix/deferred-batches-1-3`, its re-review and its browser checks (2026-12-09).
 
-1. **No request from a page has a time limit.** `call()` (`app/flows/api.ts`), which most pages' requests go through, and the settings, Jira and workspace pages' own `fetch` calls wait as long as the server takes. A server that never answers leaves the page waiting with no message, and an inbox card sent then stays away until the page reloads. Give `call()` a deadline (`AbortSignal.timeout`) and say that the server didn't answer.
-2. **At 1280 px the run log shows only its first tab.** With the runs list and the side panel open, the log's tab strip shrinks to about 55 px beside its filter chips and scrolls sideways, so only the first tab shows; at 1900 px all four show. The strip's styles (`.lg-tabs`, `app/flows/flows.css`) predate `fix/deferred-batches-1-3`. Let the tabs wrap, or keep the strip's width and let the chips give way.
-3. **An unreadable prompt file empties the flow library.** The library checks every flow, and a check reads each step's prompt file (`loadFlow`, `packages/cli/src/flow-config.ts`), so one prompt file Lamproom may not read fails the whole list: GET `/api/flows` answers a 500 with no body, the library says "GET /api/flows answered HTTP 500 with no reason", and its footer counts 0 flows. Opening that prompt fails the same way (GET `/api/prompts`, `readPrompt` in `packages/cli/src/flow-files.ts`). Both predate `fix/deferred-batches-1-3`. Wrap both routes in `withReason` (`app/api/flows/local.ts`) so a failure says why, and have the check count an unreadable prompt as a problem of its flow, as it does a missing one, instead of failing the list.
 4. **The run routes' error wrapper would also catch Next's own throws.** `withReason` (`app/api/flows/local.ts`) answers any error a run route throws as a 500 with its message, and that would include the errors Next throws to steer a request: `notFound()`, `redirect()`, and a build's prerender stopped at request data. None reaches it today: no wrapped route calls `notFound()` or `redirect()`, and `next build` runs none of them, as each takes a run's name or, like GET `/api/runs`, shares its file with a POST, which Next never prerenders. Its build log is clean (checked 2026-12-09). Before a wrapped route can meet one, call `unstable_rethrow(e)` first in the catch, imported in a way both runners accept: `next/navigation` doesn't load in the app's tests, which run in plain Node (`next` has no `exports` map), and `next/navigation.js` fails `next build` ("Could not parse module … app-router-context.js").
 5. **Builds on is slow with many workspaces.** The list behind it (`GET /api/workspaces?…&landed=1`) took 181 ms with one workspace and 2.4 to 3.4 s with nine, in the 2026-12-10 browser pass: the landed check costs about 0.3 s a workspace. Until it answers, the select reads "None: start from the base" with no other choice. Once, 2.5 s after a reload, the command still showed `<flow.yaml>`.
 6. **`GET /api/projects` gets slow as projects grow,** and the project page asks for it every 2 s during a knowledge build: 270 to 460 ms of the server's own time with 2 projects (once 565 ms), 570 to 630 ms with 3, and 850 to 1210 ms with 9.
-7. **A manual step's wait counts as agent time.** With sign-off waiting 4 min 17 s, the run page showed "agent time 4m 17s" and "waiting on you 0s". A gate's wait counts as waiting.
-8. **Escape on an in-progress card's sheet first closes a tooltip,** because the focus lands on a tooltip's button when the sheet opens.
-9. **A run with no review logs a red 404 in the console** when the Land page's pull request way looks for it (`/api/runs/<run>/artifact?type=review`). The page handles it; the line is noise.
-10. **After Clean up, the "What clean up does" list stays** next to "Removed the workspace of …". Older than `feature/deferred-answers`.
-11. **The sidebar can name another project than the page.** Reached by its address, demo-app's Land page showed "demo-normal" in the project switcher, and its Board, Runs and Workspaces entries pointed at demo-normal.
-12. **At 1400 px the board is cut off at the right edge.** The done column's source tag reads "Markd", and its "you, or a finished run … you closed" line is cut. Whether the board scrolls sideways wasn't checked.
-13. **The app-wide intros of four settings pages still speak of one project:** Memory ("this codebase", also in its summary line), Draft mode ("this project"), Budget ("the whole project") and Knowledge ("the repo"). Sandbox has an app-wide intro (`appIntro` in `SETTING_PAGES`, `app/projects/settings-model.ts`); these four need one too. The test that checks the app-wide intros covers only Sandbox.
 14. **The import dialogs say little about a running import.** They show one only after you press Import, Cancel keeps what you typed (markdown and JQL), and nothing says one import runs at a time. Ruled not a defect on `feature/deferred-answers`: the server refuses safely, and the toast says why.
-15. **New run's preview command puts the folder in bare** (`app/runs/new-run.tsx`), where the Land and Workspaces pages quote every path. A folder with a space breaks the pasted command.
 16. **Test gaps:** `withoutFiles`'s test sits in `commands.test.ts`, and the single-flight test covers the latch, not the Start button's wiring.
 17. **The wizard's Analyse waits out the whole knowledge build.** With the maps on, the done card's Analyse stays greyed until the build ends: 69 s for a small repo in the 2026-12-10 browser pass, where with no maps it could be pressed at 2.9 s. Beside it the card says only *after the knowledge build*, not that the build holds the project's folder, or how long it takes. The wait itself is meant: a click during the build would be refused by the folder lock (`building` in `app/projects/analysis.tsx`, older than `feature/deferred-answers`). The branch made it show by ending the wizard before the build (B3). No code change was made: a known problem for Alex.
 18. **After a second Jira start, nothing watches the import that was running.** If that import's process dies without failing it (a crash, or a kill), it reads as running, in the toast too, until the project's next Jira import start or a restart. A second markdown start watches it (`importEnded` in `packages/cli/src/storage.ts`) and fails it within seconds. The Jira route answers a running import before it claims one (`app/api/import/jira/route.ts`).
+19. **A card's run that ended done with no workspace says *run done: land it*** (found by Batch 6, 2026-12-14). `runLine` (`app/projects/board-model.ts`) links such a run to the run page, since there is no workspace to land, but keeps the words. A card's Start always makes a workspace, so only a run linked some other way meets it. Say *run done* there.
 
 ## Test suite
 
@@ -976,7 +948,6 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 3. **One Docker run each with Claude and with OpenCode,** to confirm both accept the step's tagged address (the tag is a path in the address the box gets), that a spent run's 402 stops the agent, and whether each retries the proxy's 429 `too many model calls at once`.
 4. **Inside a Docker box:** that `localhost` reaches the app over IPv4 and IPv6, and a real dev server's memory and process count within the box's limits. A real box did run the app step in the browser pass, with a small Node server.
 5. **The desktop app's quit dialog,** on macOS (Cmd+Q, the close button, Cancel; Cmd+Q twice shows one dialog; Cmd+Q while the server lists a run as `null`) and on Windows (the close button, Alt+F4, Cancel). Also a run started from a terminal with `pnpm lr-run-flow` while the app runs: alone, it brings no dialog; next to one of the app's runs, the dialog counts it as going on; and it is still running after the app quits. It was written from Electron's documented behaviour; the desktop app wasn't run.
-6. **A saved Slack address of `http://localhost:3000` or `http://127.0.0.1:3000`** reads as `http://127.0.0.1:5267` without rewriting `settings.json`; check the Slack page shows the new address.
 7. **Windows,** where nothing of this branch has run. [[#How to check a Windows fix]] says how.
    - That Windows reserves no port range holding 5267: `netsh interface ipv4 show excludedportrange protocol=tcp`.
    - The app check: Git's `sh` for the step, `taskkill` through MSYS `sh`, Ctrl+C, the base64url argument through MSYS, and the missing watchdog when the check is killed. Also a Trusted project's app step on the host.
@@ -1002,3 +973,38 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 - **Commit trailers name the model that wrote each commit,** Opus 5.5 or Sonnet 5.5.
 - **A slip in the browser pass:** a script cloned a scratch repo into `~/Lamproom/projects/demo-wiz-a`, with the analysis ticked. The analyst was refused before it started, nothing else was touched, and both were removed ([[Deferred Answers Handoff#How it was checked]]).
 - **The build's working folder** (its ledger, briefs and reports) is deleted after the final review. The rulings above are the complete list from that ledger, process rulings aside.
+
+## Batch 6 review
+
+What Alex should look at from `fix/deferred-b6-pages` (2026-12-14): the app pages and the desktop app. Remove an item once it is reviewed or done. Each call is explained in [[Batch 6 App Pages Handoff#Calls made without asking]].
+
+### Calls to review
+
+1. **Every page request gives up after 5 minutes** and names the request that didn't answer (`request` in `app/flows/api.ts`). Long enough for a slow clone or import step; the pages that poll start the next request anyway. If wrong: a request that may rightly take longer fails.
+2. **The pull request box can't be typed in while the run's review loads**, so the review can't overwrite what you typed. If wrong: a second or two of a box that refuses keys.
+3. **The board's run line has an icon per run status**: Play (starting, running), Clock (queued), Hand (waiting on you), Pause, GitMerge (done) and CircleAlert (failed, dismissed).
+4. **Board columns shrink to 176 px**, from 226 px, so six columns fit a 1280 px window beside the sidebar.
+5. **The app-wide budget, memory, knowledge and draft pages got intros of their own**, and the memory summary now reads *runs remember facts about their project's code*.
+6. **The designer keeps and shows a docker sandbox's `egress`**: it used to drop it on any edit (found by Batch 6). Env shows for docker only and Credentials for opensandbox only, as the loader allows.
+7. **A `sandbox:` that isn't a mapping is kept as written**, with a note in the designer, until you pick a runtime; the check names the problem.
+8. **The desktop app asks before quitting when it can't read its server's list of runs**, and says so, instead of quitting.
+9. **The desktop window allows clipboard writes for the app's own origin only**, and refuses `<webview>` and every other permission check.
+10. **A route answers `null` for a missing artifact when asked with `optional=1`**, so the Land page no longer logs a 404 for a run with no review.
+11. **Restore with an unsaved edit asks once.**
+12. **`inProject` is gone**: the board, the project page and the sidebar count a run under the project the server says owns it (the innermost one).
+13. **A long task key wraps on its card** instead of overflowing (found during the browser pass).
+14. **Batch 6's item 18 (a re-asked parked question keeps its card) was left**, since its fix runs through the park path Batch 1 was changing ([[#Inbox]]).
+
+### Checks no one has run
+
+1. **The Electron window and quit dialog in the real desktop app**: the redirect guard, the webview refusal, the clipboard permission, and the dialog for an unread list. Only the unit tests ran.
+2. **A refused Start refreshing the board** (item 16): the browser pass couldn't get a Start refused, since a backlog card starts too.
+3. **The library's Install dialog** (item 13): opening it again while it closes, and a slow install. Not reached: the browser tool died.
+4. **The wizard's Analyse placeholder** (item 12) while `/api/projects` fails.
+5. **The app-wide settings intros** (item 10) and **History's View and Restore** (items 14, 21) in a browser: the browser tool died before them; [[#Run engine gaps]] item 30 lists the rest of the run screens.
+6. **The PR form with a long review loading slowly.** The scratch run had no review, so the read-only box was never seen.
+
+### Worth knowing
+
+- **Checked in a browser on 2026-12-14** against a scratch data folder: the run log's tabs at 1280 px, a manual step's wait, Escape on an in-progress card, the board's icons and columns, the Land page with no 404 and its clean-up text, the sidebar on a workspace page, New run's quoted command, an unreadable prompt in the flow library, and clearing a typed model on a step and on the flow's defaults. That last check found a bug, fixed before commit. A saved Slack address of `localhost:3000` reads as `127.0.0.1:5267` (checked through the Slack page's route, not the page).
+- **Two package tests failed once under the load of parallel suites** and passed alone: *an app that never answers fails after the wait* and *a parked step's work is left in the worktree too*.
