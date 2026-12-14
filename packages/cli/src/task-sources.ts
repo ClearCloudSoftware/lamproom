@@ -4,7 +4,7 @@ import type { LamproomDb } from './db.ts';
 import { taskSourcesTable as T } from './schema.ts';
 import type { Every, TaskSource } from './task-source-rules.ts';
 
-export { EVERY, type Every, type TaskSource } from './task-source-rules.ts';
+export { describeChoice, EVERY, type Every, type TaskChoice, TaskChoiceSchema, type TaskSource } from './task-source-rules.ts';
 
 export function setTaskSource(db: LamproomDb, projectId: string, s: TaskSource, now: Date): void {
   const row = {
