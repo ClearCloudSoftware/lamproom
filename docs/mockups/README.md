@@ -159,9 +159,9 @@ browser, or run `python3 -m http.server` in this folder.
     settings → Connections → Task providers can be picked: Jira when it is connected; a Markdown backlog
     always, since it is a file in the repo. A provider that is not set up stays in the list, hatched and
     marked *not set up*, with *Open Jira settings ↗* and *Check again*; the unbuilt ones (GitHub Issues,
-    Linear, Webhook) sit on one *coming soon* line. *No task source* means tasks made by hand. Picking Jira
+    Linear, Webhook) sit on one *coming soon* line. *Define the task source later* starts with tasks made by hand. Picking Jira
     asks for the Jira project (the one whose name matches the repo is first) and a JQL filter, shows how
-    many issues match, and offers to import them right after the clone; Markdown asks for the backlog file: the
+    many issues match, and syncs them automatically (every 15 min, hour or day, first sync right after the clone) or by hand; Markdown asks for the backlog file: the
     path starts as `BACKLOG.md`, and the repo's markdown files (listed through GitHub before the clone)
     can be picked instead, each with how many tasks the parser finds in it, or *prose: agent* when only
     the importer agent can read it. A path not on the base branch blocks Continue, as there is nothing to import. Or the file is *on this machine*: a
@@ -171,7 +171,7 @@ browser, or run `python3 -m http.server` in this folder.
     no longer reads. The note belongs to the project, not the wizard: it is raised when the import
     finishes, which is before the knowledge maps are built, so it reaches the project's card and the
     Inbox even when the dialog was closed during the clone. *I've deleted it* dismisses it everywhere.
-    `?task=done` opens on the finished clone; `?task=closed` closes the dialog mid-clone. The source can be switched later on the project page (start from a backlog file, move to Jira). Review, the clone log and the projects list show the source.
+    `?task=done` opens on the finished clone; `?task=closed` closes the dialog mid-clone. Switching source, importing again or importing from another source happens later in the project's settings → Task source (start from a backlog file, move to Jira); tasks already on the board stay until the user deletes them. Review, the clone log and the projects list show the source.
     The mockup bar disconnects Jira in app settings, so a project already set to Jira marks the Tasks step;
     `?jira=off` opens with Jira not set up; `?task=markdown` opens on the Markdown option, `?task=local` with a file on this machine chosen.
   - **[`new-project-page.html`](./new-project-page.html)**: one page where each

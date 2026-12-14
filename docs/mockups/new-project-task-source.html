@@ -60,6 +60,7 @@ input[aria-invalid="true"]{border-color:var(--fail)}
 .ibx b{color:var(--wait)}
 .ibxp{position:absolute;right:0;top:calc(100% + 6px);z-index:5;width:min(440px,90vw);background:var(--surface);border:1px solid var(--line-2);padding:10px;display:grid;gap:8px}
 .ibxp .mdnote{margin:0}
+.ibxp[hidden]{display:none}
 .bcard.new{border-color:var(--run);box-shadow:inset 3px 0 0 var(--run)}
 
 /* the dialog */
@@ -446,7 +447,7 @@ const JIRA = {
 const TASK_SOURCES = [
   { id: 'jira', name: 'Jira', text: 'A Jira project’s issues, as tasks on the board.' },
   { id: 'markdown', name: 'Markdown backlog', text: 'A backlog file, in this repository or on this machine. Importing again updates the tasks instead of adding copies.' },
-  { id: 'none', name: 'No task source', text: 'You make every task by hand on the board.' },
+  { id: 'none', name: 'Define the task source later', text: 'Start with tasks you make by hand on the board; pick a source in the project’s settings when you are ready.' },
   { id: 'github', name: 'GitHub Issues', soon: true },
   { id: 'linear', name: 'Linear', soon: true },
   { id: 'webhook', name: 'Webhook', soon: true },
@@ -456,10 +457,12 @@ const ready = (id) => id !== 'jira' || JIRA.state === 'connected';
 const jiraProject = () => JIRA.projects.find((p) => p.key === st.jira.key);
 /* The Jira project whose name matches the repository's, offered first. */
 const jiraGuess = () => JIRA.projects.find((p) => slugify(p.name) === slugify(repo()?.name ?? ''));
+const EVERY = { '15m': 'every 15 min', '1h': 'every hour', '1d': 'once a day' };
+const syncText = () => (st.jira.sync === 'auto' ? `synced ${EVERY[st.jira.every]}` : 'synced by hand');
 const defaultJql = (key) => `project = ${key} AND statusCategory != Done`;
 /*
  * A file on this machine is read once, when you pick it: its text is what gets imported. Lamproom keeps no link to
- * it, so changes to it reach the board only when you reimport it from the board.
+ * it: to bring changes in, you import it again from the project's settings → Task source.
  */
 const local = () => st.md.where === 'local';
 /* What the parser makes of a file: `##` headings (else `###`), else top-level list items; nothing → the agent's. */
@@ -500,11 +503,11 @@ function taskSummary(short) {
   if (st.task === 'jira') {
     const p = jiraProject();
     if (!p) return 'Jira';
-    return short ? `Jira · ${p.key}` : `Jira · ${p.key} ${p.name} · ${st.jira.jql}`;
+    return short ? `Jira · ${p.key}` : `Jira · ${p.key} ${p.name} · ${st.jira.jql} · ${syncText()}`;
   }
   if (st.task === 'markdown' && local()) return short ? (st.md.file?.name ?? 'a file') : `Markdown file · ${st.md.file?.name} from this machine · imported once`;
   if (st.task === 'markdown') return short ? st.md.path : `Markdown backlog · ${st.md.path} on ${repo().branch} · imported once`;
-  return short ? 'by hand' : 'none: tasks are made by hand';
+  return short ? 'later' : 'defined later, in the project’s settings; tasks by hand until then';
 }
 /* How many issues the query matches, as Jira would answer it. Your own query is checked, after a pause. */
 function jiraCount() {
@@ -558,7 +561,7 @@ const ON_LIMIT = { pause: 'pause new runs', ask: 'ask me first' };
 const st = {
   account: 'alex', switching: false, orgHelp: false,
   step: 3, reached: 3, type: 'software', source: 'github', gh: 'connected', owner: 'clearcloud-labs', q: '', repo: 'clearcloud-labs/ingest-pipeline',
-  task: 'jira', jira: { key: 'ING', jql: 'project = ING AND statusCategory != Done', check: 'ok', importNow: true }, md: { where: 'repo', path: 'BACKLOG.md', file: null },
+  task: 'jira', jira: { key: 'ING', jql: 'project = ING AND statusCategory != Done', check: 'ok', importNow: true, sync: 'auto', every: '15m' }, md: { where: 'repo', path: 'BACKLOG.md', file: null },
   sub: 3, adv: false, dest: 'default', custom: '~/work/clearcloud', makeDefault: false, clone: null, accepted: {},
   ov: { trust: false, budget: true, escalation: false, memory: false, knowledge: false, draft: false },
   v: { trust: 'normal', cap: '150', alertAt: '80', onLimit: 'pause', channel: '#lamproom', nudge: '5', memory: false, knowledge: { serena: true, graphify: true, rebuild: 'push' }, draft: false, memMb: '', cpus: '' },
@@ -708,10 +711,10 @@ const VIEWS = [
     foot: () => `${back()}<span class="hint">${st.repo ? `${st.repo} · default branch ${repo().branch}` : 'no repository picked'}</span><span class="sp"></span>${next()}`,
   },
   {
-    head: () => `<span class="lbl">step 4 of 6</span><h2>Where do this project’s tasks come from?</h2><p>One task source per project. Only the ones set up in app settings can be picked; tasks you make by hand on the board are always possible too.</p>`,
+    head: () => `<span class="lbl">step 4 of 6</span><h2>Where do this project’s tasks come from?</h2><p>Pick one to start with. Only the ones set up in app settings can be picked. Later, the project’s settings → Task source imports again or from another source; tasks already on the board stay until you delete them.</p>`,
     body: () => tasksView(),
     foot: () => {
-      const hint = st.task === 'markdown' && !tasksOk() ? (local() ? 'choose a file' : 'pick a file that is in the repo') : st.task && !ready(st.task) ? 'Jira is not connected any more' : st.task === 'jira' && st.jira.check === 'checking' ? 'asking Jira…' : !st.task ? 'pick one' : 'you can switch later on the project page, say from a backlog file to Jira';
+      const hint = st.task === 'markdown' && !tasksOk() ? (local() ? 'choose a file' : 'pick a file that is in the repo') : st.task && !ready(st.task) ? 'Jira is not connected any more' : st.task === 'jira' && st.jira.check === 'checking' ? 'asking Jira…' : !st.task ? 'pick one' : 'switch or import again later in the project’s settings → Task source';
       return `${back()}<span class="hint" ${st.task && !ready(st.task) ? 'style="color:var(--wait)"' : ''}>${hint}</span><span class="sp"></span>${next()}`;
     },
   },
@@ -738,6 +741,7 @@ const VIEWS = [
 ];
 
 const RADIO = '<span class="radio" aria-hidden="true"></span>';
+const seg2 = (key, val, opts) => `<div class="seg2" role="radiogroup">${Object.entries(opts).map(([v, l]) => `<button role="radio" data-${key}="${v}" aria-pressed="${val === v}" aria-checked="${val === v}">${l}</button>`).join('')}</div>`;
 function tasksView() {
   const row = (t) => {
     const on = st.task === t.id;
@@ -772,7 +776,11 @@ function cfg(id) {
       <div class="row"><span class="lbl">which issues · JQL</span>
         <input class="jql" id="jql" value="${esc(st.jira.jql)}" spellcheck="false" aria-label="JQL query" ${st.jira.check === 'bad' ? 'aria-invalid="true"' : ''}>
         <span class="count">${count}</span></div>
-      <label class="sw"><input type="checkbox" data-importnow ${st.jira.importNow ? 'checked' : ''}>import them right after the clone; after that, you sync from the board</label>
+      <div class="row"><span class="lbl">sync</span>
+        <div class="srow" style="align-items:center">${seg2('jsync', st.jira.sync, { auto: 'automatically', manual: 'by hand' })}${st.jira.sync === 'auto' ? seg2('jevery', st.jira.every, EVERY) : ''}</div>
+        ${st.jira.sync === 'auto'
+          ? `<span class="tnote">The first sync runs right after the clone. Each sync brings in new issues and updates changed ones; tasks are never deleted because an issue left the query.</span>`
+          : `<label class="sw"><input type="checkbox" data-importnow ${st.jira.importNow ? 'checked' : ''}>import them right after the clone; after that, sync from the board</label>`}</div>
       <p class="tnote">Jira statuses are matched to the board’s by name; the project’s Types page flags the ones Jira is missing.</p></div>`;
   }
   if (id === 'markdown') {
@@ -785,7 +793,7 @@ function cfg(id) {
           <input type="file" id="mdlocal" accept=".md,.markdown,text/markdown" hidden>
           ${f ? `<span><b>${esc(f.name)}</b> <span class="count">· ${f.kb} KB</span></span>` : '<span class="count">any .md file: a plan, an export, notes</span>'}</div>
         ${f ? `<span class="count">${f.tasks ? `<b>${f.tasks} tasks</b>: ${f.titles.map(esc).join(' · ')}${f.tasks > 3 ? ' …' : ''}` : '<b>no headings or lists the parser reads</b> · the importer agent reads it, a few cents on haiku'}</span>` : ''}</div>
-      <p class="tnote">Imported once, right after the clone, and never synced. Once it is imported, delete the file yourself: from then on the board is the only list of tasks.</p></div>`;
+      <p class="tnote">Imported once, right after the clone, and never synced. Once it is imported, delete the file yourself: from then on the board is the only list of tasks. To import again, or from another file, use the project’s settings → Task source.</p></div>`;
     }
     const bad = mdProblem();
     const files = mdFiles();
@@ -799,7 +807,7 @@ function cfg(id) {
         <div class="jps mdfiles" role="radiogroup" aria-label="Markdown files in the repository">${files.map(([f, n, when]) =>
           `<button class="jp" role="radio" data-md="${esc(f)}" aria-checked="${st.md.path.trim() === f}"><b>${f.includes('/') ? `<span class="dir">${esc(f.slice(0, f.lastIndexOf('/') + 1))}</span>` : ''}${esc(f.slice(f.lastIndexOf('/') + 1))}</b><small>${n ? `${n} tasks` : 'prose: agent'}</small><small>${when}</small></button>`).join('')}</div></div>`
         : `<p class="tnote">${esc(repo().name)} has no markdown files on ${repo().branch} yet.</p>`}
-      <p class="tnote">Each <code>##</code> heading or list item becomes a task; <code>{#id .story parent=…}</code> after it sets its key, type and parent. Imported once, right after the clone, and never synced. Once it is imported, delete the file yourself: from then on the board is the only list of tasks.</p></div>`;
+      <p class="tnote">Each <code>##</code> heading or list item becomes a task; <code>{#id .story parent=…}</code> after it sets its key, type and parent. Imported once, right after the clone, and never synced. Once it is imported, delete the file yourself: from then on the board is the only list of tasks. To import again, or from another file, use the project’s settings → Task source.</p></div>`;
   }
   return '';
 }
@@ -1001,9 +1009,9 @@ function register() {
 
 /* The first import, when there is one to run. */
 function importLines() {
-  if (st.task === 'jira' && st.jira.importNow) {
+  if (st.task === 'jira' && (st.jira.sync === 'auto' || st.jira.importNow)) {
     const c = jiraCount();
-    return [`<span class="fb">-- import: ${c.n} issues from Jira ${st.jira.key} → the board${c.kinds ? ` (${c.kinds})` : ''}</span>`];
+    return [`<span class="fb">-- import: ${c.n} issues from Jira ${st.jira.key} → the board${c.kinds ? ` (${c.kinds})` : ''}; ${syncText()}</span>`];
   }
   if (st.task === 'markdown' && local()) {
     const f = st.md.file;
@@ -1016,10 +1024,10 @@ function importLines() {
   return [];
 }
 const taskDone = () => {
-  if (st.task === 'jira') return st.jira.importNow ? `${jiraCount().n} imported from Jira ${st.jira.key}` : `Jira ${st.jira.key}, nothing imported yet: sync from the board`;
+  if (st.task === 'jira') return st.jira.sync === 'auto' || st.jira.importNow ? `${jiraCount().n} imported from Jira ${st.jira.key}, ${syncText()}` : `Jira ${st.jira.key}, nothing imported yet: sync from the board`;
   if (st.task === 'markdown' && local()) return `${st.md.file.tasks || 9} imported from ${st.md.file.name}`;
   if (st.task === 'markdown') return `${mdTasks() || 9} imported from ${st.md.path}`;
-  return 'none: make them by hand on the board';
+  return 'none yet: make them by hand, or pick a source in the project’s settings → Task source';
 };
 
 /* The clone engine: git's own phases at a believable pace, Lamproom saving the settings, then the analysis agent. */
@@ -1113,7 +1121,7 @@ function pickRepo(id) {
   st.repo = id;
   st.reached = Math.min(st.reached, 3); // a different repo is a different project: its tasks and settings are looked at again
   const g = jiraGuess();
-  st.jira = { key: g?.key ?? '', jql: g ? defaultJql(g.key) : '', check: 'ok', importNow: true };
+  st.jira = { key: g?.key ?? '', jql: g ? defaultJql(g.key) : '', check: 'ok', importNow: true, sync: 'auto', every: '15m' };
   if (!g && st.task === 'jira') st.task = null;
   st.md = { where: 'repo', path: 'BACKLOG.md', file: null };
 }
@@ -1156,6 +1164,8 @@ document.addEventListener('click', (e) => {
   else if (d.inbox !== undefined) st.inboxOpen = !st.inboxOpen;
   else if (d.jp) Object.assign(st.jira, { key: d.jp, jql: defaultJql(d.jp), check: 'ok' });
   else if (d.importnow !== undefined) st.jira.importNow = b.checked;
+  else if (d.jsync) st.jira.sync = d.jsync;
+  else if (d.jevery) st.jira.every = d.jevery;
   else if (d.jiraopen !== undefined) (JIRA.opened = true), (JIRA.nope = false); // the settings tab, where you connect it
   else if (d.jiracheck !== undefined) {
     JIRA.state = 'checking';
