@@ -96,37 +96,48 @@ export function appPidOf(): number | undefined {
 }
 
 /**
+ * Removes the stop, pause and `stops/` files a host that crashed left behind, so they cannot hit the run that resumes.
+ * A resume calls it before it names its host, so a Pause the page writes once it sees the host is never removed.
+ */
+export function clearStops(runDir: string): void {
+  for (const f of ['stop', 'pause', 'stops']) rmSync(join(runDir, f), { recursive: true, force: true });
+}
+
+/** Removes `path`; false when it can't (on Windows, a file another process holds open): the next poll tries again. */
+function took(path: string): boolean {
+  try {
+    rmSync(path, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Calls `on.stop` once `<runDir>/stop` appears (the file is taken away), and once when the app that started the run
- * (`appPidOf`) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that
- * appears (also taken away); calls `on.pause` once `<runDir>/pause` appears (taken away too). A `pause` file or
- * `stops/` folder a host that crashed left behind is removed first, so it cannot hit the run that resumes.
+ * (`appPidOf`) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that appears (also taken away); calls
+ * `on.pause` once `<runDir>/pause` appears (taken away too). A file is acted on only once it is taken away; a file call
+ * that fails is tried again at the next poll, never thrown from the timer. What a crashed host left is `clearStops`'s.
  * Returns the function that stops watching.
  */
 export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void }, appPid = appPidOf()): () => void {
   const file = join(runDir, 'stop');
   const stops = join(runDir, 'stops');
   const pause = join(runDir, 'pause');
-  rmSync(pause, { force: true });
-  rmSync(stops, { recursive: true, force: true });
   const timer = setInterval(() => {
     if (appPid && !alive(appPid)) {
       appPid = undefined; // ponytail: a 400 ms poll; a reused pid keeps the run going until its own end or a Stop
       on.stop();
     }
-    if (existsSync(stops)) {
-      for (const name of readdirSync(stops)) {
-        if (!/^[1-9]\d*$/.test(name)) continue;
-        rmSync(join(stops, name), { force: true });
-        on.run?.(Number(name));
-      }
+    let names: string[] = [];
+    try {
+      if (existsSync(stops)) names = readdirSync(stops);
+    } catch {
+      // unreadable now: the next poll
     }
-    if (existsSync(pause)) {
-      rmSync(pause, { force: true });
-      on.pause?.();
-    }
-    if (!existsSync(file)) return;
-    rmSync(file, { force: true });
-    on.stop();
+    for (const name of names) if (/^[1-9]\d*$/.test(name) && took(join(stops, name))) on.run?.(Number(name));
+    if (existsSync(pause) && took(pause)) on.pause?.();
+    if (existsSync(file) && took(file)) on.stop();
   }, POLL_MS);
   timer.unref?.();
   return () => clearInterval(timer);

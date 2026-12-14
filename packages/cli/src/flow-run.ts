@@ -12,7 +12,7 @@ import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapt
 import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
-import { appPidOf, either, pageAnswerer, watchStop } from './ask/page.ts';
+import { appPidOf, clearStops, either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
 import { shown as arg } from './page-shared.ts';
 import { isDir, isFile, toAbs } from './config.ts';
@@ -45,7 +45,7 @@ import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, SERENA_PROJECT, serenaTool }
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, OWN_RUNS, stamp } from './run.ts';
 import type { RunDeps } from './run.ts';
-import { pinIntact, publish, writePin } from './pin.ts';
+import { pinIntact, publish, replaceFile, writePin } from './pin.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import { applySavedKey } from './openrouter.ts';
 
@@ -981,6 +981,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     }
     // A dead host's questions have no one waiting; the steps they came from run again and ask afresh.
     for (const d of ['asks', 'answers']) rmSync(join(runDir, d), { recursive: true, force: true });
+    clearStops(runDir); // and its stop and pause files, before this host is named and the page can write new ones
     print(`-- resuming ${typed}`);
     capped.lines.forEach((l) => print(l));
     proxyLines.forEach((l) => print(l));
@@ -1373,7 +1374,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const file = join(d.runDir, 'state.json');
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify({ ...state, choices }, null, 2) + '\n');
-    renameSync(tmp, file);
+    replaceFile(tmp, file);
     const held = readLock(d.lockPath);
     if (held === undefined) {
       try {

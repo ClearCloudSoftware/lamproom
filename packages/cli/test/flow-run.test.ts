@@ -1129,16 +1129,18 @@ test('a page Pause lets the run going finish, starts nothing new, and exits paus
   assert.equal(await runFlow(['--resume', runDir], deps), 0);
 });
 
-test('a pause file a crashed host left behind does not pause the run that resumes', async () => {
+test('a pause, stop or stops file a crashed host left behind does not reach the run that resumes', async () => {
   const { out, deps, runDir, state } = setup(LINEAR, { plan: ['long'] });
   when(() => existsSync(join(runDir, 'host.json')), () => writeFileSync(join(runDir, 'pause'), ''));
   assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
   writeFileSync(join(runDir, 'pause'), ''); // as left by a host that died before it looked
+  writeFileSync(join(runDir, 'stop'), '');
   mkdirSync(join(runDir, 'stops'));
   writeFileSync(join(runDir, 'stops', '1'), '');
   assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
   assert.equal(state().status, 'done');
   assert.equal(existsSync(join(runDir, 'pause')), false);
+  assert.equal(existsSync(join(runDir, 'stop')), false);
 });
 
 test("an agent's question unanswered past the park time parks the run; the answer resumes its session", async () => {

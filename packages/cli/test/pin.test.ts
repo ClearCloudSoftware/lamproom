@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pinIntact, publish, writePin } from '../src/pin.ts';
+import { pinIntact, publish, replaceFile, writePin } from '../src/pin.ts';
 
 const dirs = () => {
   const base = mkdtempSync(join(tmpdir(), 'lr-pin-'));
@@ -65,4 +65,20 @@ test('a stale temp file linked to the key is not written through', () => {
   assert.throws(() => publish(key, 'new', false), { code: 'EEXIST' });
   assert.equal(existsSync(`${key}.${process.pid}.tmp`), false);
   assert.equal(readFileSync(key, 'utf8'), before);
+});
+
+test('a rename Windows refuses for a moment (a scan holding the file) is tried again; one that keeps failing throws', () => {
+  const tries: string[] = [];
+  const refusing = (times: number, code = 'EPERM') => (from: string, to: string) => {
+    tries.push(`${from}>${to}`);
+    if (tries.length <= times) throw Object.assign(new Error('operation not permitted'), { code });
+  };
+  replaceFile('a', 'b', refusing(2));
+  assert.equal(tries.length, 3);
+  tries.length = 0;
+  assert.throws(() => replaceFile('a', 'b', refusing(99, 'EBUSY')), { code: 'EBUSY' });
+  assert.equal(tries.length, 6);
+  tries.length = 0;
+  assert.throws(() => replaceFile('a', 'b', refusing(99, 'ENOENT')), { code: 'ENOENT' }); // not a refusal: no second try
+  assert.equal(tries.length, 1);
 });
