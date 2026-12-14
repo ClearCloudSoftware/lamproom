@@ -780,7 +780,7 @@ function cfg(id) {
         <div class="srow" style="align-items:center">${seg2('jsync', st.jira.sync, { auto: 'automatically', manual: 'by hand' })}${st.jira.sync === 'auto' ? seg2('jevery', st.jira.every, EVERY) : ''}</div>
         ${st.jira.sync === 'auto'
           ? `<span class="tnote">The first sync runs right after the clone. Each sync brings in new issues and updates changed ones; tasks are never deleted because an issue left the query.</span>`
-          : `<label class="sw"><input type="checkbox" data-importnow ${st.jira.importNow ? 'checked' : ''}>import them right after the clone; after that, sync from the board</label>`}</div>
+          : `<label class="sw"><input type="checkbox" data-importnow ${st.jira.importNow ? 'checked' : ''}>import them right after the clone; after that, sync from the project’s settings → Task source</label>`}</div>
       <p class="tnote">Jira statuses are matched to the board’s by name; the project’s Types page flags the ones Jira is missing.</p></div>`;
   }
   if (id === 'markdown') {
@@ -1024,7 +1024,7 @@ function importLines() {
   return [];
 }
 const taskDone = () => {
-  if (st.task === 'jira') return st.jira.sync === 'auto' || st.jira.importNow ? `${jiraCount().n} imported from Jira ${st.jira.key}, ${syncText()}` : `Jira ${st.jira.key}, nothing imported yet: sync from the board`;
+  if (st.task === 'jira') return st.jira.sync === 'auto' || st.jira.importNow ? `${jiraCount().n} imported from Jira ${st.jira.key}, ${syncText()}` : `Jira ${st.jira.key}, nothing imported yet: sync from the project’s settings → Task source`;
   if (st.task === 'markdown' && local()) return `${st.md.file.tasks || 9} imported from ${st.md.file.name}`;
   if (st.task === 'markdown') return `${mdTasks() || 9} imported from ${st.md.path}`;
   return 'none yet: make them by hand, or pick a source in the project’s settings → Task source';

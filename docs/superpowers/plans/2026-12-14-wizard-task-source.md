@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The New Project Wizard gets a **Tasks** step (Type → Source → Repository → **Tasks** → Settings → Clone) that picks the project's one task source from the providers set up in app settings, runs the first import right after the clone, syncs Jira by hand or on a schedule, and asks the user to delete an imported Markdown backlog file through a note that lives on the project, not the wizard.
+**Goal:** The New Project Wizard gets a **Tasks** step (Type → Source → Repository → **Tasks** → Settings → Clone) that picks the project's one task source from the providers set up in app settings, runs the first import right after the clone, syncs Jira by hand or on a schedule, and asks the user to delete an imported Markdown backlog file through a note that lives on the project, not the wizard. The project's settings get a **Task source** page to switch source, import again, or sync Jira now.
 
 **Architecture:** The wizard sends its choice (`TaskChoice`) with the clone. After the clone registers the project, the clone route's after-clone hook saves the source in SQLite (`task_sources`) and starts the first import, before the knowledge build and the analysis. A finished Markdown import from a named file raises a `project_notices` row, which the project page, the board, the Inbox and the wizard all show until the user dismisses it. A server-side scheduler started from `instrumentation-node.ts` runs due Jira syncs.
 
@@ -22,7 +22,7 @@
 - **Jira** works from a JQL query and syncs automatically (every 15 min, every hour, once a day) or by hand.
 - **Markdown backlog** is imported once and never synced. The file is in the repo (path, default `BACKLOG.md`, any file can be picked) or anywhere on this machine. Once it is imported, the user is told to delete the file themselves; Lamproom never touches it.
 - **Define the task source later** is an option (tasks by hand until then).
-- Switching source, importing again, or importing from another source happens later in the project's settings → Task source. That page is **not** in this plan (it needs its own mockup); Task 10 records it in Deferred Work. Tasks already on the board are never archived or deleted by a switch.
+- Switching source, importing again, or importing from another source happens in the project's settings → Task source (Task 10; no mockup, it reuses the wizard step). The project page's *Import from Jira* and *Import markdown* buttons go. Tasks already on the board are never archived or deleted by a switch.
 - The wizard can be closed while the clone and the knowledge build run, so the delete-the-file note must not live only in the wizard.
 
 ## Global Constraints
@@ -39,7 +39,7 @@
 
 ## Review Focus
 
-1. **The dialog closed mid-clone:** the first import and the delete-the-file note still happen, because both run server-side from the clone hook, not the client. Pinned by Task 5's `firstImport` tests (no client involved) and Task 2's notice-on-finish tests.
+1. **The dialog closed mid-clone:** the first import and the delete-the-file note still happen, because both run server-side from the clone hook, not the client. Pinned by Task 5's `applyTaskChoice` tests (no client involved) and Task 2's notice-on-finish tests.
 2. **Jira disconnected between picking it and cloning:** the import fails with a said line in the clone log (`-- import not started: …`); the clone and project still succeed, and the source row stays so a later sync can work. Pinned in Task 5.
 3. **A scheduled sync that keeps failing** (expired token, bad JQL) must not retry every minute: `lastSyncAt` is set before the import starts. Pinned in Task 6.
 4. **Path tricks in the repo file:** `../secrets.md`, `/etc/x.md`, `~/x.md` and a symlink out of the repo are refused (`mdPathProblem`, and `textOf` already checks the real path). Pinned in Tasks 3 and 7.
@@ -67,6 +67,7 @@
   - `readTaskSource(db: LamproomDb, projectId: string): (TaskSource & { lastSyncAt: string | null }) | undefined` — a Markdown row comes back as `{ kind, label, lastSyncAt }`, without the Jira fields.
   - `dueJiraSyncs(db: LamproomDb, now: Date): { projectId: string; jql: string }[]` — rows with `kind 'jira'`, `sync 'auto'`, and `lastSyncAt` null or at least `everyMin` minutes before `now`.
   - `markSynced(db: LamproomDb, projectId: string, at: Date): void`
+  - `clearTaskSource(db: LamproomDb, projectId: string): void` — the project has no source (Define later).
 - Produces (`notices.ts`):
   - `interface Notice { id: string; projectId: string; kind: 'delete-backlog'; file: string; location: 'repo' | 'machine'; tasks: number; at: string }`
   - `addNotice(db: LamproomDb, n: Omit<Notice, 'id' | 'at'>, now?: Date): Notice` (id: `randomUUID()`)
@@ -266,9 +267,9 @@ test('jiraCount gives the count, or Jira’s own error for a query it cannot rea
 **Files:**
 - Modify: `packages/cli/src/task-sources.ts` (the choice type, its schema, its log text)
 - Modify: `packages/cli/src/clone.ts` (`CloneInput.tasks`, validation, one log line)
-- Create: `app/api/projects/clone/first-import.ts`
+- Create: `app/api/projects/task-choice.ts` (shared by the clone route and Task 10's route)
 - Modify: `app/api/projects/clone/route.ts`
-- Test: `packages/cli/test/clone.test.ts`, `app/api/projects/clone/first-import.test.ts`
+- Test: `packages/cli/test/clone.test.ts`, `app/api/projects/task-choice.test.ts`
 
 **Interfaces:**
 - Consumes: `setTaskSource`, `markSynced`, `EVERY`, `Every` (Task 1); `startBacklogImport`, `ImportInput` (Task 2); `startJiraIntake` (Task 4).
@@ -277,25 +278,26 @@ test('jiraCount gives the count, or Jira’s own error for a query it cannot rea
   - `TaskChoiceSchema` (zod; `path` must pass `MD_PATH` from `github.ts`, `content` at most 256 KB, `jql` non-blank, `everyMin` one of 15/60/1440).
   - `describeChoice(c: TaskChoice): string` — `later` → `'defined later; tasks by hand until then'`; repo file → `` `Markdown backlog · ${path} · imported once` ``; machine file → `` `Markdown file · ${fileName} from this machine · imported once` ``; Jira → `` `Jira · ${jiraProject} · ${jql} · ${sync === 'auto' ? `synced ${EVERY[everyMin]}` : 'synced by hand'}` ``.
 - Produces (`clone.ts`): `CloneInput` gains `tasks: TaskChoice`; `startClone` refuses one failing `TaskChoiceSchema` with 400 `` `tasks: ${issue message}` ``; after the `registered at` line it adds `` `-- task source: ${describeChoice(input.tasks)}` ``.
-- Produces (`first-import.ts`):
-  - `interface FirstImportDeps { db: LamproomDb; markdown: (p: Project, input: ImportInput) => Promise<BacklogImportStarted>; jira: (projectId: string, jql: string) => ReturnType<typeof startJiraIntake> }`
-  - `firstImport(p: Project, c: TaskChoice, say: (line: string) => void, deps: FirstImportDeps, now?: Date): Promise<void>` — never throws:
-    - `later`: nothing.
+- Produces (`task-choice.ts`):
+  - `interface TaskChoiceDeps { db: LamproomDb; markdown: (p: Project, input: ImportInput) => Promise<BacklogImportStarted>; jira: (projectId: string, jql: string) => ReturnType<typeof startJiraIntake> }`
+  - `applyTaskChoice(p: Project, c: TaskChoice, say: (line: string) => void, deps: TaskChoiceDeps, now?: Date): Promise<{ importId?: string }>` — never throws; `importId` when an import started:
+    - `later`: `clearTaskSource`; nothing imported or said.
     - repo file: `setTaskSource({ kind: 'markdown', label: path })`, then `markdown(p, { path })`.
     - machine file: `setTaskSource({ kind: 'markdown', label: fileName })`, then `markdown(p, { content, fileName })`.
     - Jira: `setTaskSource({ kind: 'jira', label: jiraProject, jql, sync, everyMin })`; when `sync === 'auto' || importNow`, `markSynced(now)` then `jira(p.id, jql)`.
     - Says `` `-- import started: ${what} (import ${importId})` `` or `` `-- import not started: ${error}` `` (`what` = the path, the file name, or `` `Jira ${jiraProject}` ``). Only the start is awaited, not the import's end.
-- The route's `Clone` zod object gains `tasks: TaskChoiceSchema`, and its hook becomes `(p, say) => firstImport(p, input.data.tasks, say, deps).then(() => buildThenAnalyse(dataDir(), runsDir(), p, say))`, with `deps = { db: openDb(join(dataDir(), 'lamproom.db')), markdown: (p, i) => startBacklogImport(deps.db, dataDir(), runsDir(), p, i), jira: startJiraIntake }`. The 400 text lists `tasks`.
+- The route's `Clone` zod object gains `tasks: TaskChoiceSchema`, and its hook becomes `(p, say) => applyTaskChoice(p, input.data.tasks, say, deps).then(() => buildThenAnalyse(dataDir(), runsDir(), p, say))`, with `deps = { db: openDb(join(dataDir(), 'lamproom.db')), markdown: (p, i) => startBacklogImport(deps.db, dataDir(), runsDir(), p, i), jira: startJiraIntake }`. The 400 text lists `tasks`.
 
 - [ ] **Step 1: Write the failing tests**
 
 `clone.test.ts`: the file's `input()` helper gets `tasks: { kind: 'later' }` as a default, so the existing tests keep passing; add one that a `{ kind: 'markdown', path: '../x.md' }` choice is refused with 400 and a message starting `tasks:`, and one that a good clone's lines include `-- task source: defined later; tasks by hand until then`.
 
-`first-import.test.ts` (stub deps that record their calls; a temp db):
+`task-choice.test.ts` (stub deps that record their calls; a temp db):
 ```ts
 test('a repo backlog: saved as the source, imported by path, and said', async () => {
   const lines: string[] = [];
-  await firstImport(project, { kind: 'markdown', path: 'planning/q1-backlog.md' }, (l) => lines.push(l), deps);
+  const r = await applyTaskChoice(project, { kind: 'markdown', path: 'planning/q1-backlog.md' }, (l) => lines.push(l), deps);
+  assert.deepEqual(r, { importId: 'imp-1' });
   assert.deepEqual(calls.markdown, [{ path: 'planning/q1-backlog.md' }]);
   assert.deepEqual(readTaskSource(db, project.id), { kind: 'markdown', label: 'planning/q1-backlog.md', lastSyncAt: null });
   assert.deepEqual(lines, ['-- import started: planning/q1-backlog.md (import imp-1)']);
@@ -304,11 +306,11 @@ test('a file on this machine is imported from its content with its name', /* cal
 test('Jira on a schedule: saved, marked synced, imported', /* calls.jira == [['p1', 'project = ING AND statusCategory != Done']], lastSyncAt == now.toISOString() */);
 test('Jira by hand without importNow: saved, not imported', /* calls.jira empty, lastSyncAt null */);
 test('a Jira import that cannot start is said; the source stays', /* jira stub → { ok: false, status: 400, error: 'no Jira credentials configured' }; lines == ['-- import not started: no Jira credentials configured']; readTaskSource kind 'jira' */);
-test('later: nothing saved, nothing imported, nothing said');
+test('later: a saved source is cleared, nothing imported, nothing said', /* setTaskSource markdown first; applyTaskChoice later → readTaskSource undefined, no calls, no lines, r == {} */);
 ```
 
-- [ ] **Step 2: Run to see them fail** — `node --test packages/cli/test/clone.test.ts app/api/projects/clone/first-import.test.ts`; Expected: FAIL.
-- [ ] **Step 3: Implement** the type, schema, `describeChoice`, the `clone.ts` change, `first-import.ts`, and the route change.
+- [ ] **Step 2: Run to see them fail** — `node --test packages/cli/test/clone.test.ts app/api/projects/task-choice.test.ts`; Expected: FAIL.
+- [ ] **Step 3: Implement** the type, schema, `describeChoice`, the `clone.ts` change, `task-choice.ts`, and the route change.
 - [ ] **Step 4: Run to see them pass** — same command; Expected: PASS.
 - [ ] **Step 5: Commit** — `git commit -m "feat(clone): save the task source and run its first import after the clone"`
 
@@ -393,7 +395,10 @@ assert.deepEqual(toChoice(jira), { kind: 'jira', jiraProject: 'ING', jql: 'proje
 **Interfaces:**
 - Consumes: Task 7's model; the routes from Tasks 3 and 4; `jiraStatusQuery` (exists in `api.ts`).
 - Produces (`api.ts`): `jiraProjectsQuery` (`['jira', 'projects']`, enabled only when Jira is connected), `jiraCountQuery(jql)` (`['jira', 'count', jql]`, `retry: false`), `repoMarkdownFilesQuery(repo, branch)` (`['github', 'files', repo, branch]`, `staleTime: 60_000`), `previewBacklog(body: { content: string } | { repo: string; branch: string; path: string })`. `CloneInput` sent by `startClone` gains `tasks: TaskChoice`.
-- Produces (`tasks-step.tsx`): `TasksStep({ draft, onChange, repo }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; repo: GhRepo }): ReactNode`, plus an exported hook or helper giving `tasksProblem`'s inputs to the wizard's footer (`useTasksFacts(draft, repo): { jiraConnected: boolean; repoFiles?: string[]; jql: JqlState }`).
+- Produces (`tasks-step.tsx`), written so Task 10 reuses it for a project that already exists:
+  - `interface RepoFiles { name: string; branch: string | null; files?: { path: string; sizeKb: number }[]; preview: (path: string) => Promise<{ tasks: number; titles: string[] }> }` — the wizard fills it from `repoMarkdownFilesQuery` and `previewBacklog({ repo, branch, path })`.
+  - `TasksStep({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; repo: RepoFiles; mode: 'wizard' | 'settings' }): ReactNode` — `settings` drops the heading and intro (the page has its own) and the Markdown note's last sentence (`To import again, …`), and says `Imported once, now, and never synced.` instead of `Imported once, right after the clone, and never synced.`
+  - `useTasksFacts(draft: TaskDraft, repo: RepoFiles): { jiraConnected: boolean; repoFiles?: string[]; jql: JqlState }` — `tasksProblem`'s inputs, for the wizard's footer and Task 10's button.
 
 **What changes in `wizard.tsx`:**
 - `STEPS = ['Type', 'Source', 'Repository', 'Tasks', 'Settings', 'Clone']`; add `const TASKS = 3, SETTINGS = 4, CLONE = 5` and replace every literal settings index (`step === 3`, `go(3, …)`, `i === 3`, `st.reached >= 3`, `step > 3`) with `SETTINGS`; `Frame`'s label becomes `` `step ${step + 1} of ${STEPS.length}` ``; `finish.tsx`'s `Frame step={4}` becomes `CLONE` and its `onGo(3, …)` becomes `onGo(SETTINGS, …)`.
@@ -409,7 +414,7 @@ assert.deepEqual(toChoice(jira), { kind: 'jira', jiraProject: 'ING', jql: 'proje
   - **Markdown backlog** — `A backlog file, in this repository or on this machine. Importing again updates the tasks instead of adding copies.`; right side `nothing to set up`.
   - **Define the task source later** — `Start with tasks you make by hand on the board; pick a source in the project’s settings when you are ready.`
   - A last line: the `coming soon` tag, then `GitHub Issues, Linear, Webhook`.
-- Under the picked Jira row: label `Jira project`, a list of `jiraProjectsQuery`'s projects with the `jiraGuess` one first and tagged `matches the repo`; label `which issues · JQL`, an `Input` whose value is checked through `jiraCountQuery` after a 600 ms Pacer debounce (`useDebouncedValue` from `@tanstack/react-pacer`); under it `asking Jira…`, or `{count} issues match`, or in `text-wait` `matches no issues in {key}: the board starts empty`, or in `text-fail` the Jira error (fallback `Jira can’t read this query. Check the field names and the quotes.`). Label `sync`: a `ToggleGroup` `automatically` / `by hand`; with automatically, a second `ToggleGroup` `every 15 min` / `every hour` / `once a day` and the note `The first sync runs right after the clone. Each sync brings in new issues and updates changed ones; tasks are never deleted because an issue left the query.`; with by hand, a `Checkbox` `import them right after the clone; after that, sync from the board`. Last, `Jira statuses are matched to the board’s by name; the project’s Types page flags the ones Jira is missing.`
+- Under the picked Jira row: label `Jira project`, a list of `jiraProjectsQuery`'s projects with the `jiraGuess` one first and tagged `matches the repo`; label `which issues · JQL`, an `Input` whose value is checked through `jiraCountQuery` after a 600 ms Pacer debounce (`useDebouncedValue` from `@tanstack/react-pacer`); under it `asking Jira…`, or `{count} issues match`, or in `text-wait` `matches no issues in {key}: the board starts empty`, or in `text-fail` the Jira error (fallback `Jira can’t read this query. Check the field names and the quotes.`). Label `sync`: a `ToggleGroup` `automatically` / `by hand`; with automatically, a second `ToggleGroup` `every 15 min` / `every hour` / `once a day` and the note `The first sync runs right after the clone. Each sync brings in new issues and updates changed ones; tasks are never deleted because an issue left the query.`; with by hand, a `Checkbox` `import them right after the clone; after that, sync from the project’s settings → Task source`. Last, `Jira statuses are matched to the board’s by name; the project’s Types page flags the ones Jira is missing.`
 - Under the picked Markdown row: label `the file is`, a `ToggleGroup` `in {repo name}` / `on this machine`.
   - In the repo: label `backlog file, in {repo name}`, an `Input` (placeholder `BACKLOG.md`); under it the `mdPathProblem` text in `text-fail`, or when the path is not among the repo's files, in `text-fail`: `not on {branch}, so there is nothing to import: pick one of its files below, or a file on this machine`, or (from `previewBacklog` on the picked path) `{n} tasks · imported right after the clone` / `no headings or lists the parser reads · the importer agent reads it after the clone, a few cents on haiku`. Then label `markdown files on {branch} · {count}` and a scrolling list (max-height ~168px) of `repoMarkdownFilesQuery`'s files: folder part muted, file name, size; clicking sets the path.
   - On this machine: label `markdown file`, a button `Choose a file…` (`Choose another file…` once chosen) wired to a hidden `<input type="file" accept=".md,.markdown,text/markdown">`; read with `file.text()`; over 256 KB → `text-fail` `{name} is larger than 256 KB`; else `previewBacklog({ content })` and show `{name} · {kb} KB` and `{n} tasks: {first titles joined by ' · '}{' …' when more}` or `no headings or lists the parser reads · the importer agent reads it, a few cents on haiku`.
@@ -459,7 +464,57 @@ test('DELETE dismisses the project’s notice, and 404s for another project’s'
 
 ---
 
-### Task 10: Docs and leftovers
+### Task 10: The project's settings → Task source
+
+**Files:**
+- Create: `app/p/[slug]/settings/tasks/page.tsx` (a static segment, so it wins over `[section]`; metadata title `Task source · Project settings · Lamproom`)
+- Modify: `app/projects/project-settings.tsx` (a `Task source` section after General, lucide `ListTodo`, href `${base}/tasks`; export `ProjectTaskSource`)
+- Create: `app/api/projects/[id]/task-source/route.ts`, `app/api/projects/[id]/markdown-files/route.ts`
+- Modify: `app/api/backlog/preview/route.ts` (accept `{ projectId, path }`), `packages/cli/src/projects.ts` + `app/api/projects/route.ts` (`ProjectView.taskSource`), `app/projects/api.ts`, `app/projects/project.tsx` (remove the two import buttons)
+- Delete: `app/projects/import-jira.tsx`, `app/projects/import-markdown.tsx` once nothing imports them (keep `importQuery` in `api.ts`)
+- Test: `app/api/projects/[id]/task-source/route.test.ts`
+
+**Interfaces:**
+- Consumes: `applyTaskChoice`, `TaskChoiceSchema`, `describeChoice` (Task 5); `readTaskSource`, `EVERY` (Task 1); `TasksStep`, `RepoFiles`, `useTasksFacts` (Task 8); `freshTaskDraft`, `toChoice`, `tasksProblem` (Task 7); `listImports` (`storage.ts`); `ProjectNotices` (Task 9).
+- Produces:
+  - `ProjectView.taskSource: (TaskSource & { lastSyncAt: string | null }) | null` and `ProjectView.lastImport: Pick<ImportRow, 'state' | 'created' | 'updated' | 'error' | 'startedAt'> | null` (the newest row of `listImports(db, id, { limit: 1 })`), both added the same way Task 9 adds `notices`.
+  - `PUT /api/projects/[id]/task-source` body `{ tasks: TaskChoice }` → runs `applyTaskChoice` with the same deps as the clone route and answers `{ importId?: string; lines: string[] }`; 400 on a bad body, 404 for no such project.
+  - `GET /api/projects/[id]/markdown-files` → `{ files: { path, sizeKb }[] }` from `git ls-files -z -- '*.md' '*.markdown'` in the project's repo (`BACKLOG.md` first), sizes from `statSync`.
+  - `POST /api/backlog/preview` also takes `{ projectId, path }`, read through `backlog-import.ts`'s `textOf` (so the in-the-repo check holds; export it).
+  - `taskDraftOf(s: ProjectView['taskSource']): TaskDraft` in `tasks-model.ts` — the saved source back into a draft (Jira: key, jql, sync, everyMin, `importNow: false`; Markdown: `where: 'repo'`, `path: label`; none: `kind: 'later'`), with a test in `tasks-model.test.ts`.
+
+**The page:**
+- `Head` title `Task source`, text `Where this project’s tasks come from. Tasks already on the board stay when you switch; delete the ones you don’t want.`
+- `ProjectNotices` for the project (`where: 'project'`).
+- A **now** line: `Jira · {label} · {jql} · {synced every 15 min | synced by hand} · last synced {relative time | never}`, or `Markdown backlog · {label} · imported once`, or `Not defined yet: tasks are made by hand`; under it, from `p.lastImport`: `last import {relative time}: {created} new, {updated} updated` or `last import failed: {error}`.
+- `TasksStep` in `settings` mode, starting from `taskDraftOf(p.taskSource)`, with `RepoFiles` from the two project routes above.
+- One button, disabled while `tasksProblem` is not `''` (show its text beside it): Markdown → `Import {path or file name}`; Jira automatic → `Save and sync now`; Jira by hand → `Save` (and, when the saved source is this same Jira project, a second button `Sync now`, which sends the choice with `importNow: true`); Define later → `Save`. On success it invalidates `['projects']`; with an `importId` it shows that import's progress from `importQuery`: `importing…`, then `{created} new, {updated} updated`, or `import failed: {error}` in `text-fail`.
+
+- [ ] **Step 1: Write the failing tests** (route test in the style of `app/api/projects/[id]/route.test.ts`; set `LAMPROOM_DATA_DIR` to a temp folder; Define later needs no import, so no stubs are needed)
+
+```ts
+test('PUT a source: saved, and Define later clears it', async () => {
+  assert.equal((await put('p1', { tasks: { kind: 'jira', jiraProject: 'ING', jql: 'project = ING', sync: 'manual', everyMin: 60, importNow: false } })).status, 200);
+  assert.equal(readTaskSource(db, 'p1')?.kind, 'jira');
+  assert.equal((await put('p1', { tasks: { kind: 'later' } })).status, 200);
+  assert.equal(readTaskSource(db, 'p1'), undefined);
+});
+test('PUT refuses a bad choice and an unknown project', async () => {
+  assert.equal((await put('p1', { tasks: { kind: 'markdown', path: '../x.md' } })).status, 400);
+  assert.equal((await put('nope', { tasks: { kind: 'later' } })).status, 404);
+});
+test('taskDraftOf turns the saved source back into a draft', /* in tasks-model.test.ts: Jira row → kind 'jira', key 'ING', importNow false; null → kind 'later' */);
+```
+
+- [ ] **Step 2: Run to see them fail** — `node --test "app/api/projects/[id]/task-source/route.test.ts" app/projects/wizard/tasks-model.test.ts`; Expected: FAIL.
+- [ ] **Step 3: Implement** the routes, `taskSource` on the view, `taskDraftOf`, the page, and remove the project page's two import buttons and their files.
+- [ ] **Step 4: Run** the tests, then `pnpm typecheck:packages && pnpm test:packages && pnpm test:app && pnpm lint`; Expected: PASS.
+- [ ] **Step 5: Look at it** — `pnpm dev`, open a project's Settings → Task source: switch Markdown → Jira (the Markdown tasks stay on the board), import a repo file (the delete note appears), `Sync now` on a manual Jira source, Define later.
+- [ ] **Step 6: Commit** — `git commit -m "feat(projects): a Task source page in the project's settings"`
+
+---
+
+### Task 11: Docs and leftovers
 
 **Files:**
 - Modify: `docs/Lamproom/Deferred Work.md` (a new section **Task source**)
@@ -467,7 +522,6 @@ test('DELETE dismisses the project’s notice, and 404s for another project’s'
 - Modify: `docs/Lamproom/Unbuilt Features.md` if it lists a task-source step in the wizard (tick or delete it)
 
 - [ ] **Step 1: Add to Deferred Work → Task source** (one line each):
-  - The project's settings → Task source page: switch source, import again or from another source, change the Jira query and sync. Needs a mockup first. Until it exists, the project page's *Import from Jira* and *Import markdown* buttons stay.
   - The wizard's repo file list shows sizes, not each file's task count (the mockup shows counts; that needs one GitHub call per file).
   - The Jira project list shows no open-issue count per project (the mockup does), and lists at most 100 projects.
   - A notice is only raised for Markdown imports from a named file; Jira imports raise none.
