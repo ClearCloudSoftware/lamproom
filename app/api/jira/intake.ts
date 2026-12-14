@@ -10,7 +10,7 @@
 
 import { join } from 'node:path';
 import { redactJiraTokens } from '../../../packages/adapters/src/index.ts';
-import { findLiveImport, openDb } from '../../../packages/cli/src/storage.ts';
+import { findLiveImport, importEnded, openDb } from '../../../packages/cli/src/storage.ts';
 import { startIntake } from '../../../packages/cli/src/intake.ts';
 import { readProjects } from '../../../packages/cli/src/projects.ts';
 import { collectJiraTokens, ensureFreshCredential, jiraImportSource, readJiraSettings } from '../../../packages/cli/src/jira-import.ts';
@@ -40,7 +40,11 @@ export async function startJiraIntake(projectId: string, jql: string): Promise<J
   // token, and a refresh that fails now must not hide it. startIntake's claim below stays the atomic guard.
   const db = openDb(join(dataDir(), 'lamproom.db'));
   const running = findLiveImport(db, projectId, 'jira');
-  if (running !== undefined) return { ok: true, importId: running.id, reused: true };
+  if (running !== undefined) {
+    // Watched, as a second Markdown start does, so it is failed within seconds if its process dies without failing it.
+    importEnded(db, running.id).catch(() => {});
+    return { ok: true, importId: running.id, reused: true };
+  }
 
   // Refresh OAuth BEFORE building the transport — the REST transport bakes
   // the bearer at construction, so a stale access token would 401 even

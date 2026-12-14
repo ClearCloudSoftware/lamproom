@@ -16,7 +16,7 @@ import { keyMarkdownTasks, parseMarkdown, tickedKeys } from '@lamproom/adapters'
 import { readAppSettings } from './app-settings.ts';
 import { isFile } from './config.ts';
 import type { LamproomDb } from './db.ts';
-import { readArtifact, readRun, type RunStatus } from './flow-logs.ts';
+import { readArtifact, readRun, type RunStatus, stopRun } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { internalFlowText } from './internal-steps.ts';
 import { addNotice } from './notices.ts';
@@ -44,6 +44,8 @@ const lookRun = (runsDir: string): RunLook => (run) => {
 export interface ImportDeps {
   start?: typeof startRun;
   look?: RunLook;
+  /** Asks the importer's run to stop, so it lets go of the repo's folder lock. */
+  stop?: (run: string) => void;
   /** How often the run is checked, and how long it may take before the parser reads the backlog instead. */
   pollMs?: number;
   maxMs?: number;
@@ -147,7 +149,7 @@ export async function startBacklogImport(
   runsDir: string,
   project: Project,
   input: ImportInput,
-  { start = startRun, look = lookRun(runsDir), pollMs = 2000, maxMs = 10 * 60 * 1000 }: ImportDeps = {},
+  { start = startRun, look = lookRun(runsDir), stop = (run) => void stopRun(runsDir, run), pollMs = 2000, maxMs = 10 * 60 * 1000 }: ImportDeps = {},
 ): Promise<BacklogImportStarted> {
   const read = textOf(project, input);
   if (!read.ok) return read;
@@ -196,7 +198,12 @@ export async function startBacklogImport(
           const out = agentTasks(run.output ?? '', text);
           return out.ok ? save(out.tasks) : byParser(out.error);
         }
-        if (Date.now() >= until) return byParser(`the importer agent took longer than ${maxMs / 60000} minutes`);
+        // Given up on: stopped, so it doesn't hold the folder that a knowledge build or an analysis waits for.
+        const giveUp = run.status === 'waiting' ? 'asked a question' : Date.now() >= until ? `took longer than ${maxMs / 60000} minutes` : undefined;
+        if (giveUp) {
+          stop(r.name);
+          return byParser(`the importer agent ${giveUp}; its run was stopped`);
+        }
         await sleep(pollMs);
       }
     } catch (e) {

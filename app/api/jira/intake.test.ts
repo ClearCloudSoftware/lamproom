@@ -1,10 +1,13 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { claimImport, getImport, openDb } from '../../../packages/cli/src/storage.ts';
 
 const data = mkdtempSync(join(tmpdir(), 'lr-jira-intake-'));
+after(() => rmSync(data, { recursive: true, force: true }));
 process.env.LAMPROOM_DATA_DIR = data;
 const { startJiraIntake } = await import('./intake.ts');
 
@@ -21,4 +24,19 @@ test('a token refresh that fails is said without the tokens', async () => {
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('a second start watches the import already running, and fails it once its process is gone', async () => {
+  writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'p2', slug: 'p2', name: 'p2', repoPath: data }]));
+  writeFileSync(join(data, 'jira.json'), JSON.stringify({ credential: { kind: 'atlassian_api_token', baseUrl: 'https://acme.atlassian.net', email: 'a@acme.com', token: 't' } }));
+  const owner = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
+  const db = openDb(join(data, 'lamproom.db'));
+  const { row } = claimImport(db, 'p2', 'jira', new Date(), owner.pid);
+  const r = await startJiraIntake('p2', 'project = ING');
+  assert.deepEqual(r, { ok: true, importId: row.id, reused: true });
+  owner.kill('SIGKILL');
+  const until = Date.now() + 10_000;
+  while (getImport(db, row.id)?.state === 'running' && Date.now() < until) await new Promise((res) => setTimeout(res, 100));
+  assert.equal(getImport(db, row.id)?.state, 'failed');
+  assert.equal(getImport(db, row.id)?.error, 'its process is gone');
 });
