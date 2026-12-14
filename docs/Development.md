@@ -13,7 +13,7 @@ pnpm -s lr-doctor --json   # the same report as JSON (-s: without pnpm's own ban
 
 ```bash
 pnpm lr-project add ~/code/app --trust trusted   # register a repo; lr-run-flow runs only in a project's repo
-pnpm lr-project list | set <project> … | remove <project> --yes
+pnpm lr-project list | set <project> … | remove <project> --yes [--purge]
 pnpm lr-inbox                                    # what waits on you, each with the command that answers it
 pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>]
 ```
