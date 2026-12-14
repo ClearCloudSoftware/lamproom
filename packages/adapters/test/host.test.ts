@@ -107,15 +107,23 @@ describe('hostCommand', () => {
   test('a relative PATH entry (the cwd\'s) is never searched', () => {
     // `.` joins to a bare `nope.cmd`: a file a worktree could plant, which only the filter keeps out.
     const planted = (p: string) => p === 'nope.cmd';
-    assert.deepEqual(hostCommand('nope', [], 'win32', { ...env, Path: `.;${env.Path}` }, planted), { command: 'nope', args: [] });
+    assert.throws(() => hostCommand('nope', [], 'win32', { ...env, Path: `.;${env.Path}` }, planted), /nope is not installed/);
+  });
+
+  test("git resolves to its path in PATH's absolute entries, never a git.exe planted in the cwd (a worktree)", () => {
+    const GIT = 'C:\\Program Files\\Git\\cmd';
+    const planted = (p: string) => p === 'git.exe' || p === `${GIT}\\git.exe`;
+    assert.deepEqual(hostCommand('git', ['status'], 'win32', { ...env, Path: `.;${GIT}` }, planted), { command: `${GIT}\\git.exe`, args: ['status'] });
   });
 
   test('an .exe on PATH comes back as its path', () => {
     assert.deepEqual(hostCommand('opencode', ['serve'], 'win32', env, isFile), { command: `${OPENCODE}\\opencode.exe`, args: ['serve'] });
   });
 
-  test('a command not on PATH comes back unchanged, so ENOENT stays ENOENT', () => {
-    assert.deepEqual(hostCommand('nope', ['a'], 'win32', env, isFile), { command: 'nope', args: ['a'] });
+  test('on Windows a bare name not on PATH is refused, as ENOENT, with a message that names it: spawned bare, it would be looked up in the cwd first', () => {
+    assert.throws(() => hostCommand('nope', ['a'], 'win32', env, isFile), (e: NodeJS.ErrnoException) => e.code === 'ENOENT' && /^nope is not installed, or not on PATH: install it/.test(e.message));
+    // a path is no bare name: unchanged, so ENOENT stays ENOENT
+    assert.deepEqual(hostCommand('C:\\x\\nope.exe', ['a'], 'win32', env, isFile), { command: 'C:\\x\\nope.exe', args: ['a'] });
   });
 
   test("off Windows a bare name comes back as its path in PATH's first absolute entry that holds it; a relative entry (the cwd's) is never searched", () => {
