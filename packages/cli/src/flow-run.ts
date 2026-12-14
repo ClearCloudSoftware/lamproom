@@ -1169,6 +1169,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const told = new Set<string>(); // by step and attempt: a retry, the same attempt, has said so already
   /** Manual runs a Pause ended: interrupted, not failed, so --resume asks them again. */
   const pausedManual = new Set<number>();
+  /** Runs a page Stop ended (`stops/<id>`): a Pause in the same poll leaves them stopped. */
+  const stoppedByYou = new Set<number>();
   /** What host.json says: a due run waits for a slot and none of this flow's runs is going. */
   let hostQueued = false;
   const inbox: FlowEvent[] = [];
@@ -1649,6 +1651,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       writeHost();
       queued.forEach(({ cmd }) => slots.release(place(cmd))); // none starts now: they must not hold the line for other hosts
       for (const { cmd, run } of live.values()) {
+        // One that has ended, or that a Stop in this same poll ended, keeps its end: a Not done, a "stopped by you"
+        if (!running.has(run) || stoppedByYou.has(cmd.run)) continue;
         if (run.park()) continue; // an agent waiting on a question saves its place and ends
         if (manual(cmd)) {
           pausedManual.add(cmd.run); // a manual step's question is its own: it ends interrupted, and --resume asks it again
@@ -1662,7 +1666,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (stopAsked || stopping) return;
       // a launched run ends with that reason and its step waits at a gate; a queued one (a retry's wait included) never starts
       const l = live.get(id);
-      if (l) return l.run.stop(STOPPED_BY_YOU);
+      if (l) {
+        stoppedByYou.add(id);
+        return l.run.stop(STOPPED_BY_YOU);
+      }
       const i = queued.findIndex((q) => q.cmd.run === id);
       if (i !== -1) {
         slots.release(place(queued.splice(i, 1)[0].cmd));

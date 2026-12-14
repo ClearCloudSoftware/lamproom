@@ -1316,6 +1316,22 @@ test('a Pause while a manual step waits ends paused, and --resume asks it again'
   assert.equal(state().status, 'done');
 });
 
+test('a Stop of a manual step and a Pause in the same poll: the step stays stopped by you, and --resume opens its gate', { timeout: 20_000 }, async () => {
+  const { out, deps, runDir, state } = setup(MANUAL, { build: ['pass'] });
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => open().length > 0, () => {
+    mkdirSync(join(runDir, 'stops'), { recursive: true });
+    writeFileSync(join(runDir, 'stops', String(state().runs.find((r) => r.step === 'sign-off')!.id)), '');
+    writeFileSync(join(runDir, 'pause'), '');
+  });
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
+  assert.equal(state().runs.find((r) => r.step === 'sign-off')!.error, 'stopped by you', 'stopped, not interrupted by the Pause');
+  const d = deciding('fail');
+  deps.answer = d.answer;
+  assert.equal(await runFlow(['--resume', runDir], deps), 1, out.join('\n'));
+  assert.equal(d.gate()?.prompt, 'sign-off: stopped by you', 'the gate, not the step asked again');
+});
+
 test('a rate-limited agent run is retried after the backoff, as the same attempt', async () => {
   const { out, deps, state } = setup(ONE_BUILD, { build: ['busy', 'pass'] });
   deps.infraBackoffMs = [10, 10, 10];
