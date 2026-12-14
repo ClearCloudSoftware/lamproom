@@ -3,6 +3,7 @@
  * Pure functions; `editor.ts` holds the state, and the server's check (`lr-run-flow --check`) is the judge.
  */
 import { DEFAULT_MAX_ATTEMPTS, downstream, entries, isRework } from '../../packages/core/src/flow/flow.ts';
+import { isEgressHost } from '../../packages/core/src/egress.ts';
 import type { EdgeCondition, FlowDef } from '../../packages/core/src/flow/flow.ts';
 
 export type Condition = EdgeCondition;
@@ -320,10 +321,8 @@ export interface FlowValues {
 
 /** An environment variable name, as the loader reads `sandbox.env` and `sandbox.credentials`. */
 export const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-/** A host name or `*.domain`, as the loader reads `sandbox.egress` (copied from flow-config.ts, whose module the browser cannot load). */
-export const EGRESS_HOST = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-/** Why an egress entry is refused, or undefined. */
-export const egressError = (v: string) => (EGRESS_HOST.test(v) && !/^[\d.]+$/.test(v) ? undefined : 'a host name or *.domain; IP addresses are not supported');
+/** Why an egress entry is refused, or undefined: the loader's own rule. */
+export const egressError = (v: string) => (isEgressHost(v) ? undefined : 'a host name or *.domain; IP addresses are not supported');
 
 export function toFlowValues(d: Draft): FlowValues {
   const l = d.defaults ?? {};

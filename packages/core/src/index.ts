@@ -14,3 +14,4 @@ export * from './flow/flow.ts';
 export * from './flow/engine.ts';
 export * from './flow/fingerprint.ts';
 export * from './board.ts';
+export * from './egress.ts';
