@@ -708,6 +708,31 @@ test('--workspace runs each task in its own worktree, so two tasks run at once i
   assert.equal(out.filter((l) => l.startsWith('-- making the workspace ')).length, 2); // a worktree picked up as it is is not made again
 });
 
+test('a start the runs page gave up on ends between its setup steps: after the catalogue, else before the run folder, and makes neither', async (t) => {
+  const { base, out, err, deps } = setup(SHELL_ONLY);
+  const proj = gitProj(base);
+  const file = join(base, 'start');
+  process.env.LAMPROOM_START_FILE = file;
+  t.after(() => delete process.env.LAMPROOM_START_FILE);
+  writeFileSync(file, 'the page');
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
+  assert.match(err.join('\n'), /the runs page gave up on this start; stopped before checking the project's isolation/);
+  assert.equal(existsSync(join(proj, '.lamproom', 'worktrees', 'task-t1')), false);
+  // Given up on after the workspace was made: lr-run-flow loses the race for the file, so it names no run folder.
+  err.length = 0;
+  rmSync(file);
+  deps.print = (l) => (out.push(l), l.startsWith('-- workspace ') && writeFileSync(file, 'the page'));
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
+  assert.match(err.join('\n'), /the runs page gave up on this start; stopped before making the run folder/);
+  assert.deepEqual(existsSync(join(base, 'runs')) ? readdirSync(join(base, 'runs')) : [], []);
+  assert.equal(existsSync(join(proj, '.lamproom', 'worktrees', 'task-t1', '.lamproom', 'lock')), false, 'the lock is let go');
+  // Not given up on: lr-run-flow makes the file first, so a later give-up finds it taken.
+  rmSync(file);
+  deps.print = (l) => out.push(l);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0, err.join('\n'));
+  assert.equal(readFileSync(file, 'utf8'), String(process.pid));
+});
+
 /** Commits in `proj` work whatever the machine's git config says: a name, and no signing. */
 const committer = (proj: string) => {
   git(proj, 'config', 'user.name', 't');
