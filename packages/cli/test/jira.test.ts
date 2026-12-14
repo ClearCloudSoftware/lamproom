@@ -135,5 +135,9 @@ test('a token refresh is saved, but never over a credential saved while it ran',
     const again = oauth({ accessToken: 'acc-9', refreshToken: 'ref-9' });
     const same = await run((d) => writeFileSync(join(d, 'jira.json'), JSON.stringify({ credential: again })));
     assert.deepEqual(readJira(same.d), { credential: again }, how);
+    // Another site, holding the same refresh token (a hand-edited file): it stays, and never gets this site's tokens.
+    const other = oauth({ cloudId: '99999999-8888-7777-6666-555555555555', siteName: 'other' });
+    const site = await run((d) => writeFileSync(join(d, 'jira.json'), JSON.stringify({ credential: other })));
+    assert.deepEqual(readJira(site.d), { credential: other }, how);
   }
 });

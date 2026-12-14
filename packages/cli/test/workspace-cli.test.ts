@@ -400,7 +400,7 @@ test('land comments on the Jira issue of the card: with no connection it prints 
   linkTaskRun(db, 'p1', 'jira', 'kan-7', { workspace: 't1', run: 'r1' });
   const ok = await s.run('land', 't1', '--strategy', 'merge');
   assert.equal(ok.code, 0, ok.err.join('\n'));
-  assert.ok(ok.out.includes('-- Jira KAN-7 was not commented on: Jira is not connected'), ok.out.join('\n'));
+  assert.ok(ok.out.includes('-- Jira KAN-7 was not moved to done or commented on: Jira is not connected'), ok.out.join('\n'));
   assert.equal(getTask(db, 'p1', 'jira', 'kan-7')?.status, 'done', 'the land stands');
 
   await s.make('t2');
@@ -408,7 +408,7 @@ test('land comments on the Jira issue of the card: with no connection it prints 
   upsertTasks(db, 'p1', 'jira', [{ importKey: 'kan-8', title: 'Eight', _hint: { titleSlug: 'eight' }, extras: { issueKey: 'KAN-8' } }], new Date());
   linkTaskRun(db, 'p1', 'jira', 'kan-8', { workspace: 't2', run: 'r2' });
   const j = await s.run('land', 't2', '--strategy', 'merge', '--json');
-  assert.deepEqual(JSON.parse(j.out.join('\n')).notes, ['Jira KAN-8 was not commented on: Jira is not connected']);
+  assert.deepEqual(JSON.parse(j.out.join('\n')).notes, ['Jira KAN-8 was not moved to done or commented on: Jira is not connected']);
 });
 
 test("land --dry-run applies the strategy's own rules: ff on a branch-only workspace, an empty --message and a squash that cancels out are refused, as land refuses them", async (t) => {

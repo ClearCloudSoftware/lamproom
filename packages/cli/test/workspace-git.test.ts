@@ -1206,6 +1206,36 @@ for (const [why, stored, fromEnv] of [['saved in jira.json', 'CLIENT-SECRET-XYZ'
   });
 }
 
+test('a failed move and comment on a new pull request are notes; the pull request stands', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  const db = jiraCard(s);
+  const notes = await withEnv(NO_GLOBAL_GIT, async () => afterPullRequest(s.data, s.root, 't1', 'https://github.com/o/r/pull/7', false, commenter({ status: 403 }).jira));
+  assert.deepEqual(notes, [
+    'Jira KAN-7 was not moved to done: Jira refused (403): check that the Jira user may move this issue',
+    'Jira KAN-7 was not commented on: Jira refused (403): check that the Jira user may comment on this issue',
+  ]);
+  assert.equal(getTask(db, 'p', 'jira', 'kan-7')?.status, 'done');
+});
+
+test('a refreshed sign-in that cannot be saved says so, not "connect Jira again"; one Atlassian could not be reached says why', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  jiraCard(s, { ...OAUTH, expiresAt: '2000-01-01T00:00:00.000Z' }, undefined, 'CLIENT-SECRET-XYZ');
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  const pr = () => withEnv(NO_GLOBAL_GIT, async () => afterPullRequest(s.data, s.root, 't1', 'https://github.com/o/r/pull/7', false, commenter().jira));
+  globalThis.fetch = (async () => new Response(JSON.stringify({ access_token: 'ACCESS-2', refresh_token: 'REFRESH-2', expires_in: 3600 }))) as typeof fetch;
+  mkdirSync(join(s.data, `jira.json.${process.pid}.tmp`)); // the save's temporary file can't be written
+  assert.deepEqual(await pr(), ['Jira KAN-7 was not moved to done or commented on: the refreshed Jira sign-in could not be saved (EISDIR); check that Lamproom may write jira.json in its data folder']);
+  globalThis.fetch = (async () => {
+    throw new TypeError('fetch failed');
+  }) as typeof fetch;
+  assert.deepEqual(await pr(), ['Jira KAN-7 was not moved to done or commented on: the Jira sign-in could not be refreshed: fetch failed']);
+});
+
 /** Stacked tasks: `a` has a commit, `b` is cut from it (so it tracks lr/task-a) with one of its own. Git config is the test's own. */
 async function stack(t: { after: (fn: () => void) => void }, name?: string) {
   const before = Object.fromEntries(Object.keys(NO_GLOBAL_GIT).map((k) => [k, process.env[k]]));

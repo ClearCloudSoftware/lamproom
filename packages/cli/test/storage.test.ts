@@ -19,7 +19,6 @@ import {
   finishImport,
   finishWorkspaceTask,
   findLiveImport,
-  findRunningImport,
   IMPORT_MAX_AGE_MS,
   importEnded,
   linkTaskRun,
@@ -230,7 +229,7 @@ test('claimImport fails a running import whose owner is gone (a dead pid, or non
     assert.equal(getImport(db, old.id)?.state, 'failed');
     assert.equal(getImport(db, old.id)?.error, 'its process is gone');
     assert.ok(getImport(db, old.id)?.endedAt);
-    assert.equal(findRunningImport(db, 'p', 'jira')?.id, r.row.id);
+    assert.equal(findLiveImport(db, 'p', 'jira')?.id, r.row.id);
     finishImport(db, r.row.id, 'done');
   }
 });
@@ -368,16 +367,16 @@ test('processes claiming one import at the same moment: exactly one starts it, t
   }
 });
 
-test('findRunningImport returns the single running row for a (project, source) pair', async () => {
+test('findLiveImport returns the running row of a live owner for a (project, source) pair', async () => {
   const db = await freshDb();
-  assert.equal(findRunningImport(db, 'p', 'jira'), undefined);
-  const r1 = recordImport(db, 'p', 'jira', new Date(), null);
-  assert.equal(findRunningImport(db, 'p', 'jira')?.id, r1.id);
+  assert.equal(findLiveImport(db, 'p', 'jira'), undefined);
+  const r1 = recordImport(db, 'p', 'jira', new Date(), process.pid);
+  assert.equal(findLiveImport(db, 'p', 'jira')?.id, r1.id);
   // other project / source do not collide
-  assert.equal(findRunningImport(db, 'p', 'github'), undefined);
-  assert.equal(findRunningImport(db, 'q', 'jira'), undefined);
+  assert.equal(findLiveImport(db, 'p', 'github'), undefined);
+  assert.equal(findLiveImport(db, 'q', 'jira'), undefined);
   finishImport(db, r1.id, 'done');
-  assert.equal(findRunningImport(db, 'p', 'jira'), undefined);
+  assert.equal(findLiveImport(db, 'p', 'jira'), undefined);
 });
 
 test('upsert refuses empty or whitespace importKey', async () => {

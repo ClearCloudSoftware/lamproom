@@ -106,9 +106,14 @@ export async function updateJira(dataDir: string, cards: TaskRow[], what: { stat
       fresh = await ensureFreshCredential(dataDir, settings);
     } catch (e) {
       // Atlassian's answer is never quoted: it can echo what was sent, the client secret included.
-      const status = /status (\d+)/.exec((e as Error).message)?.[1];
+      const status = /refresh failed with status (\d+)/.exec((e as Error).message)?.[1];
+      const code = (e as NodeJS.ErrnoException).code;
       const hint = oauthSecretMissing(settings) ? "; the OAuth client secret is not saved: save it on the app's Jira page" : '';
-      throw Object.assign(new Error(`the Jira sign-in could not be refreshed${status ? ` (status ${status})` : ''}; connect Jira again${hint}`), { refresh: true });
+      const why =
+        status !== undefined ? `the Jira sign-in could not be refreshed (status ${status}); connect Jira again${hint}`
+        : typeof code === 'string' ? `the refreshed Jira sign-in could not be saved (${code}); check that Lamproom may write jira.json in its data folder`
+        : `the Jira sign-in could not be refreshed: ${(e as Error).message}`; // no answer came, so nothing of Atlassian's is quoted
+      throw Object.assign(new Error(why), { refresh: true });
     }
     secrets.push(...collectJiraTokens(fresh.cred));
     return (deps.transport ?? buildJiraTransport)(fresh.cred);

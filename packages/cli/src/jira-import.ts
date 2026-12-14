@@ -4,6 +4,8 @@
  * save the result to `jira.json` in `dataDir`.
  */
 import { ATLASSIAN_CLIENT_ID, JiraTaskSource, McpClient, redactJiraTokens, refreshIfNeeded, restTransport, type McpTransport, type RestTransportOptions } from '@lamproom/adapters';
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { jiraSiteUrl, readJira, writeJira, type JiraCredential, type JiraSettings } from './jira.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,13 +45,13 @@ export async function ensureFreshCredential(dataDir: string, settings: JiraSetti
 }
 
 /**
- * Saves a refreshed credential, unless the file no longer holds the one that was refreshed (same OAuth refresh token):
+ * Saves a refreshed credential, unless the file no longer holds the one that was refreshed (same site, same OAuth refresh token):
  * a `jira-login`, or a save on the app's Jira page, made while the refresh ran stays. The file is read again here, so its
  * other settings are the current ones too. This import carries on with what it refreshed either way.
  */
 function saveRefreshed(dataDir: string, old: Extract<JiraCredential, { kind: 'atlassian_oauth' }>, refreshed: JiraCredential): void {
   const now = readJira(dataDir);
-  if (now.credential?.kind !== 'atlassian_oauth' || now.credential.refreshToken !== old.refreshToken) return;
+  if (now.credential?.kind !== 'atlassian_oauth' || now.credential.cloudId !== old.cloudId || now.credential.refreshToken !== old.refreshToken) return;
   writeJira(dataDir, { ...now, credential: refreshed });
 }
 
@@ -73,6 +75,22 @@ export function resolveClientSecret(settings: JiraSettings): string | undefined 
   const env = process.env['ATLASSIAN_CLIENT_SECRET'];
   if (env !== undefined && env.trim() !== '') return env.trim();
   return undefined;
+}
+
+/**
+ * Sets `ATLASSIAN_CLIENT_SECRET` from the `.env.local` at `file`, where the app reads it, when `env` has none: that one
+ * variable, so a terminal command refreshes an OAuth sign-in as the app does. A missing or unreadable file is no secret.
+ */
+export function clientSecretFromEnvLocal(file: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (env.ATLASSIAN_CLIENT_SECRET?.trim()) return;
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return;
+  }
+  const secret = parseEnv(text).ATLASSIAN_CLIENT_SECRET;
+  if (secret?.trim()) env.ATLASSIAN_CLIENT_SECRET = secret;
 }
 
 /** True when an OAuth credential has no client secret to refresh with: none saved, and none in ATLASSIAN_CLIENT_SECRET. */

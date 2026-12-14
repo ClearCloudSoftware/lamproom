@@ -8,6 +8,7 @@ import type { McpTransport } from '@lamproom/adapters';
 import type { Prompts } from '../src/ask/terminal.ts';
 import type { RunLook } from '../src/backlog-import.ts';
 import { importCli, type ImportCliDeps } from '../src/import-cli.ts';
+import { clientSecretFromEnvLocal } from '../src/jira-import.ts';
 import { finishImport, getImport, listImports, listTasks, openDb, recordImport } from '../src/storage.ts';
 
 const BACKLOG = '## Backlog\n\n- **Filter list by status** — add a dropdown\n- **Export CSV**: from the table\n';
@@ -169,6 +170,20 @@ test('Ctrl+C does not overwrite an import that has just finished', async (t) => 
   assert.equal(listImports(db, 'p1')[0].state, 'done');
 });
 
+test('Ctrl+C that comes while the import is being started still marks it failed and exits 130', async (t) => {
+  const { db, deps, file } = setup();
+  const signals = new EventEmitter();
+  const { look, release } = hold();
+  t.after(release);
+  // The claim is made by now, and the command has not reached its wait: the old window where Ctrl+C killed the process.
+  const start = async () => (signals.emit('SIGINT'), { ok: true as const, name: 'run-1' });
+  const r = await cli(['markdown', file, '--project', 'demo'], { ...deps, import: { start, look, pollMs: 5, maxMs: 60_000 }, signals: signals as never });
+  assert.equal(r.code, 130);
+  const [row] = listImports(db, 'p1');
+  assert.deepEqual([row.state, row.error], ['failed', 'interrupted from the terminal']);
+  assert.equal(signals.listenerCount('SIGINT'), 0);
+});
+
 // ---- jira-login and jira. No test reaches Jira: the transport is a fake. ----
 
 const TOKEN = 'ATATT3x-the-secret-token';
@@ -210,6 +225,32 @@ test('jira-login saves the token from the environment at mode 0600, removes it f
   const saved = JSON.parse(readFileSync(join(dataDir, 'jira.json'), 'utf8'));
   assert.deepEqual(saved, { credential: { kind: 'atlassian_api_token', baseUrl: SITE, email: 'a@acme.com', token: TOKEN }, defaultJql: 'project = ACME' });
   if (process.platform !== 'win32') assert.equal(statSync(join(dataDir, 'jira.json')).mode & 0o777, 0o600);
+});
+
+test('jira-logout removes the saved Jira credential, as the Jira page\'s Disconnect does, and keeps the default query', async () => {
+  const { dataDir, deps } = setup();
+  assert.equal((await login(deps, ['--jql', 'project = ACME'])).code, 0);
+  const r = await cli(['jira-logout'], deps);
+  assert.deepEqual([r.code, r.out, r.err], [0, '-- Jira credentials removed\n', '']);
+  assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'jira.json'), 'utf8')), { defaultJql: 'project = ACME' });
+  const again = await cli(['jira-logout'], deps);
+  assert.deepEqual([again.code, again.out], [0, '-- no Jira credentials saved\n']);
+  assert.equal((await cli(['jira-logout', 'extra'], deps)).code, 2);
+});
+
+test('the OAuth client secret is read from .env.local when the environment has none, and only that variable', () => {
+  const { dir } = setup();
+  const file = join(dir, '.env.local');
+  writeFileSync(file, 'OTHER=x\nATLASSIAN_CLIENT_SECRET="from-file"\n');
+  const env: NodeJS.ProcessEnv = {};
+  clientSecretFromEnvLocal(file, env);
+  assert.deepEqual(env, { ATLASSIAN_CLIENT_SECRET: 'from-file' });
+  const set: NodeJS.ProcessEnv = { ATLASSIAN_CLIENT_SECRET: 'already' };
+  clientSecretFromEnvLocal(file, set);
+  assert.deepEqual(set, { ATLASSIAN_CLIENT_SECRET: 'already' });
+  const none: NodeJS.ProcessEnv = {};
+  clientSecretFromEnvLocal(join(dir, 'missing'), none);
+  assert.deepEqual(none, {});
 });
 
 test('jira-login with a terminal and no environment token asks at a masked prompt', async () => {
@@ -364,12 +405,13 @@ test('Ctrl+C during a Jira import marks it failed and exits 130', async (t) => {
   assert.equal(signals.listenerCount('SIGINT'), 0);
 });
 
-test('--help lists all three commands', async () => {
+test('--help lists all four commands', async () => {
   const { deps } = setup();
   const h = await cli(['-h'], deps);
   assert.equal(h.code, 0);
   assert.match(h.out, /pnpm lr-import jira-login --base-url https:\/\/<site>\.atlassian\.net --email <email> \[--jql <default query>\]/);
   assert.match(h.out, /pnpm lr-import jira --project <project> \[--jql <query>\] \[--json\]/);
+  assert.match(h.out, /pnpm lr-import jira-logout\n/);
   assert.ok(!h.out.includes('--token'));
 });
 
