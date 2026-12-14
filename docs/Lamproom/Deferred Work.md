@@ -44,6 +44,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Test suite]]
 - [[#Deferred fixes review]]
 - [[#Deferred answers review]]
+- [[#Batch 1 review]]
 
 ## Questions for Alex
 
@@ -134,7 +135,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | Issue | Effect | Where |
 |---|---|---|
 | A command that leaves its process group outlives every stop | On macOS and Linux, a check, and an agent CLI on this machine, runs in a process group of its own, and every stop goes to that group: a Stop, the end of its shell or CLI, and the next run's cleanup after a `kill -9`; for an agent CLI, its host's exit too. A command that moves itself into a session or group of its own (`setsid`, or a daemon that detaches, such as `ssh-agent`) is outside that group and keeps running after the run. In a Docker sandbox the container's end stops it | `adapters/src/exec/host.ts` (`hostExecHost`), `adapters/src/exec/terminate.ts` (`endWithProcess`); `cli/src/flow-exec.ts` (`execShell`). A cgroup per step would reach it on Linux; macOS has nothing like it |
-| What a check left running can outlive a host that ends at once | When a check's shell exits, what it left in its group gets SIGTERM, then SIGKILL 2 s later on a timer that doesn't keep the host running. A host that ends inside those 2 s, as after a flow's last step or a Ctrl+C, never sends the SIGKILL, so a command that ignores SIGTERM keeps running. An agent CLI's group is killed at its host's exit | `cli/src/flow-exec.ts` (`execShell`'s `over`, `KILL_AFTER_MS`). Track a host check's group with `endWithProcess` (`adapters/src/exec/terminate.ts`) in place of that timer, as `hostExecHost` does |
 | On Windows, what an agent CLI starts in the background outlives the CLI | Windows has no process groups. There a Stop ends an agent CLI's live tree (`taskkill /T`), and a host that ends, `lr-run-flow` or `lr-run-agent`, takes down the processes it started itself, through Node's job object, but not what they started. So a command a CLI started in the background and left running outlives the CLI, and its host too: `taskkill /T` needs a live root, and `--resume` stops only a CLI still running. A CLI installed by npm runs behind `cmd.exe` (its `.cmd` shim), so a host that is killed or crashes ends only that `cmd.exe`, and the CLI runs on. Not tried on Windows | `adapters/src/exec/host.ts` (`hostExecHost`), `adapters/src/exec/terminate.ts` (`killTree`, `endWithProcess`). A Job Object per CLI, without breakaway, would reach those commands |
 | Runs going at once may each spend all that is left of the budget, outside Docker | An agent run may spend only what is left of the flow's `budget_usd`: its `limits.maxBudgetUsd` is capped there when it launches (Claude's call, 2026-10-23, open to Alex's review). Outside Docker, what is left counts only the runs that have ended, so runs going at the same time, such as parallel branches, may each spend all of it and together pass the ceiling. A Docker run counts what its proxy has priced as it is spent, and stops at the first spend line past its ceiling; each live run may still finish the call it is in. Outside Docker, the ceiling is checked as each run ends, and only then does the flow stop the rest and pause. A run whose cost is unknown, or one on an OpenCode model with no price, adds nothing to what is spent | `cli/src/flow-run.ts` (`launch`), a known ceiling marked `ponytail:` in the code. Share what is left among the runs going at once, if parallel runs overshoot |
 | Agents' shell commands are not path-guarded | Path guards (`write_roots`, `deny_paths`) cover file-editing tools only. Every shell command meets `deny_commands` and the recursive-`rm` check, which keeps a recursive `rm` inside `write_roots`, and nothing else checks its paths. So on the host an agent's shell command, or a check, can delete `<folder>/.lamproom/` (the artifacts and the lock) or change files outside `write_roots`. The host takes a deleted lock back at its next save; deleted artifacts are lost. The sandbox tier is built ([[Providers And Sandboxing]]): a box sees only its mounts, with the project's git dir read-only and Lamproom's data folder hidden. What is left is `.lamproom/`, which sits inside the folder a box has read-write, and the owner's approvals on the host tier, where a Trusted run's agent asks before edits and shell commands | `cli/src/flow-run.ts` (`sandboxFor`); `cli/src/approvals.ts`. Guard `.lamproom/` in a box, if lost artifacts bite |
@@ -143,7 +143,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | Three hosts starting together on a stale lock can let two in | A host that finds a stale lock moves it aside, checks it, and puts it back if it was a fresh lock another host had just taken. A third host that takes the folder between that move and the put-back gets in too, and two hosts then work in one folder | `cli/src/flow-run.ts` (`takeLock`), a known ceiling marked `ponytail:` in the code |
 | Removing secrets can remove a variable a check needs | On the host, shell steps run without any variable ending in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`. A check that needs `NPM_TOKEN` fails, though the removed names are printed at start. In a box a check gets no host variable at all, only `LAMPROOM_*` (`sandbox.env` is for agents) | `cli/src/flow-exec.ts` (`shellEnv`); `adapters/src/exec/docker.ts` (`dockerExecHost`); `cli/src/flow-run.ts` (`sandboxFor`). Add an allow list to `.lamproom.yaml` if it bites |
 | On Windows, a start the page gives up on can still leave a half-made worktree | A start from the runs page that prints nothing new for 60 s has its `lr-run-flow` stopped, and `lr-run-flow` prints a line before each slow setup step, so only a step that alone runs over a minute meets the stop. Only `lr-run-flow`'s own process is stopped: on macOS and Linux a `git worktree add` it waits on finishes. On Windows, Node ends the processes a process started when that process ends, unless they were started detached, so the `git` it started can end with it, mid-checkout, and the next run with the same task id picks that worktree up again. Not tried on Windows | `cli/src/flow-start.ts` (`launch`). Better: the page leaves a file that `lr-run-flow` reads between setup steps, and it ends itself there |
-| A quick retry can pick up a worktree still being made | On macOS and Linux, a start the page gives up on leaves the `git worktree add` it waited on running, so the worktree is finished rather than cut off. A start of the same task while that `git` still checks out finds the folder with its `.git` and `HEAD` in place, takes it for a worktree made earlier, and runs in a folder half checked out. It needs a checkout silent for over a minute, then a retry while it still runs | `adapters/src/workspace/worktree.ts` (`create`). Refuse while the worktree's `<gitdir>/locked` exists, which `git worktree add` writes until its checkout is done. Check that the file is there, not that it reads `initializing`: git writes that word in the user's language. This also refuses a worktree someone locked with `git worktree lock`. Or run that `git worktree add` with `LC_ALL=C` and match the word |
 | Hand-offs are not scanned | One agent's artifact can carry instructions that steer the next agent | The parking lot's prompt-injection scanning |
 
 ### Run flow rules
@@ -159,31 +158,25 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 |---|---|---|
 | On file systems with coarse file times, a fresh output can count as not written | An output counts only if its modification time is at or after the run's start. On FAT, with 2-second times, a file written right away can fall before it, and the step stops at a *did not write* gate; Approve continues | `cli/src/flow-exec.ts` (`writtenSince`). Slack would let a fast rework count the last attempt's file as new, which is worse |
 | Shell and agent runs shape their log's `result` line differently | An agent run logs `{"kind":"result","result":{…}}`, as `lr-run-agent` does; a shell run puts `exitCode`, `costUsd`, `outcome` or `error`, `fingerprint` and `output` beside `kind`. A stopped agent run also puts `error` (why the host stopped it) beside `result`. A script reading the logs needs both shapes | `cli/src/flow-exec.ts` (`execShell`'s `finish`) |
-| A check's output has no live log | A shell run's log gets its output only when the shell exits, as the `result` line's `output` (the last 20,000 characters), and the terminal shows only the last line, `-- <step>: last output: …`. While a long check runs, neither shows what it prints | `cli/src/flow-exec.ts` (`execShell`): append the output to the run log as it arrives |
-| A start that Node can't spawn at all leaves its log open | When Node throws from `spawn()` instead of emitting `'error'` (out of memory, ENOMEM), a start or resume from the runs page answers with the reason but leaves its log file open in the server: one handle per such try, held until the server stops. Found by the final re-review of `fix/deferred-batches-1-3`; older than that branch | `cli/src/flow-start.ts` (`launch`): close the log in a `finally` around `spawn` |
-| Stopping an OpenCode step can be lost while its event stream connects | The SDK rebuilds the `/event` request and drops the first one, and Node's `fetch` reaches a stop only through that first request: if memory is freed before OpenCode answers, a stop in that moment never reaches the request, which waits up to five minutes. OpenCode answers `/event` at once, and once it has, the SDK's own listener ends the stream on a stop. A review lost the stop 5 of 5 times against a server that held the answer, and 0 of 5 with the fix below. Found while fixing the same fault in the model listing (`fix/deferred-batches-1-3`); older than that branch | `adapters/src/agent/opencode/provider.ts` (`launch`, `client.event.subscribe`): pass `fetch: (req) => fetch(req, { signal: streamAbort.signal })` in its options, as `listModels` does |
 | No flow-level status is stored | `state.json`'s `status` is `running`, `done` or `failed`. A paused flow (a step at a gate, nothing live) and a stopped one (a step running with no live run) both read `running`, and only the summary line names them (Claude's call, 2026-10-23). A flow paused because its budget is spent reads as one or the other; only its spend reaching `flow.json`'s `config.budgetUsd` tells it apart | `core/src/flow/engine.ts` (`FlowState`). A reader works them out from the steps and runs in `state.json` |
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **An inherited `GIT_INDEX_FILE` reaches the snapshot's lookup of the real index** (`packages/adapters/src/workspace/host-git.ts`). Unusual, and older than the snapshot.
 - **A file force-added to git inside a folder the snapshot leaves out** (the run's folder or the runs folder) makes the snapshot fail, so that step starts with a warning and no snapshot. It can't happen with `.lamproom` alone.
 - **The snapshot's hint is written three times,** in the code, its test and the docs.
 - **Untested:** the draft-mode limit with a step value below 30; that a Docker step gets a snapshot and an OpenSandbox one doesn't; the app check's crash exit; and a live SIGKILL in the test named for one (the app check exits at about 1.3 s, and a separate test covers the watchdog).
-- **The app check's schema refuses only a NUL in `command`,** not every control character. And a raw-JSON argument typed by hand with a leading space exits 2; the docs show it starting with `{`.
 
 ## Projects and the wizard
 
 What the projects server still leaves for later, after `fix/deferred-batches-1-3` (2026-12-08) fixed the section's earlier entries. Paths are under the repo root.
 
-- **A clone outlives a server that is killed or loses its terminal.** On macOS and Linux a clone the new project wizard starts runs in a process group of its own, and the server ends that group when it exits, or when it gets SIGINT or SIGTERM: Ctrl+C on `pnpm dev`, or quitting the app. A server killed with SIGKILL runs nothing first, and nothing ends the group on SIGHUP, which the server gets when the terminal running `pnpm dev` closes. Either way the clone runs on until it finishes, even if it stalls (the stop for a quiet clone is a timer in the server, and goes with it), and so does a model listing the server started. `packages/adapters/src/exec/terminate.ts` (`endChildrenOnSignals`), `packages/cli/src/clone.ts`. Add SIGHUP to the signals it hooks; a SIGKILL needs something outside the server to end the clone, such as a watcher that polls the server's pid, as a run polls the app's (`LAMPROOM_APP_PID`).
+- **A clone outlives a server that is killed with SIGKILL.** On macOS and Linux a clone the new project wizard starts runs in a process group of its own, and the server ends that group when it exits, or when it gets SIGINT, SIGTERM or SIGHUP: Ctrl+C on `pnpm dev`, quitting the app, or closing the terminal running `pnpm dev` (SIGHUP since `fix/deferred-b1-run-engine`). A server killed with SIGKILL runs nothing first, so the clone runs on until it finishes, even if it stalls (the stop for a quiet clone is a timer in the server, and goes with it), and so does a model listing the server started. `packages/adapters/src/exec/terminate.ts` (`endChildrenOnSignals`), `packages/cli/src/clone.ts`. A SIGKILL needs something outside the server to end the clone, such as a watcher that polls the server's pid, as a run polls the app's (`LAMPROOM_APP_PID`).
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 - **The clone's background wrapper is untested for a synchronous throw** (`packages/cli/src/clone.ts`, where the knowledge build and the analysis start after a clone).
 - **`clone.test.ts` waits a fixed 2300 ms** to show that a timer didn't fire. It passes, but costs time and leans on the machine's speed.
 - **An analyser that never returns keeps the wizard polling** every 500 ms while the wizard stays open. Finished clone jobs are dropped only when the next clone starts. Unlikely: the first line comes from `startKnowledgeBuild`'s own return.
-- **`refusalLine`'s edges** (`packages/cli/src/flow-start.ts`): an empty error gives an empty line, and a reason that itself starts with `-- ` would be taken for a progress line. Neither happens today. `\r\n` works but is untested.
 - **The wizard's Analyse placeholder stays greyed with no text** if `/api/projects` keeps failing (`app/projects/analysis.tsx`). It also repeats the button's markup.
 - **Saving a setting into a bare `.lamproom.yaml` moves a comment on its `---` line** above the marker. The comment and the YAML stay valid.
 
@@ -209,7 +202,6 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 - **Two readers trust an unsigned `flow.json`.** `runFolders` in `packages/cli/src/workspace-git.ts` reads `config.folder` to decide whether a workspace counts as in use, and `packages/cli/src/flow-logs.ts` reads `pin.artifactsDir`, which decides which folder's `.md` files the artifact route serves. Check the signature there too, or take the values from somewhere a box cannot write.
 - **A box can forge the project lock.** It can write `<folder>/.lamproom/lock` with any `runDir`, and a later run's stale-lock cleanup (`stopLeftovers`) reads pid logs from that folder and can signal a process group. This was true before the signed runs; the lock lives in a folder the box writes.
 - **On a data folder without hard links, two first runs at once can read a half-written `run-key`** and refuse. The refusal is clean and the next run works.
-- **A runs folder that is `--folder` itself** gives the docker box a tmpfs over its whole workspace, and its edits are lost silently. Refuse the run at start.
 - **Env precedence differs between exec hosts.** The docker host lets a variable the caller set win over a profile name; the OpenSandbox relay lets the profile win. Harmless today, since nothing sets both.
 
 ### Saved shell rules and the guard
@@ -235,7 +227,6 @@ From [[Analysis Agent Handoff]]. Decision numbers refer to its *Decisions open t
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **A free or local analysis prints a noise warning,** `defaults.model: names a model directly…`, from the flow check, which the internal flow can't avoid.
 - **No test that the clone route maps the wizard's box** (`analyse`) to `skipAnalysis`.
 
 ### Set aside by the analysis review
@@ -553,33 +544,22 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 3. **A queue that cannot be opened lets the run go uncapped** (a `ponytail:` comment in `drive`, `cli/src/flow-run.ts`): `-- run queue: not opened: <why>; this run starts without waiting its turn`. The cap is not kept then.
 4. **Docker resumes a parked run only by replay.** The container took the session with it, so the answer starts a fresh run with the notes and the answers, not a fork. Keeping the session outside the container would let it fork.
 5. **Approval questions are not parked.** A Trusted project's *ask before edits* never reaches the broker, so a run waiting on one holds its slot and its process however long it waits.
-6. **An unreachable branch in `park`** (a `ponytail:` comment in `execAi`, `cli/src/flow-exec.ts`): the case where the broker parks with no batch open should never run. Delete it if a test proves it dead.
 7. **Quitting the app on Windows does not park a waiting agent.** `taskkill /T /F` ends the tree, so the agent is cut off and `--resume` reruns it (D4 says quit parks it). On macOS and Linux the run sees `LAMPROOM_APP_PID` go and parks. Needs a graceful stop on Windows.
 8. **An expired OpenSandbox box cannot use the replay fallback.** The box lives 24 h unattended. A forked resume whose session is gone now starts over with the answers, but `connectBox` refuses an expired box before any step starts, so the fallback never gets to run.
-9. **A question asked during a Pause waits the full 20 minutes before it parks**, holding the pause until then.
 10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
 11. **The page cannot discard one parked run by its id.**
-12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
-15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
-16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
+12. **An answer that races a Stop or Ctrl+C parking an agent's question is still dropped.** Since `fix/deferred-b1-run-engine` an answer the page wrote as a run parked on its park time or a Pause is kept, and the run is picked up with it (`StepEnd.answers`, `cli/src/flow-exec.ts`). When a Stop or Ctrl+C parks the agent, the flow ends at once, so `stopAll` (`cli/src/flow-run.ts`) leaves the answer out and `--resume` asks the question again; so does a park that took a queued batch with it. A question the run had already parked on (the host's own ask, `askPark`) is not in this case: its answer is kept, and `--resume` doesn't ask again. Feed the agent's late answer as `answered` in `stopAll` too if the second ask is felt.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
-19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
-21. **A retry prints "waits its turn" again for each of its runs**.
-23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
 24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
 25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
 26. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
 27. **Not checked on Windows:** the pid check, the stop and pause files, and the quit path in item 7. The test of two processes claiming the last slot at once (`cli/test/run-queue.test.ts`) has run on macOS only.
-28. **A Stop and a Pause in the same 400 ms poll turn a stopped manual step into an interrupted one.** `watchStop` (`cli/src/ask/page.ts`) handles `stops/<id>` then `pause` in one tick; the pause loop still finds the stopped manual run live and records it interrupted, so `--resume` asks it again instead of opening the *run failed* gate. Skip runs that have already ended in the pause loop.
-29. **`host.json` is now written by rename** (`publish` in `cli/src/pin.ts`). On Windows a rename refused by a handle opened without share-delete (an antivirus scan) throws inside `watchStop`'s unguarded interval and crashes the host; `save()` has the same exposure for `state.json`. Catch and retry the write, or guard the interval (see item 16).
+29. **The stop and pause files and the renames of `host.json` and `state.json`: fixed, not checked on Windows.** `watchStop` (`cli/src/ask/page.ts`) now acts on a file only once it has taken it away and tries a refused file call again at its next poll, and `publish` and `save()` try a rename Windows refuses again for up to 0.8 s (`replaceFile` in `cli/src/pin.ts`, `fix/deferred-b1-run-engine`). On Windows a handle opened without share-delete (an antivirus scan) is what refuses them; that it now passes there has not been seen.
 30. **Most of the new screens have not been seen in a browser.** The 2026-12-10 browser pass of `feature/deferred-answers` pressed **Pause** on the run page, and saw a manual step's repeated **Not done** flagged there. Not seen yet: **Stop this run**, **Resume**, the queued banner, the **Done** and **Not done** buttons themselves, **History** with **View** and **Restore**, the inspector's new groups and the **Runs at once** field. Check them against a copy of the data folder ([[Run Engine Gaps Handoff#Merging]]).
 31. **A recipe that uses a library skill still fails its check when the database cannot open.** The check reads the skill from the database (`installedDir` in `cli/src/library.ts`) and nothing catches the error, so Save answers 500 for such a recipe, though one without a library skill saves with a warning. It needs a broken database and a library skill at once, and the draft stays in the editor.
 32. **No test that the file's record works while the designer's fails** (Save with a broken database).
 33. **The [[Run Engine Gaps Handoff]]'s test counts are from 2026-12-07.**
-34. **The runs page shows a run that died before its first `state.json` as paused for good** (`statusOf`). `--resume` refuses it, and Dismiss doesn't count without a `state.json`: the inbox's rule (`isDismissed` in `flow-logs.ts`) compares the `dismissed` file's time with `state.json`'s. The board reads such a run as failed, so its card ends. The case is narrow.
-35. **A Not done answered in the same poll as a Pause keeps its fingerprint** on the run the Pause interrupted, as a check's failure does, so it can count toward "failed the same way" after a resume.
-36. **A failure before the agent starts is blamed on a gone session.** When a resumed step can't spawn, or its server fails, before the agent's first message, the terminal line still says the session is gone.
 37. **Untested in the resume path:** the replay's log line; a transient or host-stopped failure before the agent starts, which must skip the start-over fallback; and keying per step in a flow with several agent steps.
 
 ## Real runs
@@ -1008,3 +988,38 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 - **Commit trailers name the model that wrote each commit,** Opus 5.5 or Sonnet 5.5.
 - **A slip in the browser pass:** a script cloned a scratch repo into `~/Lamproom/projects/demo-wiz-a`, with the analysis ticked. The analyst was refused before it started, nothing else was touched, and both were removed ([[Deferred Answers Handoff#How it was checked]]).
 - **The build's working folder** (its ledger, briefs and reports) is deleted after the final review. The rulings above are the complete list from that ledger, process rulings aside.
+
+## Batch 1 review
+
+What Alex should look at from `fix/deferred-b1-run-engine` (2026-12-14): the calls Claude made on his behalf and the checks no one has run. [[Batch 1 Run Engine Handoff]] has the record. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+[[Batch 1 Run Engine Handoff#Calls made without asking]] has the same numbers, with what each costs if wrong.
+
+1. The runs-folder refusal is for Docker runs only; a host run whose runs folder is the repo still runs.
+2. An app check `command` keeps tab and newline; `\r` and other control characters are refused.
+3. `refusalLine` falls back to the last line when every line starts with `-- `.
+4. "waits its turn" prints once per run that waits; an automatic retry prints it only when no run of its attempt has, a Retry at a gate or a pick-up after an answer prints it again.
+5. Flow versions are keyed by real path; history saved under a link path starts again at v1 once.
+6. A `state.json` that can't be read still reads paused, not failed.
+7. What a check left behind gets SIGKILL 5 s after its stop, or at once when the host exits.
+8. A check's `output` log lines stop at 1,000,000 characters a run, then one line says the rest is left out.
+9. After a mid-run queue failure the run warns once and claims go through uncapped.
+10. SIGHUP's re-send on Windows is unchecked. On macOS a `nohup`'d server already died on SIGHUP before the hook (Node resets signals at start); the hook only ends its clones first.
+11. The resume line for a step that couldn't start on its earlier session.
+12. `--resume` clears stale `stop`, `pause` and `stops/` files; the watch no longer clears them.
+13. A refused rename is retried on EPERM, EBUSY and EACCES for up to 0.8 s, blocking the host meanwhile.
+14. An answer given as a run parks is kept only when its batch is all the run parked on.
+15. An answer to an agent's question that a Stop or Ctrl+C parks is not kept; `--resume` asks again.
+16. A page answer file that is whole when its question is taken down counts, gates included: a gate answered as a Stop or Pause comes in is decided as the flow ends.
+17. A Stop or Pause that throws while the host carries it out prints a warning instead of ending the host; the Pause writes `host.json` last.
+
+### Checks no one has run
+
+Run at the end on macOS (2026-12-14): `pnpm typecheck:packages`, `pnpm typecheck:app`, `pnpm lint`, `pnpm test:app` (204 pass), `pnpm test:packages` (1771 tests, 1763 pass, 0 fail, 8 skipped (after the review fixes)) and `pnpm build`, all clean.
+
+1. **Windows:** the stop and pause file retries, the rename retry, SIGHUP, and the check's process group (the SIGKILL-at-exit path is macOS and Linux only).
+2. **A real OpenCode server** for the Stop while its event stream connects: only the fake server was used.
+3. **The runs page in a browser** for a check's live `output` lines and a run that reads failed.
+4. **No test** of a gate, or a question the run had parked on, answered in the same moment as a Stop, Ctrl+C or Pause (calls 16 and the Run engine gaps 12 entry); read from the code only.

@@ -224,7 +224,11 @@ export class OpencodeProvider implements AgentProvider {
 
         // Subscribe only now: a fork republishes the cloned history, which must not count as this run's events.
         // The SSE stream connects on first read; wait for server.connected so no event is missed.
-        const { stream } = await client.event.subscribe({ directory }, { signal: streamAbort.signal, sseMaxRetryAttempts: 1 });
+        // The stop handed to fetch itself, as in listModels: the SDK rebuilds the request and a collection can lose it.
+        const { stream } = await client.event.subscribe(
+          { directory },
+          { signal: streamAbort.signal, sseMaxRetryAttempts: 1, fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: streamAbort.signal }) },
+        );
         const events = stream[Symbol.asyncIterator]();
         await live(events.next());
 

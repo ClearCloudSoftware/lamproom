@@ -352,6 +352,9 @@ test('the argument may be base64url of the JSON, as a flow step passes it, or th
     assert.match(r.out, /\| \/about \| 200 \| \d+ \| About us \|/);
     const raw = await appCheck(dir, JSON.stringify({ command: 'node server.js' })).done;
     assert.equal(raw.code, 0, raw.out + raw.err);
+    // typed by hand with a space before it, and a tab and a newline in the command, which a script may have
+    const spaced = await appCheck(dir, ` ${JSON.stringify({ command: 'true\n\tnode server.js' })}`).done;
+    assert.equal(spaced.code, 0, spaced.out + spaced.err);
   } finally {
     cleanup(dir);
   }
@@ -361,7 +364,7 @@ test('a bad argument is a plain message and exit code 2', async () => {
   const dir = folder();
   try {
     const b64 = (s: string) => Buffer.from(s).toString('base64url');
-    for (const bad of [{ paths: ['/'] }, { command: '' }, { command: 'x', paths: 'no' }, { command: 'a\0b' }, '', 'not base64url!', b64('not json'), b64('{"command":'), '{"command":']) {
+    for (const bad of [{ paths: ['/'] }, { command: '' }, { command: 'x', paths: 'no' }, { command: 'a\0b' }, { command: 'a\x1bb' }, { command: 'a\rb' }, '', 'not base64url!', b64('not json'), b64('{"command":'), '{"command":']) {
       const r = await appCheck(dir, bad).done;
       assert.equal(r.code, 2, JSON.stringify(bad));
       assert.match(r.err, /app-check: /);

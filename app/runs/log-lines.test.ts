@@ -16,6 +16,7 @@ test('each kind of log line reads as one line of the drawer', () => {
   assert.deepEqual(lineOf({ kind: 'result', at, result: { outcome: 'pass', exitCode: 0, usage: { costUsd: 0.04 } } }), { at: local, type: '✓ end', text: 'pass · exit 0 · $0.04', tone: 'ok' });
   assert.deepEqual(lineOf({ kind: 'event', at, event: { type: 'warning', message: 'm has no low variant' } }), { at: local, type: 'warning', text: 'm has no low variant' });
   assert.equal(lineOf({ kind: 'mystery', at })?.type, 'mystery');
+  assert.deepEqual(lineOf({ kind: 'output', at, text: 'ok 1 a\nok 2 b\n' }), { at: local, type: 'output', text: 'ok 1 a ok 2 b' });
   assert.equal(lineOf({ kind: 'result', at, result: { outcome: 'pass', exitCode: 0, usage: { costUsd: 0.0043 } } })?.text, 'pass · exit 0 · $0.004');
 });
 

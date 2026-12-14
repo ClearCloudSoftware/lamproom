@@ -38,8 +38,11 @@ export interface BrokerEvents {
   onDone(): void;
   /** The answerer reported Ctrl+C. A listener may park the batch there and then: it then gets the park reply. */
   onInterrupt(): void;
-  /** The batch was parked, on screen or queued: its question taken down, its agent told to save its place. */
-  onParked(batch: number): void;
+  /**
+   * The batch was parked, on screen or queued: its question taken down, its agent told to save its place. `answers`: an
+   * answer that came for the batch on screen just as it was taken down, which the agent never gets.
+   */
+  onParked(batch: number, answers?: Answers): void;
   /** The batch got an error in place of an answer: the answerer failed, or Ctrl+C stopped it. */
   onFailed(batch: number): void;
 }
@@ -98,7 +101,7 @@ export async function startBroker(
       try {
         const answers = await answer(job.questions, job.abort.signal);
         if (job.parked) {
-          events.onParked(job.id);
+          events.onParked(job.id, answers);
           reply(job.conn, parked!);
         } else if (job.abort.signal.aborted) events.onWithdrawn(job.id, true);
         else {

@@ -110,8 +110,6 @@ export function runStatus(runsDir: string, name: string): RunStatus | 'dismissed
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
   if (isDismissed(dir)) return 'dismissed';
-  // No state and no live host: it died before its first state.json, and `--resume` refuses it. Ended, for a card; the runs page still reads it as paused.
-  if (!isFile(join(dir, 'state.json')) && !alive(hostOf(dir)?.pid)) return 'failed';
   return statusOf(dir);
 }
 
@@ -172,7 +170,9 @@ const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; 
 
 function statusOf(dir: string): RunStatus {
   const state = json(join(dir, 'state.json')) as { status?: string } | undefined;
-  if (!state) return alive(hostOf(dir)?.pid) ? 'starting' : 'paused';
+  // No state and no live host: it died before its first state.json, and `--resume` refuses it, so it has failed. A
+  // state.json there but unreadable (a box wrote it) stays paused, as before.
+  if (!state) return alive(hostOf(dir)?.pid) ? 'starting' : isFile(join(dir, 'state.json')) ? 'paused' : 'failed';
   if (state.status === 'done' || state.status === 'failed') return state.status;
   if (!alive(hostOf(dir)?.pid)) return 'paused';
   if (asksOf(dir).length) return 'waiting';

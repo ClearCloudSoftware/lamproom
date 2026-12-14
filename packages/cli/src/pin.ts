@@ -6,6 +6,24 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+/** How long a refused rename waits before each try again: a virus scan or an indexer lets go within a second. */
+const RETRY_MS = [20, 50, 100, 200, 400];
+
+/**
+ * `rename(from, to)`, tried again when Windows refuses it for a moment (EPERM, EBUSY, EACCES: a handle another process
+ * opened without share-delete, as a scan does). Blocks while it waits, up to 0.8 s; then the last refusal is thrown.
+ */
+export function replaceFile(from: string, to: string, rename: (from: string, to: string) => void = renameSync): void {
+  for (let i = 0; ; i++) {
+    try {
+      return rename(from, to);
+    } catch (e) {
+      if (i >= RETRY_MS.length || !['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RETRY_MS[i]);
+    }
+  }
+}
+
 /**
  * Writes `text` to `path` whole, through a temp file: linked, so only if `path` is free (EEXIST otherwise), or
  * renamed over it. Readable only by you (Windows ignores the mode).
@@ -15,7 +33,7 @@ export function publish(path: string, text: string, replace: boolean, link: type
   rmSync(tmp, { force: true }); // one a crash left may still be linked to `path`: never written through
   writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 });
   try {
-    if (replace) renameSync(tmp, path);
+    if (replace) replaceFile(tmp, path);
     else link(tmp, path);
   } catch (e) {
     // ponytail: a disk without hard links (FAT, some network mounts) gets a plain exclusive create; a reader that

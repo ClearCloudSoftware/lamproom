@@ -36,6 +36,17 @@ test('create cuts a worktree on lr/task-<id> from HEAD and keeps the repo clean;
   assert.equal((readFileSync(join(r, '.git', 'info', 'exclude'), 'utf8').match(/^\.lamproom\/$/gm) ?? []).length, 1);
 });
 
+test('a worktree git still makes, or one locked with git worktree lock, is refused until it is unlocked', async () => {
+  const r = repo();
+  const ws = worktreeWorkspace(r);
+  const h = await ws.create({ id: 't1' });
+  // git worktree add writes <gitdir>/locked until its checkout is done; `git worktree lock` writes the same file
+  git(r, 'worktree', 'lock', '--reason', 'anything, in any language', h.path);
+  await assert.rejects(ws.create({ id: 't1' }), /is locked: .*git worktree lock.*git worktree unlock/);
+  git(r, 'worktree', 'unlock', h.path);
+  assert.deepEqual(await ws.create({ id: 't1' }), { ...h, reused: true });
+});
+
 test('destroy refuses uncommitted work without force, and removes the folder and a merged branch', async () => {
   const r = repo();
   const ws = worktreeWorkspace(r);

@@ -10,16 +10,16 @@ import { z } from 'zod';
 import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
 import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapters';
 import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
-import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
+import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand, RunEnd } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
-import { appPidOf, either, pageAnswerer, watchStop } from './ask/page.ts';
+import { appPidOf, clearStops, either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
 import { shown as arg } from './page-shared.ts';
 import { isDir, isFile, toAbs } from './config.ts';
-import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
+import { agentNeeds, DIRECT_MODEL, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
-import type { ExecContext, StepRun } from './flow-exec.ts';
+import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
@@ -31,7 +31,7 @@ import { addMemories, choicesOf, readMemories, recall, RUN_MAX, runNotes } from 
 import type { Choice } from './memory.ts';
 import { recordVersion } from './flow-versions.ts';
 import type { FlowVersion } from './flow-versions.ts';
-import { openRunQueue, type RunQueue } from './run-queue.ts';
+import { guardQueue, openRunQueue, type RunQueue } from './run-queue.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
 import { CLAUDE_PRICES } from './live-cost.ts';
@@ -45,7 +45,7 @@ import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, SERENA_PROJECT, serenaTool }
 import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, OWN_RUNS, stamp } from './run.ts';
 import type { RunDeps } from './run.ts';
-import { pinIntact, publish, writePin } from './pin.ts';
+import { pinIntact, publish, replaceFile, writePin } from './pin.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import { applySavedKey } from './openrouter.ts';
 
@@ -217,7 +217,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     toMermaid(config.flow, config.steps).split('\n').forEach((l) => print(l));
     return 0;
   }
-  config.warnings.forEach((w) => print(`-- warning: ${w}`));
+  // Lamproom's own flows (the analysis on a free or local model) name their model on purpose: that hint is not for them.
+  const internal = inside(join(dataDir, 'internal'), config.yamlPath);
+  config.warnings.filter((w) => !(internal && w.endsWith(DIRECT_MODEL))).forEach((w) => print(`-- warning: ${w}`));
   if (v.check) {
     print(`-- flow ok: ${plural(config.flow.steps.length, 'step')}, starting at ${entries(config.flow)[0]}`);
     return 0;
@@ -309,6 +311,13 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       rmSync(runDir, { recursive: true, force: true });
       return 2;
     }
+    // A docker box gets the runs folder hidden under an empty one (`sandboxFor`): one that is --folder, or holds it, would
+    // hide the box's whole workspace, and its edits would be lost without a word.
+    if (config.sandbox?.runtime === 'docker' && inside(dirname(realRun), config.folder)) {
+      printErr(`${yaml}: runs: the runs folder ${dirname(realRun)} is --folder or holds it, and a Docker box never sees the runs folder, so it would work in an empty folder; start lr-run-flow from another folder, or set LAMPROOM_RUNS_DIR elsewhere`);
+      rmSync(runDir, { recursive: true, force: true });
+      return 2;
+    }
     // The whole runs folder, other runs' too: their state.json is what a project's monthly cap adds up. A runs folder
     // that is --folder itself would deny every file, so then only this run's.
     const runsIn = inFolder === undefined ? undefined : dirname(inFolder) === '.' ? inFolder : dirname(inFolder);
@@ -330,7 +339,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
     }
     // Lamproom's own flows (the repo analyst, knowledge builds) change with each build: not versions of anything a person edits.
-    const version = recipe === undefined || inside(join(dataDir, 'internal'), config.yamlPath) ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
+    const version = recipe === undefined || internal ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
     const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null, ...(version && { recipe: { version: version.version, hash: version.hash } }) }, null, 2) + '\n';
     try {
       writePin(dataDir, runDir, pinned);
@@ -972,6 +981,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     }
     // A dead host's questions have no one waiting; the steps they came from run again and ask afresh.
     for (const d of ['asks', 'answers']) rmSync(join(runDir, d), { recursive: true, force: true });
+    clearStops(runDir); // and its stop and pause files, before this host is named and the page can write new ones
     print(`-- resuming ${typed}`);
     capped.lines.forEach((l) => print(l));
     proxyLines.forEach((l) => print(l));
@@ -1156,9 +1166,13 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const place = (c: RunCommand) => ({ runDir: d.runDir, run: c.run });
   /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the runs that said so. */
   let slotWait = false;
-  const told = new Set<number>();
+  const told = new Set<string>(); // by run, and by step attempt for the automatic retries
   /** Manual runs a Pause ended: interrupted, not failed, so --resume asks them again. */
   const pausedManual = new Set<number>();
+  /** Runs a page Stop ended (`stops/<id>`): a Pause in the same poll leaves them stopped. */
+  const stoppedByYou = new Set<number>();
+  /** Parked runs whose question was answered as they parked (`StepEnd.answers`): picked up again, never asked. */
+  const lateAnswered = new Set<number>();
   /** What host.json says: a due run waits for a slot and none of this flow's runs is going. */
   let hostQueued = false;
   const inbox: FlowEvent[] = [];
@@ -1206,10 +1220,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     return p && resolveSettings(readAppSettings(d.dataDir), p.type, p.overrides).memory.value ? { id: iso.projectId, trust: iso.trust } : undefined;
   };
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0];
+  const withoutAnswers = ({ answers: _, ...end }: StepEnd): RunEnd => end;
   /** This machine's line for run slots, shared by every lr-run-flow (Settings → General → Runs at once). */
   let slots: RunQueue;
   try {
-    slots = openRunQueue(d.dataDir);
+    slots = guardQueue(openRunQueue(d.dataDir), (why) => show(`-- warning: run queue: ${why}; this run carries on without waiting its turn`));
   } catch (e) {
     // ponytail: a database that cannot be opened must not stop a run (memory does the same); the cap is not kept then
     show(`-- run queue: not opened: ${why(e)}; this run starts without waiting its turn`);
@@ -1364,7 +1379,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const file = join(d.runDir, 'state.json');
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify({ ...state, choices }, null, 2) + '\n');
-    renameSync(tmp, file);
+    replaceFile(tmp, file);
     const held = readLock(d.lockPath);
     if (held === undefined) {
       try {
@@ -1411,6 +1426,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (asker && !stopping && !pausing) askGate(c.step, c.gate, asker); // once stopping or pausing, --resume asks it again
     }
     else if (c.type === 'park') {
+      if (lateAnswered.has(c.run)) return; // answered as it parked: it is picked up at once, nothing to ask
       show(`-- ${c.step} parked: its question waits for you; nothing runs or bills meanwhile`);
       if (asker && !stopping && !pausing) askPark(c, asker);
     }
@@ -1498,7 +1514,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
       : step.kind === 'shell' ? execShell(step.app ? appStepCommand(step, runCtx.sandbox?.({})) : step.command, config.folder, cmd, produces, runCtx, step.app ? LAMPROOM_CODE : [])
       : execAi(step.run, cmd, produces, runCtx, {
-        verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }),
+        verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, parkNow: () => pausing, ...(resume && { resume }),
         // A run saving its place is bounded by its park grace: its clock stops for good, so a timeout cannot fail the park.
         onPark: () => {
           over = true;
@@ -1532,7 +1548,14 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
           const made = commitStep(d.repoPath, wsRoot, `${commitSubject(cmd.step, step.run.spec.prompt.preamble, basename(wsRoot))}\n\nLamproom-Run: ${basename(d.runDir)}`);
           if ('error' in made) show(printableLine(`-- ${cmd.step}: Lamproom could not commit: ${made.error}`));
         }
-        post({ type: 'run_ended', run: cmd.run, ...end });
+        const late = end.answers;
+        if (late) lateAnswered.add(cmd.run);
+        post({ type: 'run_ended', run: cmd.run, ...withoutAnswers(end) });
+        if (late) {
+          // Answered as it parked: picked up with that answer, as an answer to its parked question would be.
+          keep(choicesOf(cmd.step, end.parked!.questions, late));
+          post({ type: 'answered', run: cmd.run, answers: late });
+        }
       })
       .catch(crash);
   };
@@ -1558,8 +1581,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         slots.enqueue(place(cmd));
         if (!slots.claim(place(cmd), atOnce)) {
           slotWait = true;
-          if (!told.has(cmd.run)) {
-            told.add(cmd.run);
+          // A run you started (the first, a Retry at a gate, a pick-up) says it; an automatic retry only if its attempt hasn't
+          const said = cmd.retry ? `${cmd.step}#${cmd.attempt}` : `run ${cmd.run}`;
+          if (!told.has(said)) {
+            told.add(said).add(`${cmd.step}#${cmd.attempt}`);
             show(`-- ${cmd.step} waits its turn: this machine runs ${atOnce} at once (Settings → General → Runs at once)`);
           }
           i++;
@@ -1598,7 +1623,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       for (const x of runs) if (config.steps[x.cmd.step].kind === 'ai') await d.proxy.end(x.cmd.run).catch(() => {});
       await d.proxy.flush().catch(() => {}); // each one's last spend line is in before its end is fed
     }
-    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], ...(!ends[i].parked && { interrupted: true }) }));
+    // ponytail: an answer that came as a Stop parked its run is not kept here; --resume asks the question again
+    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...withoutAnswers(ends[i]), ...(!ends[i].parked && { interrupted: true }) }));
     unlaunched.forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
   };
 
@@ -1636,9 +1662,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (stopAsked || stopping || pausing) return;
       pausing = true;
       show('-- pausing: the runs going now finish, and nothing new starts');
-      writeHost();
       queued.forEach(({ cmd }) => slots.release(place(cmd))); // none starts now: they must not hold the line for other hosts
       for (const { cmd, run } of live.values()) {
+        // One that has ended, or that a Stop in this same poll ended, keeps its end: a Not done, a "stopped by you"
+        if (!running.has(run) || stoppedByYou.has(cmd.run)) continue;
         if (run.park()) continue; // an agent waiting on a question saves its place and ends
         if (manual(cmd)) {
           pausedManual.add(cmd.run); // a manual step's question is its own: it ends interrupted, and --resume asks it again
@@ -1647,18 +1674,23 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       }
       abortAsks(); // --resume asks them again
       wake();
+      writeHost(); // last: should it throw, the pause has still been made, and the watch only warns
     },
     run: (id) => {
       if (stopAsked || stopping) return;
       // a launched run ends with that reason and its step waits at a gate; a queued one (a retry's wait included) never starts
       const l = live.get(id);
-      if (l) return l.run.stop(STOPPED_BY_YOU);
+      if (l) {
+        stoppedByYou.add(id);
+        return l.run.stop(STOPPED_BY_YOU);
+      }
       const i = queued.findIndex((q) => q.cmd.run === id);
       if (i !== -1) {
         slots.release(place(queued.splice(i, 1)[0].cmd));
         post({ type: 'run_ended', run: id, costUsd: 0, error: STOPPED_BY_YOU });
       } // any other id is ignored
     },
+    warn: (e) => show(`-- warning: ${why(e)}; the run carries on`),
   });
 
   try {

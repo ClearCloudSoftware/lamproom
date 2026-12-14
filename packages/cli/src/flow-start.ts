@@ -28,11 +28,12 @@ const WAIT_MS = 60_000;
 
 /**
  * The one line that says why a start was refused: lr-run-flow's first line that is not one of its own `-- ` progress
- * lines (`-- checking Docker` comes before the reason), else the first line. For a log that shows a refusal on one line.
+ * lines (`-- checking Docker` comes before the reason), else the last line, which it writes as it refuses, so a reason
+ * that starts with `-- ` is kept. For a log that shows a refusal on one line.
  */
 export const refusalLine = (error: string): string => {
-  const lines = error.split('\n').map((l) => l.trim());
-  return lines.find((l) => l && !l.startsWith('-- ')) ?? lines[0];
+  const lines = error.split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => !l.startsWith('-- ')) ?? lines.at(-1) ?? 'lr-run-flow gave no reason';
 };
 
 export async function startRun(runsDir: string, flowsDir: string, input: StartInput, dataDir?: string, waitMs = WAIT_MS): Promise<Started> {
@@ -85,8 +86,12 @@ export async function launch(args: string[], cwd: string, dataDir: string | unde
   // given the folder the page reads, and passes it whole, so the run lands there. flow-main takes INIT_CWD over its cwd,
   // and pnpm's (from `pnpm dev`) would be inherited: it is set to match. Its data folder is the app's, given whole too.
   const env = { ...process.env, INIT_CWD: cwd, ...(dataDir && { LAMPROOM_DATA_DIR: dataDir }), ...(runsDir && { LAMPROOM_RUNS_DIR: runsDir }) };
-  const child = spawn(process.execPath, [script, ...args], { cwd, env, detached: true, windowsHide: true, stdio: ['ignore', out, out] });
-  closeSync(out);
+  let child;
+  try {
+    child = spawn(process.execPath, [script, ...args], { cwd, env, detached: true, windowsHide: true, stdio: ['ignore', out, out] });
+  } finally {
+    closeSync(out); // the child holds its own copy; a spawn() that throws (ENOMEM) must not leave this one open
+  }
   child.unref();
   let exited: number | null | undefined;
   let unstarted: string | undefined;

@@ -127,6 +127,12 @@ test('SIGTERM to a process whose only listener is the hook ends its children, th
   assert.equal(r.gone, true);
 });
 
+test('SIGHUP, when the terminal running the server closes, ends its children, then the process, by the signal', posix, async () => {
+  const r = await signalled('SIGHUP', false);
+  assert.equal(r.signal, 'SIGHUP');
+  assert.equal(r.gone, true);
+});
+
 test('SIGTERM to a process with a slow handler of its own ends its children though it is killed before it exits, and the handler still runs', posix, async () => {
   const r = await signalled('SIGTERM', true); // `signalled` waits for the handler's line before the SIGKILL
   assert.equal(r.signal, 'SIGKILL'); // killed, as next dev kills its server: no exit hook ran

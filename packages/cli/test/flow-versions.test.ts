@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { currentVersion, listVersions, readVersion, recordVersion } from '../src/flow-versions.ts';
@@ -33,4 +33,21 @@ test('listVersions is newest first, readVersion gives the text, and currentVersi
   assert.equal(currentVersion(d, '/f/a.yaml', 'two')?.version, 2);
   assert.equal(currentVersion(d, '/f/a.yaml', 'one'), null);
   assert.equal(currentVersion(d, '/f/none.yaml', 'one'), null);
+});
+
+test("a recipe is known by its file's real path: the same file reached through a link has the same versions", { skip: process.platform === 'win32' && 'symlinks need privileges' }, () => {
+  const d = data();
+  const real = join(d, 'flows');
+  mkdirSync(real);
+  writeFileSync(join(real, 'a.yaml'), 'one');
+  symlinkSync(real, join(d, 'linked'));
+  const via = join(d, 'linked', 'a.yaml');
+  recordVersion(d, join(real, 'a.yaml'), 'one', 'designer');
+  assert.equal(recordVersion(d, via, 'two', 'disk').version, 2);
+  assert.deepEqual(listVersions(d, via).map((v) => v.version), [2, 1]);
+  assert.equal(currentVersion(d, join(real, 'a.yaml'), 'two')?.version, 2);
+  assert.equal(readVersion(d, via, 1)?.text, 'one');
+  // a file not on disk (yet) is known by its folder's real path
+  assert.equal(recordVersion(d, join(d, 'linked', 'new.yaml'), 'x', 'designer').version, 1);
+  assert.equal(listVersions(d, join(real, 'new.yaml')).length, 1);
 });

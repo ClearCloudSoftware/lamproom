@@ -12,7 +12,7 @@ import type { AgentProvider, AskReply, ExecHost, NormalizedEvent, Question, RunC
 import type { Choice } from '../src/memory.ts';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { appStepCommand, artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
+import { appStepCommand, artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_LOGGED, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
 import { APP_CHECK, loadFlow } from '../src/flow-config.ts';
 import { q } from '../src/knowledge.ts';
@@ -141,6 +141,23 @@ test('a background command that redirected its output is stopped too', async () 
   await waitFor(() => !alive(pid), 'the background sleep is still running');
 });
 
+test('what a check left running that ignores SIGTERM ends with a host that exits at once', { skip: process.platform === 'win32' && 'needs sh, trap and process groups', timeout: 15_000 }, async () => {
+  const folder = tmp('folder');
+  const src = resolve(import.meta.dirname, '../src/flow-exec.ts');
+  // A host of its own: it runs the check and exits the moment the check ends, inside the grace before a SIGKILL.
+  const host = `
+    import { execShell } from ${JSON.stringify(src)};
+    const ctx = { artifactsDir: ${JSON.stringify(tmp('art'))}, logDir: ${JSON.stringify(tmp('log'))}, show() {}, now: () => new Date(), makeProvider() {}, answer: async () => {}, onInterrupt() {} };
+    const r = execShell("(trap '' TERM; exec sleep 30) & echo $! > bg.pid", ${JSON.stringify(folder)}, { type: 'run', run: 1, step: 'check', attempt: 1, inputs: [] }, [], ctx);
+    await r.ended;
+    process.exit(0);
+  `;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const pid = Number(readFileSync(join(folder, 'bg.pid'), 'utf8'));
+  await waitFor(() => !alive(pid), 'the leftover that ignores SIGTERM is still running');
+});
+
 test('a shell that cannot run its command, or dies by a signal, is a setup failure, not a fail', async () => {
   assert.deepEqual(await check('no-such-command-here').run.ended, { costUsd: 0, error: 'exit code 127: command not found' });
   assert.deepEqual(await check('kill -9 $$').run.ended, { costUsd: 0, error: 'killed by SIGKILL' });
@@ -241,6 +258,27 @@ test('each shell run logs a start line, its process group and a result line', as
   const lines = readFileSync(join(s.ctx.logDir, '007-check.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((l) => l.kind), ['start', 'pid', 'result']);
   assert.deepEqual([lines[0].command, typeof lines[1].pid, lines[2].exitCode, lines[2].outcome], ['exit 3', 'number', 3, 'fail']);
+});
+
+test("a check's output reaches its run log as it arrives, before the check ends", { timeout: 10_000 }, async () => {
+  const s = stepSetup();
+  const run = execShell('echo one; sleep 1; echo two >&2', s.folder, RUN, [], s.ctx);
+  const file = join(s.ctx.logDir, '007-check.jsonl');
+  const outputs = () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.kind === 'output').map((l) => l.text);
+  await waitFor(() => outputs().includes('one\n'), 'the first line is not in the log while the check runs');
+  await run.ended;
+  assert.deepEqual(outputs(), ['one\n', 'two\n']);
+});
+
+test("a check's logged output stops at OUTPUT_LOGGED characters, with one line saying the rest was left out", { timeout: 20_000 }, async () => {
+  const s = stepSetup();
+  const run = execShell(`head -c ${OUTPUT_LOGGED + 500_000} /dev/zero | tr '\\0' a`, s.folder, RUN, [], s.ctx);
+  await run.ended;
+  const lines = readFileSync(join(s.ctx.logDir, '007-check.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const outputs = lines.filter((l) => l.kind === 'output').map((l) => l.text as string);
+  assert.equal(outputs.slice(0, -1).join('').length, OUTPUT_LOGGED);
+  assert.match(outputs.at(-1)!, /^-- the rest of the output is left out of this log/);
+  assert.equal(lines.find((l) => l.kind === 'result').output.length, OUTPUT_TAIL, 'the result keeps its tail');
 });
 
 // --- agent steps
@@ -706,6 +744,50 @@ test('a question no one could answer leaves no park time running: a later questi
   const end = await execAi(aiConfig(s.folder), PLAN, [], s.ctx, { parkAfterMs: 50 }).ended;
   assert.deepEqual(replies, [{ error: nobody }, { error: nobody }]);
   assert.equal(end.parked, undefined);
+});
+
+test('park() parks only while a batch is open: none before a question, and the one that took its turn after an answer', async () => {
+  const A: Question = { id: 'a', prompt: 'A?', kind: 'text' };
+  const B: Question = { id: 'b', prompt: 'B?', kind: 'text' };
+  const replies: AskReply[] = [];
+  let end!: () => void;
+  const provider: AgentProvider = {
+    id: 'fake',
+    capabilities: new Set(),
+    resolveModel: (m) => m,
+    listModels: async () => [],
+    launch: (spec) => {
+      const socket = spec.tools?.find((x) => x.name === 'lamproom')?.env?.LAMPROOM_ASK_SOCKET ?? '';
+      const result = (async (): Promise<RunResult> => {
+        await new Promise((r) => setTimeout(r, 100)); // park() is tried here, before any question
+        // two batches at once: A on screen, B queued behind it
+        replies.push(...(await Promise.all([askBroker(socket, { questions: [A] }), askBroker(socket, { questions: [B] })])));
+        await new Promise<void>((r) => (end = r)); // writes its notes and ends its turn
+        return { usage: { ...ZERO_USAGE, costUsd: 0.1 }, exitCode: 0 };
+      })();
+      async function* events(): AsyncGenerator<NormalizedEvent> {
+        await result;
+      }
+      return { sessionId: Promise.resolve('s'), pid: Promise.resolve(-1), events: events(), result, stop: () => {} };
+    },
+  };
+  let asked = 0;
+  // A is answered; B waits, its question on screen, until the park takes it down
+  const answer = (_: Question[], signal: AbortSignal) =>
+    ++asked === 1 ? Promise.resolve({ a: 'yes' }) : new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  const s = stepSetup({ makeProvider: () => provider, answer });
+  const run = execAi(aiConfig(s.folder), PLAN, [], s.ctx, { parkGraceMs: 5000 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(run.park(), false, 'no batch open: nothing to park');
+  await waitFor(() => asked === 2, 'B never took its turn');
+  assert.equal(run.park(), true);
+  assert.equal(run.park(), true, 'parked once; asking again says so');
+  await waitFor(() => replies.length === 2, 'the agent never got its replies');
+  end();
+  const e = await run.ended;
+  assert.deepEqual(e.parked?.questions, [B]);
+  assert.deepEqual(replies[0], { answers: { a: 'yes' } });
+  assert.equal((replies[1] as { status?: string }).status, 'no_answer_yet');
 });
 
 test('execAi keeps the choices of each answered batch, and nothing of a withdrawn one', async () => {
