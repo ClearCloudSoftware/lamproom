@@ -484,7 +484,7 @@ const mdWhat = () => (mdTasks() ? `${mdTasks()} tasks` : 'tasks the importer age
 function tasksOk() {
   if (!st.task || !ready(st.task)) return false;
   if (st.task === 'jira') return !!st.jira.key && st.jira.check !== 'bad' && st.jira.jql.trim() !== '';
-  if (st.task === 'markdown') return local() ? !!st.md.file : !mdProblem();
+  if (st.task === 'markdown') return local() ? !!st.md.file : !mdProblem() && mdFound();
   return true;
 }
 /* `short`: the few words the rail shows. */
@@ -494,8 +494,8 @@ function taskSummary(short) {
     if (!p) return 'Jira';
     return short ? `Jira · ${p.key}` : `Jira · ${p.key} ${p.name} · ${st.jira.jql}`;
   }
-  if (st.task === 'markdown' && local()) return short ? (st.md.file?.name ?? 'a file') : `Markdown file · ${st.md.file?.name} from this machine · imported once, not synced`;
-  if (st.task === 'markdown') return short ? st.md.path : `Markdown backlog · ${st.md.path} on ${repo().branch} · synced`;
+  if (st.task === 'markdown' && local()) return short ? (st.md.file?.name ?? 'a file') : `Markdown file · ${st.md.file?.name} from this machine · imported once`;
+  if (st.task === 'markdown') return short ? st.md.path : `Markdown backlog · ${st.md.path} on ${repo().branch} · imported once`;
   return short ? 'by hand' : 'none: tasks are made by hand';
 }
 /* How many issues the query matches, as Jira would answer it. Your own query is checked, after a pause. */
@@ -699,7 +699,7 @@ const VIEWS = [
     head: () => `<span class="lbl">step 4 of 6</span><h2>Where do this project’s tasks come from?</h2><p>One task source per project. Only the ones set up in app settings can be picked; tasks you make by hand on the board are always possible too.</p>`,
     body: () => tasksView(),
     foot: () => {
-      const hint = st.task && !ready(st.task) ? 'Jira is not connected any more' : st.task === 'jira' && st.jira.check === 'checking' ? 'asking Jira…' : !st.task ? 'pick one' : 'it can be changed later on the project page';
+      const hint = st.task === 'markdown' && !tasksOk() ? (local() ? 'choose a file' : 'pick a file that is in the repo') : st.task && !ready(st.task) ? 'Jira is not connected any more' : st.task === 'jira' && st.jira.check === 'checking' ? 'asking Jira…' : !st.task ? 'pick one' : 'it can be changed later on the project page';
       return `${back()}<span class="hint" ${st.task && !ready(st.task) ? 'style="color:var(--wait)"' : ''}>${hint}</span><span class="sp"></span>${next()}`;
     },
   },
@@ -764,7 +764,7 @@ function cfg(id) {
       <p class="tnote">Jira statuses are matched to the board’s by name; the project’s Types page flags the ones Jira is missing.</p></div>`;
   }
   if (id === 'markdown') {
-    const where = `<div class="row"><span class="lbl">the file is</span><div class="seg2" role="radiogroup" aria-label="Where the file is">${[['repo', `in ${esc(repo().name)} · synced`], ['local', 'on this machine · imported once']].map(([v, l]) => `<button role="radio" data-mdwhere="${v}" aria-pressed="${st.md.where === v}" aria-checked="${st.md.where === v}">${l}</button>`).join('')}</div></div>`;
+    const where = `<div class="row"><span class="lbl">the file is</span><div class="seg2" role="radiogroup" aria-label="Where the file is">${[['repo', `in ${esc(repo().name)}`], ['local', 'on this machine']].map(([v, l]) => `<button role="radio" data-mdwhere="${v}" aria-pressed="${st.md.where === v}" aria-checked="${st.md.where === v}">${l}</button>`).join('')}</div></div>`;
     if (local()) {
       const f = st.md.file;
       return `<div class="tcfg">${where}
@@ -773,7 +773,7 @@ function cfg(id) {
           <input type="file" id="mdlocal" accept=".md,.markdown,text/markdown" hidden>
           ${f ? `<span><b>${esc(f.name)}</b> <span class="count">· ${f.kb} KB</span></span>` : '<span class="count">any .md file: a plan, an export, notes</span>'}</div>
         ${f ? `<span class="count">${f.tasks ? `<b>${f.tasks} tasks</b>: ${f.titles.map(esc).join(' · ')}${f.tasks > 3 ? ' …' : ''}` : '<b>no headings or lists the parser reads</b> · the importer agent reads it, a few cents on haiku'}</span>` : ''}</div>
-      <p class="tnote">Read once, now, and imported right after the clone. Lamproom doesn’t watch the file: when it changes, reimport it from the board to bring the changes in. Tasks you already have are updated, not copied.</p></div>`;
+      <p class="tnote">Imported once, right after the clone, and never synced: when the file changes, reimport it from the board. Tasks you already have are updated, not copied.</p></div>`;
     }
     const bad = mdProblem();
     const files = mdFiles();
@@ -782,12 +782,12 @@ function cfg(id) {
         <input id="mdpath" value="${esc(st.md.path)}" spellcheck="false" aria-label="Backlog file" placeholder="BACKLOG.md" ${bad ? 'aria-invalid="true"' : ''}>
         ${bad ? `<em class="count" style="color:var(--fail);font-style:normal">${bad}</em>`
           : mdFound() ? `<span class="count"><b>${mdTasks() ? `${mdTasks()} tasks` : 'no headings or lists the parser reads'}</b> · ${mdTasks() ? 'imported right after the clone' : 'the importer agent reads it after the clone, a few cents on haiku'}</span>`
-          : `<span class="count" style="color:var(--wait)">not on ${repo().branch}: pick one of its files below, or push this one later; the first sync after that imports it</span>`}</div>
+          : `<em class="count" style="color:var(--fail);font-style:normal">not on ${repo().branch}, so there is nothing to import: pick one of its files below, or a file on this machine</em>`}</div>
       ${files.length ? `<div class="row"><span class="lbl">markdown files on ${repo().branch} · ${files.length}</span>
         <div class="jps mdfiles" role="radiogroup" aria-label="Markdown files in the repository">${files.map(([f, n, when]) =>
           `<button class="jp" role="radio" data-md="${esc(f)}" aria-checked="${st.md.path.trim() === f}"><b>${f.includes('/') ? `<span class="dir">${esc(f.slice(0, f.lastIndexOf('/') + 1))}</span>` : ''}${esc(f.slice(f.lastIndexOf('/') + 1))}</b><small>${n ? `${n} tasks` : 'prose: agent'}</small><small>${when}</small></button>`).join('')}</div></div>`
         : `<p class="tnote">${esc(repo().name)} has no markdown files on ${repo().branch} yet.</p>`}
-      <p class="tnote">Each <code>##</code> heading or list item becomes a task; <code>{#id .story parent=…}</code> after it sets its key, type and parent. Importing again updates tasks instead of adding copies.</p></div>`;
+      <p class="tnote">Each <code>##</code> heading or list item becomes a task; <code>{#id .story parent=…}</code> after it sets its key, type and parent. Imported once, right after the clone, and never synced: when the file changes, reimport it from the board. Tasks you already have are updated, not copied.</p></div>`;
   }
   return '';
 }
@@ -973,8 +973,8 @@ function importLines() {
   }
   if (st.task === 'markdown' && local()) {
     const f = st.md.file;
-    return [f.tasks ? `<span class="fb">-- import: ${esc(f.name)} (from this machine, read once) → ${f.tasks} tasks on the board; not synced</span>`
-      : `<span class="fb">-- import: ${esc(f.name)} (from this machine) has no headings or lists; importer agent (haiku) read 9 tasks, $0.01; not synced</span>`];
+    return [f.tasks ? `<span class="fb">-- import: ${esc(f.name)} (from this machine, read once) → ${f.tasks} tasks on the board</span>`
+      : `<span class="fb">-- import: ${esc(f.name)} (from this machine) has no headings or lists; importer agent (haiku) read 9 tasks, $0.01</span>`];
   }
   if (st.task === 'markdown' && mdFound())
     return mdTasks() ? [`<span class="fb">-- import: ${esc(st.md.path)} → ${mdTasks()} tasks on the board</span>`]
@@ -984,7 +984,7 @@ function importLines() {
 const taskDone = () => {
   if (st.task === 'jira') return st.jira.importNow ? `${jiraCount().n} imported from Jira ${st.jira.key}` : `Jira ${st.jira.key}, nothing imported yet: sync from the board`;
   if (st.task === 'markdown' && local()) return `${st.md.file.tasks || 9} imported from ${st.md.file.name}; reimport it from the board when it changes`;
-  if (st.task === 'markdown') return mdFound() ? `${mdTasks() || 9} imported from ${st.md.path}` : `${st.md.path}, once it is on ${repo().branch}`;
+  if (st.task === 'markdown') return `${mdTasks() || 9} imported from ${st.md.path}; reimport it from the board when it changes`;
   return 'none: make them by hand on the board';
 };
 
