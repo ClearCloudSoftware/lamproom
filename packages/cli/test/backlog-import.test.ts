@@ -1,16 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { agentTasks, startBacklogImport, type RunLook } from '../src/backlog-import.ts';
+import { agentTasks, previewBacklog, startBacklogImport, type RunLook } from '../src/backlog-import.ts';
+import { listNotices } from '../src/notices.ts';
 import type { Project } from '../src/projects.ts';
 import { getImport, listTasks, openDb } from '../src/storage.ts';
 
 const BACKLOG = '## Backlog\n\n- **Filter list by status** — add a dropdown\n- **Export CSV**: from the table\n';
 
 async function setup() {
-  const dir = await mkdtemp(join(tmpdir(), 'lr-backlog-'));
+  // The real path: a project's repoPath is one, and a path in the repo is checked against it.
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'lr-backlog-')));
   const repo = join(dir, 'repo');
   await mkdir(repo);
   const project = { id: 'p1', repoPath: repo } as Project;
@@ -103,4 +105,55 @@ test('agentTasks keeps type and parent; parent only when the backlog has it, typ
     ['bic', 'story', 'intl'],
     ['minor-units', undefined, undefined],
   ]);
+});
+
+const noAgent = { start: async () => ({ ok: false as const, error: 'locked' }), pollMs: 1 };
+const notices = (db: ReturnType<typeof openDb>) => listNotices(db, 'p1').map(({ file, location, tasks }) => ({ file, location, tasks }));
+
+test('an import from a repo path raises a delete-the-file notice once it is done', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  await writeFile(join(project.repoPath, 'BACKLOG.md'), BACKLOG);
+  const r = await startBacklogImport(db, dataDir, runsDir, project, { path: 'BACKLOG.md' }, noAgent);
+  assert.ok(r.ok);
+  await r.finished;
+  const row = getImport(db, r.importId)!;
+  assert.deepEqual(notices(db), [{ file: 'BACKLOG.md', location: 'repo', tasks: row.created + row.updated }]);
+});
+
+test('content with a fileName raises a notice for a file on this machine', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const r = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG, fileName: 'ingest-q1-plan.md' }, noAgent);
+  assert.ok(r.ok);
+  await r.finished;
+  assert.deepEqual(notices(db), [{ file: 'ingest-q1-plan.md', location: 'machine', tasks: 2 }]);
+});
+
+test('pasted content with no file name raises no notice', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const r = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG }, noAgent);
+  assert.ok(r.ok);
+  await r.finished;
+  assert.deepEqual(notices(db), []);
+});
+
+test('a failed import raises no notice', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const r = await startBacklogImport(db, dataDir, runsDir, project, { content: 'just prose', fileName: 'notes.md' }, noAgent);
+  assert.ok(r.ok);
+  await r.finished;
+  assert.equal(getImport(db, r.importId)!.state, 'failed');
+  assert.deepEqual(notices(db), []);
+});
+
+test('fileName with a path is refused', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  await writeFile(join(project.repoPath, 'BACKLOG.md'), BACKLOG);
+  const r = await startBacklogImport(db, dataDir, runsDir, project, { path: 'BACKLOG.md', fileName: 'x.md' }, noAgent);
+  assert.ok(!r.ok);
+  assert.equal(r.status, 400);
+});
+
+test('previewBacklog counts what the parser reads and gives the first three titles', () => {
+  assert.deepEqual(previewBacklog('## Add OAuth login\n\n## Fix flaky test\n'), { tasks: 2, titles: ['Add OAuth login', 'Fix flaky test'] });
+  assert.equal(previewBacklog('Some prose with no headings or lists.').tasks, 0);
 });
