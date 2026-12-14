@@ -33,13 +33,22 @@ test("a pin is signed with its run's name: the pair copied into another run's fo
   assert.equal(pinIntact(data, run, 'text'), true);
 });
 
-test('a pin signed before the name was (its text alone) is still intact, so a run paused then resumes', () => {
+test('a pin signed before the name was (its text alone) is still intact for a run started before 2026-12-14, so it resumes', () => {
   const { data, run } = dirs();
   writePin(data, run, 'x'); // makes the key
   const key = readFileSync(join(data, 'run-key'), 'utf8').trim();
-  writeFileSync(join(run, 'flow.json.sig'), createHmac('sha256', key).update('text').digest('hex'));
-  assert.equal(pinIntact(data, run, 'text'), true);
-  assert.equal(pinIntact(data, run, 'texts'), false);
+  const sig = createHmac('sha256', key).update('text').digest('hex');
+  const at = (name: string) => {
+    const dir = join(run, '..', name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'flow.json.sig'), sig);
+    return dir;
+  };
+  const old = at('2026-12-13T23-59-59-0001');
+  assert.equal(pinIntact(data, old, 'text'), true);
+  assert.equal(pinIntact(data, old, 'texts'), false);
+  assert.equal(pinIntact(data, at('2026-12-14T00-00-00-0001'), 'text'), false); // started since: the old form expired
+  assert.equal(pinIntact(data, at('not-a-run-name'), 'text'), false);
 });
 
 test('a malformed run key is an error that says what to do, and is never replaced', () => {

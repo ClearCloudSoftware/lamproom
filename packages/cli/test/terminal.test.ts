@@ -134,5 +134,7 @@ test('noTerminal refuses with the fixed message', async () => {
 test("printable turns control characters into ? and drops Unicode's bidi controls, which can make a line read in another order", () => {
   assert.equal(printable('a\x1b[31mb\u202Ec\u2066d\u2069e\u202Af\nok'), 'a?[31mbcdef\nok');
   assert.equal(printableLine('x\u2067y\u202Dz\nw'), 'xyz w');
-  assert.equal(printable('\u200F\u2065\u206A'), '\u200F\u2065\u206A'); // outside the two ranges: left as they are
+  assert.equal(printable('a\u200Eb\u200Fc\u061Cd'), 'abcd'); // the marks: left-to-right, right-to-left, Arabic letter
+  assert.equal(printableLine('x\u2028y\u2029z'), 'x y z'); // Unicode's line and paragraph separators break a line too
+  assert.equal(printable('\u200D\u2065\u206A'), '\u200D\u2065\u206A'); // next to them, but not bidi controls: left as they are
 });

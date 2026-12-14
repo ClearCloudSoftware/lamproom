@@ -3,11 +3,11 @@
  * they stand from that run and from git, so nothing lives in the server's memory. The record keeps only the build's
  * run and the commit it mapped; `stamp.json` in the repo is for agents and is never read back, as a run may write it.
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hostGit } from '@lamproom/adapters';
 import { stringify } from 'yaml';
-import { readAppSettings } from './app-settings.ts';
+import { appSettingsFallback, readAppSettings } from './app-settings.ts';
 import { printableLine } from './ask/terminal.ts';
 import { readPlain } from './config.ts';
 import { ARTIFACT_MAX_BYTES, readRun, type RunSummary, stopRun } from './flow-logs.ts';
@@ -184,15 +184,27 @@ const branchOf = (repo: string) => {
   return 'refused' in r || r.status !== 0 ? undefined : r.stdout.trim();
 };
 
+/** Whether a run may be reading the repo's maps: a lock in the repo's folder, or in a task worktree's (a `--workspace` run reads the repo's maps). */
+// ponytail: any lock file counts, a stale one too; it only puts the removal off until the run that left it is cleaned up.
+function runHere(repo: string): boolean {
+  if (existsSync(join(repo, '.lamproom', 'lock'))) return true;
+  const all = join(repo, '.lamproom', 'worktrees');
+  try {
+    return readdirSync(all).some((w) => existsSync(join(all, w, '.lamproom', 'lock')));
+  } catch {
+    return false; // no worktrees
+  }
+}
+
 /**
  * With both maps off no build runs, and none deletes the last one's files: removes `<repo>/.lamproom/knowledge`, so a
- * Serena index does not outlive Serena. Not while a run holds the folder (it may still read them), not through a link,
- * and not when git tracks anything under `.lamproom/`.
+ * Serena index does not outlive Serena. Not while a run holds the repo's folder or a task worktree's (it may still
+ * read them), not through a link, and not when git tracks anything under `.lamproom/`.
  */
 function dropMaps(repo: string): void {
   const maps = join(repo, KNOWLEDGE_DIR);
   try {
-    if (existsSync(join(repo, '.lamproom', 'lock')) || !lstatSync(maps).isDirectory() || realpathSync.native(maps) !== maps || lamproomTracked(repo)) return;
+    if (runHere(repo) || !lstatSync(maps).isDirectory() || realpathSync.native(maps) !== maps || lamproomTracked(repo)) return;
     rmSync(maps, { recursive: true, force: true });
   } catch {
     // no maps, or not removable now: the next tick tries again
@@ -205,12 +217,14 @@ const refused = new Map<string, { why: string; at: number }>();
 /** One pass over the projects: each due build started in turn. A refusal is reported, then not tried again for a day unless the reason changes. */
 export async function knowledgeTick(dataDir: string, runsDir: string, now = Date.now(), start = startKnowledgeBuild): Promise<{ project: string; why: string; run?: string; error?: string }[]> {
   const out: { project: string; why: string; run?: string; error?: string }[] = [];
+  // Maps that read as off because settings.json does not parse, or its `knowledge` breaks its rule, are not turned off: kept.
+  const fellBack = appSettingsFallback(dataDir, 'knowledge');
   for (const p of readProjects(dataDir)) {
     if (!existsSync(p.repoPath)) continue;
     stopStuck(runsDir, p);
     const kn = knowledgeOf(dataDir, p);
     if (!kn.graphify && !kn.serena) {
-      dropMaps(p.repoPath);
+      if (!fellBack) dropMaps(p.repoPath);
       continue;
     }
     const why = dueBuild(p, kn, knowledgeView(runsDir, p, kn), { branch: branchOf(p.repoPath), tip: p.baseBranch ? revParse(p.repoPath, `refs/heads/${p.baseBranch}`) : undefined }, now);

@@ -1008,9 +1008,9 @@ What Alex should look at from `fix/deferred-b3-isolation` (2026-12-14): isolatio
 1. **A task workspace's run reads all of `.lamproom.yaml` from the base branch, `app:` included**, not only the check command and the limits.
 2. **The base branch is the project's `baseBranch`, else the checked-out `HEAD`; one that isn't a commit refuses the run.**
 3. **`hostCommand` (an agent CLI's lookup) still keeps `PATH` entries under the repo**; only `absolutePath` drops them.
-4. **The planted `.git` scan warns and removes nothing, only after runs with Docker boxes, and skips `node_modules`.**
-5. **`flow.json` pins signed before 2026-12-14 still resume** by their old signature, and are signed again with their run's name when they do.
-6. **The maps folder of a project with both maps off is removed by the scheduler (within 10 minutes), not when the setting is saved.**
+4. **The planted `.git` scan warns and removes nothing, only after runs with Docker boxes, and skips `node_modules` and submodules.** A nested clone is still named.
+5. **`flow.json` pins signed before 2026-12-14 still resume** by their old signature, only for runs whose folder name says they started before that day, and are signed again with their run's name when they do.
+6. **The maps folder of a project with both maps off is removed by the scheduler (within 10 minutes), not when the setting is saved.** Never while `settings.json` falls back, nor while any lock is in the repo's folder or a task worktree's.
 7. **A clone's build deadline counts only time out of the queue**, so a build queued again and again has no bound.
 8. **Forgetting one note rewrites the old `.imported` file to the notes still kept**, so earlier forgets, replacements and drops leave it too.
 9. **The "must be an object" branch in `app-settings.ts` is now live, not deleted**: it is the warning the entry asked for.

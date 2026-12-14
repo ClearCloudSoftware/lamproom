@@ -783,9 +783,12 @@ test("a --workspace run takes .lamproom.yaml's check and limits from the base br
   assert.deepEqual([pinned.steps.check.command, pinned.sandbox.limits], ['echo base', { memoryMb: 512 }]);
 });
 
-test("after a run with Docker boxes, a .git a box planted in the folder is warned about; one git made is not", async (t) => {
+test("after a run with Docker boxes, a .git a box planted in the folder is warned about; one git made (a submodule's) is not", async (t) => {
   const s = normalSetup(t, ONE_BUILD);
   const proj = gitProj(s.base);
+  mkdirSync(join(proj, '.git', 'modules', 'lib'), { recursive: true }); // as `git submodule update` makes it
+  mkdirSync(join(proj, 'lib'));
+  writeFileSync(join(proj, 'lib', '.git'), 'gitdir: ../.git/modules/lib\n');
   const make = s.deps.makeProvider!;
   s.deps.makeProvider = (id) => {
     const p = make(id);
@@ -801,7 +804,7 @@ test("after a run with Docker boxes, a .git a box planted in the folder is warne
   };
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   const warned = s.out.filter((l) => l.includes('.git'));
-  assert.deepEqual(warned, [`-- warning: ${join(proj, 'deep', 'er', '.git')} was not made by git for ${proj}; a sandboxed step may have written it. Remove it and check the repo.`]);
+  assert.deepEqual(warned, [`-- warning: ${join(proj, 'deep', 'er', '.git')} was not made by git for ${proj}: a sandboxed step may have written it, or it is a repo of its own; check it before you trust the repo, as git run there uses its config`]);
 });
 
 test("a stopped step's work is left in the worktree, for its rerun to commit", { timeout: 10_000 }, async () => {

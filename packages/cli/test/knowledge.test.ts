@@ -345,6 +345,30 @@ test('with both maps off a tick removes the maps folder, so a Serena index does 
   assert.equal(existsSync(join(r.dir, '.lamproom')), true); // only the maps go
 });
 
+test("maps read as off only because settings.json fell back are kept, and so are maps a task worktree's run may be reading", async () => {
+  const runs = temp();
+  const { data, r } = project('normal', { graphify: false, serena: false, rebuild: 'manual' });
+  const maps = join(r.dir, KNOWLEDGE_DIR);
+  mkdirSync(join(maps, 'serena', 'cache'), { recursive: true });
+  const never = async () => assert.fail('a build started with both maps off');
+  // a key that breaks its rule, or a file that does not parse, reads as the defaults (both off): not a reason to delete
+  for (const text of [JSON.stringify({ knowledge: 'oops' }), '{ not json']) {
+    writeFileSync(join(data, 'settings.json'), text);
+    await knowledgeTick(data, runs, Date.now(), never);
+    assert.equal(existsSync(maps), true, text);
+  }
+  rmSync(join(data, 'settings.json'));
+  // a --workspace run locks its worktree's folder, and reads the repo's maps
+  const wt = join(r.dir, '.lamproom', 'worktrees', 'task-t1', '.lamproom');
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(join(wt, 'lock'), JSON.stringify({ pid: process.pid, runDir: 'x' }));
+  await knowledgeTick(data, runs, Date.now(), never);
+  assert.equal(existsSync(maps), true);
+  rmSync(join(wt, 'lock'));
+  await knowledgeTick(data, runs, Date.now(), never);
+  assert.equal(existsSync(maps), false);
+});
+
 test('a refused build is not tried again for a day', async () => {
   const runs = temp();
   const { data } = project('normal');

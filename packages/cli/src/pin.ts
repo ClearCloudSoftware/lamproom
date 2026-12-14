@@ -6,6 +6,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { startOf } from './budget.ts';
 
 /**
  * Writes `text` to `path` whole, through a temp file: linked, so only if `path` is free (EEXIST otherwise), or
@@ -61,11 +62,15 @@ export function writePin(dataDir: string, runDir: string, text: string): void {
   publish(join(runDir, 'flow.json.sig'), sig, true);
 }
 
+/** Runs started before this day signed their pin's text alone; `pinIntact` takes that form from them only. */
+const NAMED_SINCE = new Date(2026, 11, 14).getTime();
+
 /**
  * Whether `text` is what `writePin` last signed here. A missing or unreadable signature is no. A pin signed before the
- * run's name was (the text alone) still is, so a run paused then resumes; its resume signs it again, with the name.
+ * run's name was (the text alone) still is, for a run whose name says it started before 2026-12-14, so a run paused
+ * then resumes; its resume signs it again, with the name. A run started since never has one.
  */
-// ponytail: an old pair copied into another run folder still passes, until no run from before 2026-12-14 is left to copy.
+// ponytail: an old pair copied into another run folder from before that day still passes; drop the old form once none is left paused.
 export function pinIntact(dataDir: string, runDir: string, text: string): boolean {
   let given: Buffer;
   try {
@@ -73,5 +78,6 @@ export function pinIntact(dataDir: string, runDir: string, text: string): boolea
   } catch {
     return false;
   }
-  return [sign(dataDir, runDir, text), hmac(dataDir, text)].some((s) => given.length === s.length && timingSafeEqual(given, Buffer.from(s)));
+  const forms = [sign(dataDir, runDir, text), ...(startOf(basename(runDir)) < NAMED_SINCE ? [hmac(dataDir, text)] : [])];
+  return forms.some((s) => given.length === s.length && timingSafeEqual(given, Buffer.from(s)));
 }

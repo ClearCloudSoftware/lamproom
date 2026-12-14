@@ -13,6 +13,9 @@ import { absolutePath } from '../exec/host.ts';
 
 export type GitDirs = { gitDir: string; workTree: string } | { error: string; noRepo?: true };
 
+/** Why Lamproom refuses the `.git` in `dir` (a real path), one git did not make for the repo at `root`. */
+const plantedError = (dir: string, root: string) => `${join(dir, '.git')} was not made by git for ${root}; a sandboxed step may have written it. Remove it and check the repo.`;
+
 const exists = (p: string) => {
   try {
     lstatSync(p);
@@ -38,7 +41,7 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   // The first .git up from cwd, as git would find it.
   let w = here;
   while (w !== root && !exists(join(w, '.git'))) w = dirname(w);
-  const planted = { error: `${join(w, '.git')} was not made by git for ${root}; a sandboxed step may have written it. Remove it and check the repo.` };
+  const planted = { error: plantedError(w, root) };
   const top = join(root, '.git');
   if (!exists(join(w, '.git'))) return { error: `${root} is not a git repository`, noRepo: true };
   if (!exists(top)) return planted;
@@ -69,9 +72,20 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   }
 }
 
+/** Whether the `.git` in `dir` is a submodule's: a gitfile naming a folder in `<repo>/.git/modules/`, whose config the box could not write. */
+function submodule(repoRoot: string, dir: string): boolean {
+  try {
+    const to = /^gitdir: (.+?)\s*$/.exec(readFileSync(join(dir, '.git'), 'utf8'))?.[1];
+    return !!to && realpathSync(resolve(dir, to)).startsWith(join(realpathSync(repoRoot), '.git', 'modules') + sep);
+  } catch {
+    return false; // a folder, or a gitfile pointing nowhere
+  }
+}
+
 /**
  * Why each `.git` under `folder` (in the repo at `repoRoot`) is one Lamproom would refuse (`repoGitDirs`): one a box
- * planted or rewrote, which git a person runs there would use, config and all. Empty when all are git's own.
+ * planted or rewrote, which git a person runs there would use, config and all. Empty when all are git's own. A
+ * submodule's is git's own; a nested clone is named, as Lamproom cannot tell it from a planted one.
  */
 // ponytail: node_modules is not looked into (it can hold 100,000 files, and an IDE skips it too), nor a link to a folder.
 export function plantedGits(repoRoot: string, folder: string): string[] {
@@ -85,8 +99,11 @@ export function plantedGits(repoRoot: string, folder: string): string[] {
     }
     for (const e of entries) {
       if (e.name === '.git') {
+        if (submodule(repoRoot, dir)) continue;
         const r = repoGitDirs(repoRoot, dir);
-        if ('error' in r && !r.noRepo) found.push(r.error);
+        if (!('error' in r) || r.noRepo) continue;
+        const root = realpathSync(repoRoot);
+        found.push(r.error === plantedError(realpathSync(dir), root) ? `${join(dir, '.git')} was not made by git for ${root}: a sandboxed step may have written it, or it is a repo of its own; check it before you trust the repo, as git run there uses its config` : r.error);
       } else if (e.isDirectory() && e.name !== 'node_modules') walk(join(dir, e.name));
     }
   };
