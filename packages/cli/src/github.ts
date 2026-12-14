@@ -111,6 +111,17 @@ export async function ghRepos(owner: string, gh = 'gh'): Promise<{ ok: true; rep
   };
 }
 
+/**
+ * The token gh holds for github.com, for the one call gh does not make itself: the issues import's GraphQL pages
+ * (`@lamproom/adapters`' GithubTaskSource). Asked for each import and never stored.
+ */
+export async function ghToken(gh = 'gh'): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
+  const r = await runAsync(gh, ['auth', 'token', '--hostname', 'github.com']);
+  const token = r.stdout.trim();
+  if (r.error || r.status !== 0 || token === '') return { ok: false, error: `the GitHub CLI has no login for github.com: ${r.error ? r.error.message : 'run gh auth login'}` };
+  return { ok: true, token };
+}
+
 /** Makes another account gh already holds for github.com the active one. */
 export async function ghSwitch(login: string, gh = 'gh'): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!loginOk(login)) return { ok: false, error: badLogin(login) };

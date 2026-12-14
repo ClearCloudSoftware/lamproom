@@ -443,7 +443,8 @@ test('a new task stores its type and parent; status starts at backlog, or done w
 test('re-importing updates type and parent but never the status you set', async () => {
   const db = await freshDb();
   upsertTask(db, 'p', 'jira', base('KAN-4'), now);
-  assert.equal(moveTask(db, 'p', 'jira', 'kan-4', 'ready-for-human').ok, true);
+  assert.deepEqual(moveTask(db, 'p', 'jira', 'kan-4', 'ready-for-human'), { ok: true, task: getTask(db, 'p', 'jira', 'kan-4'), moved: true });
+  assert.equal((moveTask(db, 'p', 'jira', 'kan-4', 'ready-for-human') as { moved?: boolean }).moved, false, 'already there: nothing moved');
   upsertTask(db, 'p', 'jira', { ...base('KAN-4'), type: 'bug', extras: { statusCategory: 'done' } }, now);
   const t = getTask(db, 'p', 'jira', 'kan-4')!;
   assert.equal(t.status, 'ready-for-human'); assert.equal(t.type, 'bug');
@@ -491,8 +492,9 @@ test('settleTaskRuns moves a task whose run ended to ready-for-human, and leaves
   for (const status of all) {
     const db = await linked();
     const asked: string[] = [];
-    settleTaskRuns(db, 'p', (run) => (asked.push(run), status));
+    const settled = settleTaskRuns(db, 'p', (run) => (asked.push(run), status));
     assert.deepEqual(asked, ['r1']);
+    assert.deepEqual(settled.map((t) => [t.importKey, t.status]), ended.has(status) ? [['k1', 'ready-for-human']] : [], 'it returns the cards it moved');
     assert.equal(getTask(db, 'p', 's', 'k1')?.status, ended.has(status) ? 'ready-for-human' : 'in progress', String(status));
     assert.equal(getTask(db, 'p', 's', 'k1')?.run, 'r1'); // the link stays
   }
@@ -503,7 +505,7 @@ test('settleTaskRuns skips a row someone moved, or linked to a newer run, in the
   upsertTask(db, 'p', 's', task('k2', 'Two'), new Date('2026-12-09T10:00:00Z'));
   linkTaskRun(db, 'p', 's', 'k2', { workspace: 'ws-k2', run: 'old' });
   // while the status is read, k1 is moved by hand and k2 gets a newer run
-  settleTaskRuns(db, 'p', (run) => {
+  const settled = settleTaskRuns(db, 'p', (run) => {
     if (run === 'r1') db.run(sql`UPDATE tasks SET status = 'done' WHERE import_key = 'k1'`);
     if (run === 'old') linkTaskRun(db, 'p', 's', 'k2', { workspace: 'ws-k2', run: 'new' });
     return 'done';
@@ -511,6 +513,7 @@ test('settleTaskRuns skips a row someone moved, or linked to a newer run, in the
   assert.equal(getTask(db, 'p', 's', 'k1')?.status, 'done');
   const k2 = getTask(db, 'p', 's', 'k2');
   assert.deepEqual([k2?.status, k2?.run], ['in progress', 'new']);
+  assert.deepEqual(settled, [], 'neither moved, so neither is returned');
 });
 
 test('settleTaskRuns settles only its own project', async () => {

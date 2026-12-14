@@ -342,6 +342,12 @@ Built on `feature/wizard-task-provider` (2026-12-14): a Tasks step in the new pr
 12. **`/api/jira/count` and `/api/jira/projects` read Jira settings before their `try`,** so a settings read error is not redacted or handled.
 13. **`/api/import/markdown` and `/api/import/jira` have no UI caller any more;** kept as API entry points.
 14. **A backlog import that gives up holds the folder.** The importer's run is not stopped when it passes its 10 minutes or waits at a gate, so after a clone the knowledge build and the analysis waiting for it are refused (`startBacklogImport`, `packages/cli/src/backlog-import.ts`).
+15. **GitHub Issues and Jira write-back were only partly run against the real services** (`feature/task-source-github-jira-writeback`, 2026-12-14). Tests cover them with stubs; one real fetch through the `gh` token reached GitHub (a repo with no open issues). Owed: a whole import of a repo that has issues, the Tasks step's GitHub row in a browser on localhost, and a Jira card moved on a site whose workflow has the board's statuses.
+16. **No write-back to GitHub.** A GitHub card's status stays on the board: the ruled design (a label per status, `done` and `wontfix` closing the issue) is not built.
+17. **Write-back from Start run and a run that ended goes only to the server's log.** Only a move by hand shows Jira's notes, under *Move to*; the others are fire-and-forget (`app/api/jira/follow.ts`). Moves made by a terminal command (`lr-workspace land` aside) are not written back.
+18. **The scheduler's names still say Jira** (`jiraSyncPass`, `startJiraSync` in `app/api/jira/sync.ts`) though it syncs GitHub sources too.
+19. **`lr-import` has no GitHub source,** and there is no `/api/import/github`: GitHub imports start only from a task source.
+20. **The GitHub source imports open issues only.** A closed issue is never imported, and one closed after an import stays on the board as it was.
 
 ### Task source rulings to review
 

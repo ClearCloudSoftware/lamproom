@@ -225,6 +225,12 @@ function Placement({ projectId, repoPath, row, ix, onStart }: { projectId: strin
           {move.error.message}
         </p>
       )}
+      {/* The move stands on the board; this says what Jira did not do. */}
+      {move.data?.notes.map((n) => (
+        <p key={n} role="status" className="m-0 border-l-2 border-wait bg-[var(--wait-soft)] px-3 py-2 text-xs text-[var(--ink-2)]">
+          {n}
+        </p>
+      ))}
     </section>
   );
 }

@@ -6,18 +6,20 @@ import { buildThenAnalyse } from '../../../packages/cli/src/knowledge-run.ts';
 import type { Project } from '../../../packages/cli/src/projects.ts';
 import { clearTaskSource, markSynced, setTaskSource, type TaskChoice } from '../../../packages/cli/src/task-sources.ts';
 import { dataDir, runsDir } from '../flows/local.ts';
+import { startGithubIntake } from '../github/intake.ts';
 import { startJiraIntake } from '../jira/intake.ts';
 
 export interface TaskChoiceDeps {
   db: LamproomDb;
   markdown: (p: Project, input: ImportInput) => Promise<BacklogImportStarted>;
   jira: (projectId: string, jql: string) => ReturnType<typeof startJiraIntake>;
+  github: (projectId: string, repo: string) => ReturnType<typeof startGithubIntake>;
 }
 
 /** The real imports, in the data folder: what the clone and the Task source page apply a choice with. */
 export function taskChoiceDeps(): TaskChoiceDeps {
   const db = openDb(join(dataDir(), 'lamproom.db'));
-  return { db, markdown: (p, i) => startBacklogImport(db, dataDir(), runsDir(), p, i), jira: startJiraIntake };
+  return { db, markdown: (p, i) => startBacklogImport(db, dataDir(), runsDir(), p, i), jira: startJiraIntake, github: (id, repo) => startGithubIntake(id, repo) };
 }
 
 /**
@@ -53,6 +55,15 @@ async function apply(p: Project, c: TaskChoice, say: (line: string) => void, dep
     what = path ? c.path : c.fileName;
     setTaskSource(db, p.id, { kind: 'markdown', label: what }, now);
     start = () => deps.markdown(p, path ? { path: c.path } : { content: c.content, fileName: c.fileName });
+  } else if (c.kind === 'github') {
+    // The project's own repo; one cloned from GitHub knows it, a local one does not.
+    if (p.source.kind !== 'github') throw new Error("this project's repo is not on GitHub, so it has no GitHub issues to import");
+    const repo = p.source.repo;
+    what = `GitHub issues of ${repo}`;
+    setTaskSource(db, p.id, { kind: 'github', label: repo, sync: c.sync, everyMin: c.everyMin }, now);
+    if (c.sync !== 'auto' && !c.importNow) return {};
+    markSynced(db, p.id, now);
+    start = () => deps.github(p.id, repo);
   } else {
     what = `Jira ${c.jiraProject}`;
     setTaskSource(db, p.id, { kind: 'jira', label: c.jiraProject, jql: c.jql, sync: c.sync, everyMin: c.everyMin }, now);

@@ -7,7 +7,7 @@ import { type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FOLDER, FOLDER_RE, MAX_RUNS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { type AppView, appSettingsQuery, switchAccount, updateAppSettings } from '../projects/api.ts';
+import { type AppView, appSettingsQuery, githubQuery, switchAccount, updateAppSettings } from '../projects/api.ts';
 import { type Draft, draftFrom, type PageId, problems, toSettings } from '../projects/settings-model.ts';
 import { SettingsPanel } from '../projects/settings-pages.tsx';
 import { SOURCES } from '../projects/wizard/wizard.tsx';
@@ -207,14 +207,41 @@ export function RepositoriesPage() {
   );
 }
 
-// Intake And Import's TaskSource adapters: markdown first, the rest later (Future Task Sources).
-// Jira is the first one with a shipping UI — the others follow in later plans.
+// Intake And Import's TaskSource adapters not built yet (Future Task Sources).
 const TASK_PROVIDERS_SOON = [
-  { id: 'markdown', name: 'Markdown backlog', text: 'A backlog file in a repo, imported as tasks; importing again updates them rather than adding copies.', icon: FileText },
-  { id: 'github', name: 'GitHub Issues', text: "A repository's issues as tasks, through the same GitHub CLI login as the repositories.", icon: CircleDot },
   { id: 'linear', name: 'Linear', text: "A team's issues as tasks.", icon: ListTodo },
   { id: 'webhook', name: 'Webhook', text: 'Any tool that can post JSON to Lamproom creates a task.', icon: Webhook },
 ];
+
+/** A project's GitHub issues come through the same GitHub CLI login as its repo, so this row only says whether gh is logged in. */
+function GithubIssuesRow() {
+  const gh = useQuery(githubQuery);
+  const s = gh.data?.status;
+  return (
+    <Row icon={icon(CircleDot)} name="GitHub Issues" text="A project's GitHub repo's open issues as tasks, through the same GitHub CLI login as the repositories.">
+      <div className="grid gap-2 font-sans text-[13px]">
+        {gh.isPending && <p className="m-0 text-xs text-muted-foreground">Checking…</p>}
+        {gh.isError && <p className="m-0 text-xs text-fail">{gh.error.message}</p>}
+        {s &&
+          (s.state === 'connected' ? (
+            <p className="m-0">
+              <span className="mr-1.5 inline-block size-[7px] bg-run align-middle" aria-hidden />
+              Through the GitHub CLI as <b>{s.login}</b>
+            </p>
+          ) : (
+            <p className="m-0 border-l-[3px] border-wait bg-[var(--wait-soft)] px-2.5 py-1.5 text-wait">
+              <GhFix status={s} />
+            </p>
+          ))}
+        <div>
+          <Button size="sm" variant="outline" asChild>
+            <Link href="/settings/connections/repositories">Open Source repositories</Link>
+          </Button>
+        </div>
+      </div>
+    </Row>
+  );
+}
 
 function JiraRow() {
   const status = useQuery({
@@ -259,6 +286,10 @@ export function TaskProvidersPage() {
       <Head title="Task providers">Where tasks come from, besides creating them by hand.</Head>
       <ul className={ul}>
         <JiraRow />
+        <GithubIssuesRow />
+        <Row icon={icon(FileText)} name="Markdown backlog" text="A backlog file in a repo or on this machine, imported as tasks; importing again updates them rather than adding copies.">
+          <p className="m-0 font-sans text-xs text-muted-foreground">Nothing to set up: pick it in a project’s settings → Task source.</p>
+        </Row>
         <Soon items={TASK_PROVIDERS_SOON} />
       </ul>
     </>

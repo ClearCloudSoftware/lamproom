@@ -1062,7 +1062,7 @@ test('open PR leaves a backlog under .github/ unticked, with a note, unless the 
   assert.equal(readFileSync(join(s.wt, '.github', 'BACKLOG.md'), 'utf8'), TICKED_B);
 });
 
-// Jira: a land or a new pull request comments on the Jira card's issue; a failed comment is a note, never a failure.
+// Jira: a land or a new pull request moves the Jira card's issue to done and comments on it; a failed move or comment is a note, never a failure.
 const TOKEN = 'TOK-SECRET-1';
 
 const API_TOKEN = { kind: 'atlassian_api_token', baseUrl: 'https://acme.atlassian.net', email: 'a@acme.com', token: TOKEN };
@@ -1102,20 +1102,29 @@ test('a land comments where the task landed on the Jira card’s issue, with the
   const { calls, jira } = commenter();
   const notes = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo(), landed.head, jira));
   assert.deepEqual(notes, []);
-  assert.equal(calls.length, 1, 'only the Jira card comments, not the markdown card');
-  assert.equal(calls[0].name, 'addCommentToJiraIssue');
-  assert.deepEqual(calls[0].args, { issueKey: 'KAN-7', text: `Lamproom landed lr/task-t1 in main at ${landed.head!.slice(0, 7)}` });
+  assert.deepEqual(calls.map((c) => c.name), ['moveJiraIssueToStatus', 'addCommentToJiraIssue'], 'only the Jira card, not the markdown card: moved, then commented on');
+  assert.deepEqual(calls[0].args, { issueKey: 'KAN-7', status: 'done' });
+  assert.deepEqual(calls[1].args, { issueKey: 'KAN-7', text: `Lamproom landed lr/task-t1 in main at ${landed.head!.slice(0, 7)}` });
   assert.notEqual(landed.head, git(s.root, 'rev-parse', '--short', 'HEAD'), 'the backlog tick came after');
   assert.equal(s.backlog(), TICKED_B);
 });
 
 for (const [why, connection, fail, want] of [
-  ['a 403, API token', API_TOKEN, { status: 403 }, /^Jira KAN-7 was not commented on: Jira refused \(403\): check that the Jira user may comment on this issue$/],
-  ['a 401, API token', API_TOKEN, { status: 401 }, /^Jira KAN-7 was not commented on: Jira refused \(401\): the API token is wrong or revoked; save the API token again$/],
-  ['a 403, OAuth', OAUTH, { status: 403 }, /^Jira KAN-7 was not commented on: Jira refused \(403\)\. Connect Jira again to allow comments; Lamproom's Atlassian app must allow write:jira-work$/],
-  ['a network error', API_TOKEN, new Error(`fetch failed for ${TOKEN}`), /^Jira KAN-7 was not commented on: fetch failed for \[redacted\]$/],
+  ['a 403, API token', API_TOKEN, { status: 403 }, [
+    'Jira KAN-7 was not moved to done: Jira refused (403): check that the Jira user may move this issue',
+    'Jira KAN-7 was not commented on: Jira refused (403): check that the Jira user may comment on this issue',
+  ]],
+  ['a 401, API token', API_TOKEN, { status: 401 }, [
+    'Jira KAN-7 was not moved to done: Jira refused (401): the API token is wrong or revoked; save the API token again',
+    'Jira KAN-7 was not commented on: Jira refused (401): the API token is wrong or revoked; save the API token again',
+  ]],
+  ['a 403, OAuth', OAUTH, { status: 403 }, [
+    "Jira KAN-7 was not moved to done: Jira refused (403). Connect Jira again to allow status changes; Lamproom's Atlassian app must allow write:jira-work",
+    "Jira KAN-7 was not commented on: Jira refused (403). Connect Jira again to allow comments; Lamproom's Atlassian app must allow write:jira-work",
+  ]],
+  ['a network error', API_TOKEN, new Error(`fetch failed for ${TOKEN}`), ['Jira KAN-7 was not moved to done: fetch failed for [redacted]', 'Jira KAN-7 was not commented on: fetch failed for [redacted]']],
 ] as const) {
-  test(`a land of a Jira card still lands, with a note, when the comment fails: ${why}`, async (t) => {
+  test(`a land of a Jira card still lands, with notes, when the move and the comment fail: ${why}`, async (t) => {
     const s = await landSetup();
     t.after(() => cleanup(s));
     const db = jiraCard(s, connection);
@@ -1123,9 +1132,8 @@ for (const [why, connection, fail, want] of [
     const landed = await s.landIt();
     assert.ok(landed.ok);
     const notes = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo(), landed.head, commenter(fail).jira));
-    assert.equal(notes.length, 1);
-    assert.match(notes[0], want);
-    assert.ok(!notes[0].includes(TOKEN));
+    assert.deepEqual(notes, want);
+    assert.ok(!notes.join().includes(TOKEN));
     assert.notEqual(git(s.root, 'rev-parse', 'HEAD'), before, 'the land stands');
     assert.equal(s.backlog(), TICKED_B, 'and the backlog is ticked');
     assert.equal(getTask(db, 'p', 'jira', 'kan-7')?.status, 'done');
@@ -1139,7 +1147,7 @@ test('a land with no Jira connection, or one that does not answer in time, lands
   const landed = await s.landIt();
   assert.ok(landed.ok);
   const none = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo(), landed.head, commenter().jira));
-  assert.deepEqual(none, ['Jira KAN-7 was not commented on: Jira is not connected']);
+  assert.deepEqual(none, ['Jira KAN-7 was not moved to done or commented on: Jira is not connected']);
   writeFileSync(join(s.data, 'jira.json'), JSON.stringify({ credential: API_TOKEN }));
   const slow = { transport: () => ({ callTool: () => new Promise<never>(() => {}), listTools: async () => [], close: async () => {} }), timeoutMs: 50 };
   const late = await withEnv(NO_GLOBAL_GIT, async () => afterLand(s.data, s.root, 't1', s.repo(), landed.head, slow));
@@ -1155,23 +1163,23 @@ test('a new pull request comments its address, as a link, on the Jira issue; a p
   assert.deepEqual(await afterPullRequest(s.data, s.root, 't1', url, true, jira), []);
   assert.equal(calls.length, 0);
   assert.deepEqual(await afterPullRequest(s.data, s.root, 't1', url, false, jira), []);
-  assert.deepEqual(calls.map((c) => c.args), [{ issueKey: 'KAN-7', text: 'Lamproom opened ', url }]);
+  assert.deepEqual(calls.map((c) => c.args), [{ issueKey: 'KAN-7', status: 'done' }, { issueKey: 'KAN-7', text: 'Lamproom opened ', url }]);
 });
 
-test('a card imported from another Jira site is not commented on; one from this site, or from before sites were recorded, is', async (t) => {
+test('a card imported from another Jira site is not updated; one from this site, or from before sites were recorded, is', async (t) => {
   const s = await landSetup();
   t.after(() => cleanup(s));
   const db = jiraCard(s, API_TOKEN, 'https://other.atlassian.net');
   const { calls, jira } = commenter();
   const after = () => withEnv(NO_GLOBAL_GIT, async () => afterPullRequest(s.data, s.root, 't1', 'https://github.com/o/r/pull/7', false, jira));
-  assert.deepEqual(await after(), ['Jira KAN-7 was not commented on: it was imported from another Jira site']);
+  assert.deepEqual(await after(), ['Jira KAN-7 was not moved to done or commented on: it was imported from another Jira site']);
   assert.equal(calls.length, 0);
   jiraCard(s, API_TOKEN, 'https://acme.atlassian.net');
   assert.deepEqual(await after(), []);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   upsertTasks(db, 'p', 'jira', [{ ...parseMarkdown(BACKLOG, 'jira')[0], importKey: 'kan-7', extras: { issueKey: 'KAN-7' } }], new Date());
   assert.deepEqual(await after(), []);
-  assert.equal(calls.length, 2, 'no recorded site: commented on, as before sites were recorded');
+  assert.equal(calls.length, 4, 'no recorded site: updated, as before sites were recorded');
 });
 
 for (const [why, stored, fromEnv] of [['saved in jira.json', 'CLIENT-SECRET-XYZ', undefined], ['only in ATLASSIAN_CLIENT_SECRET', undefined, 'ENV-SECRET-ABC']] as const) {
@@ -1191,7 +1199,7 @@ for (const [why, stored, fromEnv] of [['saved in jira.json', 'CLIENT-SECRET-XYZ'
     });
     const { calls, jira } = commenter();
     const notes = await withEnv({ ...NO_GLOBAL_GIT, ATLASSIAN_CLIENT_SECRET: fromEnv }, async () => afterPullRequest(s.data, s.root, 't1', 'https://github.com/o/r/pull/7', false, jira));
-    assert.deepEqual(notes, ['Jira KAN-7 was not commented on: the Jira sign-in could not be refreshed (status 403); connect Jira again']);
+    assert.deepEqual(notes, ['Jira KAN-7 was not moved to done or commented on: the Jira sign-in could not be refreshed (status 403); connect Jira again']);
     assert.equal(calls.length, 0);
     assert.equal(fetchCalls.length, 1, 'the refresh was tried once, on the stub');
     assert.ok(fetchCalls[0].startsWith('https://auth.atlassian.com/'), fetchCalls[0]);
@@ -1523,4 +1531,22 @@ test("open PR looks up the parent's pull request before it pushes: a gh that fai
     assert.ok(!r.ok && /^gh pr list: /.test(r.error), JSON.stringify(r));
     assert.equal(git(s.bare, 'for-each-ref', '--format=%(refname)'), '', 'nothing was pushed');
   });
+});
+
+test('a Jira issue whose workflow has no status named like the card’s is a note naming where it can go; one already there is none', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  jiraCard(s);
+  const answering = (r: object) => ({
+    transport: () => ({
+      callTool: async (name: string) => (name === 'moveJiraIssueToStatus' ? { content: [{ type: 'text', text: JSON.stringify(r) }] } : {}),
+      listTools: async () => [],
+      close: async () => {},
+    }),
+  });
+  const url = 'https://github.com/o/r/pull/7';
+  assert.deepEqual(await afterPullRequest(s.data, s.root, 't1', url, false, answering({ moved: false, targets: ['In Review', 'Closed'] })), [
+    "Jira KAN-7 was not moved to done: its workflow has no move to a status named done (it can move to In Review, Closed); a Jira admin adds the board's statuses in Jira",
+  ]);
+  assert.deepEqual(await afterPullRequest(s.data, s.root, 't1', url, false, answering({ moved: false, already: true })), []);
 });

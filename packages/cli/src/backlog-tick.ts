@@ -10,7 +10,7 @@ import { ALREADY_TICKED, hostGit, tickBoxOrWhy } from '@lamproom/adapters';
 import { printableLine } from './ask/terminal.ts';
 import { expandHome } from './config.ts';
 import { findProject } from './isolation.ts';
-import { commentOnJira, type CommentDeps } from './jira-comment.ts';
+import { type CommentDeps, updateJira } from './jira-comment.ts';
 import { commitRepoFile, LITERAL_PATHSPECS } from './projects.ts';
 import type { TaskRow } from './schema.ts';
 import { finishWorkspaceTask, openDb, tasksOfWorkspace } from './storage.ts';
@@ -105,8 +105,9 @@ export function finishCards(dataDir: string, folder: string, id: string, pr?: st
 
 /**
  * After a land: the workspace's cards are done, then the box of each markdown card is ticked on the base, in the
- * repo's own checkout, one commit per card holding that file alone. A Jira card's issue gets a comment saying where
- * the task landed, when `head` is the land's own commit (not a later tick's). Returns the notes of what was skipped.
+ * repo's own checkout, one commit per card holding that file alone. A Jira card's issue moves to done and gets a
+ * comment saying where the task landed, when `head` is the land's own commit (not a later tick's). Returns the notes of
+ * what was skipped.
  */
 export async function afterLand(dataDir: string, folder: string, id: string, repo: Repo, head?: string, jira?: CommentDeps): Promise<string[]> {
   finishCards(dataDir, folder, id);
@@ -120,20 +121,20 @@ export async function afterLand(dataDir: string, folder: string, id: string, rep
     console.error(e);
     notes.push(printableLine(`the backlog boxes were not ticked: ${(e as Error).message}`));
   }
-  if (found && head) notes.push(...(await commentOnJira(dataDir, found.cards, `Lamproom landed lr/task-${id} in ${repo.base} at ${head.slice(0, 7)}`, undefined, jira)));
+  if (found && head) notes.push(...(await updateJira(dataDir, found.cards, { status: 'done', comment: { text: `Lamproom landed lr/task-${id} in ${repo.base} at ${head.slice(0, 7)}` } }, jira)));
   return notes;
 }
 
 /**
- * After a pull request opened: the workspace's cards are done, with its address, and a Jira card's issue gets a
- * comment with it. A push to a pull request that was already open (`updated`) comments nothing. Returns the notes.
+ * After a pull request opened: the workspace's cards are done, with its address, and a Jira card's issue moves to done
+ * and gets a comment with it. A push to a pull request that was already open (`updated`) comments nothing. Returns the notes.
  */
 export async function afterPullRequest(dataDir: string, folder: string, id: string, url: string, updated: boolean, jira?: CommentDeps): Promise<string[]> {
   finishCards(dataDir, folder, id, url);
   if (updated) return [];
   try {
     const found = workspaceCards(dataDir, folder, id);
-    return found ? await commentOnJira(dataDir, found.cards, 'Lamproom opened ', url, jira) : [];
+    return found ? await updateJira(dataDir, found.cards, { status: 'done', comment: { text: 'Lamproom opened ', url } }, jira) : [];
   } catch (e) {
     console.error(e);
     return [printableLine(`the Jira comment was not made: ${(e as Error).message}`)];

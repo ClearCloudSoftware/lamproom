@@ -81,11 +81,14 @@ export const projectTasksQuery = (projectId: string, sourceId?: string) =>
     refetchInterval: 10_000,
   });
 
-/** Moves a task to a board status; a 404 or 409 throws an ApiError whose message is the server's reason. Refreshes the project's tasks either way. */
+/**
+ * Moves a task to a board status; a 404 or 409 throws an ApiError whose message is the server's reason. Refreshes the
+ * project's tasks either way. `notes`: what Jira did not do for a Jira card (the move stands).
+ */
 export const moveTaskMutation = (projectId: string, client: Pick<QueryClient, 'invalidateQueries'>) =>
   mutationOptions({
     mutationFn: ({ sourceId, importKey, to }: { sourceId: string; importKey: string; to: StatusId }) =>
-      call<{ task: TaskRow }>(`/api/projects/${projectId}/tasks/${encodeURIComponent(sourceId)}/${encodeURIComponent(importKey)}`, {
+      call<{ task: TaskRow; notes: string[] }>(`/api/projects/${projectId}/tasks/${encodeURIComponent(sourceId)}/${encodeURIComponent(importKey)}`, {
         method: 'PATCH',
         body: JSON.stringify({ status: to }),
       }),
