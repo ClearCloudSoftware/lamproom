@@ -91,6 +91,10 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   const printErr = (line: string) => (given.printErr ?? console.error)(printable(line));
   const deps: RunDeps = { ...given, print, printErr };
   const now = deps.now ?? (() => new Date());
+  // The page's start file (`launch`, flow-start.ts) is this start's alone: taken out of the environment at once, so no
+  // step, and no lr-run-flow a step starts, inherits it and reads its claim as the page giving up.
+  const startFile = process.env[START_FILE];
+  delete process.env[START_FILE];
   const usage = () => {
     USAGE.forEach((l) => printErr(l));
     return 2;
@@ -170,7 +174,6 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr, fetching) : undefined;
   // A start the runs page gave up on (`launch`, flow-start.ts) ends between its setup steps, never inside one: on Windows
   // what lr-run-flow started ends with it, so a stop would cut a `git worktree add` off mid-checkout.
-  const startFile = process.env[START_FILE];
   const givenUp = (before: string) => {
     if (!startFile || !existsSync(startFile)) return false;
     printErr(`${yaml}: the runs page gave up on this start; stopped before ${before}`);

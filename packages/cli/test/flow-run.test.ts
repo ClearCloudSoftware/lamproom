@@ -712,25 +712,37 @@ test('a start the runs page gave up on ends between its setup steps: after the c
   const { base, out, err, deps } = setup(SHELL_ONLY);
   const proj = gitProj(base);
   const file = join(base, 'start');
-  process.env.LAMPROOM_START_FILE = file;
+  // runFlow takes the variable out of the environment as it reads it: each start gets it again, as from the page.
+  const start = () => ((process.env.LAMPROOM_START_FILE = file), runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps));
   t.after(() => delete process.env.LAMPROOM_START_FILE);
   writeFileSync(file, 'the page');
-  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
+  assert.equal(await start(), 2);
   assert.match(err.join('\n'), /the runs page gave up on this start; stopped before checking the project's isolation/);
   assert.equal(existsSync(join(proj, '.lamproom', 'worktrees', 'task-t1')), false);
   // Given up on after the workspace was made: lr-run-flow loses the race for the file, so it names no run folder.
   err.length = 0;
   rmSync(file);
   deps.print = (l) => (out.push(l), l.startsWith('-- workspace ') && writeFileSync(file, 'the page'));
-  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 2);
+  assert.equal(await start(), 2);
   assert.match(err.join('\n'), /the runs page gave up on this start; stopped before making the run folder/);
   assert.deepEqual(existsSync(join(base, 'runs')) ? readdirSync(join(base, 'runs')) : [], []);
   assert.equal(existsSync(join(proj, '.lamproom', 'worktrees', 'task-t1', '.lamproom', 'lock')), false, 'the lock is let go');
   // Not given up on: lr-run-flow makes the file first, so a later give-up finds it taken.
   rmSync(file);
   deps.print = (l) => out.push(l);
-  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0, err.join('\n'));
+  assert.equal(await start(), 0, err.join('\n'));
   assert.equal(readFileSync(file, 'utf8'), String(process.pid));
+});
+
+test("a page-started run's start file never reaches its steps, so an lr-run-flow a step starts is not refused as given up", async (t) => {
+  const { base, out, err, deps } = setup(SHELL_ONLY.replace("shell: 'exit 0'", 'shell: \'echo "[$LAMPROOM_START_FILE]" > env.txt\''));
+  const proj = gitProj(base);
+  process.env.LAMPROOM_START_FILE = join(base, 'start');
+  t.after(() => delete process.env.LAMPROOM_START_FILE);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, [...out, ...err].join('\n'));
+  assert.equal(readFileSync(join(proj, 'env.txt'), 'utf8'), '[]\n');
+  assert.equal(process.env.LAMPROOM_START_FILE, undefined);
+  assert.equal(readFileSync(join(base, 'start'), 'utf8'), String(process.pid), 'the run still claimed its own start');
 });
 
 /** Commits in `proj` work whatever the machine's git config says: a name, and no signing. */
