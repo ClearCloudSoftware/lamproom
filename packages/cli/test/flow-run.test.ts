@@ -37,7 +37,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'unspawned' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const DATABASE: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -106,6 +106,7 @@ function scripted(plays: Record<string, Play[]>) {
         live -= 1;
         if (halted) return { usage: { ...ZERO_USAGE, input: 1000 }, exitCode: 1, error: 'stopped' };
         if (play === 'gone') return { usage: ZERO_USAGE, exitCode: 1, error: 'No conversation found with session ID: s-1' };
+        if (play === 'unspawned') return { usage: ZERO_USAGE, exitCode: 1, error: 'spawn claude ENOENT' }; // the CLI never started
         if (play === 'gone-spent') return { usage: { ...ZERO_USAGE, input: 10 }, exitCode: 1, error: 'No conversation found with session ID: s-1' }; // the same error, after spending
         if (play === 'error') return { usage, exitCode: 1, error: 'boom' };
         if (play === 'busy') return { usage, exitCode: 1, error: 'API Error: 529 Overloaded' };
@@ -117,7 +118,7 @@ function scripted(plays: Record<string, Play[]>) {
       async function* events(): AsyncGenerator<NormalizedEvent> {
         await result;
       }
-      return { sessionId: play.startsWith('gone') ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
+      return { sessionId: play.startsWith('gone') || play === 'unspawned' ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
     },
   };
   return {
@@ -1207,7 +1208,7 @@ test('a resumed run whose session is gone starts over with the answers, in the s
   deps.parkAfterMs = 50;
   deps.answer = parkThenRetry();
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
-  assert.ok(out.includes('-- build: its earlier session is gone; it starts over with your answers'), out.join('\n'));
+  assert.ok(out.includes('-- build: it could not start on its earlier session (No conversation found with session ID: s-1); it starts over with your answers'), out.join('\n'));
   assert.equal(script.specs.length, 3);
   assert.deepEqual(script.specs[1].resume, { sessionId: 's-1', fork: true }, 'the first spec is not changed in place');
   assert.equal(script.specs[2].resume, undefined);
@@ -1218,12 +1219,22 @@ test('a resumed run whose session is gone starts over with the answers, in the s
   assert.equal(state().runs[1].costUsd, 0.1, "the cost is the relaunch's");
 });
 
+test("a resumed run whose CLI can't start is not said to have lost its session: the line names what went wrong", async () => {
+  const { out, deps, state } = setup(ONE_BUILD, { build: ['park', 'unspawned', 'pass'] });
+  deps.parkAfterMs = 50;
+  deps.answer = parkThenRetry();
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes('-- build: it could not start on its earlier session (spawn claude ENOENT); it starts over with your answers'), out.join('\n'));
+  assert.ok(!out.some((l) => l.includes('session is gone')), out.join('\n'));
+  assert.equal(state().status, 'done');
+});
+
 test('a resumed run whose session is gone is not started over once it has spent something: it fails, and Retry is a new run', async () => {
   const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'gone-spent', 'pass'] });
   deps.parkAfterMs = 50;
   deps.answer = parkThenRetry();
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
-  assert.ok(!out.includes('-- build: its earlier session is gone; it starts over with your answers'), out.join('\n'));
+  assert.ok(!out.some((l) => l.includes('it starts over with your answers')), out.join('\n'));
   assert.ok(out.some((l) => l.startsWith('-- build attempt 1: failed: No conversation found with session ID: s-1')), out.join('\n'));
   assert.equal(script.specs.length, 3);
   assert.equal(state().runs.length, 3, 'the failed run, then a new one at Retry');

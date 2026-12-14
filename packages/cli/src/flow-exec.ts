@@ -580,7 +580,8 @@ export function execAi(
       const firstError = result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
       const spentNothing = !result.usage.costUsd && !(result.usage.input + result.usage.output + result.usage.cacheRead + result.usage.cacheWrite);
       if (opts.resume && spec.resume?.fork && !sessionId && !stopReason && firstError && !isTransient(firstError) && spentNothing) {
-        ctx.show(`-- ${run.step}: its earlier session is gone; it starts over with your answers`);
+        // Gone, or never started (no CLI, a server that failed): the error says which, so the line names it instead of guessing.
+        ctx.show(`-- ${run.step}: it could not start on its earlier session (${firstError.split('\n')[0].slice(0, 200)}); it starts over with your answers`);
         log('replay', { error: firstError });
         const again: RunSpec = { ...spec, prompt: resumePrompt(fresh, opts.resume.parked, opts.resume.answers, false, run.note) };
         delete again.resume;

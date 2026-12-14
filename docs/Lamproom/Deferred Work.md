@@ -547,7 +547,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
-23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
 24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
 25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
 26. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
@@ -558,9 +557,7 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 31. **A recipe that uses a library skill still fails its check when the database cannot open.** The check reads the skill from the database (`installedDir` in `cli/src/library.ts`) and nothing catches the error, so Save answers 500 for such a recipe, though one without a library skill saves with a warning. It needs a broken database and a library skill at once, and the draft stays in the editor.
 32. **No test that the file's record works while the designer's fails** (Save with a broken database).
 33. **The [[Run Engine Gaps Handoff]]'s test counts are from 2026-12-07.**
-34. **The runs page shows a run that died before its first `state.json` as paused for good** (`statusOf`). `--resume` refuses it, and Dismiss doesn't count without a `state.json`: the inbox's rule (`isDismissed` in `flow-logs.ts`) compares the `dismissed` file's time with `state.json`'s. The board reads such a run as failed, so its card ends. The case is narrow.
 35. **A Not done answered in the same poll as a Pause keeps its fingerprint** on the run the Pause interrupted, as a check's failure does, so it can count toward "failed the same way" after a resume.
-36. **A failure before the agent starts is blamed on a gone session.** When a resumed step can't spawn, or its server fails, before the agent's first message, the terminal line still says the session is gone.
 37. **Untested in the resume path:** the replay's log line; a transient or host-stopped failure before the agent starts, which must skip the start-over fallback; and keying per step in a flow with several agent steps.
 
 ## Real runs
