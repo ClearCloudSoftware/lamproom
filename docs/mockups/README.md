@@ -153,7 +153,7 @@ browser, or run `python3 -m http.server` in this folder.
     request access and an owner approves; a mockup control (bottom left)
     makes GitHub reject the token, which blocks the clone until you reconnect,
     keeping the repo and settings. Keys: `↵` continues, `Esc` closes.
-  - **[`new-project-task-source.html`](./new-project-task-source.html)**: **proposal** (2026-12-14), the
+  - **[`new-project-task-source.html`](./new-project-task-source.html)**: **chosen, built** (2026-12-14, `feature/wizard-task-provider`; leftovers in [Deferred Work](../Lamproom/Deferred%20Work.md)), the
     wizard above with a **Tasks** step between Repository and Settings: Type → Source → Repository → **Tasks**
     → Settings → Clone. A project takes its tasks from exactly one source. Only a provider set up in app
     settings → Connections → Task providers can be picked: Jira when it is connected; a Markdown backlog
