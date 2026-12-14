@@ -44,6 +44,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Test suite]]
 - [[#Deferred fixes review]]
 - [[#Deferred answers review]]
+- [[#Batch 1 review]]
 
 ## Questions for Alex
 
@@ -981,3 +982,33 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 - **Commit trailers name the model that wrote each commit,** Opus 5.5 or Sonnet 5.5.
 - **A slip in the browser pass:** a script cloned a scratch repo into `~/Lamproom/projects/demo-wiz-a`, with the analysis ticked. The analyst was refused before it started, nothing else was touched, and both were removed ([[Deferred Answers Handoff#How it was checked]]).
 - **The build's working folder** (its ledger, briefs and reports) is deleted after the final review. The rulings above are the complete list from that ledger, process rulings aside.
+
+## Batch 1 review
+
+What Alex should look at from `fix/deferred-b1-run-engine` (2026-12-14): the calls Claude made on his behalf and the checks no one has run. [[Batch 1 Run Engine Handoff]] has the record. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+[[Batch 1 Run Engine Handoff#Calls made without asking]] has the same numbers, with what each costs if wrong.
+
+1. The runs-folder refusal is for Docker runs only; a host run whose runs folder is the repo still runs.
+2. An app check `command` keeps tab and newline; `\r` and other control characters are refused.
+3. `refusalLine` falls back to the last line when every line starts with `-- `.
+4. "waits its turn" prints once per step attempt, not once per step.
+5. Flow versions are keyed by real path; history saved under a link path starts again at v1 once.
+6. A `state.json` that can't be read still reads paused, not failed.
+7. What a check left behind gets SIGKILL 5 s after its stop, or at once when the host exits.
+8. A check's `output` log lines are a chunk each, uncapped.
+9. After a mid-run queue failure the run warns once and claims go through uncapped.
+10. SIGHUP's re-send on Windows is unchecked.
+11. The resume line for a step that couldn't start on its earlier session.
+12. `--resume` clears stale `stop`, `pause` and `stops/` files; the watch no longer clears them.
+13. A refused rename is retried on EPERM, EBUSY and EACCES for up to 0.8 s, blocking the host meanwhile.
+14. An answer given as a run parks is kept only when its batch is all the run parked on.
+15. An answer given as a Stop or Ctrl+C parks the run is not kept; `--resume` asks again.
+
+### Checks no one has run
+
+1. **Windows:** the stop and pause file retries, the rename retry, SIGHUP, and the check's process group (the SIGKILL-at-exit path is macOS and Linux only).
+2. **A real OpenCode server** for the Stop while its event stream connects: only the fake server was used.
+3. **The runs page in a browser** for a check's live `output` lines and a run that reads failed.
