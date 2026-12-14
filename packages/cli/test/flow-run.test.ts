@@ -2403,6 +2403,18 @@ test('a named runs folder gets a warning line: the app counts only its own', asy
     delete process.env.LAMPROOM_RUNS_DIR;
   }
   assert.equal(own.out.some((l) => l.startsWith('-- warning: LAMPROOM_RUNS_DIR')), false, own.out.join('\n'));
+  // a link to Lamproom's own runs/ is that folder: no warning
+  const linked = setup(SHELL_ONLY);
+  mkdirSync(OWN_RUNS, { recursive: true });
+  symlinkSync(OWN_RUNS, join(linked.base, 'runs-link'));
+  process.env.LAMPROOM_RUNS_DIR = 'runs-link';
+  try {
+    linked.deps.runsDir = join(linked.base, 'x');
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], linked.deps), 0);
+  } finally {
+    delete process.env.LAMPROOM_RUNS_DIR;
+  }
+  assert.equal(linked.out.some((l) => l.startsWith('-- warning: LAMPROOM_RUNS_DIR')), false, linked.out.join('\n'));
 });
 
 test('printed commands quote a path with a space', async () => {
@@ -3702,4 +3714,16 @@ test('--from needs --workspace: refused with the usage, exit 2', async () => {
     assert.deepEqual(err, USAGE, args.join(' '));
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("every agent step is told the project's base branch, when the project has one", async () => {
+  const s = setup(ONE_BUILD);
+  const projects = JSON.parse(readFileSync(join(s.base, 'data', 'projects.json'), 'utf8'));
+  projects[0].baseBranch = 'release';
+  writeFileSync(join(s.base, 'data', 'projects.json'), JSON.stringify(projects));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.match(s.script.specs[0].prompt.preamble, /\n\nThe project's base branch is release: a task's branch starts from it and lands in it\.$/);
+  const none = setup(ONE_BUILD); // a project from before base branches, or a repo whose HEAD was detached
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], none.deps), 0, none.err.join('\n'));
+  assert.doesNotMatch(none.script.specs[0].prompt.preamble, /base branch/);
 });

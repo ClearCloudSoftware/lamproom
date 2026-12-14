@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { appSettingsProblem, readAppSettings } from './app-settings.ts';
 import { isDir, type ModelRules } from './config.ts';
 import { agentNeeds, loadFlow, NEEDS, type Sandbox } from './flow-config.ts';
+import { installedDir } from './library.ts';
 import { boxImage } from './isolation.ts';
 import { readProjects } from './projects.ts';
 import { type AppSettings, isLocal, type Knowledge, platformOverrides, resolveCell, resolveSettings, TRUST, type Trust } from './settings.ts';
@@ -76,6 +77,8 @@ export function readSetup(dataDir: string, flowsDir: string, os: string = proces
     problem: () => undefined,
     warning: () => undefined,
     resolveClass: (cls, cli) => resolveCell(app.modelClasses, cls, cli, null, []), // offered null: no cell check
+    // As a run checks it, so a step naming a plugin the library lacks is a flow that does not load.
+    libraryPlugin: (name) => read('lamproom.db', () => installedDir(dataDir, name), undefined),
   };
   for (const name of names) {
     const r = loadFlow(`${name}.yaml`, flowsDir, undefined, undefined, rules);

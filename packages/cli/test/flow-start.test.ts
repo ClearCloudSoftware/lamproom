@@ -211,3 +211,20 @@ test('a refusal is shown as the first line that says why, past lr-run-flow\'s ow
   assert.equal(refusalLine('the folder has uncommitted changes'), 'the folder has uncommitted changes');
   assert.equal(refusalLine('-- checking Docker\n-- run folder x'), '-- checking Docker');
 });
+
+test('a start passes the runs folder it is given as LAMPROOM_RUNS_DIR, over the server’s own; without one the server’s goes through', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-start-runs-'));
+  const script = join(dir, 'fake.mjs');
+  writeFileSync(script, 'console.log(`-- run folder ${process.env.LAMPROOM_RUNS_DIR ?? "none"}`);\n');
+  const was = process.env.LAMPROOM_RUNS_DIR;
+  process.env.LAMPROOM_RUNS_DIR = '/from/the/server';
+  try {
+    const given = await launch([], dir, undefined, join(dir, 'a.log'), /^-- run folder (.+)$/m, 20_000, true, script, '/given/by/the/page');
+    assert.equal('ready' in given && given.ready?.[1], '/given/by/the/page');
+    const inherited = await launch([], dir, undefined, join(dir, 'b.log'), /^-- run folder (.+)$/m, 20_000, true, script);
+    assert.equal('ready' in inherited && inherited.ready?.[1], '/from/the/server');
+  } finally {
+    if (was === undefined) delete process.env.LAMPROOM_RUNS_DIR;
+    else process.env.LAMPROOM_RUNS_DIR = was;
+  }
+});
