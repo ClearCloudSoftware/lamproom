@@ -1941,12 +1941,38 @@ test("a docker step that reports $0.10 with $0.30 metered records $0.30; one tha
   assert.equal(await runFlow([...RUN, 'flow.yaml'], low.deps), 0, low.out.join('\n'));
   assert.ok(Math.abs(low.state().runs[0].costUsd! - 0.3) < 1e-9, JSON.stringify(low.state().runs));
   assert.ok(low.out.includes('-- build attempt 1: no outcome, $0.30'), low.out.join('\n'));
-  const high = normalSetup(t, ONE_BUILD, { build: ['dear'] });
-  meterWhenStarted(high, 'build', spendOf(1, 0.1));
+  // The line is in before the step starts, so it is metered, not late, however fast the step ends.
+  const high = normalSetup(t, ONE_BUILD, { build: ['dear'] }, fakeProxy({ events: [spendOf(1, 0.1)] }));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], high.deps), 0, high.out.join('\n'));
   assert.ok(Math.abs(high.state().runs[0].costUsd! - 0.3) < 1e-9, JSON.stringify(high.state().runs));
   assert.ok(high.out.includes('-- build attempt 1: no outcome, $0.30'), high.out.join('\n'));
   assert.equal(high.out.at(-1), '-- flow done: 1 run, $0.30 spent, $0.00 wasted');
+});
+
+test("a spend line that comes after a step's cost was folded is added to that run's recorded cost, as far as it takes the metered total past the CLI's report", async (t) => {
+  const s = normalSetup(t, `${HEAD}steps:\n  plan: { prompt: prompts/plan.md }\n  build: { prompt: prompts/build.md }\nedges:\n  - { from: plan, to: build }\n`, { build: ['slow'] });
+  // plan reported $0.10 and nothing was metered: $0.05 more leaves the report ahead; $0.50 more takes the metered total to $0.55
+  meterWhenStarted(s, 'build', spendOf(1, 0.05), spendOf(1, 0.5));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  const [plan] = s.state().runs;
+  assert.ok(Math.abs(plan.costUsd! - 0.55) < 1e-9, JSON.stringify(s.state().runs));
+  assert.ok(plan.costAt, 'the late cost has its time');
+  const late = readFileSync(join(s.runDir, 'flow.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).event).filter((e) => e.type === 'cost');
+  assert.equal(late.length, 1);
+  assert.ok(Math.abs(late[0].usd - 0.45) < 1e-9, JSON.stringify(late));
+  assert.equal(s.out.at(-1), '-- flow done: 2 runs, $0.65 spent, $0.00 wasted');
+});
+
+test("what a parallel run's box has spent so far comes off the budget the next run may spend", { timeout: 10_000 }, async (t) => {
+  const yaml = `${HEAD.replace('budget_usd: 0', 'budget_usd: 1')}steps:\n  plan: { prompt: prompts/plan.md }\n  a: { prompt: prompts/a.md }\n  b: { prompt: prompts/b.md }\n  c: { prompt: prompts/c.md }\nedges:\n  - { from: plan, to: a }\n  - { from: plan, to: b }\n  - { from: b, to: c }\n`;
+  const s = normalSetup(t, yaml, { a: ['long'], b: ['slow'] });
+  const aRun = () => s.state().runs.find((r) => r.step === 'a')?.id;
+  when(() => s.proxy.opened.length > 0 && s.script.timeline.includes('start:a') && aRun() !== undefined, () => s.proxy.opened[0].onEvent(spendOf(aRun()!, 0.3)));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.script.timeline.indexOf('start:c') < s.script.timeline.indexOf('end:a'), s.script.timeline.join());
+  // c starts while a is live: 1.00 less plan's 0.10, b's 0.10 and the 0.30 a's box has spent
+  const c = s.script.specs.find((sp) => sp.prompt.template?.trim() === 'c');
+  assert.ok(Math.abs((c?.limits?.maxBudgetUsd ?? 0) - 0.5) < 1e-9, JSON.stringify(c?.limits));
 });
 
 test('a finished docker step ends its tag at the proxy, then flushes, before its cost is folded', async (t) => {
@@ -2226,12 +2252,16 @@ test('a docker sandbox gives sandbox.env to agents only: a check gets none of it
 });
 
 test('sandboxFor with a proxy: an agent box never names the real credentials; a check box is offline', () => {
-  const proxy: BoxProxy = {
+  const env = { CLAUDE_CODE_OAUTH_TOKEN: CREDENTIALS.CLAUDE_CODE_OAUTH_TOKEN.fake };
+  const routes = { 'api.anthropic.com': 'http://lr-proxy-t:8081' };
+  const proxy: BoxProxy & Pick<RunProxy, 'envFor' | 'routesFor'> = {
     network: 'lr-net-t',
     hostName: 'lr-proxy-t',
     boxPrefix: 'lr-box-t-',
-    env: { CLAUDE_CODE_OAUTH_TOKEN: CREDENTIALS.CLAUDE_CODE_OAUTH_TOKEN.fake },
-    routes: { 'api.anthropic.com': 'http://lr-proxy-t:8081' },
+    env,
+    routes,
+    envFor: () => env,
+    routesFor: () => routes,
     inbound: { url: 'http://127.0.0.1:1', token: 't' },
     forward: async () => async () => {},
   };

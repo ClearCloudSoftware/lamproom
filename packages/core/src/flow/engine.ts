@@ -51,6 +51,8 @@ export type FlowEvent =
   | ({ type: 'run_ended'; run: number; interrupted?: boolean; at?: string } & RunEnd)
   | { type: 'decide'; step: string; decision: Decision; note?: string }
   | { type: 'answered'; run: number; answers: Answers }
+  /** `usd` more for a run whose end was already folded: a late spend line from a docker run's egress proxy. */
+  | { type: 'cost'; run: number; usd: number; at?: string }
   | { type: 'resume' };
 export type FlowCommand =
   | { type: 'run'; run: number; step: string; attempt: number; inputs: string[]; note?: string; retry?: number; resumes?: number }
@@ -255,6 +257,13 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
         openGate(r.step, 'verdict', `approval needed${says}`, def(r.step).produces);
       } else complete(r.step, event.outcome);
       if (!event.interrupted) delete r.queued; // it ran, whether or not its launch was reported
+    }
+  } else if (event.type === 'cost') {
+    // Added to the run's record whatever the flow's status; a run still live counts its own when it ends.
+    const r = s.runs.find((x) => x.id === event.run);
+    if (r && !r.live) {
+      r.costUsd = (r.costUsd ?? 0) + event.usd;
+      if (event.at) r.costAt = event.at;
     }
   } else if (s.status !== 'running') {
     // Once the flow has ended, only a stopped run's late cost is recorded.
