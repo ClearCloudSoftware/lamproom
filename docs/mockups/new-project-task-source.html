@@ -699,7 +699,7 @@ const VIEWS = [
     head: () => `<span class="lbl">step 4 of 6</span><h2>Where do this project’s tasks come from?</h2><p>One task source per project. Only the ones set up in app settings can be picked; tasks you make by hand on the board are always possible too.</p>`,
     body: () => tasksView(),
     foot: () => {
-      const hint = st.task === 'markdown' && !tasksOk() ? (local() ? 'choose a file' : 'pick a file that is in the repo') : st.task && !ready(st.task) ? 'Jira is not connected any more' : st.task === 'jira' && st.jira.check === 'checking' ? 'asking Jira…' : !st.task ? 'pick one' : 'it can be changed later on the project page';
+      const hint = st.task === 'markdown' && !tasksOk() ? (local() ? 'choose a file' : 'pick a file that is in the repo') : st.task && !ready(st.task) ? 'Jira is not connected any more' : st.task === 'jira' && st.jira.check === 'checking' ? 'asking Jira…' : !st.task ? 'pick one' : 'you can switch later on the project page, say from a backlog file to Jira';
       return `${back()}<span class="hint" ${st.task && !ready(st.task) ? 'style="color:var(--wait)"' : ''}>${hint}</span><span class="sp"></span>${next()}`;
     },
   },
