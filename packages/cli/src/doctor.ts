@@ -191,10 +191,16 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
   };
 
   const dockerRun = timed(async () => {
-    // As `isolationFor` refuses them there: a Normal or Untrusted project can run as Trusted; a flow with `sandbox:` only inside WSL2.
+    // As `isolationFor` refuses them there: a Normal or Untrusted project can run as Trusted; a flow with `sandbox:` at
+    // any trust, so only WSL2 or taking its `sandbox:` out helps it.
     if (platform === 'win32') {
       if (needs.container === 'no') return notNeeded('docker');
-      return broken(NO_SANDBOXES, setup.projects.some((x) => x.trust !== 'trusted') ? 'set the Normal and Untrusted projects to Trusted, or run Lamproom inside WSL2' : 'run Lamproom inside WSL2');
+      const boxedFlows = setup.flows.filter((f) => f.sandbox).map((f) => f.name);
+      const boxedProjects = setup.projects.some((x) => x.trust !== 'trusted');
+      const fix = boxedFlows.length
+        ? `run Lamproom inside WSL2, or take sandbox: out of ${boxedFlows.length === 1 ? 'flow' : 'flows'} ${boxedFlows.join(', ')}${boxedProjects ? ' and set the Normal and Untrusted projects to Trusted' : ''}`
+        : boxedProjects ? 'set the Normal and Untrusted projects to Trusted, or run Lamproom inside WSL2' : 'run Lamproom inside WSL2';
+      return broken(NO_SANDBOXES, fix);
     }
     const v = await p.version('docker');
     if (!v.ok) return broken(v.missing ? 'not installed' : v.error, 'install Docker Desktop (Docker Engine on Linux)');

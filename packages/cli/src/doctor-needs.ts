@@ -174,8 +174,10 @@ export function doctorNeeds(s: Setup, image = boxImage(), platform: NodeJS.Platf
 
   const needs: Needs = { container, gvisor, tokenClaude, claude, opencode, uv, openrouter, ollama, opensandbox, images, opensandboxImages, openrouterInBox: inBox('openrouter'), why };
   if (platform !== 'win32') return needs;
-  // No box starts on Windows: `container` stays, so Docker's row names what wants one and says why it can't run; the rest is never needed.
-  if (container === 'no') why.docker = NO_SANDBOXES;
+  // No box starts on Windows: Docker's row names what wants one, an OpenSandbox flow included, and says why it can't
+  // run; the rest is never needed.
+  const winContainer: Need = container === 'yes' || osbFlows.length ? 'yes' : container;
+  why.docker = winContainer === 'no' ? NO_SANDBOXES : [why.docker, ...osbFlows.map((f) => `flow ${f.name} runs in its own sandbox`)].filter((w) => w && !w.startsWith('no ')).join('; ');
   for (const id of ['docker.gvisor', 'token.claude', 'opensandbox']) why[id] = NO_SANDBOXES;
-  return { ...needs, gvisor: 'no', tokenClaude: 'no', opensandbox: 'no', images: [], opensandboxImages: [], openrouterInBox: false };
+  return { ...needs, container: winContainer, gvisor: 'no', tokenClaude: 'no', opensandbox: 'no', images: [], opensandboxImages: [], openrouterInBox: false };
 }
