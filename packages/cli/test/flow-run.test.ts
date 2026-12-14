@@ -37,7 +37,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'unspawned' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'unspawned' | 'park-late' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const DATABASE: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -88,7 +88,7 @@ function scripted(plays: Record<string, Play[]>) {
       const stopped = new Promise<void>((r) => (stop = r)).then(() => (halted = true));
       const result = (async (): Promise<RunResult> => {
         const usage = { ...ZERO_USAGE, costUsd: play === 'dear' ? 0.3 : 0.1 };
-        await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : 20); // long enough for parallel runs to overlap
+        await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : play === 'park-late' ? 1000 : 20); // long enough for parallel runs to overlap
         if (play === 'hang') await stopped;
         if (play === 'ask' && !halted) await askColour(env);
         if (play.startsWith('choose') && !halted) await askColour(env, DATABASE);
@@ -1298,6 +1298,15 @@ test('a Pause parks an agent waiting on its question, and the paused end says wh
   when(() => open().length > 0, () => writeFileSync(join(runDir, 'pause'), ''));
   assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
   assert.ok(state().runs[0].parked);
+  assert.ok(out.includes('-- waiting for an answer: build'), out.join('\n'));
+});
+
+test('a question an agent asks once a Pause is under way parks at once, not after the park time', { timeout: 10_000 }, async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park-late'] });
+  deps.parkAfterMs = 60_000; // longer than the test may take
+  when(() => script.timeline.includes('start:build'), () => writeFileSync(join(runDir, 'pause'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
+  assert.ok(state().runs[0].parked, 'parked');
   assert.ok(out.includes('-- waiting for an answer: build'), out.join('\n'));
 });
 

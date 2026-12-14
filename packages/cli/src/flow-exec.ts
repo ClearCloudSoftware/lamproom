@@ -391,7 +391,7 @@ function writtenSince(path: string, since: number): boolean {
  * `snapshot`: the git tree taken of the folder before this run, noted on its `start` line;
  * `capUsd`: the most this run may spend, what the flow's budget has left; the step's own `budget_usd` if lower.
  * A question left unanswered for `parkAfterMs` parks the run: the agent writes notes and ends its turn, and the run ends
- * `parked`; `onPark` is told when it starts saving its place. `resume`: this run picks a parked one up with its answers,
+ * `parked`, or at once while `parkNow()` holds (the flow is pausing); `onPark` is told when it starts saving its place. `resume`: this run picks a parked one up with its answers,
  * in a fork of its session where that survives and the provider can fork, else (`replay`, or no session) afresh with its notes.
  */
 export function execAi(
@@ -399,7 +399,7 @@ export function execAi(
   run: RunCommand,
   produces: string[],
   ctx: ExecContext,
-  opts: { verdict?: boolean; capUsd?: number; snapshot?: string; parkAfterMs?: number; parkGraceMs?: number; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
+  opts: { verdict?: boolean; capUsd?: number; snapshot?: string; parkAfterMs?: number; parkGraceMs?: number; parkNow?: () => boolean; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
 ): StepRun {
   const verdict = opts.verdict ?? true;
   let stopReason: string | undefined;
@@ -481,7 +481,8 @@ export function execAi(
           onQuestion: (questions, batch) => {
             quietly('question', { batch, questions });
             asked.set(batch, questions);
-            open.set(batch, setTimeout(park, opts.parkAfterMs ?? PARK_AFTER_MS));
+            // While the flow pauses no one waits on its runs: a question asked then parks at once (next tick, once the broker holds it).
+            open.set(batch, setTimeout(park, opts.parkNow?.() ? 0 : (opts.parkAfterMs ?? PARK_AFTER_MS)));
           },
           onAnswer: (answers, batch) => {
             const qs = asked.get(batch) ?? [];

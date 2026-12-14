@@ -539,7 +539,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 5. **Approval questions are not parked.** A Trusted project's *ask before edits* never reaches the broker, so a run waiting on one holds its slot and its process however long it waits.
 7. **Quitting the app on Windows does not park a waiting agent.** `taskkill /T /F` ends the tree, so the agent is cut off and `--resume` reruns it (D4 says quit parks it). On macOS and Linux the run sees `LAMPROOM_APP_PID` go and parks. Needs a graceful stop on Windows.
 8. **An expired OpenSandbox box cannot use the replay fallback.** The box lives 24 h unattended. A forked resume whose session is gone now starts over with the answers, but `connectBox` refuses an expired box before any step starts, so the fallback never gets to run.
-9. **A question asked during a Pause waits the full 20 minutes before it parks**, holding the pause until then.
 10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
 11. **The page cannot discard one parked run by its id.**
 12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.

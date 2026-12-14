@@ -1510,7 +1510,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
       : step.kind === 'shell' ? execShell(step.app ? appStepCommand(step, runCtx.sandbox?.({})) : step.command, config.folder, cmd, produces, runCtx, step.app ? LAMPROOM_CODE : [])
       : execAi(step.run, cmd, produces, runCtx, {
-        verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }),
+        verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, parkNow: () => pausing, ...(resume && { resume }),
         // A run saving its place is bounded by its park grace: its clock stops for good, so a timeout cannot fail the park.
         onPark: () => {
           over = true;
