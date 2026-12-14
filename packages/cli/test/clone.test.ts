@@ -217,13 +217,20 @@ test('a clone job that finished over an hour ago is dropped when another starts'
   assert.equal(cloneJob(recent.id)?.phase, 'failed'); // a job finished minutes ago is still there for a late poll
 });
 
-test('a clone that finished stays done after the quiet time has passed', async () => {
-  // a line every 200 ms while git works, so a slow `git clone -q` on a busy machine is never "quiet"; the last words then start a clock that must not fire
-  const gh = fakeGh({ 'repo clone lamproom/api *': `(while :; do echo working >&2; sleep 0.2; done) & tick=$!; git clone -q '${remote()}' "$4"; kill $tick; printf 'last words, no newline' >&2` });
-  const done = await finished(value(startClone(temp(), flows(), input(temp()), gh, 2000)));
-  assert.equal(done.phase, 'done', done.error);
-  await new Promise((r) => setTimeout(r, 2300));
-  assert.equal(cloneJob(done.id)!.phase, 'done', cloneJob(done.id)!.error);
+test('a clone that finished stays done after the quiet time has passed', async (t) => {
+  // The last words, with no newline, start the quiet clock again as gh exits; the clone's end must stop it. The clock is
+  // mocked, so a slow clone is never quiet and the quiet time passes at once.
+  const gh = fakeGh({ 'repo clone lamproom/api *': `git clone -q '${remote()}' "$4"; printf 'last words, no newline' >&2` });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const job = value(startClone(temp(), flows(), input(temp()), gh, 2000));
+  for (const end = Date.now() + 30_000; job.phase === 'cloning' || job.phase === 'setting up'; ) {
+    if (Date.now() > end) assert.fail('the clone never ended');
+    await new Promise((r) => setImmediate(r)); // setTimeout is mocked
+  }
+  assert.equal(job.phase, 'done', job.error);
+  assert.ok(job.lines.includes('last words, no newline'), job.lines.join('\n'));
+  t.mock.timers.tick(2300);
+  assert.equal(job.phase, 'done', job.error);
 });
 
 /** Polls until `job` has a line starting `-- analysis`, for at most 5 s; the analyst's result arrives after the job is done. */
@@ -253,8 +260,13 @@ test('a clone is done once the project is registered; the repo analyst starts in
   const bad = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, boom, log)));
   assert.equal(bad.phase, 'done', bad.error);
   assert.equal(await analysisLine(bad), '-- analysis not started: serena fell over');
+  // so is a throw before the analyser returns anything (not async): the wrapper turns it into a rejection
+  const sync = (): never => { throw new Error('no knowledge folder'); };
+  const early = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a5' }), ghCloning('lamproom/a5', remote()), undefined, sync, log)));
+  assert.equal(early.phase, 'done', early.error);
+  assert.equal(await analysisLine(early), '-- analysis not started: no knowledge folder');
   // every way the follow-up can end leaves a settling line, and the job says one is coming (the wizard holds Analyse on it)
-  for (const j of [ok, no, bad]) assert.deepEqual([j.followUp, j.lines.some((l) => l.startsWith('-- analysis ') || l.startsWith('-- knowledge build '))], [true, true]);
+  for (const j of [ok, no, bad, early]) assert.deepEqual([j.followUp, j.lines.some((l) => l.startsWith('-- analysis ') || l.startsWith('-- knowledge build '))], [true, true]);
   // a clone with no analyser has nothing to wait for
   const bare = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a4' }), ghCloning('lamproom/a4', remote()), undefined, undefined, log)));
   assert.deepEqual([bare.phase, bare.followUp], ['done', undefined]);

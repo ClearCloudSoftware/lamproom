@@ -69,6 +69,8 @@ const QUEUE_POLL_MS = 1000;
 // ponytail: like DEFAULT_DENY_COMMANDS, matched anywhere in the command, so a commit message quoting one is blocked
 // too; and `git checkout <path>` without `--` looks like a branch switch and gets through. The floor is the snapshot
 // taken before every agent step (`launch`): `git restore --source=<snapshot> -- <file>` brings a wiped file back.
+/** The line the first agent step with a snapshot prints, once a run. */
+export const SNAPSHOT_HINT = "-- snapshots: git restore --source=<snapshot> -- <file> brings a file back as it was before that step; each agent step's line ends with its snapshot";
 const END = String.raw`(?=[\s;&|)"'\x60]|$)`;
 export const DISCARD_COMMANDS = [
   String.raw`${GIT}checkout\b[^;&|\n]*\s(?:--|\.|-f|--force)${END}`,
@@ -1527,7 +1529,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     if (notSaved !== undefined) show(`-- warning: ${cmd.step}: no snapshot: ${printableLine(notSaved)}`);
     if (saved && !hinted) {
       hinted = true;
-      show("-- snapshots: git restore --source=<snapshot> -- <file> brings a file back as it was before that step; each agent step's line ends with its snapshot");
+      show(SNAPSHOT_HINT);
     }
     // timeout_minutes counts the run's own time: the clock stops while one of its questions waits for a person.
     const minutes = step.kind === 'manual' ? undefined : step.timeoutMinutes;

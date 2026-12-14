@@ -13,7 +13,7 @@ import { FOLDER_KEY, previewQuery, rememberedFolder as remembered, landedWorkspa
 import type { Preview } from '../workspaces/api.ts';
 import { startRun } from './api.ts';
 import { buildsOn } from './builds-on.ts';
-import { singleFlight } from './single-flight.ts';
+import { latched, singleFlight } from './single-flight.ts';
 import { shown } from '../../packages/cli/src/page-shared.ts';
 
 /** A task id from the task's first words: `Make the Stripe webhook idempotent` → `make-the-stripe-webhook`. */
@@ -67,15 +67,12 @@ export function NewRun({ flow: initial = '', workspace: initialWs, folder: initi
       ref.current?.close();
     },
     onError: () => {
-      flight.current.leave(); // refused: the person may fix it and start again; a started run never leaves
       // A card's start can be refused because the card changed (moved, deleted): the board shows it as it is now.
       if (link) void queryClient.invalidateQueries({ queryKey: ['project-tasks', link.project] });
     },
   });
-  // The latch answers a double click before React has rendered the mutation as pending.
-  const go = (over: boolean) => {
-    if (flight.current.enter()) start.mutate(over);
-  };
+  // The latch answers a double click before React has rendered the mutation as pending; a refused start opens it again.
+  const go = (over: boolean) => latched(flight.current, start.mutateAsync)(over);
   // Start waits on what the preview refuses; lr-run-flow checks the same things again when it starts.
   const blocked = pv?.refused ?? (mode === 'workspace' && !ID.test(id) ? 'name the task workspace' : pv?.outcome === 'dirty' && !allowDirty ? 'tick “run even with uncommitted changes” to keep working on them' : undefined);
   const ready = !!picked && picked.errors === 0 && folder.trim() !== '' && task.trim() !== '' && (budget === '' || Number(budget) >= 0) && !blocked;

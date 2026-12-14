@@ -136,14 +136,16 @@ test('stdin end closes the process stdin', async () => {
 });
 
 // Task 2: the reverse tunnel. The relay runs on this machine here, so "the box's" socket is a local path.
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { startBroker } from '../../cli/src/ask/broker.ts';
 import { askBroker } from '../../ask-user/src/broker-client.ts';
 
 const quiet = { onQuestion() {}, onAnswer() {}, onWithdrawn() {}, onDone() {}, onInterrupt() {}, onParked() {}, onFailed() {} };
 /** Short and real: a Unix socket path is limited to about 104 characters, and /tmp is a link on macOS. */
-const sockDir = () => realpathSync(mkdtempSync('/tmp/lr-t-'));
+const sockDirs: string[] = [];
+const sockDir = () => (sockDirs.push(realpathSync(mkdtempSync('/tmp/lr-t-'))), sockDirs.at(-1)!);
+after(() => sockDirs.forEach((d) => rmSync(d, { recursive: true, force: true }))); // outside TMPDIR, so test-temp.mjs doesn't take them
 const q = { id: 'a', prompt: 'a?', kind: 'text' as const };
 
 async function tunnelled() {
