@@ -82,8 +82,21 @@ test('liveRuns asks the live list of the app and returns it', async () => {
   assert.deepEqual(got, list);
 });
 
-test('liveRuns gives nothing when the server throws, answers 500, or sends something else', async () => {
-  assert.deepEqual(await liveRuns('http://x', async () => { throw new Error('down'); }), []);
-  assert.deepEqual(await liveRuns('http://x', async () => ({ ok: false, status: 500, json: async () => [run('a', 'running')] })), []);
-  assert.deepEqual(await liveRuns('http://x', async () => ({ ok: true, status: 200, json: async () => ({ error: 'no' }) })), []);
+test("liveRuns gives undefined, the list unread, when the server throws, answers 500, or sends something else", async () => {
+  assert.equal(await liveRuns('http://x', async () => { throw new Error('down'); }), undefined);
+  assert.equal(await liveRuns('http://x', async () => ({ ok: false, status: 500, json: async () => [run('a', 'running')] })), undefined);
+  assert.equal(await liveRuns('http://x', async () => ({ ok: true, status: 200, json: async () => ({ error: 'no' }) })), undefined);
+});
+
+test('liveRuns gives up on a server that never answers, and the list reads as unread', async () => {
+  const never = (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const started = Date.now();
+  assert.equal(await liveRuns('http://x', never, 50), undefined);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('a list that could not be read still asks, and says so', () => {
+  const { message, detail } = describeRuns(undefined, APP);
+  assert.equal(message, "Lamproom couldn't read which runs are going");
+  assert.deepEqual(detail.split('\n\n'), ["Its server didn't send the list of runs, so runs started in this app may still be going.", NOTE]);
 });
