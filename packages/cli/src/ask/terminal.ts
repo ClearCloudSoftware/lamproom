@@ -20,9 +20,10 @@ export const defaultPrompts: Prompts = { select, checkbox, input, confirm, passw
 
 /**
  * `text` as a terminal may show it. Agents, checks and boxes choose some of what Lamproom prints, so their control
- * characters (escapes, a carriage return) would drive the terminal: each becomes `?`. Tabs and newlines stay.
+ * characters (escapes, a carriage return) would drive the terminal: each becomes `?`. Tabs and newlines stay. Unicode's
+ * bidi embeddings, overrides and isolates (U+202A–U+202E, U+2066–U+2069) go, as they make a line read in another order.
  */
-export const printable = (text: string): string => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '?');
+export const printable = (text: string): string => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '?').replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
 /** `printable`, on one line: a newline in an agent's text would start a line that looks like one of Lamproom's own. */
 export const printableLine = (text: string): string => printable(text).replace(/\n/g, ' ');
 

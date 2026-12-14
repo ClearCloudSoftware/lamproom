@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Question } from '@lamproom/core';
-import { noTerminal, parseTyped, terminalAnswerer } from '../src/ask/terminal.ts';
+import { noTerminal, parseTyped, printable, printableLine, terminalAnswerer } from '../src/ask/terminal.ts';
 import type { Prompts } from '../src/ask/terminal.ts';
 
 type Config = { message: string; choices: { name: string; value: unknown }[]; required?: boolean; validate: (v: string) => unknown };
@@ -129,4 +129,10 @@ test('the prompts get the abort signal', async () => {
 
 test('noTerminal refuses with the fixed message', async () => {
   await assert.rejects(noTerminal([yn()], signal), { message: 'No one can answer questions in this run.' });
+});
+
+test("printable turns control characters into ? and drops Unicode's bidi controls, which can make a line read in another order", () => {
+  assert.equal(printable('a\x1b[31mb\u202Ec\u2066d\u2069e\u202Af\nok'), 'a?[31mbcdef\nok');
+  assert.equal(printableLine('x\u2067y\u202Dz\nw'), 'xyz w');
+  assert.equal(printable('\u200F\u2065\u206A'), '\u200F\u2065\u206A'); // outside the two ranges: left as they are
 });
