@@ -9,18 +9,22 @@
  */
 
 import { refreshIfNeeded } from '../../../packages/adapters/src/ticket/jira/oauth.ts';
-import { restTransport } from '../../../packages/adapters/src/ticket/jira/rest-transport.ts';
+import { restTransport, type RestTransportOptions } from '../../../packages/adapters/src/ticket/jira/rest-transport.ts';
 import { readJira, writeJira, type JiraCredential, type JiraSettings } from '../../../packages/cli/src/jira.ts';
 import type { McpTransport } from '../../../packages/adapters/src/mcp/client.ts';
 import { ATLASSIAN_CLIENT_ID } from '../../../packages/adapters/src/ticket/jira/oauth.ts';
 import { dataDir } from '../flows/local.ts';
 
-export function buildJiraTransport(cred: JiraCredential): McpTransport {
+export function restOptionsOf(cred: JiraCredential): RestTransportOptions {
   if (cred.kind === 'atlassian_oauth') {
-    return restTransport({ cloudId: cred.cloudId, authorization: `Bearer ${cred.accessToken}` });
+    return { cloudId: cred.cloudId, authorization: `Bearer ${cred.accessToken}` };
   }
   const basic = Buffer.from(`${cred.email}:${cred.token}`).toString('base64');
-  return restTransport({ cloudId: cred.baseUrl, authorization: `Basic ${basic}` });
+  return { cloudId: cred.baseUrl, authorization: `Basic ${basic}` };
+}
+
+export function buildJiraTransport(cred: JiraCredential): McpTransport {
+  return restTransport(restOptionsOf(cred));
 }
 
 /**

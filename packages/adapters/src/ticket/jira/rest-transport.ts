@@ -36,13 +36,19 @@ interface JiraSearchArgs {
   fields?: string[];
 }
 
+/**
+ * When the operator stored a hostname (API-token path), hit the hostname directly.
+ * When they stored a UUID (OAuth path), use Atlassian's gateway.
+ */
+export function jiraBase(cloudId: string): string {
+  return isUuid(cloudId)
+    ? `https://api.atlassian.com/ex/jira/${cloudId}`
+    : `https://${cloudId.replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
+}
+
 export function restTransport(opts: RestTransportOptions): McpTransport {
   const fetchFn = opts.fetchFn ?? fetch;
-  // When the operator stored a hostname (API-token path), hit the hostname directly.
-  // When they stored a UUID (OAuth path), use Atlassian's gateway.
-  const base = isUuid(opts.cloudId)
-    ? `https://api.atlassian.com/ex/jira/${opts.cloudId}`
-    : `https://${opts.cloudId.replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
+  const base = jiraBase(opts.cloudId);
 
   return {
     async callTool(name, args, signal) {
