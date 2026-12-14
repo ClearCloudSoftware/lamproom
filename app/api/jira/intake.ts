@@ -58,7 +58,7 @@ export async function startJiraIntake(projectId: string, jql: string): Promise<J
     fresh = { cred: r.cred, settings: r.settings };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, status: 401, error: `Jira token refresh failed: ${message}` };
+    return { ok: false, status: 401, error: `Jira token refresh failed: ${redactJiraTokens(message, ...collectJiraTokens(settings.credential))}` };
   }
   const cred = fresh.cred!;
   const db = openDb(join(dataDir(), 'lamproom.db'));
