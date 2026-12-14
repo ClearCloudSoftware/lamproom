@@ -735,6 +735,50 @@ test('a question no one could answer leaves no park time running: a later questi
   assert.equal(end.parked, undefined);
 });
 
+test('park() parks only while a batch is open: none before a question, and the one that took its turn after an answer', async () => {
+  const A: Question = { id: 'a', prompt: 'A?', kind: 'text' };
+  const B: Question = { id: 'b', prompt: 'B?', kind: 'text' };
+  const replies: AskReply[] = [];
+  let end!: () => void;
+  const provider: AgentProvider = {
+    id: 'fake',
+    capabilities: new Set(),
+    resolveModel: (m) => m,
+    listModels: async () => [],
+    launch: (spec) => {
+      const socket = spec.tools?.find((x) => x.name === 'lamproom')?.env?.LAMPROOM_ASK_SOCKET ?? '';
+      const result = (async (): Promise<RunResult> => {
+        await new Promise((r) => setTimeout(r, 100)); // park() is tried here, before any question
+        // two batches at once: A on screen, B queued behind it
+        replies.push(...(await Promise.all([askBroker(socket, { questions: [A] }), askBroker(socket, { questions: [B] })])));
+        await new Promise<void>((r) => (end = r)); // writes its notes and ends its turn
+        return { usage: { ...ZERO_USAGE, costUsd: 0.1 }, exitCode: 0 };
+      })();
+      async function* events(): AsyncGenerator<NormalizedEvent> {
+        await result;
+      }
+      return { sessionId: Promise.resolve('s'), pid: Promise.resolve(-1), events: events(), result, stop: () => {} };
+    },
+  };
+  let asked = 0;
+  // A is answered; B waits, its question on screen, until the park takes it down
+  const answer = (_: Question[], signal: AbortSignal) =>
+    ++asked === 1 ? Promise.resolve({ a: 'yes' }) : new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  const s = stepSetup({ makeProvider: () => provider, answer });
+  const run = execAi(aiConfig(s.folder), PLAN, [], s.ctx, { parkGraceMs: 5000 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(run.park(), false, 'no batch open: nothing to park');
+  await waitFor(() => asked === 2, 'B never took its turn');
+  assert.equal(run.park(), true);
+  assert.equal(run.park(), true, 'parked once; asking again says so');
+  await waitFor(() => replies.length === 2, 'the agent never got its replies');
+  end();
+  const e = await run.ended;
+  assert.deepEqual(e.parked?.questions, [B]);
+  assert.deepEqual(replies[0], { answers: { a: 'yes' } });
+  assert.equal((replies[1] as { status?: string }).status, 'no_answer_yet');
+});
+
 test('execAi keeps the choices of each answered batch, and nothing of a withdrawn one', async () => {
   const DB: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
   const TYPED: Question = { id: 'name', prompt: 'Name it?', kind: 'text' };

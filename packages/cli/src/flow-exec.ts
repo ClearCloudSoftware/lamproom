@@ -424,8 +424,10 @@ export function execAi(
     } catch {
       // the agent makes it, or says it could not write there
     }
-    parkedQs = broker.park({ status: 'no_answer_yet', instruction: `No answer yet. Write what you have done and what is left to ${notes}, then end your turn. You will be resumed with the answers.` });
-    if (!parkedQs) return false; // ponytail: unreachable while `open` is kept right; a batch arriving later still gets the reply
+    // `open` holds a batch exactly while the broker does: onQuestion adds it as the broker queues it and puts the first
+    // in line on screen, in the same tick, and every way out (answered, withdrawn, parked, failed) closes it before the
+    // next takes its turn. So with one open the broker has a batch on screen, and park() returns its questions.
+    parkedQs = broker.park({ status: 'no_answer_yet', instruction: `No answer yet. Write what you have done and what is left to ${notes}, then end your turn. You will be resumed with the answers.` })!;
     grace = setTimeout(() => {
       graceStopped = true;
       agent?.stop();
