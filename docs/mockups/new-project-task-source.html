@@ -773,7 +773,7 @@ function cfg(id) {
           <input type="file" id="mdlocal" accept=".md,.markdown,text/markdown" hidden>
           ${f ? `<span><b>${esc(f.name)}</b> <span class="count">· ${f.kb} KB</span></span>` : '<span class="count">any .md file: a plan, an export, notes</span>'}</div>
         ${f ? `<span class="count">${f.tasks ? `<b>${f.tasks} tasks</b>: ${f.titles.map(esc).join(' · ')}${f.tasks > 3 ? ' …' : ''}` : '<b>no headings or lists the parser reads</b> · the importer agent reads it, a few cents on haiku'}</span>` : ''}</div>
-      <p class="tnote">Imported once, right after the clone, and never synced: when the file changes, reimport it from the board. Tasks you already have are updated, not copied.</p></div>`;
+      <p class="tnote">Imported once, right after the clone, and never synced. Once it is imported, delete the file yourself: from then on the board is the only list of tasks.</p></div>`;
     }
     const bad = mdProblem();
     const files = mdFiles();
@@ -787,7 +787,7 @@ function cfg(id) {
         <div class="jps mdfiles" role="radiogroup" aria-label="Markdown files in the repository">${files.map(([f, n, when]) =>
           `<button class="jp" role="radio" data-md="${esc(f)}" aria-checked="${st.md.path.trim() === f}"><b>${f.includes('/') ? `<span class="dir">${esc(f.slice(0, f.lastIndexOf('/') + 1))}</span>` : ''}${esc(f.slice(f.lastIndexOf('/') + 1))}</b><small>${n ? `${n} tasks` : 'prose: agent'}</small><small>${when}</small></button>`).join('')}</div></div>`
         : `<p class="tnote">${esc(repo().name)} has no markdown files on ${repo().branch} yet.</p>`}
-      <p class="tnote">Each <code>##</code> heading or list item becomes a task; <code>{#id .story parent=…}</code> after it sets its key, type and parent. Imported once, right after the clone, and never synced: when the file changes, reimport it from the board. Tasks you already have are updated, not copied.</p></div>`;
+      <p class="tnote">Each <code>##</code> heading or list item becomes a task; <code>{#id .story parent=…}</code> after it sets its key, type and parent. Imported once, right after the clone, and never synced. Once it is imported, delete the file yourself: from then on the board is the only list of tasks.</p></div>`;
   }
   return '';
 }
@@ -960,9 +960,17 @@ function cloneView() {
         <span>${esc(folder())} on <b>${repo().branch}</b> · ${type().name}: ${typeFlows().join(', ')} · ${summary.trust()}</span>
         <span>knowledge: ${esc(summary.knowledge())}</span>
         <span>tasks: ${esc(taskDone())}</span>
-        ${limitsText() ? '<span style="color:var(--wait)">.lamproom.yaml is new in the repo: commit it so the limits travel with the code</span>' : ''}</div>${proposals()}`
+        ${limitsText() ? '<span style="color:var(--wait)">.lamproom.yaml is new in the repo: commit it so the limits travel with the code</span>' : ''}</div>${removeNote()}${proposals()}`
       : `<div class="bar" aria-hidden="true"><i style="width:${Math.round(c.pct)}%"></i></div><div class="lbl" style="margin-bottom:6px">${c.phase} · ${Math.round(c.pct)}%</div>`}
     <div class="log" id="log" aria-live="polite">${c.lines.join('\n')}</div>`;
+}
+
+/* After a backlog file is imported: Lamproom never touches the file, so it asks you to delete it. */
+function removeNote() {
+  if (st.task !== 'markdown' || st.md.gone) return '';
+  const name = local() ? st.md.file.name : st.md.path;
+  const how = local() ? `Delete <b>${esc(name)}</b> from this machine; Lamproom only read it.` : `Delete <b>${esc(name)}</b> from ${esc(repo().name)} and commit that; Lamproom doesn’t change your files.`;
+  return `<div class="warn" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="sans" style="flex:1;min-width:240px">The tasks are on the board now, and the file won’t follow them. ${how} Otherwise someone edits the old list and nothing happens.</span><button class="act" data-mdgone>I’ve deleted it</button></div>`;
 }
 
 /* The first import, when there is one to run. */
@@ -983,8 +991,8 @@ function importLines() {
 }
 const taskDone = () => {
   if (st.task === 'jira') return st.jira.importNow ? `${jiraCount().n} imported from Jira ${st.jira.key}` : `Jira ${st.jira.key}, nothing imported yet: sync from the board`;
-  if (st.task === 'markdown' && local()) return `${st.md.file.tasks || 9} imported from ${st.md.file.name}; reimport it from the board when it changes`;
-  if (st.task === 'markdown') return `${mdTasks() || 9} imported from ${st.md.path}; reimport it from the board when it changes`;
+  if (st.task === 'markdown' && local()) return `${st.md.file.tasks || 9} imported from ${st.md.file.name}`;
+  if (st.task === 'markdown') return `${mdTasks() || 9} imported from ${st.md.path}`;
   return 'none: make them by hand on the board';
 };
 
@@ -1013,6 +1021,7 @@ function startClone() {
       `<span class="fb">-- project ${esc(pname())} registered at /p/${slug()}: ${type().name}, ${summary.trust()}</span>`,
       `<span class="fb">-- task source: ${esc(taskSummary(false))}</span>`,
       ...importLines(),
+      ...(st.task === 'markdown' ? [`<span class="fb">-- ${esc(local() ? st.md.file.name : st.md.path)} imported; Lamproom won't read it again: delete it yourself</span>`] : []),
       own.length ? `<span class="fb">-- overrides: ${own.join('; ')}</span>` : `<span class="fb">-- every setting inherited</span>`,
       ...(limitsText() ? [`<span class="fb">-- wrote .lamproom.yaml: sandbox limits ${limitsText()}</span>`] : []),
       `<span class="fb">-- analysis agent started: reading ${a.read.join(', ') || 'the tree'}</span>`,
@@ -1109,6 +1118,7 @@ document.addEventListener('click', (e) => {
   else if (d.task) st.task = d.task;
   else if (d.md) st.md.path = d.md;
   else if (d.mdwhere) st.md.where = d.mdwhere;
+  else if (d.mdgone !== undefined) st.md.gone = true;
   else if (d.jp) Object.assign(st.jira, { key: d.jp, jql: defaultJql(d.jp), check: 'ok' });
   else if (d.importnow !== undefined) st.jira.importNow = b.checked;
   else if (d.jiraopen !== undefined) (JIRA.opened = true), (JIRA.nope = false); // the settings tab, where you connect it
@@ -1176,6 +1186,7 @@ document.addEventListener('input', (e) => {
 const qs = new URLSearchParams(location.search);
 if (qs.get('jira') === 'off') Object.assign(JIRA, { state: 'none' }), (st.task = null);
 if (qs.get('task') === 'markdown') st.task = 'markdown';
+if (qs.get('task') === 'done') Object.assign(st, { task: 'markdown', step: 5, reached: 5, md: { where: 'repo', path: 'planning/q1-backlog.md', file: null } }), setTimeout(startClone, 0);
 if (qs.get('task') === 'local')
   Object.assign(st, { task: 'markdown', md: { where: 'local', path: 'BACKLOG.md', file: { name: 'ingest-q1-plan.md', kb: '6.4', tasks: 22, titles: ['Retry partner feeds that time out', 'Move the S3 drop to per-partner prefixes', 'Alert when a feed is 2 h late'] } } });
 document.addEventListener('keydown', (e) => {
