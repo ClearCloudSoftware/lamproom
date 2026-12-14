@@ -6,7 +6,8 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ExternalLink, GitPullRequest } from 'lucide-react';
 import { useState } from 'react';
-import { artifactQuery } from '../../runs/api.ts';
+import { Checkbox } from '@/components/ui/checkbox';
+import { optionalArtifactQuery } from '../../runs/api.ts';
 import { prMessage } from '../../../packages/cli/src/land-message.ts';
 import { openPr, updateFromBase } from '../api.ts';
 import type { ActResult, OpenedPr, PrResult, Review } from '../api.ts';
@@ -14,14 +15,19 @@ import { prTarget } from './commands.ts';
 import { BODY_MAX, TITLE_MAX, consented, withoutFiles } from './pr-consent.ts';
 import { updateOffer } from './stack-update.ts';
 
-export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Review; folder: string; onOpened: (opened: OpenedPr) => void; onUpdated: () => void; onNext: () => void }) {
+/**
+ * `edited`: the text as the person changed it, kept by the Land stage so a switch to another way and back keeps it;
+ * undefined follows the default.
+ */
+export function PullRequest({ r, folder, edited, setEdited, onOpened, onUpdated, onNext }: { r: Review; folder: string; edited: string | undefined; setEdited: (text: string) => void; onOpened: (opened: OpenedPr) => void; onUpdated: () => void; onNext: () => void }) {
   // The run's review, when it wrote one: asked for once, and its absence is no error (the page just leaves it out).
   const run = r.row.lastRun?.name ?? '';
-  const review = useQuery({ ...artifactQuery(run, 'review'), enabled: run !== '', retry: false });
-  const [edited, setEdited] = useState<string | undefined>();
+  const review = useQuery({ ...optionalArtifactQuery(run, 'review'), enabled: run !== '', retry: false });
+  // The text can't be typed in while the review loads, so nothing typed then loses the review.
+  const loading = run !== '' && review.isPending;
   // The `.github/` tick belongs to the answer it was given on (see `consented`): the next answer takes it away.
   const [ticked, setTicked] = useState<PrResult | undefined>();
-  const text = edited ?? prMessage(r, review.data);
+  const text = edited ?? prMessage(r, review.data ?? undefined);
   const [title = '', ...rest] = text.split('\n');
   const body = rest.join('\n').trim();
   const open = useMutation({
@@ -58,7 +64,7 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
         <h2>
           Title and description <span className="lbl plain">the first line is the title; plain text, GitHub shows the rest as Markdown</span>
         </h2>
-        <textarea className="ln-msg sans" rows={12} value={text} onChange={(e) => setEdited(e.target.value)} />
+        <textarea className="ln-msg sans" rows={12} value={text} readOnly={loading} aria-busy={loading} onChange={(e) => setEdited(e.target.value)} />
         {(noTitle || tooLong || bodyTooLong) && (
           <p className="ws-problem">
             <b>
@@ -70,8 +76,8 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
             </b>
           </p>
         )}
-        {run && review.isPending && <p className="lbl plain">reading the run&apos;s review…</p>}
-        {run && review.isSuccess && <p className="lbl plain">the run&apos;s review is in the description</p>}
+        {loading && <p className="lbl plain">reading the run&apos;s review…</p>}
+        {run && review.data && <p className="lbl plain">the run&apos;s review is in the description</p>}
       </section>
       <div className="ln-ask">
         <div className="ln-ask-h">
@@ -93,8 +99,8 @@ export function PullRequest({ r, folder, onOpened, onUpdated, onNext }: { r: Rev
                       </li>
                     ))}
                   </ul>
-                  <label className="sans">
-                    <input type="checkbox" checked={allow} onChange={(e) => setTicked(e.target.checked ? res : undefined)} /> Push these workflow changes too. GitHub runs them with this repo&apos;s secrets.
+                  <label className="sans flex items-center gap-2">
+                    <Checkbox checked={allow} onCheckedChange={(on) => setTicked(on === true ? res : undefined)} /> Push these workflow changes too. GitHub runs them with this repo&apos;s secrets.
                   </label>
                 </>
               ) : null}

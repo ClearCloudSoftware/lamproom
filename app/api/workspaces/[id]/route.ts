@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { afterLand, afterPullRequest } from '../../../../packages/cli/src/backlog-tick.ts';
+import { BODY_MAX } from '../../../../packages/cli/src/land-message.ts';
 import { dryRun, land, openPullRequest, openRepo, removeWorkspace, review, updateFromBase } from '../../../../packages/cli/src/workspace-git.ts';
 import { body, dataDir, refused, runsDir } from '../../flows/local.ts';
 
@@ -17,7 +18,7 @@ const Action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('update'), folder: z.string() }),
   z.object({ action: z.literal('land'), folder: z.string(), strategy: z.enum(['merge', 'squash', 'ff']), message: z.string() }),
   // GitHub's own limits are 256 for a title and 65,536 for a body; the body's is a little under it, for the trailer
-  z.object({ action: z.literal('pr'), folder: z.string(), title: z.string().min(1).max(256), body: z.string().max(60_000), draft: z.boolean(), allowGithubChanges: z.boolean().optional() }),
+  z.object({ action: z.literal('pr'), folder: z.string(), title: z.string().min(1).max(256), body: z.string().max(BODY_MAX), draft: z.boolean(), allowGithubChanges: z.boolean().optional() }),
   z.object({ action: z.literal('clean'), folder: z.string(), force: z.boolean().optional() }),
 ]);
 
