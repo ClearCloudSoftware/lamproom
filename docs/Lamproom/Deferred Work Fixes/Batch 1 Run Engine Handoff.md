@@ -92,7 +92,7 @@ Tests written first, each failing before its fix and passing after:
 
 After the code review (2026-12-14), each written first and failing before its fix: *a check's logged output stops at OUTPUT_LOGGED characters* (`flow-exec.test.ts`), *a callback that throws is reported to warn, and the watch goes on* (`page.test.ts`), and *a Retry at a gate that waits for a slot says "waits its turn" again* (`flow-run.test.ts`). SIGHUP under `nohup` was tried by hand on macOS (call 10). An answer that races a Stop for a question the run had parked on, or for a gate, has no test of its own.
 
-Full checks at the end, on macOS: `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` clean; `pnpm test:app` 204 pass; `pnpm test:packages` 1768 tests, 1760 pass, 0 fail, 8 skipped; `pnpm build` clean. Windows was not run.
+Full checks at the end, on macOS: `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` clean; `pnpm test:app` 204 pass; `pnpm test:packages` 1771 tests, 1763 pass, 0 fail, 8 skipped (after the review fixes); `pnpm build` clean. Windows was not run.
 
 ## Left for later
 
