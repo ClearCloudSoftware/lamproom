@@ -526,9 +526,37 @@ function sshCommand(root: string): string | undefined {
     own = 'refused' in c || c.status !== 0 ? '' : c.stdout.trim();
   }
   if (!own) return process.env.GIT_SSH ? undefined : `ssh ${SSH_OPTIONS}`;
-  const program = /^(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(own);
-  const name = (program?.[1] ?? program?.[2] ?? program?.[3] ?? '').split(/[\\/]/).pop()?.toLowerCase();
+  const name = sshProgram(own).split(/[\\/]/).pop()?.toLowerCase();
   return name === 'ssh' || name === 'ssh.exe' ? `${own} ${SSH_OPTIONS}` : undefined;
+}
+
+/**
+ * The program of an ssh command, read as the shell git hands the command to reads its first word: quotes, and `\` as an
+ * escape outside single quotes. Git for Windows runs it through its sh too, so `C:/Program\ Files/…/ssh.exe` and a quoted
+ * `"C:\Program Files\…\ssh.exe"` are ssh, and an unquoted `C:\Program Files\…` is `C:Program`, which git can't run either.
+ */
+export function sshProgram(command: string): string {
+  let word = '';
+  let quote: string | undefined;
+  let started = false;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (quote === "'") {
+      if (c === "'") quote = undefined;
+      else word += c;
+    } else if (quote === '"') {
+      if (c === '"') quote = undefined;
+      else if (c === '\\' && '"\\$`'.includes(command[i + 1] ?? '')) word += command[++i];
+      else word += c;
+    } else if (/\s/.test(c)) {
+      if (started) break;
+      continue;
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === '\\') word += command[++i] ?? '';
+    else word += c;
+    started = true;
+  }
+  return word;
 }
 const SSH_OPTIONS = '-o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15';
 

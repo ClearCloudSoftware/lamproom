@@ -11,7 +11,7 @@ import { afterLand, afterPullRequest, tickBacklog } from '../src/backlog-tick.ts
 import { commitRepoFile } from '../src/projects.ts';
 import { getTask, linkTaskRun, openDb, tasksOfWorkspace, upsertTasks } from '../src/storage.ts';
 import { fakeGh } from './fake-gh.ts';
-import { commitStep, diffOf, dryRun, githubSlug, land, listWorkspaces, openPullRequest, openRepo, preview, removeWorkspace, review, snapshot, updateFromBase } from '../src/workspace-git.ts';
+import { commitStep, diffOf, dryRun, githubSlug, land, listWorkspaces, openPullRequest, openRepo, preview, removeWorkspace, review, snapshot, sshProgram, updateFromBase } from '../src/workspace-git.ts';
 import type { Repo } from '../src/workspace-git.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -665,6 +665,18 @@ test('open PR refuses a push address on GitHub that is not the project\'s repo, 
   assert.deepEqual(await s.open({}, '/nonexistent/gh'), mismatch, 'gh was never reached');
 });
 
+test("sshProgram reads an ssh command's program as the shell git hands it to does, on Windows too (Git for Windows runs it through sh)", () => {
+  const win32 = 'C:\\Program Files\\Git\\usr\\bin\\ssh.exe';
+  assert.equal(sshProgram(`"${win32}" -i key`), win32, 'double quotes keep a \\ that escapes nothing');
+  assert.equal(sshProgram(`'${win32}' -i key`), win32);
+  assert.equal(sshProgram('C:/Program\\ Files/Git/usr/bin/ssh.exe -i key'), 'C:/Program Files/Git/usr/bin/ssh.exe', 'an escaped space');
+  assert.equal(sshProgram('  C:/Windows/System32/OpenSSH/ssh.exe -o X'), 'C:/Windows/System32/OpenSSH/ssh.exe');
+  assert.equal(sshProgram('"C:\\a "\'b c\'/ssh.exe -v'), 'C:\\a b c/ssh.exe', 'quoted parts join into one word');
+  // Unquoted, sh reads `\` as an escape and the space as the end of the word: git itself can't run this one either.
+  assert.equal(sshProgram(`${win32} -i key`), 'C:Program');
+  assert.equal(sshProgram('ssh'), 'ssh');
+});
+
 /** A command that records its arguments in `log`, says `say` and fails, as an ssh no one can answer. */
 function stubScript(dir: string, name: string, log: string, say = '') {
   mkdirSync(dir, { recursive: true });
@@ -691,6 +703,9 @@ test('open PR keeps its ssh from asking for a password or hanging, and keeps the
   const kept = await run({ GIT_SSH_COMMAND: `${own} -i /keys/mine` });
   assert.match(kept, /-i \/keys\/mine -o BatchMode=yes -o ConnectTimeout=30 /, 'GIT_SSH_COMMAND kept, the options added after theirs');
   assert.match(await run({ GIT_SSH_COMMAND: `"${own}" -i /keys/quoted` }), /-i \/keys\/quoted -o BatchMode=yes /, 'a quoted program');
+  const spaced = stubScript(join(s.base, 'my ssh'), 'ssh', log); // in a folder with a space, as C:\Program Files is
+  assert.match(await run({ GIT_SSH_COMMAND: `${spaced.replace(/ /g, '\\ ')} -i /keys/escaped` }), /-i \/keys\/escaped -o BatchMode=yes /, 'a space escaped with \\');
+  assert.match(await run({ GIT_SSH_COMMAND: `'${spaced}' -i /keys/single` }), /-i \/keys\/single -o BatchMode=yes /, 'a single-quoted program');
   git(s.root, 'config', 'core.sshCommand', `${own} -i /keys/repo`);
   assert.match(await run({}), /-i \/keys\/repo -o BatchMode=yes /, 'core.sshCommand kept, the options added');
   // an ssh that is not OpenSSH is left exactly as it is: no -o for plink to choke on
