@@ -9,7 +9,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
 import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
 import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapters';
-import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
+import { advance, entries, GIT, INFRA_RETRIES, isEgressHost, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand, RunEnd } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
 import { appPidOf, clearStops, either, pageAnswerer, watchStop } from './ask/page.ts';
@@ -75,8 +75,6 @@ export const DISCARD_COMMANDS = [
   String.raw`${GIT}clean\b(?![^;&|\n]*\s(?:-n|--dry-run)${END})`,
   String.raw`${GIT}stash\b(?!\s+(?:list|show)\b)`,
 ];
-/** A host the box may be let reach, as `sandbox.egress` takes it. */
-const HOST = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 const DECISION_LABELS: Record<Decision, string> = {
   approve: 'Approve (pass)',
@@ -404,7 +402,7 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
   const sb = config.sandbox;
   const agents = Object.values(config.steps).flatMap((s) => (s.kind === 'ai' ? [s] : []));
   if (sb?.runtime !== 'docker' || !agents.length) return undefined;
-  const meter: Meter = { usd: new Map() };
+  const meter: Meter = { usd: new Map(), folded: new Map() };
   const onEvent = (e: ProxyEvent) => {
     // Called from the proxy's line handler, where a throw would end lr-run-flow: a full disk or a closed terminal must not.
     // ponytail: printed, not shown, so a refusal can land inside an open prompt; route it through drive's show if that bites
@@ -412,10 +410,13 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
       appendFileSync(join(runDir, 'egress.jsonl'), JSON.stringify(e) + '\n');
       // the host, path and reason can hold what a box sent (a model name, say): one clean line
       if (e.kind === 'denied') print(printableLine(`-- sandbox: refused ${e.host}${e.method ? ` ${e.method} ${e.path}` : ''}: ${e.reason}`));
-      // What a step run's calls cost, as the proxy priced them; a call with no tag belongs to no run.
-      if (e.kind === 'spend' && e.run !== undefined && Number.isFinite(e.usd) && e.usd > 0) {
-        meter.usd.set(e.run, (meter.usd.get(e.run) ?? 0) + e.usd);
-        meter.onSpend?.();
+      // What a step run's calls cost, as the proxy priced them. A line for a run whose cost is already folded is late: the loop adds it.
+      if (e.kind === 'spend' && Number.isFinite(e.usd) && e.usd > 0) {
+        if (meter.folded.has(e.run)) meter.onLate?.(e.run, e.usd);
+        else {
+          meter.usd.set(e.run, (meter.usd.get(e.run) ?? 0) + e.usd);
+          meter.onSpend?.();
+        }
       }
     } catch {
       // nothing to do: the run goes on without this line
@@ -447,8 +448,8 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
       }
     },
     // A proxy that is up but silent must not hold a step's end or a stop: each call stops waiting after a while, and this says so.
-    // A flush given up on leaves the step's cost booked without the spend lines still on the way: those count nowhere but
-    // egress.jsonl (feed drops the run's meter entry, and meteredNow skips a run that is no longer live).
+    // A flush given up on folds the step's cost without the spend lines still on the way: those come late, and the loop adds
+    // them to the run's recorded cost while the run goes on (`onLate`). One that comes after the host is done is in egress.jsonl only.
     onSilent: (op) => {
       try {
         print(`-- sandbox: the egress proxy did not answer ${op} in time; Lamproom stopped waiting for it${op === 'flush' ? ", so a step's cost may be short: egress.jsonl holds every call the proxy priced" : ''}`);
@@ -467,10 +468,16 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
   };
 }
 
-/** What a docker run's proxy has priced, by step run, and who to tell when a call is added (the loop, to check the budget). */
+/**
+ * What a docker run's proxy has priced, by step run, and who to tell when a call is added (the loop, to check the budget).
+ * `folded`: runs whose end is folded, with what their CLI reported and what the proxy had priced then; a spend line for one
+ * of them goes to `onLate`.
+ */
 interface Meter {
   usd: Map<number, number>;
+  folded: Map<number, { reported: number; metered: number }>;
   onSpend?: () => void;
+  onLate?: (run: number, usd: number) => void;
 }
 
 /**
@@ -1049,7 +1056,7 @@ const BOX_SECONDS = 86_400;
  * gets the credentials' fakes in place of their names; a check box stays offline either way. A box made for a step run
  * (`run`) gets that run's tagged `envFor` and `routesFor`.
  */
-export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy & Partial<Pick<RunProxy, 'envFor' | 'routesFor'>>, makeHost = dockerExecHost, maps?: string): NonNullable<ExecContext['sandbox']> => {
+export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy & Pick<RunProxy, 'envFor' | 'routesFor'>, makeHost = dockerExecHost, maps?: string): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
   const hide = [...new Set([dataDir, runsDir].flatMap((p) => [p, existsSync(p) ? realpathSync.native(p) : p]))]; // native: on-disk case, as mounts are
@@ -1065,7 +1072,7 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       env: online ? sb.env.filter((k) => !proxy || !Object.hasOwn(CREDENTIALS, k)) : [], // names: the exec host reads the values, so the step log holds none
     },
     // The box of step run `run` gets that run's env and routes: its model calls carry its tag, which the proxy counts them under.
-    { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy: run === undefined || !proxy.envFor || !proxy.routesFor ? proxy : { ...proxy, env: proxy.envFor(run), routes: proxy.routesFor(run) } }) },
+    { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy: run === undefined ? proxy : { ...proxy, env: proxy.envFor(run), routes: proxy.routesFor(run) } }) },
   );
 };
 
@@ -1184,6 +1191,18 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   let wake = () => {};
   // A priced call wakes the loop to check the budget; `wake` is reassigned for each wait, so it is called by name.
   if (d.meter) d.meter.onSpend = () => wake();
+  // A spend line after the run's cost was folded (its flush was given up on) adds what it changes: the booked cost is the
+  // larger of the CLI's report and the proxy's total, so a line that leaves the report ahead adds nothing.
+  if (d.meter) {
+    const m = d.meter;
+    m.onLate = (run, usd) => {
+      const f = m.folded.get(run)!;
+      const before = Math.max(f.reported, f.metered);
+      f.metered += usd;
+      const more = Math.max(f.reported, f.metered) - before;
+      if (more > 0) post({ type: 'cost', run, usd: more });
+    };
+  }
   const post = (event: FlowEvent) => {
     inbox.push(event);
     wake();
@@ -1273,7 +1292,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
 
   /** Lets the box (or the docker run's proxy) reach `host` and pins it to the run's egress, so a resumed run allows it too. */
   const allowHost = async (host: string) => {
-    if (!HOST.test(host) || /^[\d.]+$/.test(host)) return show(`-- ${host}: not a host name or *.domain; nothing allowed`);
+    if (!isEgressHost(host)) return show(`-- ${host}: not a host name or *.domain; nothing allowed`);
     const sb = d.config.sandbox;
     const target = sb?.runtime === 'opensandbox' ? d.box : sb?.runtime === 'docker' ? d.proxy : undefined;
     if (!sb || !target || sb.egress.includes(host)) return;
@@ -1400,11 +1419,15 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const feed = (event: FlowEvent) => {
     const at = now().toISOString();
     const folded = event.type === 'run_ended' ? { ...event, costUsd: booked(event.run, event.costUsd) } : event;
-    const r = advance(config.flow, state, folded.type === 'run_ended' ? { ...folded, at } : folded); // the host's clock: the engine stays pure; this is the day the cost counts on
+    const r = advance(config.flow, state, folded.type === 'run_ended' || folded.type === 'cost' ? { ...folded, at } : folded); // the host's clock: the engine stays pure; this is the day the cost counts on
     mkdirSync(d.runDir, { recursive: true });
     appendFileSync(join(d.runDir, 'flow.jsonl'), JSON.stringify({ at, event: folded, commands: r.commands }) + '\n');
     state = r.state; // after the log line, so a crash never saves a transition flow.jsonl lacks
-    if (event.type === 'run_ended') d.meter?.usd.delete(event.run); // its folded cost counts now: not again from the meter
+    if (event.type === 'run_ended' && d.meter) {
+      // its folded cost counts now: not again from the meter, and a later line for it is late
+      d.meter.folded.set(event.run, { reported: event.costUsd ?? 0, metered: d.meter.usd.get(event.run) ?? 0 });
+      d.meter.usd.delete(event.run);
+    }
     save();
     for (const c of r.commands) act(c);
     // A gate the engine has moved past (a rework replaced its step, the flow ended) needs no answer.

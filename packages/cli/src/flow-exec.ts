@@ -618,7 +618,7 @@ export function execAi(
       const costUsd = usage.costUsd ?? (tokens ? null : 0);
       // OpenCode reports 0 for a model it has no price for, so limits.budget_usd can never stop it. A local or :free model is really free; the free router is draft mode's, and the launch line says so.
       const model = config.spec.model;
-      // Behind a docker run's proxy (its routes) the proxy counts each call at the price saved when the model was approved, so a $0 from OpenCode no longer hides spend: nothing to warn of.
+      // Behind a docker run's proxy (its routes) the proxy counts each call at what OpenRouter says it billed, or else at the price saved when the model was approved, so a $0 from OpenCode no longer hides spend: nothing to warn of.
       const metered = !!spec.exec?.routes;
       if (config.adapter === 'opencode' && costUsd === 0 && tokens && model !== DRAFT_MODEL) {
         const line = isLocal(model) ? `-- ${run.step}: ${model} runs locally at $0, so only limits.max_turns or a timeout stops it`

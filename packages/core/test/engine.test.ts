@@ -237,6 +237,18 @@ test('run_ended with a time records when the cost was set, a late cost updates i
   assert.deepEqual([ended.runs[0].costUsd, ended.runs[0].costAt], [0.1, '2026-10-31T09:00:00.000Z']);
 });
 
+test("cost adds a late amount to an ended run's cost and moves its costAt, after the flow's end too; a live or unknown run is left alone", () => {
+  const f = flow(['a', 'b'], [e('a', 'b')]);
+  const mid = play(f, [{ end: 'a', cost: 0.1 }]).state; // a ended, b live
+  const late = advance(f, mid, { type: 'cost', run: 1, usd: 0.25, at: '2026-11-02T10:00:00.000Z' });
+  assert.deepEqual([late.commands, late.state.runs[0].costUsd, late.state.runs[0].costAt], [[], 0.35, '2026-11-02T10:00:00.000Z']);
+  assert.equal(advance(f, mid, { type: 'cost', run: 2, usd: 1 }).state.runs[1].costUsd, 0, 'a live run counts its own cost when it ends');
+  assert.deepEqual(advance(f, mid, { type: 'cost', run: 9, usd: 1 }).state, mid);
+  const done = play(f, [{ end: 'a' }, { end: 'b', cost: null }]).state;
+  assert.equal(done.status, 'done');
+  assert.equal(advance(f, done, { type: 'cost', run: 2, usd: 0.5 }).state.runs[1].costUsd, 0.5, 'an unknown cost becomes the late amount');
+});
+
 test('a step named like an object property (constructor) runs like any other', () => {
   assert.deepEqual(play(flow(['a', 'constructor'], [e('a', 'constructor')]), [{ end: 'a' }, { end: 'constructor' }]).log, ['run:a:1', 'run:constructor:1', 'end:done']);
 });

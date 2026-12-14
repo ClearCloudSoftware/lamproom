@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isMap, isScalar, parseDocument } from 'yaml';
 import { z } from 'zod';
-import { DEFAULT_MAX_ATTEMPTS, isRework, validateFlow } from '@lamproom/core';
+import { DEFAULT_MAX_ATTEMPTS, isEgressHost, isRework, validateFlow } from '@lamproom/core';
 import type { FlowDef } from '@lamproom/core';
 import { CLOSING, configFromObject, isDir, isFile, issueLines, readPlugin, readYaml, RunSchema, SKILLS_PLUGIN, toAbs } from './config.ts';
 import type { ModelRules, RunConfig } from './config.ts';
@@ -117,7 +117,7 @@ const FlowSchema = z.strictObject({
       runtime: z.enum(['docker', 'opensandbox']).default('docker'),
       image: z.string().min(1),
       env: z.array(VAR).optional(),
-      egress: z.array(z.string().regex(/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'a host name or *.domain; IP addresses are not supported').refine((h) => !/^[\d.]+$/.test(h), 'a host name or *.domain; IP addresses are not supported')).optional(),
+      egress: z.array(z.string().refine(isEgressHost, 'a host name or *.domain; IP addresses are not supported')).optional(),
       credentials: z.array(VAR).optional(),
     })
     .optional(),
