@@ -348,17 +348,21 @@ export function toFlowValues(d: Draft): FlowValues {
 /** The order the lr-run-flow reference writes a flow's own keys in. */
 const FLOW_KEYS = ['budget_usd', 'entry', 'defaults', 'sandbox', 'steps', 'edges'];
 
-/** The `sandbox:` the form describes: only its runtime's keys, or undefined for the project's isolation. */
-const sandboxOf = (v: FlowValues): Sandbox | undefined =>
+/**
+ * The `sandbox:` the form describes: only its runtime's keys, or undefined for the project's isolation. A `sandbox:`
+ * that isn't a mapping reads as the project's isolation; it stays as written until a runtime is picked, so the check
+ * still names it.
+ */
+const sandboxOf = (v: FlowValues, was: unknown): unknown =>
   v.sandbox === ''
-    ? undefined
-    : assign<Sandbox>({ runtime: v.sandbox }, v.sandbox === 'docker' ? { image: str(v.image), env: list(v.env) } : { image: str(v.image), egress: list(v.egress), credentials: list(v.credentials) });
+    ? typeof was === 'object' && was !== null ? undefined : was
+    : assign<Sandbox>({ runtime: v.sandbox }, { image: str(v.image), ...(v.sandbox === 'docker' ? { env: list(v.env), egress: list(v.egress) } : { egress: list(v.egress), credentials: list(v.credentials) }) });
 
 /** `base` is the defaults the form opened with, whose keys the form has no field for stay. */
 export function fromFlowValues(v: FlowValues, d: Draft, base = d.defaults): Draft {
   const l = base ?? {};
   const defaults = assign(l, { adapter: str(v.adapter), class: str(v.model) ? undefined : str(v.class), model: str(v.model), effort: str(v.effort), limits: limitsOf(l.limits, v.run_budget, v.max_turns) });
-  const out = assign(d, { budget_usd: num(v.budget), entry: str(v.entry), defaults: Object.keys(defaults).length ? defaults : undefined, sandbox: sandboxOf(v) });
+  const out = assign(d, { budget_usd: num(v.budget), entry: str(v.entry), defaults: Object.keys(defaults).length ? defaults : undefined, sandbox: sandboxOf(v, d.sandbox) as Sandbox | undefined });
   // A key the flow did not have (or had, until its field was emptied) goes where the reference writes it, not last.
   const keys = Object.keys(out).filter((k) => k in d);
   for (const k of Object.keys(out).filter((x) => !(x in d))) {

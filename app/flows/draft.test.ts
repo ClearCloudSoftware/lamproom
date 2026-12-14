@@ -228,8 +228,9 @@ test('skill folders and plugin folders write skills: and plugins:', () => {
 
 test("the sandbox fields write sandbox: with only its runtime's keys, and the project's isolation removes it", () => {
   const d = { budget_usd: 1, steps: {} };
-  const docker = fromFlowValues({ ...toFlowValues(d), sandbox: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: ['x.dev'] }, d);
-  assert.deepEqual(docker.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'] });
+  const docker = fromFlowValues({ ...toFlowValues(d), sandbox: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: ['x.dev'], credentials: ['OPENROUTER_API_KEY'] }, d);
+  // docker takes egress hosts too (its proxy lets them through); credentials are opensandbox's only
+  assert.deepEqual(docker.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: ['x.dev'] });
   assert.deepEqual(Object.keys(docker), ['budget_usd', 'sandbox', 'steps']);
   const box = fromFlowValues({ ...toFlowValues(d), sandbox: 'opensandbox', image: 'lamproom:cli', egress: ['registry.npmjs.org'], credentials: ['OPENROUTER_API_KEY'] }, d);
   assert.deepEqual(box.sandbox, { runtime: 'opensandbox', image: 'lamproom:cli', egress: ['registry.npmjs.org'], credentials: ['OPENROUTER_API_KEY'] });
@@ -251,6 +252,19 @@ test('a sandbox host is a name or *.domain, never an address or a URL', () => {
   const bad = 'a host name or *.domain; IP addresses are not supported';
   assert.deepEqual(['registry.npmjs.org', '*.github.com'].map(egressError), [undefined, undefined]);
   assert.deepEqual(['1.2.3.4', '', 'a b', 'http://x'].map(egressError), [bad, bad, bad, bad]);
+});
+
+test('a docker sandbox keeps its egress through an edit of another field', () => {
+  const d = { budget_usd: 1, steps: {}, sandbox: { runtime: 'docker' as const, image: 'x', egress: ['registry.npmjs.org'] } };
+  assert.deepEqual(fromFlowValues({ ...toFlowValues(d), budget: '2' }, d).sandbox, d.sandbox);
+});
+
+test("a sandbox: that isn't a mapping is kept as written, for the check to name, when another field is edited", () => {
+  const d = { budget_usd: 1, steps: {}, sandbox: 'docker' } as unknown as Draft;
+  assert.equal(toFlowValues(d).sandbox, '');
+  assert.equal(fromFlowValues({ ...toFlowValues(d), budget: '2' }, d).sandbox, 'docker');
+  // picking a runtime replaces it with a mapping
+  assert.deepEqual(fromFlowValues({ ...toFlowValues(d), sandbox: 'docker', image: 'x' }, d).sandbox, { runtime: 'docker', image: 'x' });
 });
 
 test('a sandbox with no runtime loads as docker', () => {
