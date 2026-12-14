@@ -30,8 +30,10 @@ export function lineOf(l: Record<string, unknown>): Line | null {
       return { at, type: 'output', text: short(l.text, 400) };
     case 'result': {
       const r = (l.result ?? {}) as LogResult;
-      const failed = l.error || r.error || (typeof l.exitCode === 'number' && l.exitCode !== 0) || r.outcome === 'fail';
-      const what = [r.outcome, typeof l.exitCode === 'number' ? `exit ${l.exitCode}` : typeof r.exitCode === 'number' && `exit ${r.exitCode}`, l.error ?? r.error].filter(Boolean).join(' · ');
+      const outcome = r.outcome ?? l.outcome; // a manual or shell step writes its end at the top level
+      const failed = l.error || r.error || (typeof l.exitCode === 'number' && l.exitCode !== 0) || outcome === 'fail';
+      const why = l.error ?? r.error ?? (outcome === 'fail' && typeof l.reason === 'string' && short(l.reason)); // Not done's note
+      const what = [outcome, typeof l.exitCode === 'number' ? `exit ${l.exitCode}` : typeof r.exitCode === 'number' && `exit ${r.exitCode}`, why].filter(Boolean).join(' · ');
       return { at, type: failed ? '✗ end' : '✓ end', text: (what || 'done') + money(r.usage?.costUsd), tone: failed ? 'bad' : 'ok' };
     }
     case 'event':

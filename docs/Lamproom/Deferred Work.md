@@ -540,7 +540,7 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 24. **Restored text goes through the draft,** so its comments and layout may differ from the old version: Save lays the old version's values over the file as it is now. Keeping the old text as written needs a save that takes text, not a draft.
 27. **Not checked on Windows:** the pid check, the stop and pause files, and the quit path in item 7. The test of two processes claiming the last slot at once (`cli/test/run-queue.test.ts`) has run on macOS only.
 29. **The stop and pause files and the renames of `host.json` and `state.json`: fixed, not checked on Windows.** `watchStop` (`cli/src/ask/page.ts`) now acts on a file only once it has taken it away and tries a refused file call again at its next poll, and `publish` and `save()` try a rename Windows refuses again for up to 0.8 s (`replaceFile` in `cli/src/pin.ts`, `fix/deferred-b1-run-engine`). On Windows a handle opened without share-delete (an antivirus scan) is what refuses them; that it now passes there has not been seen.
-30. **Some of the new screens have not been seen in a browser.** The 2026-12-10 browser pass of `feature/deferred-answers` pressed **Pause** on the run page, and saw a manual step's repeated **Not done** flagged there; Batch 6's pass (2026-12-14) pressed a manual step's **Done**, and saw the step inspector's groups (**Agent**, **Limits**, **Prompt** and the rest). Not seen yet: **Stop this run**, **Resume**, the queued banner, **Not done** pressed, **History** with **View** and **Restore**, and the **Runs at once** field. Check them against a copy of the data folder ([[Run Engine Gaps Handoff#Merging]]); the browser tool died before Batch 6 reached them.
+30. **History can't restore the version the file is while the designer holds an unsaved edit.** Its **Restore** is greyed for that version (*This is the file as it is*), so going back to the saved text takes switching flows and discarding, or restoring an older version first. Seen in the 2026-12-15 browser pass (`app/flows/history.tsx`). Enable it when `dirty`, with the same one question.
 
 ## Real runs
 
@@ -1085,15 +1085,11 @@ What Alex should look at from `fix/deferred-b6-pages` (2026-12-14): the app page
 ### Checks no one has run
 
 1. **The Electron window and quit dialog in the real desktop app**: the redirect guard, the webview refusal, the clipboard permission, and the dialog for an unread list. Only the unit tests ran.
-2. **A refused Start refreshing the board** (item 16): the browser pass couldn't get a Start refused, since a backlog card starts too.
-3. **The library's Install dialog** (item 13): opening it again while it closes, and a slow install. Not reached: the browser tool died.
-4. **The wizard's Analyse placeholder** (item 12) while `/api/projects` fails.
-5. **The app-wide settings intros** (item 10) and **History's View and Restore** (items 14, 21) in a browser: the browser tool died before them; [[#Run engine gaps]] item 30 lists the rest of the run screens.
-6. **The PR form with a long review loading slowly.** The scratch run had no review, so the read-only box was never seen.
 
 ### Worth knowing
 
 - **Checked in a browser on 2026-12-14** against a scratch data folder: the run log's tabs at 1280 px, a manual step's wait, Escape on an in-progress card, the board's icons and columns, the Land page with no 404 and its clean-up text, the sidebar on a workspace page, New run's quoted command, an unreadable prompt in the flow library, and clearing a typed model on a step and on the flow's defaults. That last check found a bug, fixed before commit. A saved Slack address of `localhost:3000` reads as `127.0.0.1:5267` (checked through the Slack page's route, not the page).
+- **Checked in a browser on 2026-12-15** (`fix/deferred-b6-browser`, a copy of the scratch data folder): the app-wide intros, the wizard's Analyse placeholder, the library's Install dialog, the pull request box during a slow review, a refused Start, and the run screens of [[#Run engine gaps]] item 30. Each is listed in [[Batch 6 App Pages Handoff#How it was checked]]. Two bugs found and fixed: a manual step's **Not done** ended its log as `✓ end done`, and a paused step's spend counted the run the Pause never launched.
 - **Two package tests failed once under the load of parallel suites** and passed alone: *an app that never answers fails after the wait* and *a parked step's work is left in the worktree too*.
 
 ## Batch 8 review

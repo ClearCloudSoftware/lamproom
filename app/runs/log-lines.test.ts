@@ -21,6 +21,12 @@ test('each kind of log line reads as one line of the drawer', () => {
 });
 
 const ev = (event: object) => ({ kind: 'event', at, event });
+test("a manual step's Not done ends its log in a failure, with the person's note", () => {
+  const notDone = { kind: 'result', at, costUsd: 0, outcome: 'fail', reason: 'The build log is empty.', output: 'The build log is empty.' };
+  assert.deepEqual(lineOf(notDone), { at: local, type: '✗ end', text: 'fail · The build log is empty.', tone: 'bad' });
+  assert.deepEqual(lineOf({ kind: 'result', at, costUsd: 0, outcome: 'pass', reason: 'Looked fine.', output: 'Looked fine.' }), { at: local, type: '✓ end', text: 'pass', tone: 'ok' });
+});
+
 test('tool calls pair with their results, and a run of them folds into one entry', () => {
   const tool = (n: number) => [ev({ type: 'tool_use', name: 'Read', input: { n }, summary: `Read f${n}` }), ev({ type: 'tool_result', ok: true, output: `${n}` })];
   const e = entriesOf([ev({ type: 'assistant_text', text: 'hi' }), ...tool(1), ...tool(2), ev({ type: 'thinking', text: 'hm' }), ...[1, 2, 3, 4].flatMap(tool)]);
