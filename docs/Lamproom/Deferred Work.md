@@ -1004,7 +1004,7 @@ What Alex should look at from `fix/deferred-b4-imports` (2026-12-14): imports, t
 
 ### Calls to review
 
-1. **The Jira project list stops at 10,000 projects** (100 pages). If wrong: a larger site lists only the first 10,000.
+1. **The Jira project list stops at 10,000 projects**, counted as they arrive, whatever page size Jira uses. If wrong: a larger site lists only the first 10,000.
 2. **A file from this machine is recorded in a new column, `task_sources.from_machine`** (migration `0009_task-source-from-machine`), and the page reopens it with *on this machine* picked and no file chosen. If wrong: a migration later batches number after.
 3. **Task source 6: the Settings list is labelled *in the checkout*,** not changed to list the base branch, because an import reads the checkout's file. If wrong: one label and one route.
 4. **A file list cut short lets a typed path through Continue,** checked only by its preview ([[#Task source]] item 21). If wrong: a typo in a very large repo is caught after the clone.
@@ -1014,9 +1014,9 @@ What Alex should look at from `fix/deferred-b4-imports` (2026-12-14): imports, t
 8. **Any question the importer asks gives the import up at once**, not only a gate. If wrong: an importer that would ask is never answered.
 9. **The GitHub start got the same watch as Jira's** (App pages 18 named Jira only).
 10. **Only HTML comments are skipped** when looking for a group's first child; a `<div>` stays the `##` task's text.
-11. **`.env.local` is the repo root's, and `lr-workspace` loads it too**, for the Jira comment a land or a pull request makes.
+11. **`.env.local` is the repo root's, and `lr-workspace` reads it too**, for the Jira comment a land or a pull request makes. It is read only when a refresh needs the secret, and never put in the environment, so no run, git or `gh` the commands start inherits it.
 12. **`jira-logout` also removes an OAuth client secret saved on the Jira page**, as Disconnect does.
-13. **A refresh error with no answer from Atlassian is quoted, redacted** (`fetch failed`); one with an answer is still never quoted.
+13. **A refresh error is never quoted but `fetch failed`**: `lr-import jira`, the app's Jira import and preview, and the Jira notes all print one fixed text (`refreshFailure`); the app's Jira count and project list also redact the client secret.
 
 ### Checks no one has run
 
