@@ -26,6 +26,8 @@ is still there. The calls made without asking and the checks no one has run are 
 - A manual step's wait counts as **waiting on you** on the run page, not as agent time.
 - The tabs on a run's log wrap at 1280 px instead of hiding behind a scroll.
 - **New run**'s command quotes a folder, workspace or start point with spaces in it.
+- A manual step answered **Not done** ends its log in red with the person's note, `✗ end fail · <note>`; it used to read `✓ end done` (`lineOf`, `app/runs/log-lines.ts`; found by the 2026-12-15 browser pass).
+- After a **Pause** and **Resume**, a step's spend on the run page no longer counts the run the Pause never launched, so it reads one run, as the terminal says (`Side`, `app/runs/run-view.tsx`; same pass).
 
 ### Projects
 
@@ -86,9 +88,19 @@ is still there. The calls made without asking and the checks no one has run are 
 
 - `pnpm typecheck:packages`, `pnpm typecheck:app`, `pnpm lint`, `pnpm test:app` and `pnpm test:packages` pass; `pnpm build` passes. New tests: the request deadline, an unreadable prompt file, a manual step's wait, long pull request descriptions, docker egress and a non-mapping sandbox in the draft, the run line's new statuses, the app-wide intros, and the quit dialog for a server that never answers.
 - A browser pass on 2026-12-14 against a scratch data folder: see [[Deferred Work#Batch 6 review]] for what was seen and what wasn't.
+- A second browser pass on 2026-12-15 (`fix/deferred-b6-browser`), with Playwright against its own server on a copy of the scratch data folder; runs were shell-only or manual, with no provider, GitHub, Jira or Slack called. All passed:
+  - **App-wide intros** (item 10): Settings → Defaults shows the app-wide text for Budget, Memory, Knowledge and Draft mode.
+  - **The wizard's Analyse placeholder** (item 12): reached with the page's GitHub and clone requests stubbed in the browser. With `/api/projects` failing it reads *can't read the projects: <why>*; with a list that lacks the new project, *waiting for the projects list to show the new project*. Analyse is greyed in both.
+  - **The library's Install dialog** (item 13), from a `file:///` test repo: Cancel then reopening at once gives an empty dialog; an install slowed to 5 s keeps Install greyed, and once Esc closed it and the dialog was opened again, the late install left the new dialog and its typed URL alone.
+  - **The pull request box while a long review loads slowly** (item 15): the box is read-only with *reading the run's review…* and Push greyed; after the 200-line review loads, typing works and survives a switch of the radio and back.
+  - **A refused Start** (item 16): a card moved to done behind an open New run; Start got a 409, the board fetched its tasks at once (not on its 10 s poll) and showed the card under done.
+  - **Run engine gaps 30:** the **Runs at once** field saves 1 and refuses 70; a second run read *queued* with the banner; **Stop this run** stopped a step, which waited for Retry or Fail; **Pause** showed *Pausing…*, the flow ended paused, and **Resume** finished it; **Not done** with a note failed the step and opened its gate (and showed the log bug above, fixed); **History** listed the versions, **View** showed v1, **Restore** asked once (*Your unsaved changes are dropped* when there was an edit) and Save made v3.
+  - **The Slack page's address** (*Deferred answers review*, item 6's rest): a saved `http://localhost:3000` shows as `http://127.0.0.1:5267`, and `settings.json` is not rewritten.
+  - After the fix, `pnpm typecheck:app`, `pnpm lint`, `pnpm test:app` (222 pass; the Not done line's test written first and seen failing) and `pnpm build` pass.
 
 ## Left for later
 
 - A re-asked parked question's card place and typed text ([[Deferred Work#Inbox]]).
 - Restored text going through the draft ([[Deferred Work#Run engine gaps]] item 24).
+- History's Restore greyed for the file's own version while there is an unsaved edit ([[Deferred Work#Run engine gaps]] item 30).
 - The run line's words for a done run with no workspace ([[Deferred Work#App pages]] item 19).
