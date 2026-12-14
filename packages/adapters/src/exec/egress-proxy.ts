@@ -36,7 +36,7 @@ export type ProxyEvent =
   | { kind: 'ready' }
   | { kind: 'denied'; host: string; port?: number; method?: string; path?: string; reason: string }
   | { kind: 'call'; host: string; method: string; path: string; status: number; 'gen_ai.request.model'?: string }
-  /** An allowed tunnel closed: the bytes the box sent `host` and those it got back. */
+  /** An allowed tunnel that reached its host closed: the bytes the box sent `host` and those it got back. */
   | { kind: 'tunnel'; host: string; sent: number; received: number }
   /** A request from this machine into a box that inbound refused for its token. */
   | { kind: 'inbound'; reason: string }
@@ -305,11 +305,13 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       if (name === undefined) return deny('the TLS hello names no host'), socket.destroy();
       if (norm(name) !== norm(host)) return deny(`the TLS name is ${name}`), socket.destroy();
       const up = d.connect(ip, 443);
+      let reached = !up.connecting;
       if (up.connecting) {
         up.setTimeout(d.connectMs, () => up.destroy());
-        up.once('connect', () => up.setTimeout(0));
+        up.once('connect', () => ((reached = true), up.setTimeout(0)));
       }
-      up.once('close', () => emit({ kind: 'tunnel', host, sent: up.bytesWritten, received: up.bytesRead }));
+      // Only a tunnel that reached its host: a dial that timed out or was refused carried nothing.
+      up.once('close', () => reached && emit({ kind: 'tunnel', host, sent: up.bytesWritten, received: up.bytesRead }));
       open.add(up);
       up.on('close', () => (open.delete(up), socket.destroy()));
       up.on('error', () => up.destroy());

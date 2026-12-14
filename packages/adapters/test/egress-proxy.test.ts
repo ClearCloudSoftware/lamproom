@@ -86,6 +86,7 @@ const ADDRESSES: Record<string, string> = {
   'allowed.test': '93.184.215.14',
   'inside.test': '169.254.169.254',
   'later.test': '93.184.215.15',
+  'later2.test': '93.184.215.17',
   'evil.test': '93.184.215.16',
   'lr-box-t-aaaaaa': '127.0.0.1', // a box of this run; inbound skips the internal-address check
   'other': '127.0.0.1',
@@ -329,6 +330,24 @@ test('allow() lets a host through from the next CONNECT on', NET, async () => {
   assert.deepEqual(await read(s, bytes.length), bytes);
   assert.deepEqual(dials.at(-1), ['93.184.215.15', 443]);
   s.destroy();
+});
+
+test('disallow() takes an allow back from the next CONNECT on; of a host allowed twice, only the last entry goes', NET, async () => {
+  const reply = async (target: string) => {
+    const { s, reply } = await open(target);
+    s.destroy();
+    return reply;
+  };
+  proxy.allow(['later2.test']);
+  assert.equal(await reply('later2.test:443'), 'HTTP/1.1 200 Connection Established\r\n\r\n');
+  proxy.disallow(['later2.test']);
+  assert.match(await reply('later2.test:443'), /^HTTP\/1\.1 403 .*\r\n\r\nlamproom: not on the egress list$/s);
+  proxy.allow(['later2.test']);
+  proxy.allow(['later2.test']);
+  proxy.disallow(['later2.test']);
+  assert.equal(await reply('later2.test:443'), 'HTTP/1.1 200 Connection Established\r\n\r\n', 'one entry is left');
+  proxy.disallow(['later2.test']);
+  assert.match(await reply('later2.test:443'), /^HTTP\/1\.1 403 /);
 });
 
 test('a plain HTTP request to the CONNECT port is refused', NET, async () => {
@@ -808,7 +827,7 @@ test('a tunnel that goes quiet both ways past the idle timeout is closed and log
   }
 });
 
-test('a dial out that does not connect in time is given up: the tunnel closes', NET, async () => {
+test('a dial out that does not connect in time is given up: the tunnel closes, and no tunnel line is written', NET, async () => {
   const mine: ProxyEvent[] = [];
   // A socket that stays connecting: it is never told to connect.
   const stuck = () => Object.defineProperty(new net.Socket(), 'connecting', { value: true });
@@ -820,7 +839,7 @@ test('a dial out that does not connect in time is given up: the tunnel closes', 
     s.write(hello('allowed.test'));
     s.resume();
     await new Promise((r) => s.once('close', r));
-    assert.deepEqual(mine.filter((e) => e.kind === 'tunnel').map((e) => e.kind === 'tunnel' && e.received), [0]);
+    assert.deepEqual(mine.filter((e) => e.kind === 'tunnel'), [], 'a host never reached is no tunnel');
   } finally {
     await p.close();
   }
