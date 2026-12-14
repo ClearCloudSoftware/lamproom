@@ -230,4 +230,29 @@ test('--help or -h anywhere prints the usage on stdout and exits 0, for lr-runs 
     const r = inbox(args, d);
     assert.deepEqual([r.code, r.out, r.err], [0, 'usage: pnpm lr-inbox [--json]\n', ''], args.join(' '));
   }
+  // after --, it is text: an argument neither takes
+  const runs = await cli(['list', '--', '--help'], d);
+  assert.deepEqual([runs.code, runs.out], [2, '']);
+  const box = inbox(['--', '-h'], d);
+  assert.deepEqual([box.code, box.out, box.err.split('\n')[0]], [2, '', "lr-inbox: unexpected argument '-h'; it takes no arguments"]);
+});
+
+test('a run whose host dies while you answer: the answer is refused with the command that continues it', async () => {
+  const runs = temp();
+  const dir = makeRun(runs, 'r1', { asks: [GATE] });
+  const { prompts } = fakePrompts((c) => {
+    writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999, page: true })); // the host is gone
+    return c.kind === 'select' ? 'approve' : '';
+  });
+  const r = await cli(['answer', 'r1'], deps(runs, { tty: true, prompts }));
+  assert.equal(r.code, 1);
+  assert.equal(r.err.trim(), `lr-runs: r1 stopped while you answered, so the answer was not taken; continue it with: pnpm lr-run-flow --resume ${join(runs, 'r1')}, which asks its gates and questions again`);
+});
+
+test('answer takes the oldest ask first, and an ask with no time after the timed ones, as the inbox ranks them', async () => {
+  const runs = temp();
+  makeRun(runs, 'r1', { asks: [{ ...GATE, id: '0000-0', at: '' }, GATE] }); // the one with no time sorts first by its file name
+  const r = await cli(['show', 'r1'], deps(runs));
+  const ids = r.out.split('\n').filter((l) => l.includes('→ pnpm lr-runs answer')).map((l) => l.trim().split(/\s+/)[0]);
+  assert.deepEqual(ids, ['1700-0', '0000-0']);
 });

@@ -272,6 +272,7 @@ export const jsonl = (path: string): Record<string, unknown>[] =>
     : [];
 
 const PATCH_MAX = 300_000;
+/** A run with a host still at it: the one list of live statuses, for the runs page, the inbox and a project's removal. */
 export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
 
 /**

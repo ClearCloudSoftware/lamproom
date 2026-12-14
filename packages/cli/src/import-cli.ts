@@ -55,8 +55,9 @@ const alreadyRunning = (project: Project, other: { pid: number | null } | undefi
   `an import of ${project.name} was already running (${other?.pid != null ? `process ${other.pid}, ` : ''}import ${id}); yours was not started. Import again when it ends`;
 
 export async function importCli(args: string[], io: Io, deps: ImportCliDeps): Promise<number> {
-  const { out, err, usage, refused, help } = cliKit('lr-import', USAGE, io);
-  const parsed = parse(args, OPTIONS, usage, help);
+  const kit = cliKit('lr-import', USAGE, io);
+  const { out, err, usage, refused } = kit;
+  const parsed = parse(args, OPTIONS, kit);
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
 

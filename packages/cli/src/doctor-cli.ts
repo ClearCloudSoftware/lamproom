@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { type Check, type DoctorOptions, type DoctorReport, runDoctor, type Status } from './doctor.ts';
 import { GROUPS, summaryLine } from './doctor-view.ts';
 import { TRUST } from './settings.ts';
+import { asksHelp } from './cli-kit.ts';
 const OS: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' };
 const MARK: Record<Status, [string, string]> = { ok: ['✓', '32'], fail: ['✗', '31'], warn: ['!', '33'], skip: ['–', '2'] };
 const LABEL = 13;
@@ -47,8 +48,8 @@ export async function doctorCli(
   io: { out: (s: string) => void; err: (s: string) => void; tty: boolean; env: NodeJS.ProcessEnv },
   opts: Partial<DoctorOptions> = {},
 ): Promise<number> {
-  if (args.some((a) => a === '--help' || a === '-h')) {
-    io.out(USAGE); // --help or -h anywhere wins, as in the other lr- commands
+  if (asksHelp(args)) {
+    io.out(USAGE); // --help or -h before a --, as in the other lr- commands
     return 0;
   }
   let json: boolean;

@@ -79,3 +79,23 @@ test('a value cannot start a line that looks like a command, and --help prints t
   const h = cli(['--help'], d);
   assert.deepEqual([h.code, h.out.startsWith('usage: pnpm lr-settings show')], [0, true]);
 });
+
+test('a value of the wrong type is refused and nothing is written', () => {
+  const d = temp();
+  for (const edit of ['{"maxRuns":"8"}', '{"draft":"yes"}', '{"trust":7}']) {
+    const r = cli(['set', edit], d);
+    assert.equal(r.code, 1, edit);
+    assert.match(r.err, /^lr-settings: /, edit);
+  }
+  assert.equal(existsSync(join(d, 'settings.json')), false);
+});
+
+test('a second positional argument is a bad argument for show and for set', () => {
+  const d = temp();
+  for (const args of [['show', 'maxRuns', 'draft'], ['set', '{"maxRuns":8}', '{"draft":true}']]) {
+    const r = cli(args, d);
+    assert.deepEqual([r.code, r.out], [2, ''], args.join(' '));
+    assert.match(r.err, /^usage: pnpm lr-settings show/m, args.join(' '));
+  }
+  assert.equal(existsSync(join(d, 'settings.json')), false);
+});

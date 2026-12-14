@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { askStep } from '../../core/src/hitl/question.ts';
 import { printable, type Prompts, terminalAnswerer } from './ask/terminal.ts';
-import { cliKit, type Io, parse } from './cli-kit.ts';
+import { cliKit, type Io, parse, parseFlags } from './cli-kit.ts';
 import { shown } from './page-shared.ts';
 import { answerInLamproom } from './escalation.ts';
 import { dismissRun, listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
@@ -43,12 +43,18 @@ export function runAt(arg: string, cwd: string, runsDir: string): { runsDir: str
 const usd = (n: number) => `$${n.toFixed(2)}`;
 /** What continues the paused run `name`: the same command `lr-runs` and the inbox both print. */
 const resumeHint = (runsDir: string, name: string) => `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
+/** Oldest first; an ask with no readable time after the rest, by id, as the inbox ranks its cards. */
+const byAge = (a: RunBrief['asks'][number], b: RunBrief['asks'][number]) => {
+  const [x, y] = [Date.parse(a.at), Date.parse(b.at)];
+  return Number(Number.isNaN(x)) - Number(Number.isNaN(y)) || x - y || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+};
 /** The asks a person can answer now, oldest first: as the inbox counts them, only while the run waits on the page. */
-const openAsks = (r: RunBrief) => (r.status === 'waiting' && r.page ? r.asks.filter((a) => a.questions.length).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) : []);
+const openAsks = (r: RunBrief) => (r.status === 'waiting' && r.page ? r.asks.filter((a) => a.questions.length).sort(byAge) : []);
 
 export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<number> {
-  const { out, err, usage, refused, help } = cliKit('lr-runs', USAGE, io);
-  const parsed = parse(args, OPTIONS, usage, help);
+  const kit = cliKit('lr-runs', USAGE, io);
+  const { out, err, usage, refused } = kit;
+  const parsed = parse(args, OPTIONS, kit);
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
   const [least, most] = cmd === 'list' ? [0, 0] : cmd === 'answer' ? [1, 2] : [1, 1];
@@ -105,10 +111,14 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
       }
       // Answered on the page or in Slack while this one was asked: answerAsk's exclusive write keeps the first answer.
       const r = answerInLamproom(deps.dataDir, runsDir, name, ask.id, answers);
-      if ('error' in r) return refused(r.error);
-      await r.noted;
-      out(`-- answered ${ask.id}; the run takes it within a second`);
+      if ('error' in r) {
+        // Its host died while you answered: the run is paused now, and only --resume asks the question again.
+        if (readBrief(runsDir, name)?.status === 'paused') return refused(`${name} stopped while you answered, so the answer was not taken; continue it with: ${resume}, which asks its gates and questions again`);
+        return refused(r.error);
+      }
+      out(`-- answered ${ask.id}; the run takes it within a second`); // written already: Slack's repaint can take up to 15 seconds
       if (open.length > 1) out(`-- ${open.length - 1} more open: pnpm lr-runs answer ${shown(arg)}`);
+      await r.noted;
       return 0;
     }
     if (cmd === 'show') {
@@ -156,8 +166,9 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
 
 /** `lr-inbox`: what waits on a person, oldest first, each with the command that answers it, then the steps running now. */
 export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' | 'runsDir'>): number {
-  const { out, usage, refused, help } = cliKit('lr-inbox', INBOX_USAGE, io); // summaries and step names come from run folders, as in lr-runs
-  const parsed = parse(['inbox', ...args], { inbox: { json: { type: 'boolean' } } }, usage, help); // no subcommand: the one name stands in
+  const kit = cliKit('lr-inbox', INBOX_USAGE, io); // summaries and step names come from run folders, as in lr-runs
+  const { out, usage, refused } = kit;
+  const parsed = parseFlags(args, { json: { type: 'boolean' } }, kit);
   if (typeof parsed === 'number') return parsed;
   if (parsed.pos.length) return usage(`unexpected argument '${parsed.pos[0]}'; it takes no arguments`);
   const json = !!parsed.v.json;
