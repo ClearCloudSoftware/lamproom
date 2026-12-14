@@ -321,3 +321,23 @@ test('hostGitAsync does not block, reports a non-zero exit as a status, and a ti
   }
   assert.fail(`the sleeper ${pid} is still alive`);
 });
+
+test('hostGitAsync past its time limit ends what git started too, even what ignores the signal', { skip: process.platform === 'win32' && 'needs sh and sleep', timeout: 30_000 }, async (t) => {
+  const s = setup(t);
+  const pidFile = join(s.base, 'sleeper.pid');
+  // An alias runs through the shell, a child of git, as ssh is under a push; it ignores SIGTERM, as a stuck transport can.
+  const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'alias.hang', GIT_CONFIG_VALUE_0: `!trap '' TERM; echo $$ > '${pidFile}'; exec sleep 30` };
+  const r = await hostGitAsync(s.r, s.r, ['hang'], { timeoutMs: 1500, env });
+  assert.ok(!('refused' in r) && r.status === null && /^timed out after 1.5 s$/.test(r.error?.message ?? ''), JSON.stringify(r));
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  const gone = () => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  for (let i = 0; i < 50 && !gone(); i++) await new Promise((done) => setTimeout(done, 100));
+  assert.ok(gone(), `the sleep git started (pid ${pid}) is still running`);
+});

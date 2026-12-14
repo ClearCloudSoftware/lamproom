@@ -1524,3 +1524,36 @@ test("open PR looks up the parent's pull request before it pushes: a gh that fai
     assert.equal(git(s.bare, 'for-each-ref', '--format=%(refname)'), '', 'nothing was pushed');
   });
 });
+
+test("a stacked task's commit list and diff compare with the branch it builds on until that lands, then with main", async (t) => {
+  const s = await stack(t);
+  const r = review(s.root, 'b', s.runs, s.data);
+  assert.ok(!('error' in r));
+  assert.equal(r.against, 'lr/task-a');
+  assert.deepEqual(r.commits.map((c) => c.subject), ['b one'], "a's commit is not b's");
+  const diff = diffOf(s.root, 'b', s.data);
+  assert.ok(Array.isArray(diff));
+  assert.deepEqual(diff.map((f) => f.path), ['b.txt']);
+  assert.ok(land(s.root, 'a', 'merge', 'Land a', s.runs, s.data).ok);
+  const after = review(s.root, 'b', s.runs, s.data);
+  assert.ok(!('error' in after));
+  assert.equal(after.against, 'main');
+});
+
+test('a tag named like a task branch changes nothing: the counts, the diff, the dry run and the land use the branch', async () => {
+  const s = setup();
+  await worktreeWorkspace(s.root).create({ id: 't1' });
+  const wt = join(s.root, '.lamproom', 'worktrees', 'task-t1');
+  s.commit(wt, 'b.txt', 'b\n', 'add b');
+  git(s.root, 'tag', 'lr/task-t1', 'main'); // a tag on main, named like the branch: git takes it first for the short name
+  const row = listWorkspaces(s.repo(), s.runs).find((r) => r.id === 't1')!;
+  assert.equal(row.ahead, 1);
+  assert.equal(row.lastCommit?.subject, 'add b');
+  const r = review(s.root, 't1', s.runs, s.data);
+  assert.ok(!('error' in r));
+  assert.deepEqual(r.commits.map((c) => c.subject), ['add b']);
+  assert.deepEqual((diffOf(s.root, 't1', s.data) as { path: string }[]).map((f) => f.path), ['b.txt']);
+  assert.equal(dryRun(s.root, 't1', s.runs, s.data).ok, true);
+  assert.ok(land(s.root, 't1', 'merge', 'Land t1', s.runs, s.data).ok);
+  assert.equal(existsSync(join(s.root, 'b.txt')), true, "the branch's commit landed, not the tag's");
+});

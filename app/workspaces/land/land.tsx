@@ -189,10 +189,10 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
           The branch <span className="lbl plain">what landing would bring into {r.repo.base}</span>
         </h2>
         <p className="ln-cmp">
-          {r.row.branch} is {r.commits.length} commit{r.commits.length === 1 ? '' : 's'} ahead of {r.repo.base} · cut from {r.cut}
+          {r.row.branch} is {r.commits.length} commit{r.commits.length === 1 ? '' : 's'} ahead of {r.against} · cut from {r.cut}
         </p>
         <div className="ln-list">{r.commits.map(commitRow)}</div>
-        {r.commits.length === 0 && <p className="in-empty">Nothing to land: the branch has no commits {r.repo.base} lacks.</p>}
+        {r.commits.length === 0 && <p className="in-empty">Nothing to land: the branch has no commits {r.against} lacks.</p>}
         <p className="lbl plain">pick a commit to see only what it changed</p>
         <code className="ws-cmd">$ git -C {shown(r.repo.root)} log --oneline {shown(r.repo.base)}..{shown(r.row.branch)}</code>
         {r.baseCommits.length > 0 && (
@@ -236,7 +236,7 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
             <>
               <span>All changes</span>
               <span className="lbl plain">
-                {r.repo.base}...{r.row.branch} · {r.commits.length} commit{r.commits.length === 1 ? '' : 's'}
+                {r.against}...{r.row.branch} · {r.commits.length} commit{r.commits.length === 1 ? '' : 's'}
               </span>
             </>
           )}

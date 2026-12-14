@@ -63,6 +63,8 @@ export function openRepo(input: string, dataDir: string): Repo | { error: string
 
 const wtPath = (repo: Repo, id: string) => join(repo.root, '.lamproom', 'worktrees', `task-${id}`);
 export const branchOf = (id: string) => `lr/task-${id}`;
+/** A branch by its full name: git takes a tag of the same short name first. */
+const heads = (branch: string) => `refs/heads/${branch}`;
 const hasBranch = (repo: Repo, branch: string) => git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).ok;
 
 /**
@@ -162,17 +164,12 @@ function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: 
     }
   }
   if (hasBranch(repo, branch)) {
-    const [behind, ahead] = git(repo.root, 'rev-list', '--left-right', '--count', `${repo.base}...${branch}`).out.trim().split(/\s+/).map(Number);
+    const [behind, ahead] = git(repo.root, 'rev-list', '--left-right', '--count', `${repo.base}...${heads(branch)}`).out.trim().split(/\s+/).map(Number);
     row.ahead = ahead || 0;
     row.behind = behind || 0;
-    const [sha, subject, when] = git(repo.root, 'log', '-1', '--format=%h%x1f%s%x1f%cr', branch).out.trim().split('\x1f');
+    const [sha, subject, when] = git(repo.root, 'log', '-1', '--format=%h%x1f%s%x1f%cr', heads(branch)).out.trim().split('\x1f');
     if (sha) row.lastCommit = { sha, subject, when };
-    // The upstream's full name: a tag called like the parent makes git shorten its branch to heads/lr/task-<id>.
-    const [up, track] = git(repo.root, 'for-each-ref', '--format=%(upstream)%00%(upstream:track)', `refs/heads/${branch}`).out.trim().split('\0');
-    if (up?.startsWith('refs/heads/lr/task-')) {
-      row.on = up.slice('refs/heads/'.length);
-      if (track === '[gone]') row.onGone = true; // git keeps naming a deleted upstream
-    }
+    Object.assign(row, stackedOn(repo, branch));
   }
   const last = runs.find((r) => owns({ repoPath: path }, r.folder));
   if (last) row.lastRun = { name: last.name, flow: last.flow, status: last.status };
@@ -225,9 +222,11 @@ export interface FileDiff { path: string; a: number; d: number; binary: boolean;
 export interface Review {
   repo: Repo;
   row: WorkspaceRow;
+  /** What `cut`, `commits` and the diff compare with: the base, or a stacked task's parent branch until it lands. */
+  against: string;
   /** The commit the branch was cut from (their merge base). */
   cut: string;
-  /** On the branch, not on the base: what landing brings in. Newest first. */
+  /** On the branch, not on `against`: what landing brings in. Newest first. */
   commits: Commit[];
   /** On the base since the cut. */
   baseCommits: Commit[];
@@ -251,14 +250,17 @@ export function review(input: string, id: string, runsDir: string, dataDir: stri
   if (!TASK_ID.test(id)) return { error: `task id ${JSON.stringify(id)}: ${ID_RULE}` };
   const row = inspectOne(repo, id, runsDir);
   if (!hasBranch(repo, row.branch)) return { error: `task ${id} has no branch ${row.branch}` };
-  const cut = git(repo.root, 'merge-base', repo.base, row.branch).out.trim().slice(0, 7);
+  const to = against(repo, row);
+  const from = to === repo.base ? repo.base : heads(to);
+  const branch = heads(row.branch);
+  const cut = git(repo.root, 'merge-base', from, branch).out.trim().slice(0, 7);
   const names = (range: string) => new Set(lines(git(repo.root, 'diff', '--name-only', range).out));
-  const ours = names(`${repo.base}...${row.branch}`);
-  const overlap = [...names(`${row.branch}...${repo.base}`)].filter((f) => ours.has(f));
-  return { repo, row, cut, commits: commits(repo, `${repo.base}..${row.branch}`), baseCommits: commits(repo, `${row.branch}..${repo.base}`), overlap };
+  const ours = names(`${repo.base}...${branch}`);
+  const overlap = [...names(`${branch}...${repo.base}`)].filter((f) => ours.has(f));
+  return { repo, row, against: to, cut, commits: commits(repo, `${from}..${branch}`), baseCommits: commits(repo, `${branch}..${repo.base}`), overlap };
 }
 
-/** The diff of the whole branch against the base (`commit` absent), or of one commit on either side. */
+/** The diff of the whole branch against the base, or a stacked task's parent until it lands (`commit` absent), or of one commit on either side. */
 export function diffOf(input: string, id: string, dataDir: string, commit?: string): FileDiff[] | { error: string } {
   const repo = openRepo(input, dataDir);
   if ('error' in repo) return repo;
@@ -266,10 +268,12 @@ export function diffOf(input: string, id: string, dataDir: string, commit?: stri
   const branch = branchOf(id);
   if (!hasBranch(repo, branch)) return { error: `task ${id} has no branch ${branch}` };
   let args: string[];
-  if (commit === undefined) args = ['diff', `${repo.base}...${branch}`];
-  else {
+  if (commit === undefined) {
+    const to = diffBase(repo, id);
+    args = ['diff', `${to === repo.base ? repo.base : heads(to)}...${heads(branch)}`];
+  } else {
     // Only a commit of this comparison: the page asks for a diff, not for any object in the repo.
-    const known = lines(git(repo.root, 'rev-list', `${repo.base}...${branch}`).out);
+    const known = lines(git(repo.root, 'rev-list', `${repo.base}...${heads(branch)}`).out);
     const full = /^[0-9a-f]{4,40}$/.test(commit) ? known.find((s) => s.startsWith(commit)) : undefined;
     if (!full) return { error: `${commit} is not a commit of ${branch} or of ${repo.base} since the branch was cut` };
     args = ['show', '--format=', full];
@@ -301,10 +305,29 @@ function landedIn(repo: Repo, branch: string): boolean {
 /** Whether a `merge-tree --write-tree` of the base and a branch left the base's tree as it is: the branch adds nothing to it. */
 const addsNothing = (repo: Repo, merged: Git) => merged.ok && merged.out.split('\n')[0].trim() === git(repo.root, 'rev-parse', `${repo.base}^{tree}`).out.trim();
 
+/** The task branch a stacked task builds on (its upstream), and whether git says that branch is gone; nothing for a task that builds on none. */
+function stackedOn(repo: Repo, branch: string): Pick<WorkspaceRow, 'on' | 'onGone'> {
+  // The upstream's full name: a tag called like the parent makes git shorten its branch to heads/lr/task-<id>.
+  const [up, track] = git(repo.root, 'for-each-ref', '--format=%(upstream)%00%(upstream:track)', heads(branch)).out.trim().split('\0');
+  if (!up?.startsWith('refs/heads/lr/task-')) return {};
+  return { on: up.slice('refs/heads/'.length), ...(track === '[gone]' && { onGone: true as const }) }; // git keeps naming a deleted upstream
+}
+
 /** A stacked task's parent: `open` (there, not landed), `landed`, or `gone` (its branch was deleted); undefined for a task that builds on nothing. */
-function stackOf(repo: Repo, row: WorkspaceRow): 'open' | 'landed' | 'gone' | undefined {
+function stackOf(repo: Repo, row: Pick<WorkspaceRow, 'on' | 'onGone'>): 'open' | 'landed' | 'gone' | undefined {
   return !row.on ? undefined : row.onGone ? 'gone' : landedIn(repo, row.on) ? 'landed' : 'open';
 }
+
+/**
+ * What a task's commit list and diff compare with: the parent's branch while it hasn't landed, so a stacked task shows
+ * only its own commits, else the base. The `.github/` check of a pull request keeps the base's merge-base on purpose:
+ * pushing the branch pushes the parent's files too.
+ */
+function against(repo: Repo, row: Pick<WorkspaceRow, 'on' | 'onGone'>): string {
+  return stackOf(repo, row) === 'open' ? row.on! : repo.base;
+}
+/** What task `id`'s diff compares with, by its short name, for a command to print. */
+export const diffBase = (repo: Repo, id: string) => against(repo, stackedOn(repo, branchOf(id)));
 
 /** What must hold before landing; each says how to make it hold. `checkout: false` leaves out the repo's own checkout, which a pull request does not touch. */
 export function preflight(repo: Repo, row: WorkspaceRow, checkout = true): Array<{ ok: boolean; text: string }> {
@@ -345,7 +368,7 @@ export function dryRun(input: string, id: string, runsDir: string, dataDir: stri
   const r = ready(input, id, runsDir, dataDir);
   if ('error' in r) return { ok: false, error: r.error };
   const checks = preflight(r.repo, r.row);
-  const m = git(r.repo.root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', r.repo.base, r.row.branch);
+  const m = git(r.repo.root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', r.repo.base, heads(r.row.branch));
   // Land finds a squash that cancels out after `merge --squash`; here the merged tree is the base's own. A branch with nothing to land already failed its check.
   const no = as && (strategyRefusal(r.row, as.strategy, as.message) ?? (as.strategy === 'squash' && r.row.ahead > 0 && addsNothing(r.repo, m) ? "nothing to land: the task's changes cancel out" : undefined));
   if (no) checks.push({ ok: false, text: no });
@@ -365,14 +388,14 @@ export function land(input: string, id: string, strategy: Strategy, message: str
   if (no) return { ok: false, error: no };
   const conflicts = (cwd: string) => lines(gitIn(repo.root, cwd, 'diff', '--name-only', '--diff-filter=U').out);
   if (strategy === 'merge') {
-    const m = git(repo.root, 'merge', '--no-ff', '-m', message, row.branch);
+    const m = git(repo.root, 'merge', '--no-ff', '-m', message, heads(row.branch));
     if (!m.ok) {
       const c = conflicts(repo.root);
       git(repo.root, 'merge', '--abort');
       return { ok: false, error: `git merge: ${m.err || m.out.trim()}`, conflicts: c };
     }
   } else if (strategy === 'squash') {
-    const m = git(repo.root, 'merge', '--squash', row.branch);
+    const m = git(repo.root, 'merge', '--squash', heads(row.branch));
     if (!m.ok) {
       const c = conflicts(repo.root);
       git(repo.root, 'reset', '--merge');
@@ -391,7 +414,7 @@ export function land(input: string, id: string, strategy: Strategy, message: str
   } else {
     const u = rebase(repo, row);
     if (!u.ok) return u;
-    const f = git(repo.root, 'merge', '--ff-only', row.branch);
+    const f = git(repo.root, 'merge', '--ff-only', heads(row.branch));
     if (!f.ok) return { ok: false, error: `git merge --ff-only: ${f.err}` };
   }
   // The land is recorded, which the merge check cannot see once the base edits the same lines; a stack left on the branch is cleared, so clean-up's `-d` checks against the base.
