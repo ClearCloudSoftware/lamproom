@@ -91,7 +91,9 @@ export function hostGitCommand(repoRoot: string, cwd: string, args: string[], en
     // ponytail: F1 takes "resolve from PATH's absolute entries only", through the env: Node finds a bare `git` in the env's PATH,
     // and the programs git itself starts (a filter a box's .gitattributes asks for, a credential helper, ssh, gpg) inherit it.
     // An absolute git alone, or `-C <folder>`, would still let git find those in the folder, its cwd either way.
-    env: absolutePath({ ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }),
+    // An inherited GIT_INDEX_FILE (Lamproom started from a git hook, say) would point every call at another index; a
+    // caller's own still counts (the snapshot's).
+    env: absolutePath({ ...process.env, GIT_INDEX_FILE: undefined, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }),
   };
 }
 

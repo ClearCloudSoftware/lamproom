@@ -65,7 +65,7 @@ app:
   paths: ["/", "/about"]
 ```
 
-- `command` starts the app. It must serve on `$PORT`: Lamproom picks a free port and sets `PORT` before it runs the command. Vite ignores `PORT`, so pass `--port $PORT` as above.
+- `command` starts the app. It must serve on `$PORT`: Lamproom picks a free port and sets `PORT` before it runs the command. Vite ignores `PORT`, so pass `--port $PORT` as above. It may run over several lines and hold tabs, but no other control character.
 - `paths` are the pages to fetch. They default to `["/"]`. Each starts with `/` (not `//`), and you can list up to 20.
 - The check waits up to 120 seconds for the app to answer, then fetches each page, with up to 60 seconds for each.
 - It fails when the app never answers or stops first, or when any page answers with status 400 or more. A redirect inside the app is followed, up to 5 times; a sixth fails the check. A redirect to another site is reported and not followed.

@@ -106,18 +106,18 @@ function usage(message: string): never {
   process.exit(2);
 }
 
-/** The argument: the app's JSON as it is (starts with `{`, for a run by hand), or base64url of it, which a flow step passes so no shell quoting can change it. */
+/** The argument: the app's JSON as it is (starts with `{`, after any whitespace, for a run by hand), or base64url of it, which a flow step passes so no shell quoting can change it. */
 function parseApp(arg: string | undefined): { command: string; paths: string[] } {
   let app: { command?: unknown; paths?: unknown };
   try {
-    const text = arg?.startsWith('{') ? arg : /^[A-Za-z0-9_-]+$/.test(arg ?? '') ? Buffer.from(arg!, 'base64url').toString('utf8') : '';
+    const text = arg?.trimStart().startsWith('{') ? arg : /^[A-Za-z0-9_-]+$/.test(arg ?? '') ? Buffer.from(arg!, 'base64url').toString('utf8') : '';
     app = JSON.parse(text);
   } catch {
     return usage('the argument is not JSON, or base64url of JSON');
   }
   const { command, paths = ['/'] } = app ?? {};
   if (typeof command !== 'string' || !command.trim()) return usage('"command" is missing');
-  if (command.includes('\0')) return usage('"command" holds a NUL character');
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(command)) return usage('"command" holds a control character other than a tab or a newline'); // as .lamproom.yaml's schema (project.ts)
   if (!Array.isArray(paths) || paths.length > 20 || paths.some((p) => typeof p !== 'string')) return usage('"paths" is not a list of at most 20 paths');
   return { command, paths };
 }

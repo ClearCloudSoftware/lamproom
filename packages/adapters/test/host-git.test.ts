@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { hostGit, hostGitAsync, repoGitDirs } from '../src/workspace/host-git.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -210,6 +210,19 @@ test('hostGit passes a caller\'s env to that call only, and never lets it change
   assert.ok(!('refused' in env) && env.stdout.startsWith('Zed '));
   const after = hostGit(s.r, s.r, ['var', 'GIT_AUTHOR_IDENT']);
   assert.ok(!('refused' in after) && !after.stdout.startsWith('Zed '));
+});
+
+test('an inherited GIT_INDEX_FILE never reaches Lamproom\'s git; a caller may still set one for its call', (t) => {
+  const s = setup(t);
+  const was = process.env.GIT_INDEX_FILE;
+  process.env.GIT_INDEX_FILE = join(s.base, 'elsewhere.index');
+  t.after(() => (was === undefined ? delete process.env.GIT_INDEX_FILE : (process.env.GIT_INDEX_FILE = was)));
+  const real = hostGit(s.r, s.r, ['rev-parse', '--git-path', 'index']);
+  assert.ok(!('refused' in real));
+  assert.equal(resolve(s.r, real.stdout.trim()), join(s.r, '.git', 'index'));
+  const own = hostGit(s.r, s.r, ['rev-parse', '--git-path', 'index'], { env: { GIT_INDEX_FILE: join(s.base, 'mine.index') } });
+  assert.ok(!('refused' in own));
+  assert.equal(own.stdout.trim(), join(s.base, 'mine.index'));
 });
 
 test("a task worktree whose .git file a box deleted is refused, never answered with the person's own repo", (t) => {

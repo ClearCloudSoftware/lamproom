@@ -142,7 +142,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | Three hosts starting together on a stale lock can let two in | A host that finds a stale lock moves it aside, checks it, and puts it back if it was a fresh lock another host had just taken. A third host that takes the folder between that move and the put-back gets in too, and two hosts then work in one folder | `cli/src/flow-run.ts` (`takeLock`), a known ceiling marked `ponytail:` in the code |
 | Removing secrets can remove a variable a check needs | On the host, shell steps run without any variable ending in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`. A check that needs `NPM_TOKEN` fails, though the removed names are printed at start. In a box a check gets no host variable at all, only `LAMPROOM_*` (`sandbox.env` is for agents) | `cli/src/flow-exec.ts` (`shellEnv`); `adapters/src/exec/docker.ts` (`dockerExecHost`); `cli/src/flow-run.ts` (`sandboxFor`). Add an allow list to `.lamproom.yaml` if it bites |
 | On Windows, a start the page gives up on can still leave a half-made worktree | A start from the runs page that prints nothing new for 60 s has its `lr-run-flow` stopped, and `lr-run-flow` prints a line before each slow setup step, so only a step that alone runs over a minute meets the stop. Only `lr-run-flow`'s own process is stopped: on macOS and Linux a `git worktree add` it waits on finishes. On Windows, Node ends the processes a process started when that process ends, unless they were started detached, so the `git` it started can end with it, mid-checkout, and the next run with the same task id picks that worktree up again. Not tried on Windows | `cli/src/flow-start.ts` (`launch`). Better: the page leaves a file that `lr-run-flow` reads between setup steps, and it ends itself there |
-| A quick retry can pick up a worktree still being made | On macOS and Linux, a start the page gives up on leaves the `git worktree add` it waited on running, so the worktree is finished rather than cut off. A start of the same task while that `git` still checks out finds the folder with its `.git` and `HEAD` in place, takes it for a worktree made earlier, and runs in a folder half checked out. It needs a checkout silent for over a minute, then a retry while it still runs | `adapters/src/workspace/worktree.ts` (`create`). Refuse while the worktree's `<gitdir>/locked` exists, which `git worktree add` writes until its checkout is done. Check that the file is there, not that it reads `initializing`: git writes that word in the user's language. This also refuses a worktree someone locked with `git worktree lock`. Or run that `git worktree add` with `LC_ALL=C` and match the word |
 | Hand-offs are not scanned | One agent's artifact can carry instructions that steer the next agent | The parking lot's prompt-injection scanning |
 
 ### Run flow rules
@@ -162,11 +161,9 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **An inherited `GIT_INDEX_FILE` reaches the snapshot's lookup of the real index** (`packages/adapters/src/workspace/host-git.ts`). Unusual, and older than the snapshot.
 - **A file force-added to git inside a folder the snapshot leaves out** (the run's folder or the runs folder) makes the snapshot fail, so that step starts with a warning and no snapshot. It can't happen with `.lamproom` alone.
 - **The snapshot's hint is written three times,** in the code, its test and the docs.
 - **Untested:** the draft-mode limit with a step value below 30; that a Docker step gets a snapshot and an OpenSandbox one doesn't; the app check's crash exit; and a live SIGKILL in the test named for one (the app check exits at about 1.3 s, and a separate test covers the watchdog).
-- **The app check's schema refuses only a NUL in `command`,** not every control character. And a raw-JSON argument typed by hand with a leading space exits 2; the docs show it starting with `{`.
 
 ## Projects and the wizard
 
@@ -549,7 +546,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
 11. **The page cannot discard one parked run by its id.**
 12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
-15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
 16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
 19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.

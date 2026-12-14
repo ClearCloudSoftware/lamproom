@@ -68,6 +68,9 @@ export function worktreeWorkspace(repo: string, making?: (path: string) => void)
         if (dirs.workTree !== realpathSync(path)) throw new Error(`${path} exists but is not a git worktree; move it away`);
         const head = git(repo, path, 'rev-parse', '--abbrev-ref', 'HEAD').out;
         if (head !== branch) throw new Error(`${path} is on ${head || 'no branch'}, not ${branch}; switch it back`);
+        // `git worktree add` writes <gitdir>/locked until its checkout is done: a retry while a given-up start's git still
+        // checks out must not run in a half-made folder. Only that the file is there: git writes its text in the user's language.
+        if (existsSync(join(dirs.gitDir, 'locked'))) throw new Error(`${path} is locked: git may still be making it, or someone ran git worktree lock on it; wait for that git to finish, or run git worktree unlock ${path}`);
         return { path, branch, reused: true };
       }
       git(repo, repo, 'worktree', 'prune'); // a worktree folder deleted by hand stays registered until pruned
