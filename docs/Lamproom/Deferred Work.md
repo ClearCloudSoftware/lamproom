@@ -25,6 +25,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Slack escalation]]
 - [[#Machine doctor]]
 - [[#Markdown backlog import]]
+- [[#Task source]]
 - [[#Desktop app on Windows]]
 - [[#License]]
 - [[#Model classes]]
@@ -485,6 +486,36 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
 | A group heading with only an HTML comment reads as a task | A `##` whose only content of its own, before its first `###`, is an HTML comment (a common way to annotate a group) is read by the parser as one task, with its `###` tasks folded into that task's text. A line holding only an `{#id ...}` block does the same. The importer agent, which runs first, may still read it right | `packages/adapters/src/ticket/markdown/normalize.ts` (`groupSpans`). Skip `html` nodes when looking for the first child. With that fix, also assert that *a ## with text keeps an unknown ### section* keeps the criteria out of the body, and pin a group task's `### Acceptance criteria` |
 
+## Task source
+
+Built on `feature/wizard-task-provider` (2026-12-14): a Tasks step in the new project wizard, and a Task source page in the project's settings; the mockup is `docs/mockups/new-project-task-source.html`. Left open:
+
+1. **The repo file list shows sizes, not each file's task count.** The mockup shows counts; that needs one GitHub call per file.
+2. **The Jira project list shows no open-issue count per project, and lists at most 100 projects.** The mockup shows the count.
+3. **A notice is only raised for Markdown imports from a named file.** Jira imports raise none.
+4. **The Jira-connected parts were never looked at in a browser.** Jira is not connected on the build machine, so the wizard's Tasks step and the Task source page (project list, JQL count, sync choices, `Save and sync now`, `Sync now`) were only tested in code.
+5. **A Markdown source imported from a file on this machine reopens as a repo path.** In Settings → Task source, `taskDraftOf` knows only the label, so the page shows it as not in the repo.
+6. **The Task source page's repo file list comes from the checkout's tracked files but is labelled with the base branch.**
+7. **The wizard's repo file list ignores GitHub's `truncated: true`,** so a very large repo can hide `BACKLOG.md` from the list (`ghMarkdownFiles`, `packages/cli/src/github.ts`).
+8. **When the repo file list fails or is still loading, the Tasks step lets Continue pass;** the clone log then says `-- import not started: … no such file`.
+9. **A branch GitHub does not know gives 502 from `/api/github/files`, not 404.**
+10. **`MD_PATH` only treats `/` as a separator,** so `..\x.md` passes the client check; the server's real-path check in `textOf` still refuses it (Windows).
+11. **The backlog preview cache key in the Tasks step leaves out the repo owner.**
+12. **`/api/jira/count` and `/api/jira/projects` read Jira settings before their `try`,** so a settings read error is not redacted or handled.
+13. **`/api/import/markdown` and `/api/import/jira` have no UI caller any more;** kept as API entry points.
+14. **A backlog import that gives up holds the folder.** The importer's run is not stopped when it passes its 10 minutes or waits at a gate, so after a clone the knowledge build and the analysis waiting for it are refused (`startBacklogImport`, `packages/cli/src/backlog-import.ts`).
+
+### Task source rulings to review
+
+What Claude decided on Alex's behalf while building and reviewing `feature/wizard-task-provider`, in the order made: what was decided, why, and what it costs if wrong. Remove an item once it is reviewed.
+
+1. **Browser code imports values only from Node-free modules.** The shared task-source values (`EVERY`, `MD_PATH`, `MAX_BACKLOG_BYTES`, `TaskChoiceSchema`, `describeChoice`) moved into a new `packages/cli/src/task-source-rules.ts`, which `task-sources.ts` re-exports, because the plan had the wizard import them from modules that open the database. If wrong: one extra small file.
+2. **The unseen Jira-connected screens count as a check Alex owes, not a code gap** (item 4 above). The reviewer checked their copy word for word against the plan, and connecting Jira needs Alex's own account. If wrong: a layout fix later.
+3. **Settings → Task source drops the wizard's "after the clone" wording.** The sync note there says "The first sync runs when you save.", and the "import right after the clone" checkbox is hidden, because *Save and sync now* and *Sync now* cover it. If wrong: two copy edits.
+4. **The settings page's Markdown preview adds "imported when you press Import"**, for the same reason as ruling 3. If wrong: one copy edit.
+5. **Saving a task source still resets "last synced"**, as the plan says (`setTaskSource`). If wrong: re-saving an unchanged by-hand Jira source shows "never".
+6. **A backlog import that gives up holding the folder was recorded, not fixed** (item 14 above). The final review's one fix wave made the build wait for the import and for the lock, which covers every import that finishes; the cheap fix for the rest is to stop the importer's run when it passes its 10 minutes or waits at a gate. If wrong: now and then a new project gets no analysis.
+
 ## Desktop app on Windows
 
 What stops Lamproom working on Windows, found while making the Electron app (`feature/electron-app`, 2026-11-15). Items marked "Fixed in 9.x, unconfirmed on Windows" are fixed in code; the rest are not. Nothing has been run on a Windows machine either: every item comes from reading the code, so each fix needs a run on Windows to confirm it.
@@ -716,7 +747,6 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 - **Slack escalation has never run against a real workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
 - **The two Slack tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive. A real workspace is needed to confirm which field names the bot's app; then the check is code.
 - **The importer agent hasn't run with a real `claude`.** It is the main import path, but it is tested only with a stand-in `startRun` and run output (`packages/cli/src/backlog-import.ts`, `internal/backlog-importer/SKILL.md`). Import a real backlog once and check the tasks it makes.
-- **The *Import markdown* dialog hasn't been used in a browser.** The route was checked with `curl` against a dev server (parser path, note saved, project page 200). The paste box, file picker and toast haven't been seen (`app/projects/import-markdown.tsx`).
 - **The importer's credentials depend on the project's tier.** A Trusted project runs the importer on this machine with the `claude` login. A Normal or Untrusted project runs it in a container, which needs `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) set where Lamproom runs; without it the run never starts and the parser reads every backlog, and the note says so. Draft mode or an OpenCode importer in a container needs the OpenRouter key instead (on a Trusted project OpenCode's own login works on the host). Check each once.
 
 ## Inbox

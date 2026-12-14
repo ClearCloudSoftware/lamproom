@@ -44,7 +44,7 @@ const until = async (done: () => boolean, ms = 30_000, what = 'timed out') => {
     await new Promise((r) => setTimeout(r, 20));
   }
 };
-const input = (parent: string, over: Partial<CloneInput> = {}): CloneInput => ({ repo: 'lamproom/api', type: 'software', parent, makeDefault: false, overrides: {}, limits: {}, ...over });
+const input = (parent: string, over: Partial<CloneInput> = {}): CloneInput => ({ repo: 'lamproom/api', type: 'software', parent, makeDefault: false, overrides: {}, limits: {}, tasks: { kind: 'later' }, ...over });
 const finished = async (job: CloneJob) => {
   await until(() => ['done', 'failed'].includes(cloneJob(job.id)!.phase));
   return cloneJob(job.id)!;
@@ -83,6 +83,7 @@ test('a clone registers the project when git is done, with its overrides, and ca
   assert.ok(done.lines.includes('remote: Total 2 (delta 0)') && done.lines.includes('remote: Counting objects: 100% (2/2), done.'), done.lines.join('\n'));
   assert.ok(done.lines.includes('-- project api registered at /p/api: Software, Normal: container'), done.lines.join('\n'));
   assert.ok(done.lines.includes('-- wrote .lamproom.yaml: sandbox limits 2048 MB'), done.lines.join('\n'));
+  assert.ok(done.lines.includes('-- task source: defined later; tasks by hand until then'), done.lines.join('\n'));
 });
 
 test('refused before cloning: a repo already a project, one being cloned, a bad repo name, a relative folder, bad overrides', async () => {
@@ -223,4 +224,24 @@ test('a clone starts the repo analyst once the project is registered; a refusal 
   const gone = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/gone2' }), fakeGh({ 'repo clone lamproom/gone2 *': 'echo "GraphQL: Could not resolve to a Repository" >&2; exit 1' }), undefined, async (p) => (calls.push(p), { ok: true as const, run: 'x' }))));
   assert.equal(gone.phase, 'failed');
   assert.equal(calls.length, 0);
+});
+
+test('the job carries the project from its registration, while the analysis is still starting', async () => {
+  let release!: () => void;
+  let during: CloneJob | undefined;
+  const job = value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, () => {
+    during = structuredClone(job);
+    return new Promise((r) => (release = () => r({ ok: true as const, run: 'x' })));
+  }));
+  while (!during) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(during.phase, 'setting up');
+  assert.equal(during.project?.slug, 'a3');
+  release();
+  assert.equal((await finished(job)).phase, 'done');
+});
+
+test('a task choice that does not pass is refused before cloning, saying tasks', () => {
+  const r = startClone(temp(), flows(), input(temp(), { tasks: { kind: 'markdown', path: '../x.md' } }), 'gh-never-run');
+  assert.equal(r.ok, false);
+  assert.ok(!r.ok && r.status === 400 && r.error.startsWith('tasks:'), JSON.stringify(r));
 });

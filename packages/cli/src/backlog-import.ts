@@ -19,15 +19,19 @@ import type { LamproomDb } from './db.ts';
 import { readArtifact, readRun, type RunStatus } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { internalFlowText } from './internal-steps.ts';
+import { addNotice } from './notices.ts';
 import { owns, type Project } from './projects.ts';
+import { MAX_BACKLOG_BYTES } from './task-source-rules.ts';
 import { finishImport, recordImport, updateImportProgress, upsertTasks } from './storage.ts';
 
-/** A backlog larger than this is not one a person keeps by hand. */
-export const MAX_BACKLOG_BYTES = 256 * 1024;
+export { MAX_BACKLOG_BYTES };
 const SOURCE = 'markdown';
 
-/** Pasted or uploaded text, or a file in the project's repo: exactly one. */
-export interface ImportInput { content?: string; path?: string }
+/**
+ * Pasted or uploaded text, or a file in the project's repo: exactly one. `fileName` names the file on this machine
+ * that `content` came from, so a finished import can ask the user to delete it; it goes with `content` only.
+ */
+export interface ImportInput { content?: string; path?: string; fileName?: string }
 
 /** What `startBacklogImport` needs of a run: its status, and once done, its `tasks` output. */
 export type RunLook = (run: string) => { status: RunStatus; output?: string } | undefined;
@@ -51,7 +55,8 @@ export type BacklogImportStarted =
 const bad = (error: string) => ({ ok: false as const, status: 400 as const, error });
 
 /** The backlog's text: `content`, or the file at `path`, which must be in the project's repo (the API has no login). */
-function textOf(project: Project, input: ImportInput): { ok: true; text: string } | ReturnType<typeof bad> {
+export function textOf(project: Project, input: ImportInput): { ok: true; text: string } | ReturnType<typeof bad> {
+  if (input.path !== undefined && input.fileName !== undefined) return bad('send fileName only with content');
   if ((input.content === undefined) === (input.path === undefined)) return bad('send the backlog as content or as a path in the repo, one of them');
   if (input.content !== undefined) {
     return Buffer.byteLength(input.content) > MAX_BACKLOG_BYTES ? bad(`the backlog is larger than ${MAX_BACKLOG_BYTES / 1024} KB`) : { ok: true, text: input.content };
@@ -139,6 +144,9 @@ export async function startBacklogImport(
     const { created, updated } = upsertTasks(db, project.id, SOURCE, tasks, new Date());
     updateImportProgress(db, importId, { created, updated, pages: 1 });
     finishImport(db, importId, 'done', note === undefined ? {} : { note });
+    // A pasted backlog names no file; one read from a file (in the repo, or on this machine) is now safe to delete.
+    const file = input.path ?? input.fileName;
+    if (file !== undefined) addNotice(db, { projectId: project.id, kind: 'delete-backlog', file, location: input.path !== undefined ? 'repo' : 'machine', tasks: created + updated });
   };
   const byParser = (why: string) => {
     const tasks = parseMarkdown(text, SOURCE);
@@ -175,4 +183,10 @@ export async function startBacklogImport(
     }
   })();
   return { ok: true, importId, finished };
+}
+
+/** What the parser reads in `text`: how many tasks, and the first three titles (the wizard's preview of a backlog). */
+export function previewBacklog(text: string): { tasks: number; titles: string[] } {
+  const tasks = parseMarkdown(text, SOURCE);
+  return { tasks: tasks.length, titles: tasks.slice(0, 3).map((t) => t.title) };
 }

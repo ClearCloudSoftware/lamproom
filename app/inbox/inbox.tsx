@@ -13,6 +13,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Loader } from '@/components/loader';
 import { cn } from '@/lib/utils';
+import { projectsQuery } from '../projects/api.ts';
+import { ProjectNotices } from '../projects/notices.tsx';
 import { Topbar } from '../projects/topbar.tsx';
 import { answerRun, dismissRun, logsQuery, runQuery } from '../runs/api.ts';
 import { usePush } from '../runs/push.ts';
@@ -39,6 +41,7 @@ export function Inbox() {
   const queryClient = useQueryClient();
   const router = useRouter();
   const feed = useQuery(inboxQuery);
+  const noted = (useQuery(projectsQuery).data ?? []).filter((p) => p.notices.length > 0);
   usePush('/api/inbox/events', () => void queryClient.invalidateQueries({ queryKey: ['inbox'] }));
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -214,12 +217,17 @@ export function Inbox() {
     );
 
   const escalated = cards.filter((c) => c.escalated).length;
+  const notices = noted.reduce((n, p) => n + p.notices.length, 0);
   return (
     <div className="flex h-dvh flex-col font-mono text-[13px]">
       <Topbar here="inbox">
         {cards.length > 0 ? (
           <span className="bg-wait px-[9px] font-semibold whitespace-nowrap text-[var(--wait-ink)]">
             {cards.length} waiting · {escalated} escalated
+          </span>
+        ) : notices > 0 ? (
+          <span className="bg-wait px-[9px] font-semibold whitespace-nowrap text-[var(--wait-ink)]">
+            {notices} {notices === 1 ? 'notice' : 'notices'}
           </span>
         ) : (
           <span className="border border-run bg-[var(--run-soft)] px-[9px] font-medium text-run">all clear</span>
@@ -232,7 +240,17 @@ export function Inbox() {
       )}
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-auto lg:grid-cols-[minmax(0,1fr)_292px] lg:overflow-hidden">
         <main className={cn('min-w-0 px-4 pt-[14px] pb-[60px] lg:overflow-auto', lost && 'opacity-45')}>
-          {cards.length === 0 && <AllClear running={running.length} />}
+          {noted.length > 0 && (
+            <section aria-labelledby="notices-h" className="mb-[14px] grid gap-2">
+              <h2 id="notices-h" className={label}>
+                Notices
+              </h2>
+              {noted.map((p) => (
+                <ProjectNotices key={p.id} project={p} where="inbox" />
+              ))}
+            </section>
+          )}
+          {cards.length === 0 && notices === 0 && <AllClear running={running.length} />}
           {cards.map((c) => {
             const isOpen = c.key === open;
             const fail = c.kind === 'failure';

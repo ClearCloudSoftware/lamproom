@@ -11,10 +11,11 @@ import { readAppSettings, updateAppSettings } from './app-settings.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { type Limits, limitsError, PROJECT_FILE, projectLimits } from './project.ts';
 import { createProject, ownerOf, type Project, readProjects, type Result } from './projects.ts';
+import { type TaskChoice, TaskChoiceSchema, describeChoice } from './task-source-rules.ts';
 import { FOLDER, FOLDER_RE, type Overrides, OverridesSchema, PROJECT_TYPES, type ProjectTypeId, trustText } from './settings.ts';
 
 /** `owner/name` as GitHub allows them; anything else never reaches gh's arguments. */
-const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
+export const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 const expand = (p: string) => toAbs(p.trim().replace(/\/+$/, ''), '/');
 /** `folder` with its nearest existing part resolved through symlinks, so it compares with a registered repo's path. */
 function realTarget(folder: string): string {
@@ -43,7 +44,7 @@ export function recentParents(projects: Pick<Project, 'repoPath' | 'createdAt' |
 }
 
 /** `parent`: the folder the clone goes inside, absolute or from `~/`; `makeDefault`: save it as the projects folder. */
-export interface CloneInput { repo: string; type: ProjectTypeId; parent: string; makeDefault: boolean; overrides: Overrides; limits: Limits }
+export interface CloneInput { repo: string; type: ProjectTypeId; parent: string; makeDefault: boolean; overrides: Overrides; limits: Limits; tasks: TaskChoice }
 /** `lines`: git's output, a progress line replaced as it moves, then Lamproom's own `-- …` lines. */
 export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; notCommitted?: string; error?: string; projectFile?: 'new' | 'changed'; finishedAt?: number }
 
@@ -77,6 +78,8 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
   if (!FOLDER_RE.test(input.parent.trim())) return fail(400, FOLDER);
   const ov = OverridesSchema.safeParse(input.overrides);
   if (!ov.success) return fail(400, ov.error.issues[0].message);
+  const tasks = TaskChoiceSchema.safeParse(input.tasks);
+  if (!tasks.success) return fail(400, `tasks: ${tasks.error.issues[0].message}`);
   const badLimits = limitsError(input.limits);
   if (badLimits) return fail(400, badLimits);
   if (inFlight().some((j) => j.repo === input.repo)) return fail(409, `${input.repo} is being cloned`);
@@ -142,6 +145,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
     const made = createProject(dataDir, flowsDir, { name, owner, repoPath: folder, type: input.type, source: { kind: 'github', repo: input.repo }, overrides: ov.data, limits: input.limits });
     if (!made.ok) return end({ phase: 'failed', error: made.error });
     const { notCommitted, ...p } = made.value;
+    job.project = p; // known from here, so the wizard shows its notices while the analysis is still starting; `done` is the phase
     if (notCommitted) job.notCommitted = notCommitted;
     const own = Object.keys(p.overrides);
     const limits = [input.limits.memoryMb && `${input.limits.memoryMb} MB`, input.limits.cpus && `${input.limits.cpus} CPUs`].filter(Boolean).join(' · ');
@@ -152,6 +156,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
       ...(app?.ok ? [`-- your projects folder is now ${input.parent.trim()} (app settings); new projects clone there`] : []),
       '-- added .lamproom/ to .git/info/exclude',
       `-- project ${p.name} registered at /p/${p.slug}: ${type.name}, ${trustText(p.overrides.trust ?? type.defaults.trust ?? readAppSettings(dataDir).trust)}`,
+      `-- task source: ${describeChoice(input.tasks)}`,
       own.length ? `-- overrides: ${own.join(', ')}` : '-- every setting inherited',
       ...(notCommitted ? [`-- .lamproom.yaml is not committed: ${notCommitted}`] : []),
       ...(!limits ? [] : wrote ? [`-- wrote .lamproom.yaml: sandbox limits ${limits}`] : ['-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why']),

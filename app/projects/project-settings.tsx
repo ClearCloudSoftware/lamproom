@@ -6,23 +6,28 @@
  */
 import { useForm } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellRing, Brain, Coins, FlaskConical, Globe, type LucideIcon, MapIcon, Settings, Shield, X } from 'lucide-react';
+import { BellRing, Brain, Coins, FlaskConical, Globe, ListTodo, type LucideIcon, MapIcon, Settings, Shield, X } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/loader';
 import { libraryQuery } from '../flows/api.ts';
 import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
+import { EVERY } from '../../packages/cli/src/task-source-rules.ts';
 import { type Section, SettingsNav } from '../settings/nav.tsx';
 import { ErrorLine, Field, Head, ul } from '../settings/settings.tsx';
-import { appSettingsQuery, projectsQuery, type ProjectView, type Saved, updateProject } from './api.ts';
+import { appSettingsQuery, importQuery, previewBacklog, projectMarkdownFilesQuery, projectsQuery, type ProjectView, type Saved, saveTaskSource, updateProject } from './api.ts';
 import { FlowSelect } from './flow-select.tsx';
+import { ProjectNotices } from './notices.tsx';
 import { Problems } from './project.tsx';
 import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toLimits, toOverrides } from './settings-model.ts';
 import { NotCommitted, SettingPage } from './settings-pages.tsx';
 import { Topbar } from './topbar.tsx';
+import { ago } from './wizard/repo-step.tsx';
+import { type RepoFiles, TasksStep, useTasksFacts } from './wizard/tasks-step.tsx';
+import { taskDraftOf, tasksProblem, toChoice } from './wizard/tasks-model.ts';
 
 const ICON: Record<Exclude<PageId, 'overview'>, LucideIcon> = { sandbox: Shield, network: Globe, budget: Coins, escalation: BellRing, memory: Brain, knowledge: MapIcon, draft: FlaskConical };
 
@@ -39,6 +44,7 @@ export function ProjectSettingsFrame({ children }: { children: ReactNode }) {
   const base = `/p/${encodeURIComponent(slug)}/settings`;
   const sections: Section[] = [
     { href: base, title: 'General', icon: Settings },
+    { href: `${base}/tasks`, title: 'Task source', icon: ListTodo },
     ...SETTING_PAGES.flatMap((x) => (x.id === 'overview' ? [] : [{ href: `${base}/${x.id}`, title: x.title, icon: ICON[x.id] }])),
   ];
   return (
@@ -187,6 +193,102 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
         <dt className="text-muted-foreground">registered</dt>
         <dd className="m-0">{new Date(p.createdAt).toLocaleString()}</dd>
       </dl>
+    </>
+  );
+}
+
+/** `/p/<slug>/settings/tasks`: where the project's tasks come from, and importing from there again. */
+export function ProjectTaskSource() {
+  const { p } = useProject();
+  return p ? <TaskSource p={p} /> : null;
+}
+
+/** The saved source as one line. */
+function sourceText(s: ProjectView['taskSource']) {
+  if (!s) return 'Not defined yet: tasks are made by hand';
+  if (s.kind === 'markdown') return `Markdown backlog · ${s.label} · imported once`;
+  return `Jira · ${s.label} · ${s.jql} · ${s.sync === 'auto' ? `synced ${EVERY[s.everyMin]}` : 'synced by hand'} · last synced ${s.lastSyncAt ? ago(s.lastSyncAt) : 'never'}`;
+}
+
+/** The newest import as one line. */
+function lastImportText(last: NonNullable<ProjectView['lastImport']>) {
+  if (last.state === 'running') return 'last import running…';
+  if (last.state === 'cancelled') return 'last import cancelled';
+  if (last.state === 'failed') return last.error ? `last import failed: ${last.error}` : 'last import failed';
+  return `last import ${ago(last.startedAt)}: ${last.created} new, ${last.updated} updated`;
+}
+
+function TaskSource({ p }: { p: ProjectView }) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState(() => taskDraftOf(p.taskSource));
+  const files = useQuery(projectMarkdownFilesQuery(p.id));
+  // ponytail: the files git tracks in the checkout, named for the base branch, which is usually what is checked out (the project's problems say when not)
+  const repo: RepoFiles = { name: p.name, branch: p.baseBranch ?? 'HEAD', files: files.data?.files, preview: (path) => previewBacklog({ projectId: p.id, path }) };
+  const problem = tasksProblem(draft, useTasksFacts(draft, repo));
+  const save = useMutation({
+    // A Jira source by hand imports only on Sync now; an automatic one always syncs when saved.
+    mutationFn: (importNow: boolean) => {
+      const c = toChoice(draft);
+      return saveTaskSource(p.id, c.kind === 'jira' ? { ...c, importNow } : c);
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  });
+  const s = p.taskSource;
+  const last = p.lastImport;
+  const label =
+    draft.kind === 'markdown'
+      ? `Import ${draft.md.where === 'repo' ? draft.md.path : (draft.md.file?.name ?? 'the file')}`
+      : draft.kind === 'jira' && draft.jira.sync === 'auto'
+        ? 'Save and sync now'
+        : 'Save';
+  const syncNow = draft.kind === 'jira' && draft.jira.sync === 'manual' && s?.kind === 'jira' && s.label === draft.jira.key;
+  const blocked = problem !== '' || save.isPending;
+  return (
+    <>
+      <Head title="Task source">Where this project’s tasks come from. Tasks already on the board stay when you switch; delete the ones you don’t want.</Head>
+      <ProjectNotices project={p} where="project" />
+      <div className="grid gap-0.5">
+        <p className="m-0">{sourceText(s)}</p>
+        {last && (
+          <p className={`m-0 text-xs ${last.state === 'failed' ? 'text-fail' : 'text-muted-foreground'}`}>
+            {lastImportText(last)}
+          </p>
+        )}
+      </div>
+      <TasksStep draft={draft} onChange={setDraft} repo={repo} mode="settings" />
+      <ErrorLine error={save.error} />
+      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+        <Button size="sm" disabled={blocked} onClick={() => save.mutate(false)}>
+          {label}
+        </Button>
+        {syncNow && (
+          <Button size="sm" variant="outline" disabled={blocked} onClick={() => save.mutate(true)}>
+            Sync now
+          </Button>
+        )}
+        <span className="text-xs text-muted-foreground">
+          {problem ||
+            (save.isPending ? 'saving…' : save.data?.importId ? <ImportProgress key={save.data.importId} id={save.data.importId} /> : <span className="text-fail">{save.data?.lines.map((l) => l.replace(/^-- /, '')).join(' ')}</span>)}
+        </span>
+      </div>
+    </>
+  );
+}
+
+/** One import as it goes: polled until it is done or failed, then the project is read again for its last import and notices. */
+function ImportProgress({ id }: { id: string }) {
+  const queryClient = useQueryClient();
+  const q = useQuery(importQuery(id));
+  const ended = !!q.data && q.data.state !== 'running';
+  useEffect(() => {
+    if (ended) void queryClient.invalidateQueries({ queryKey: ['projects'] });
+  }, [ended, queryClient]);
+  if (q.error) return <span className="text-fail">{q.error.message}</span>;
+  if (!q.data || q.data.state === 'running') return <>importing…</>;
+  if (q.data.state === 'failed') return <span className="text-fail">import failed: {q.data.error}</span>;
+  return (
+    <>
+      {q.data.created} new, {q.data.updated} updated
     </>
   );
 }

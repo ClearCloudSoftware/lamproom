@@ -28,10 +28,9 @@ import { PROJECT_TYPES } from '../../packages/cli/src/settings.ts';
 import { inProject, newRunHref, projectsQuery, removeProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
 import { Analysis } from './analysis.tsx';
-import { ImportFromJira } from './import-jira.tsx';
-import { ImportMarkdown } from './import-markdown.tsx';
 import { Knowledge } from './knowledge.tsx';
 import { Memory } from './memory.tsx';
+import { ProjectNotices } from './notices.tsx';
 import { Figures } from './list.tsx';
 import { Topbar } from './topbar.tsx';
 import { Loader } from '@/components/loader';
@@ -165,8 +164,6 @@ export function ProjectPage() {
         {p && (
           <>
             <Remove p={p} live={live} runs={mine} />
-            <ImportMarkdown projectId={p.id} />
-            <ImportFromJira projectId={p.id} />
             <Button size="sm" asChild>
               <Link href={newRunHref(p)}>
                 <Play aria-hidden /> New run
@@ -211,6 +208,7 @@ export function ProjectPage() {
                 )}
               </span>
             </div>
+            <ProjectNotices project={p} where="project" />
             <Problems p={p} />
             <section className="flex min-w-0 flex-col gap-3" aria-labelledby="runs-h">
               <Figures runs={p.runs} />

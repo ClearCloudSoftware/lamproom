@@ -97,6 +97,12 @@ const LOCK_MS = 30_000;
 const DEADLINE_MS = 25 * 60_000;
 const GATED = 'the build stopped at a gate; Lamproom stops it';
 
+/** Waits, at most LOCK_MS, for the folder's lock to go. */
+async function lockGone(repoPath: string, pollMs: number): Promise<void> {
+  const lock = join(repoPath, '.lamproom', 'lock');
+  for (const until = Date.now() + LOCK_MS; existsSync(lock) && Date.now() < until; ) await sleep(pollMs);
+}
+
 /** Stops `project`'s build run when it waits at a gate, so it releases the folder; a stop already asked for is asked again, harmlessly. */
 export function stopStuck(runsDir: string, project: Project): void {
   const run = project.knowledgeBuild?.run;
@@ -115,6 +121,8 @@ export async function buildThenAnalyse(
   deps: { build?: typeof startKnowledgeBuild; analyse?: typeof startAnalysis; pollMs?: number; deadlineMs?: number } = {},
 ): Promise<Started> {
   const { build = startKnowledgeBuild, analyse = startAnalysis, pollMs = 1000, deadlineMs = DEADLINE_MS } = deps;
+  // A run that just ended here (the clone's backlog import) may still hold the folder.
+  await lockGone(project.repoPath, pollMs);
   const kn = knowledgeOf(dataDir, project);
   if (kn.graphify || kn.serena) {
     const b = await build(dataDir, runsDir, project).catch((e: Error): Started => ({ ok: false, error: e.message }));
@@ -125,8 +133,7 @@ export async function buildThenAnalyse(
       const end = Date.now() + deadlineMs;
       while (['starting', 'running', 'queued'].includes(readRun(runsDir, b.run)?.status ?? '') && Date.now() < end) await sleep(pollMs);
       if (['starting', 'running', 'queued', 'waiting'].includes(readRun(runsDir, b.run)?.status ?? '')) stopRun(runsDir, b.run);
-      const lock = join(project.repoPath, '.lamproom', 'lock');
-      for (const until = Date.now() + LOCK_MS; existsSync(lock) && Date.now() < until; ) await sleep(pollMs);
+      await lockGone(project.repoPath, pollMs);
       const v = knowledgeView(runsDir, readProjects(dataDir).find((p) => p.id === project.id) ?? project, kn);
       say(v.status === 'built' || v.status === 'stale' ? `-- knowledge built at ${v.commit ? v.commit.slice(0, 7) : 'a repo with no commits'}` : `-- knowledge build failed: ${v.error ?? `it ran past ${Math.round(deadlineMs / 60_000)} min and was stopped`}; the analysis starts anyway`);
     }

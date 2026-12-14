@@ -153,6 +153,27 @@ browser, or run `python3 -m http.server` in this folder.
     request access and an owner approves; a mockup control (bottom left)
     makes GitHub reject the token, which blocks the clone until you reconnect,
     keeping the repo and settings. Keys: `↵` continues, `Esc` closes.
+  - **[`new-project-task-source.html`](./new-project-task-source.html)**: **chosen, built** (2026-12-14, `feature/wizard-task-provider`; leftovers in [Deferred Work](../Lamproom/Deferred%20Work.md)), the
+    wizard above with a **Tasks** step between Repository and Settings: Type → Source → Repository → **Tasks**
+    → Settings → Clone. A project takes its tasks from exactly one source. Only a provider set up in app
+    settings → Connections → Task providers can be picked: Jira when it is connected; a Markdown backlog
+    always, since it is a file in the repo. A provider that is not set up stays in the list, hatched and
+    marked *not set up*, with *Open Jira settings ↗* and *Check again*; the unbuilt ones (GitHub Issues,
+    Linear, Webhook) sit on one *coming soon* line. *Define the task source later* starts with tasks made by hand. Picking Jira
+    asks for the Jira project (the one whose name matches the repo is first) and a JQL filter, shows how
+    many issues match, and syncs them automatically (every 15 min, hour or day, first sync right after the clone) or by hand; Markdown asks for the backlog file: the
+    path starts as `BACKLOG.md`, and the repo's markdown files (listed through GitHub before the clone)
+    can be picked instead, each with how many tasks the parser finds in it, or *prose: agent* when only
+    the importer agent can read it. A path not on the base branch blocks Continue, as there is nothing to import. Or the file is *on this machine*: a
+    real file chooser reads it once, shows how many tasks it holds and the first few, and imports it right
+    after the clone. Either way a backlog is imported once and never synced. Once it is imported, Lamproom
+    asks the user to delete the file themselves (it never touches it), so nobody edits a list the board
+    no longer reads. The note belongs to the project, not the wizard: it is raised when the import
+    finishes, which is before the knowledge maps are built, so it reaches the project's card and the
+    Inbox even when the dialog was closed during the clone. *I've deleted it* dismisses it everywhere.
+    `?task=done` opens on the finished clone; `?task=closed` closes the dialog mid-clone. Switching source, importing again or importing from another source happens later in the project's settings → Task source (start from a backlog file, move to Jira); tasks already on the board stay until the user deletes them. Review, the clone log and the projects list show the source.
+    The mockup bar disconnects Jira in app settings, so a project already set to Jira marks the Tasks step;
+    `?jira=off` opens with Jira not set up; `?task=markdown` opens on the Markdown option, `?task=local` with a file on this machine chosen.
   - **[`new-project-page.html`](./new-project-page.html)**: one page where each
     answered step folds into a one-line summary you can change; the clone
     log runs inline.

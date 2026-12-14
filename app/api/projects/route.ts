@@ -1,11 +1,16 @@
+import { join } from 'node:path';
 import { connection } from 'next/server';
 import { z } from 'zod';
 import { analysisView } from '../../../packages/cli/src/analysis-run.ts';
+import { openDb } from '../../../packages/cli/src/db.ts';
 import { slackProblems } from '../../../packages/cli/src/escalation.ts';
 import { listRuns } from '../../../packages/cli/src/flow-logs.ts';
 import { knowledgeView } from '../../../packages/cli/src/knowledge-run.ts';
+import { listNotices } from '../../../packages/cli/src/notices.ts';
 import { createProject, readProjects, seedOnce, viewProjects } from '../../../packages/cli/src/projects.ts';
 import { readAppSettings } from '../../../packages/cli/src/app-settings.ts';
+import { listImports } from '../../../packages/cli/src/storage.ts';
+import { readTaskSource } from '../../../packages/cli/src/task-sources.ts';
 import type { Overrides } from '../../../packages/cli/src/settings.ts';
 import { body, dataDir, flowsDir, refused, runsDir } from '../flows/local.ts';
 
@@ -17,8 +22,9 @@ export async function GET(request: Request) {
   seedOnce(dataDir(), flowsDir());
   const runs = runsDir();
   const summaries = listRuns(runs);
+  const db = openDb(join(dataDir(), 'lamproom.db'));
   const byName = new Map(summaries.map((s) => [s.name, s])); // each run is read once per poll, by listRuns
-  const views = viewProjects(readProjects(dataDir()), summaries, flowsDir(), readAppSettings(dataDir()), Date.now(), (run) => analysisView(runs, run, byName.get(run)), (p, kn) => knowledgeView(runs, p, kn, p.knowledgeBuild && byName.get(p.knowledgeBuild.run)));
+  const views = viewProjects(readProjects(dataDir()), summaries, flowsDir(), readAppSettings(dataDir()), Date.now(), (run) => analysisView(runs, run, byName.get(run)), (p, kn) => knowledgeView(runs, p, kn, p.knowledgeBuild && byName.get(p.knowledgeBuild.run)), (id) => listNotices(db, id), (id) => readTaskSource(db, id) ?? null, (id) => listImports(db, id, { limit: 1 })[0] ?? null);
   // Slack's refusal of the channel a project escalates to (not_in_channel, …), as a problem line.
   return Response.json(views.map((v) => ({ ...v, problems: [...v.problems, ...slackProblems(dataDir(), v.settings.escalation.value.channel)] })));
 }

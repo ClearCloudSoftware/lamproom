@@ -6,11 +6,14 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FOLDER, FOLDER_RE, type ProjectType } from '../../../packages/cli/src/settings.ts';
-import { type AppView, cloneJobQuery, cloneLost, startClone, targetQuery } from '../api.ts';
+import { type AppView, cloneJobQuery, cloneLost, projectsQuery, startClone, targetQuery } from '../api.ts';
 import { type Ctx, type Draft, fromLabel, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
 import { NotCommitted, Warn } from '../settings-pages.tsx';
 import { Analysis } from '../analysis.tsx';
-import { Frame, type WizardState } from './wizard.tsx';
+import { ProjectNotices } from '../notices.tsx';
+import { describeChoice } from '../../../packages/cli/src/task-source-rules.ts';
+import { toChoice } from './tasks-model.ts';
+import { CLONE, Frame, SETTINGS, TASKS, type WizardState } from './wizard.tsx';
 
 interface Props {
   st: WizardState;
@@ -23,6 +26,8 @@ interface Props {
   parent: string;
   app: AppView;
   connected: boolean;
+  /** Why the Tasks step can't be left as it is, or `''`. */
+  tasksProblem: string;
   onGo: (step: number, sub?: number) => void;
   onStarted: (job: string) => void;
   onOpen: () => void;
@@ -34,7 +39,7 @@ interface Props {
 const small = 'text-[11px] text-muted-foreground';
 const link = 'text-[11px] text-muted-foreground underline underline-offset-[3px] hover:text-foreground';
 
-export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected, onGo, onStarted, onOpen, onAgain, primary, backBtn }: Props) {
+export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected, tasksProblem, onGo, onStarted, onOpen, onAgain, primary, backBtn }: Props) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const repo = st.repo!;
@@ -42,10 +47,11 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
   const destProblem = st.dest === 'custom' && !FOLDER_RE.test(st.custom.trim()) ? FOLDER : '';
   const target = useQuery({ ...targetQuery(parent, repo.name), enabled: !destProblem && !!parent && !st.job });
   const start = useMutation({
-    mutationFn: () => startClone({ repo: full, type: type.id, parent, makeDefault: st.dest === 'custom' && st.makeDefault, overrides: toOverrides(draft), limits: toLimits(draft) }),
+    mutationFn: () => startClone({ repo: full, type: type.id, parent, makeDefault: st.dest === 'custom' && st.makeDefault, overrides: toOverrides(draft), limits: toLimits(draft), tasks: toChoice(st.tasks) }),
     onSuccess: (job) => onStarted(job.id),
   });
   const job = useQuery({ ...cloneJobQuery(st.job ?? ''), enabled: !!st.job });
+  const projects = useQuery(projectsQuery);
   const phase = job.data?.phase;
   useEffect(() => {
     if (phase !== 'done') return;
@@ -70,7 +76,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
       {edit === undefined ? (
         <span />
       ) : (
-        <button type="button" className={link} onClick={() => (typeof edit === 'number' ? onGo(edit) : onGo(3, subAt(edit)))}>
+        <button type="button" className={link} onClick={() => (typeof edit === 'number' ? onGo(edit) : onGo(SETTINGS, subAt(edit)))}>
           edit
         </button>
       )}
@@ -82,6 +88,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
     const j = job.data;
     const lost = cloneLost(job.error);
     const done = j?.phase === 'done' ? j.project : undefined;
+    const registered = projects.data?.find((x) => x.id === j?.project?.id); // its notices, as the backlog import adds them
     const failed = lost ? 'Lamproom restarted during the clone, so it stopped; the folder may hold a partial clone.' : j?.phase === 'failed' ? j.error : undefined;
     const body = (
       <>
@@ -99,6 +106,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
           </div>
         )}
         {done && <NotCommitted reason={j?.notCommitted} />}
+        {registered && <div className="mb-2.5"><ProjectNotices project={registered} where="wizard" /></div>}
         {done && <div className="mb-2.5"><Analysis projectId={done.id} mode="wizard" /></div>}
         {failed && <Warn>{failed}</Warn>}
         {!done && !failed && (
@@ -147,7 +155,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
         </Button>
       </>
     );
-    return <Frame step={4} sub={0} head={<h2>{done ? `${done.name} is a project` : failed ? `${full} was not cloned` : `Cloning ${full}`}</h2>} body={body} foot={foot} />;
+    return <Frame step={CLONE} sub={0} head={<h2>{done ? `${done.name} is a project` : failed ? `${full} was not cloned` : `Cloning ${full}`}</h2>} body={body} foot={foot} />;
   }
 
   // ── review ──
@@ -160,6 +168,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
         {row('project', `${repo.name} · /p/${slug}`, undefined, 'from the repo')}
         {row('base branch', repo.defaultBranch, undefined, 'follows GitHub')}
         {row('flows', type.flows.join(', '), 0, `${type.name} type`)}
+        {row('tasks', describeChoice(toChoice(st.tasks)), TASKS, undefined, tasksProblem !== '')}
         {row('sandbox', s.trust, 'sandbox', src('trust'))}
         {row('network', 'the AI service; registries after analysis')}
         {row('budget', s.budget, 'budget', src('budget'))}
@@ -252,8 +261,8 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
         </>
       )}
       <span className="flex-1" />
-      {primary('Clone and create project', !destProblem && pr.ok && connected && !start.isPending, () => start.mutate())}
+      {primary('Clone and create project', !destProblem && pr.ok && connected && tasksProblem === '' && !start.isPending, () => start.mutate())}
     </>
   );
-  return <Frame step={4} sub={0} head={<h2>Review and clone</h2>} body={body} foot={foot} />;
+  return <Frame step={CLONE} sub={0} head={<h2>Review and clone</h2>} body={body} foot={foot} />;
 }

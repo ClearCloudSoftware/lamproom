@@ -11,6 +11,7 @@ import type { HarnessStatus } from '../../packages/cli/src/harnesses.ts';
 import type { DoctorReport } from '../../packages/cli/src/doctor.ts';
 import type { SocketState } from '../../packages/cli/src/slack.ts';
 import type { Memory } from '../../packages/cli/src/memory.ts';
+import type { TaskChoice } from '../../packages/cli/src/task-source-rules.ts';
 import type { ProviderModel } from '../../packages/core/src/ports/agent-provider.ts';
 import { ApiError, call } from '../flows/api.ts';
 
@@ -115,6 +116,8 @@ export const startKnowledgeBuild = (id: string) => call<{ run: string }>(`/api/p
 export const memoryQuery = (id: string) => queryOptions({ queryKey: ['memory', id], queryFn: () => call<Memory[]>(`/api/projects/${id}/memory`), refetchInterval: 10_000 });
 export const forgetMemory = (id: string, memoryId: string) => call<{ ok: true }>(`/api/projects/${id}/memory/${encodeURIComponent(memoryId)}`, { method: 'DELETE', body: '{}' });
 export const forgetAllMemory = (id: string) => call<{ ok: true }>(`/api/projects/${id}/memory`, { method: 'DELETE', body: '{}' });
+/** Dismisses one of the project's notices (`ProjectView.notices`). */
+export const dismissNotice = (projectId: string, id: string) => call<{ ok: true }>(`/api/projects/${projectId}/notices/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' });
 /** `purge` deletes its runs and knowledge assets too. */
 export const removeProject = (id: string, purge: boolean) => call<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE', body: JSON.stringify({ purge }) });
 
@@ -184,19 +187,30 @@ export const claudeTokenQuery = queryOptions({ queryKey: ['claude-token'], query
 export const saveClaudeToken = (token: string) => call<KeyView>('/api/claude/token', { method: 'PUT', body: JSON.stringify({ token }) });
 export const removeClaudeToken = () => call<KeyView>('/api/claude/token', { method: 'DELETE', body: '{}' });
 
-/** Whether a Jira credential is configured (used to decide if the "Import from Jira" button is enabled). */
+/** Whether a Jira credential is configured, so Jira can be picked as a task source. */
 export const jiraStatusQuery = queryOptions({ queryKey: ['jira', 'auth-status'], queryFn: () => call<JiraStatus>('/api/jira/auth/status'), refetchInterval: 30_000 });
 
-/** Kick off a Jira import for a project; returns the id so the UI can poll `importQuery`. */
-export const startJiraImport = (projectId: string, jql?: string) => {
-  const params = new URLSearchParams({ project: projectId });
-  if (jql !== undefined && jql.trim() !== '') params.set('jql', jql.trim());
-  return call<{ importId: string; reused: boolean }>(`/api/import/jira?${params.toString()}`, { method: 'POST', body: '{}' });
-};
+/** The connected Jira site's projects; pass `enabled: <Jira is connected>`, as the route answers 400 otherwise. */
+export const jiraProjectsQuery = queryOptions({ queryKey: ['jira', 'projects'], queryFn: () => call<{ projects: { key: string; name: string }[] }>('/api/jira/projects') });
+/** How many issues a JQL query matches; a query Jira can't read is a 400 whose `error` says why. */
+export const jiraCountQuery = (jql: string) => queryOptions({ queryKey: ['jira', 'count', jql], queryFn: () => call<{ count: number }>(`/api/jira/count?jql=${encodeURIComponent(jql)}`), retry: false });
 
-/** Import a markdown backlog (pasted or uploaded text) into a project; returns the id so the UI can poll `importQuery`. */
-export const startMarkdownImport = (projectId: string, content: string) =>
-  call<{ importId: string }>(`/api/import/markdown?${new URLSearchParams({ project: projectId }).toString()}`, { method: 'POST', body: JSON.stringify({ content }) });
+/** A repo's Markdown files on a branch, read through GitHub before any clone. */
+export const repoMarkdownFilesQuery = (repo: string, branch: string) =>
+  queryOptions({
+    queryKey: ['github', 'files', repo, branch],
+    queryFn: () => call<{ files: { path: string; sizeKb: number }[] }>(`/api/github/files?${new URLSearchParams({ repo, branch }).toString()}`),
+    staleTime: 60_000,
+  });
+/** How many tasks a backlog holds, and the first titles: from its text, a file on GitHub (404 when it is not there), or a file in a project's repo. */
+export const previewBacklog = (body: { content: string } | { repo: string; branch: string; path: string } | { projectId: string; path: string }) => call<{ tasks: number; titles: string[] }>('/api/backlog/preview', { method: 'POST', body: JSON.stringify(body) });
+
+/** The Markdown files git tracks in a project's repo, `BACKLOG.md` first. */
+export const projectMarkdownFilesQuery = (projectId: string) =>
+  queryOptions({ queryKey: ['project-files', projectId], queryFn: () => call<{ files: { path: string; sizeKb: number }[] }>(`/api/projects/${projectId}/markdown-files`), staleTime: 60_000 });
+/** Saves the project's task source and starts the import it calls for; `importId` to poll with `importQuery`, `lines` say what happened. */
+export const saveTaskSource = (projectId: string, tasks: TaskChoice) =>
+  call<{ importId?: string; lines: string[] }>(`/api/projects/${projectId}/task-source`, { method: 'PUT', body: JSON.stringify({ tasks }) });
 
 /** One import row, polled every 1.5s while running; the poll stops once state leaves 'running'. */
 export const importQuery = (importId: string) =>

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeGh } from './fake-gh.ts';
-import { ghOwners, ghRepos, ghStatusAsync, ghSwitch, loginOk } from '../src/github.ts';
+import { ghFileText, ghMarkdownFiles, ghOwners, ghRepos, ghStatusAsync, ghSwitch, loginOk } from '../src/github.ts';
 
 const host = (login: string, active: boolean, state = 'success', error = '') =>
   ({ state, ...(error && { error }), active, host: 'github.com', login, tokenSource: 'keyring', gitProtocol: 'https' });
@@ -107,4 +107,30 @@ test('repos: a restricted org says so whatever line gh puts it on', async () => 
   });
   const r = await ghRepos('partner-co', gh);
   assert.deepEqual(r, { ok: false, reason: 'restricted', error: 'see https://docs.github.com/articles/restricting-access' });
+});
+
+test('ghMarkdownFiles lists the markdown blobs, BACKLOG.md first', async () => {
+  const tree = JSON.stringify({ tree: [
+    { path: 'README.md', type: 'blob', size: 2048 }, { path: 'docs', type: 'tree' }, { path: 'docs/roadmap.md', type: 'blob', size: 900 },
+    { path: 'BACKLOG.md', type: 'blob', size: 300 }, { path: 'src/app.py', type: 'blob', size: 10 }, { path: 'notes/Plan.MARKDOWN', type: 'blob', size: 10 },
+  ] });
+  const gh = fakeGh({ 'api repos/clearcloud-labs/ingest-pipeline/git/trees/develop?recursive=1': `echo '${tree}'` });
+  const r = await ghMarkdownFiles('clearcloud-labs/ingest-pipeline', 'develop', gh);
+  assert.deepEqual(r.ok && r.files.map((f) => f.path), ['BACKLOG.md', 'README.md', 'docs/roadmap.md', 'notes/Plan.MARKDOWN']);
+});
+test('ghFileText refuses paths outside the repo and bad branches before calling gh', async () => {
+  for (const path of ['../secrets.md', '/etc/x.md', '~/x.md', 'docs/../../x.md', 'notes.txt']) assert.equal((await ghFileText('a/b', 'main', path, 'false')).ok, false);
+  assert.equal((await ghFileText('a/b', 'main..x', 'BACKLOG.md', 'false')).ok, false);
+  assert.equal((await ghFileText('a b', 'main', 'BACKLOG.md', 'false')).ok, false);
+  assert.equal((await ghMarkdownFiles('a/b', 'ma in', 'false')).ok, false);
+});
+test('ghFileText reads the file, flags a missing one and refuses a file over 256 KB', async () => {
+  const gh = fakeGh({
+    'api -H Accept: application/vnd.github.raw repos/a/b/contents/BACKLOG.md?ref=main': 'echo "- [ ] one"',
+    'api -H Accept: application/vnd.github.raw repos/a/b/contents/gone.md?ref=main': 'echo "gh: Not Found (HTTP 404)" >&2; exit 1',
+    'api -H Accept: application/vnd.github.raw repos/a/b/contents/huge.md?ref=main': 'head -c 300000 /dev/zero | tr "\\0" x',
+  });
+  assert.deepEqual(await ghFileText('a/b', 'main', 'BACKLOG.md', gh), { ok: true, text: '- [ ] one\n' });
+  assert.deepEqual(await ghFileText('a/b', 'main', 'gone.md', gh), { ok: false, error: 'gh: Not Found (HTTP 404)', notFound: true });
+  assert.deepEqual(await ghFileText('a/b', 'main', 'huge.md', gh), { ok: false, error: 'huge.md is larger than 256 KB' });
 });
