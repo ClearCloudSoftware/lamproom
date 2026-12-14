@@ -64,7 +64,8 @@ export type FlowLoadResult = { ok: true; config: FlowConfig } | { ok: false; err
  * `budgetUsd` replaces the recipe's `budget_usd` for this run. `draft`: the run's project is in draft mode, so every AI
  * step runs on OpenCode and `DRAFT_MODEL`.
  */
-export interface RunInputs { folder: string; task: string; budgetUsd?: number; draft?: boolean }
+/** `projectFile`: `.lamproom.yaml`'s text to read in place of the folder's, null for none (`projectSettings`). */
+export interface RunInputs { folder: string; task: string; budgetUsd?: number; draft?: boolean; projectFile?: string | null }
 
 const SHELL_TIMEOUT_MINUTES = 30;
 /** The limit a draft run gives an AI step that sets no `timeout_minutes`: on free models a step still going after this is almost always retrying 429s. */
@@ -264,7 +265,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
           steps[name] = { kind: 'shell', command: '', timeoutMinutes, app: true }; // a recipe alone has no project
           if (!run) warnings.push(`${at}.app: runs the app: in ${PROJECT_FILE} of the folder it runs in; a run where none is set skips it`);
         } else {
-          const project = projectSettings(folder);
+          const project = projectSettings(folder, run.projectFile);
           if (!project.ok) project.errors.forEach((l) => err(4, `${at}.app: ${l}`));
           else if (!project.settings.app) {
             steps[name] = { kind: 'shell', command: `echo ${q(NO_APP)}`, timeoutMinutes };
@@ -281,7 +282,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
         if (!run) warnings.push(`${at}.shell: empty, so it runs the check_command in ${PROJECT_FILE} of the folder it runs in; a run where none is set is refused`);
       }
       else {
-        const project = projectSettings(folder);
+        const project = projectSettings(folder, run.projectFile);
         if (!project.ok) project.errors.forEach((l) => err(4, `${at}.shell: ${l}`));
         else if (!project.settings.checkCommand) err(4, `${at}.shell: empty, so it runs the project's check_command, and ${join(folder, PROJECT_FILE)} sets none`);
         else steps[name] = { kind: 'shell', command: project.settings.checkCommand, timeoutMinutes, fromProject: true };

@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { absolutePath, hostCommand, hostExecHost, posixShell } from '../src/exec/host.ts';
@@ -129,11 +129,23 @@ describe('hostCommand', () => {
   });
 
   test("absolutePath keeps PATH's absolute entries only; with none left there is no PATH, never an empty one (the cwd); Windows is unchanged", () => {
-    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin::/usr/bin:bin:/bin', HOME: '/h' }, 'darwin'), { PATH: '/usr/bin:/bin', HOME: '/h' });
-    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin', HOME: '/h' }, 'linux'), { HOME: '/h' });
-    assert.deepEqual(absolutePath({ HOME: '/h' }, 'linux'), { HOME: '/h' });
+    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin::/usr/bin:bin:/bin', HOME: '/h' }, [], 'darwin'), { PATH: '/usr/bin:/bin', HOME: '/h' });
+    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin', HOME: '/h' }, [], 'linux'), { HOME: '/h' });
+    assert.deepEqual(absolutePath({ HOME: '/h' }, [], 'linux'), { HOME: '/h' });
     const win = { Path: '.;C:\\Windows' };
-    assert.equal(absolutePath(win, 'win32'), win);
+    assert.equal(absolutePath(win, ['C:\\repo'], 'win32'), win);
+  });
+
+  test('absolutePath also drops the absolute entries under a root it is given (direnv\'s PATH_add node_modules/.bin), through a link too', (t) => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-abspath-')));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const repo = join(base, 'repo');
+    mkdirSync(join(repo, 'bin'), { recursive: true });
+    symlinkSync(repo, join(base, 'link'));
+    const PATH = [join(repo, 'node_modules/.bin'), '/usr/bin', join(base, 'link', 'bin'), join(base, 'repo-other'), repo, '/bin'].join(':');
+    assert.deepEqual(absolutePath({ PATH }, [repo], 'darwin'), { PATH: ['/usr/bin', join(base, 'repo-other'), '/bin'].join(':') });
+    // the root reached through the link, and the entry by its real path
+    assert.deepEqual(absolutePath({ PATH: `${join(repo, 'bin')}:/bin` }, [join(base, 'link')], 'linux'), { PATH: '/bin' });
   });
 
   test('a line break in an argument is refused, since cmd would cut the line there', () => {

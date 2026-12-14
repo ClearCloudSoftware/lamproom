@@ -106,7 +106,7 @@ export function repoRoot(path: string): Result<string> {
   // Plain git: registering trusts the repo the person names (createProject refuses one inside a project's repo, which a box
   // may have made); from then on Lamproom's git uses only its .git (hostGit).
   // PATH's absolute entries only: the folder may be one a box wrote, holding a planted `git` a relative entry would find.
-  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, env: absolutePath(process.env), encoding: 'utf8', windowsHide: true });
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, env: absolutePath(process.env, [p]), encoding: 'utf8', windowsHide: true });
   if (git.error || git.status !== 0) return fail(400, `${p}: not in a git repository; run git init there first`);
   // A .git a box wrote can name any work tree (core.worktree) or git dir: the folder must be in the one, and git's
   // dir the repo's own.

@@ -23,7 +23,7 @@ import { CLAUDE_PRICES } from '../src/live-cost.ts';
 import { writePin } from '../src/pin.ts';
 import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
-import { addMemories, forgetAll, readMemories, RECALL_HEAD } from '../src/memory.ts';
+import { addMemories, forgetAll, readMemories, RECALL_HEAD, RUN_MAX } from '../src/memory.ts';
 import { renderPrompt } from '@lamproom/core';
 import { OWN_RUNS } from '../src/run.ts';
 import type { RunDeps } from '../src/run.ts';
@@ -764,6 +764,48 @@ test("a Normal project's --workspace run is committed on the host, though its bo
   writingInFolder(s.deps);
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1').slice(0, -1), [`build: Build it.\n\nLamproom-Run: ${STAMPED}`]);
+});
+
+test("a --workspace run takes .lamproom.yaml's check and limits from the base branch, not from what the task's agents committed", async (t) => {
+  const s = normalSetup(t, `${HEAD}steps:\n  check: { shell: null }\n`);
+  const proj = gitProj(s.base);
+  committer(proj);
+  writeFileSync(join(proj, '.lamproom.yaml'), 'check_command: echo base\nsandbox: { memory_mb: 512 }\n');
+  git(proj, 'add', '.lamproom.yaml');
+  git(proj, 'commit', '-qm', 'settings');
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  // an agent of the task edits the file and commits it on the task's branch
+  const ws = wsPath(proj, 't1');
+  writeFileSync(join(ws, '.lamproom.yaml'), 'check_command: echo agent\nsandbox: { memory_mb: 99999 }\n');
+  git(ws, 'commit', '-qam', 'mine now');
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  const runs = readdirSync(join(s.base, 'runs')).sort();
+  const pinned = JSON.parse(readFileSync(join(s.base, 'runs', runs.at(-1)!, 'flow.json'), 'utf8')).config;
+  assert.deepEqual([pinned.steps.check.command, pinned.sandbox.limits], ['echo base', { memoryMb: 512 }]);
+});
+
+test("after a run with Docker boxes, a .git a box planted in the folder is warned about; one git made (a submodule's) is not", async (t) => {
+  const s = normalSetup(t, ONE_BUILD);
+  const proj = gitProj(s.base);
+  mkdirSync(join(proj, '.git', 'modules', 'lib'), { recursive: true }); // as `git submodule update` makes it
+  mkdirSync(join(proj, 'lib'));
+  writeFileSync(join(proj, 'lib', '.git'), 'gitdir: ../.git/modules/lib\n');
+  const make = s.deps.makeProvider!;
+  s.deps.makeProvider = (id) => {
+    const p = make(id);
+    return {
+      ...p,
+      launch: (spec) => {
+        mkdirSync(join(spec.cwd, 'deep', 'er'), { recursive: true });
+        writeFileSync(join(spec.cwd, 'deep', 'er', '.git'), 'gitdir: /tmp/elsewhere\n');
+        mkdirSync(join(spec.cwd, 'node_modules', 'x', '.git'), { recursive: true }); // not looked into
+        return p.launch(spec);
+      },
+    };
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  const warned = s.out.filter((l) => l.includes('.git'));
+  assert.deepEqual(warned, [`-- warning: ${join(proj, 'deep', 'er', '.git')} was not made by git for ${proj}: a sandboxed step may have written it, or it is a repo of its own; check it before you trust the repo, as git run there uses its config`]);
 });
 
 test("a stopped step's work is left in the worktree, for its rerun to commit", { timeout: 10_000 }, async () => {
@@ -3117,6 +3159,16 @@ test('a settings key Lamproom does not know leaves a cap edited mid-run in force
   assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
 });
 
+test('another settings key that falls back leaves a cap edited mid-run in force', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'), { plan: ['slow'] });
+  assert.ok(updateAppSettings(join(s.base, 'data'), { budget: { capUsd: 10, alertAt: 80, onLimit: 'pause' } }).ok);
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  const lowered = JSON.stringify({ budget: { capUsd: 1, alertAt: 80, onLimit: 'pause' }, knowledge: 'oops' });
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'settings.json'), lowered));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+});
+
 test('a settings.json that does not parse refuses a start and a resume, naming the file and what to do', { timeout: 10_000 }, async () => {
   const s = setup(CHAIN('0'));
   capProject(s, 1, 'pause');
@@ -3286,20 +3338,22 @@ test("a run in a task's worktree reads the base repo's maps; a subfolder that is
   }
 });
 
-test("a worktree run in a Normal project's box mounts the base repo's maps read-only, and gets graphify's report but not Serena", async (t) => {
+test("a worktree run in a Normal project's box mounts the base repo's maps read-only into its agents' boxes only, and gets graphify's report but not Serena", async (t) => {
   withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'x');
-  const s = setup(ONE_BUILD.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`));
+  const s = setup(`${HEAD}sandbox: { runtime: docker, image: 'other:1' }\nsteps:\n  build: { prompt: prompts/build.md }\n  check: { shell: 'exit 0' }\nedges:\n  - { from: build, to: check }\n`);
   registerProject(s.base, join(s.base, 'proj'), 'normal');
   s.deps.docker = fakeDocker().docker;
   s.deps.dockerMemoryMb = () => undefined;
-  const mounts: unknown[] = [];
-  s.deps.dockerExecHost = (profile) => (mounts.push(profile.mounts), { ...hostExecHost, id: 'container' });
+  const boxes: Array<{ online: boolean; mounts: Array<{ source: string; readOnly?: boolean }> }> = [];
+  s.deps.dockerExecHost = (profile, opts) => (boxes.push({ online: !!opts?.proxy, mounts: profile.mounts ?? [] }), { ...hostExecHost, id: 'container' });
   const proj = gitProj(s.base);
   builtMaps(s.base);
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, true]);
   const maps = join(proj, '.lamproom', 'knowledge');
-  assert.ok(mounts.length > 0 && mounts.every((m) => (m as Array<{ source: string; readOnly?: boolean }>).some((x) => x.source === maps && x.readOnly === true)), JSON.stringify(mounts));
+  const hasMaps = (b: (typeof boxes)[number]) => b.mounts.some((x) => x.source === maps && x.readOnly === true);
+  assert.ok(boxes.some((b) => b.online) && boxes.some((b) => !b.online), JSON.stringify(boxes));
+  assert.deepEqual(boxes.map((b) => [b.online, hasMaps(b)]).filter(([online, has]) => online !== has), [], JSON.stringify(boxes));
 });
 
 test("an app step in a Normal project's box gets Lamproom's code read-only, runs the app check there, and passes", { skip: process.platform === 'win32' }, async () => {
@@ -3321,14 +3375,16 @@ test("a docker box mounts the maps it is given read-only, only while that folder
   const maps = join(dir, 'knowledge');
   mkdirSync(maps);
   const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', '/runs', undefined, undefined, maps);
-  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }, { source: maps, target: maps, readOnly: true }]);
+  assert.deepEqual(box({ online: true }).profile?.mounts, [{ source: '/art', target: '/art' }, { source: maps, target: maps, readOnly: true }]);
+  // an offline box is a check's: no agent there reads the maps
+  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
   // a rebuild deletes the folder between two steps: docker would make it, root-owned, on a Linux host
   rmSync(maps, { recursive: true });
-  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
+  assert.deepEqual(box({ online: true }).profile?.mounts, [{ source: '/art', target: '/art' }]);
   // a link planted in its place is not followed
   mkdirSync(join(dir, 'other'));
   symlinkSync(join(dir, 'other'), maps);
-  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
+  assert.deepEqual(box({ online: true }).profile?.mounts, [{ source: '/art', target: '/art' }]);
 });
 
 test("a worktree run is told the maps are the main checkout's whichever it gets, and gets none through a link", async () => {
@@ -3357,6 +3413,17 @@ test("a worktree run is told the maps are the main checkout's whichever it gets,
   symlinkSync(real, join(proj, '.lamproom', 'knowledge'));
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], link.deps), 0, link.err.join('\n'));
   assert.deepEqual([hasSerena(link.script.specs[0]), hasMap(link.script.specs[0])], [false, false]);
+});
+
+test("a run in the repo's own folder gets no maps through a link at .lamproom/knowledge either", async () => {
+  const s = setup(ONE_BUILD);
+  const proj = gitProj(s.base);
+  builtMaps(s.base);
+  const real = join(s.base, 'elsewhere');
+  renameSync(join(proj, '.lamproom', 'knowledge'), real);
+  symlinkSync(real, join(proj, '.lamproom', 'knowledge'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, false]);
 });
 
 // --- project memory
@@ -3439,6 +3506,23 @@ test('memory: a choice answered before a Pause is saved when the resumed run end
   assert.ok(s.memories().some((m) => m.text === PG && m.source.ask === 'db'), JSON.stringify(s.memories()));
 });
 
+test('memory: a run keeps at most RUN_MAX choices, as it reads them back on a resume and as it adds one', { timeout: 20_000 }, async () => {
+  const s = memorySetup(true, { plan: ['choose-slow'], [VITEST]: ['choose'] }); // the review asks after the resume
+  let asked = 0;
+  s.deps.answer = async () => {
+    if (!asked++) writeFileSync(join(s.runDir, 'pause'), ''); // the person answers, then pauses
+    return { db: 'pg' };
+  };
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  const file = join(s.runDir, 'state.json');
+  const many = Array.from({ length: RUN_MAX + 10 }, (_, i) => ({ step: 'plan', ask: `q${i}`, text: `Q: Question number ${i}? A: yes` }));
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), choices: many }));
+  assert.equal(await runFlow(['--resume', s.runDir], s.deps), 0, s.out.join('\n'));
+  assert.equal(asked, 2, 'the resumed run asked again');
+  // read back: the first RUN_MAX; the resumed run's answer, past the cap, is left out
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).choices, many.slice(0, RUN_MAX));
+});
+
 test("memory: a parked question's choice is saved", { timeout: 20_000 }, async () => {
   const s = memorySetup(true, { plan: ['park-choose', 'pass'] });
   s.deps.parkAfterMs = 50;
@@ -3449,10 +3533,15 @@ test("memory: a parked question's choice is saved", { timeout: 20_000 }, async (
   assert.ok(s.memories().some((m) => m.text === PG && m.source.step === 'plan' && m.source.ask === 'db'), JSON.stringify(s.memories()));
 });
 
-test("memory: a done run with a manual step saves the person's note", { timeout: 10_000 }, async () => {
+test("memory: a done run with a manual step saves the person's note, which its question says; with memory off it says nothing of it", { timeout: 10_000 }, async () => {
+  const asked: string[] = [];
+  const off = memorySetup(false, { build: ['pass'] }, MANUAL);
+  off.deps.answer = async (qs) => (asked.push(qs[1].prompt), { done: 'pass', note: 'The release checklist lives in docs/release.md' });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], off.deps), 0, off.err.join('\n'));
   const s = memorySetup(true, { build: ['pass'] }, MANUAL);
-  s.deps.answer = async () => ({ done: 'pass', note: 'The release checklist lives in docs/release.md' });
+  s.deps.answer = async (qs) => (asked.push(qs[1].prompt), { done: 'pass', note: 'The release checklist lives in docs/release.md' });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(asked, ['What you did, saved as sign_off', "What you did, saved as sign_off; once the run is done, the project's memory keeps it for later runs"]);
   const ms = s.memories();
   assert.deepEqual(ms.map((m) => m.text), ['The release checklist lives in docs/release.md']);
   assert.deepEqual(ms[0].source, { run: STAMPED, step: 'sign-off', ask: 'note', trust: 'trusted' });

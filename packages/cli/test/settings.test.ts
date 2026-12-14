@@ -99,6 +99,21 @@ test('an internal step this version does not know is ignored, and a bad one fall
   assert.match(appSettingsProblem(data)!, /internal\.repo-analyst/);
 });
 
+test('agents or internal that is no object, or an entry that is none, falls back to the defaults and is named', () => {
+  const data = temp();
+  const file = join(data, 'settings.json');
+  writeFileSync(file, JSON.stringify({ agents: 'oops', internal: [1] }));
+  assert.deepEqual([readAppSettings(data).agents, readAppSettings(data).internal], [APP_DEFAULTS.agents, APP_DEFAULTS.internal]);
+  assert.match(appSettingsFallback(data)!, /agents: must be an object; internal: must be an object; Lamproom uses the default for each$/);
+  writeFileSync(file, JSON.stringify({ agents: { 'claude-code': 5, opencode: { path: '/bin/opencode' } } }));
+  assert.deepEqual(readAppSettings(data).agents, { 'claude-code': APP_DEFAULTS.agents['claude-code'], opencode: { path: '/bin/opencode' } });
+  assert.match(appSettingsFallback(data)!, /agents\.claude-code: /);
+  // a file from before model classes still upgrades unsaid: an agent's model goes, its path stays
+  writeFileSync(file, JSON.stringify({ agents: { 'claude-code': { path: '/bin/claude', model: 'opus' }, opencode: { model: 'x' } } }));
+  assert.deepEqual(readAppSettings(data).agents, { 'claude-code': { path: '/bin/claude' }, opencode: APP_DEFAULTS.agents.opencode });
+  assert.equal(appSettingsFallback(data), undefined);
+});
+
 test('precedence: app, then the type, then the project; each value says where it came from', () => {
   const app = { ...APP_DEFAULTS, draft: true };
   const r = resolveSettings(app, 'software', { budget: { capUsd: 150, alertAt: 80, onLimit: 'pause' } });

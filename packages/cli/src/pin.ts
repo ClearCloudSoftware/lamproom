@@ -1,10 +1,12 @@
 /**
  * A run's `flow.json` is signed as it is written, so `--resume` can tell it from one an agent or another process
- * wrote since: the signature is an HMAC of the text under `<data>/run-key`, a folder no box sees.
+ * wrote since: the signature is an HMAC of the run folder's name and the text under `<data>/run-key`, a folder no box
+ * sees. With the name in it, a signed pair copied in from another run is not this run's.
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { startOf } from './budget.ts';
 
 /** How long a refused rename waits before each try again: a virus scan or an indexer lets go within a second. */
 const RETRY_MS = [20, 50, 100, 200, 400];
@@ -66,18 +68,27 @@ function runKey(dataDir: string): string {
   return key;
 }
 
-const sign = (dataDir: string, text: string) => createHmac('sha256', runKey(dataDir)).update(text).digest('hex');
+const hmac = (dataDir: string, ...parts: string[]) => parts.reduce((h, p) => h.update(p), createHmac('sha256', runKey(dataDir))).digest('hex');
+const sign = (dataDir: string, runDir: string, text: string) => hmac(dataDir, basename(runDir), '\0', text);
 
 /** Writes the run's `flow.json`, then `flow.json.sig`, each whole. Signs first, so a key that fails leaves the old pair. */
 export function writePin(dataDir: string, runDir: string, text: string): void {
-  const sig = sign(dataDir, text);
+  const sig = sign(dataDir, runDir, text);
   // ponytail: a crash between the two renames still leaves a pair that does not match, which --resume refuses; keep
   // both in one file if that is ever seen.
   publish(join(runDir, 'flow.json'), text, true);
   publish(join(runDir, 'flow.json.sig'), sig, true);
 }
 
-/** Whether `text` is what `writePin` last signed here. A missing or unreadable signature is no. */
+/** Runs started before this day signed their pin's text alone; `pinIntact` takes that form from them only. */
+const NAMED_SINCE = new Date(2026, 11, 14).getTime();
+
+/**
+ * Whether `text` is what `writePin` last signed here. A missing or unreadable signature is no. A pin signed before the
+ * run's name was (the text alone) still is, for a run whose name says it started before 2026-12-14, so a run paused
+ * then resumes; its resume signs it again, with the name. A run started since never has one.
+ */
+// ponytail: an old pair copied into another run folder from before that day still passes; drop the old form once none is left paused.
 export function pinIntact(dataDir: string, runDir: string, text: string): boolean {
   let given: Buffer;
   try {
@@ -85,6 +96,6 @@ export function pinIntact(dataDir: string, runDir: string, text: string): boolea
   } catch {
     return false;
   }
-  const want = Buffer.from(sign(dataDir, text));
-  return given.length === want.length && timingSafeEqual(given, want);
+  const forms = [sign(dataDir, runDir, text), ...(startOf(basename(runDir)) < NAMED_SINCE ? [hmac(dataDir, text)] : [])];
+  return forms.some((s) => given.length === s.length && timingSafeEqual(given, Buffer.from(s)));
 }

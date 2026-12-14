@@ -4,7 +4,8 @@
  */
 import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { hostGit } from '@lamproom/adapters';
 import { type Document, isMap, isScalar, parseDocument, YAMLMap } from 'yaml';
 import { z } from 'zod';
 import { isFile, issueLines, readYaml } from './config.ts';
@@ -39,10 +40,14 @@ const Schema = z
   })
   .strict();
 
-/** The folder's settings; none when it has no `.lamproom.yaml`, or one with nothing in it (empty, only comments, or only `---`, `null` or `~`). */
-export function projectSettings(folder: string): { ok: true; settings: ProjectSettings } | { ok: false; errors: string[] } {
-  if (!isFile(join(folder, PROJECT_FILE))) return { ok: true, settings: { limits: {} } };
-  const text = readFileSync(join(folder, PROJECT_FILE), 'utf8');
+/**
+ * The folder's settings; none when it has no `.lamproom.yaml`, or one with nothing in it (empty, only comments, or only
+ * `---`, `null` or `~`). `file`: the file's text to read in place of the folder's, null for none (a task workspace's run
+ * takes it from the base branch, `baseProjectFile`).
+ */
+export function projectSettings(folder: string, file?: string | null): { ok: true; settings: ProjectSettings } | { ok: false; errors: string[] } {
+  if (file === null || (file === undefined && !isFile(join(folder, PROJECT_FILE)))) return { ok: true, settings: { limits: {} } };
+  const text = file ?? readFileSync(join(folder, PROJECT_FILE), 'utf8');
   const doc = parseDocument(text);
   if (!doc.errors.length && (doc.contents === null || (isScalar(doc.contents) && doc.contents.value === null))) return { ok: true, settings: { limits: {} } }; // removing the only key leaves this
   const read = readYaml(PROJECT_FILE, folder, text);
@@ -54,9 +59,28 @@ export function projectSettings(folder: string): { ok: true; settings: ProjectSe
   return { ok: true, settings: { limits, ...(r.data.check_command && { checkCommand: r.data.check_command }), ...(r.data.app && { app: r.data.app }) } };
 }
 
-/** The folder's limits; none when it has no `.lamproom.yaml`. */
-export function projectLimits(folder: string): { ok: true; limits: Limits } | { ok: false; errors: string[] } {
-  const r = projectSettings(folder);
+/**
+ * `.lamproom.yaml` at `sub` (a folder relative to the repo's top, '' for the top) as committed on `branch` of the repo at
+ * `root`, HEAD when null: its text, or null when that commit has none. A task workspace's run reads this, not its
+ * worktree's copy, which the task's agents may have edited and committed.
+ */
+export function baseProjectFile(root: string, branch: string | null, sub: string): { file: string | null } | { error: string } {
+  const commit = hostGit(root, root, ['rev-parse', '--verify', '--quiet', `${branch ? `refs/heads/${branch}` : 'HEAD'}^{commit}`]);
+  if ('refused' in commit) return { error: commit.refused };
+  if (commit.status !== 0) return { error: `${PROJECT_FILE} is read from the base branch ${branch ?? 'HEAD'}, which is not a commit in ${root}` };
+  const at = `${commit.stdout.trim()}:${[...sub.split(sep).filter(Boolean), PROJECT_FILE].join('/')}`;
+  const type = hostGit(root, root, ['cat-file', '-t', at]);
+  if ('refused' in type) return { error: type.refused };
+  if (type.status !== 0) return { file: null };
+  if (type.stdout.trim() !== 'blob') return { error: `${at}: not a file` };
+  const blob = hostGit(root, root, ['cat-file', 'blob', at]);
+  if ('refused' in blob) return { error: blob.refused };
+  return blob.status === 0 ? { file: blob.stdout } : { error: `${at}: git could not read it: ${blob.stderr.trim()}` };
+}
+
+/** The folder's limits; none when it has no `.lamproom.yaml`. `file` as in `projectSettings`. */
+export function projectLimits(folder: string, file?: string | null): { ok: true; limits: Limits } | { ok: false; errors: string[] } {
+  const r = projectSettings(folder, file);
   return r.ok ? { ok: true, limits: r.settings.limits } : r;
 }
 

@@ -95,8 +95,10 @@ export interface ExecContext {
   temps?: Set<string>;
   /** The choices a person made, and a manual step's note: Lamproom's own record of them, which memory is written from. Absent: none kept. */
   keep?(choices: Choice[]): void;
-  /** The project's recalled memory for an attempt of `step` (prompt part 7), from its task and prompt; absent when memory is off. */
+  /** The project's recalled memory for an attempt of `step` (prompt part 7), from its task and prompt; undefined when memory is off. */
   recall?(step: string, query: string): string | undefined;
+  /** Whether the project's memory is on now, so a done run saves its notes. Absent: it is not. */
+  remembers?(): boolean;
   /** OpenCode config a step's model needs beyond the step's own (`models.ts`), for where the step runs and its proxy's routes; absent: none. */
   opencodeConfig?(model: string, hostName?: string, routes?: Readonly<Record<string, string>>): Record<string, unknown> | undefined;
 }
@@ -327,7 +329,13 @@ export function execManual(step: ManualStep, run: RunCommand, produces: string[]
       ...(help && { help }),
       options: [{ value: 'pass', label: 'Done' }, { value: 'fail', label: 'Not done' }],
     },
-    { id: 'note', kind: 'text', prompt: produces[0] ? `What you did, saved as ${produces[0]}` : 'Note for the next step (optional)', required: produces.length > 0 },
+    {
+      id: 'note',
+      kind: 'text',
+      // a done run saves the note to memory (`runNotes`) while the project's memory is on
+      prompt: (produces[0] ? `What you did, saved as ${produces[0]}` : 'Note for the next step (optional)') + (ctx.remembers?.() ? "; once the run is done, the project's memory keeps it for later runs" : ''),
+      required: produces.length > 0,
+    },
   ];
   const asking = new AbortController();
   let settle!: (end: RunEnd) => void;

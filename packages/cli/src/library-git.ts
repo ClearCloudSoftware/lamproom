@@ -22,7 +22,7 @@ export function gitUrlProblem(url: string): string | undefined {
 // ssh asks on /dev/tty for a passphrase or an unknown host, which GIT_TERMINAL_PROMPT=0 does not stop: BatchMode makes it fail, a blank askpass keeps a GUI prompt from opening, GCM_INTERACTIVE=never stops Git Credential Manager's own window, and skipping the LFS smudge keeps git-lfs, which git still starts, from fetching what an untrusted repo's pointers name.
 // PATH's absolute entries only: `rev-parse` runs in the fresh clone, and git starts a filter (git-lfs) from its work tree, so a
 // relative entry would find a `git` or a filter program the plugin repo ships, before anyone trusts it.
-const env = () => absolutePath({
+const env = (root?: string) => absolutePath({
   ...process.env,
   GIT_TERMINAL_PROMPT: '0',
   GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || 'ssh'} -o BatchMode=yes`,
@@ -30,12 +30,12 @@ const env = () => absolutePath({
   SSH_ASKPASS: '',
   GCM_INTERACTIVE: 'never',
   GIT_LFS_SKIP_SMUDGE: '1',
-});
+}, root ? [root] : []);
 
-/** git with `args`, ending after `seconds`; on failure an Error whose message is git's reason. */
-async function git(args: string[], seconds: number, cwd?: string): Promise<string> {
+/** git with `args`, ending after `seconds`; on failure an Error whose message is git's reason. `root`: the clone's folder, kept off PATH. */
+async function git(args: string[], seconds: number, cwd?: string, root = cwd): Promise<string> {
   try {
-    const { stdout } = await run('git', [...SAFE, ...args], { cwd, env: env(), timeout: seconds * 1000 });
+    const { stdout } = await run('git', [...SAFE, ...args], { cwd, env: env(root), timeout: seconds * 1000 });
     return stdout;
   } catch (e) {
     const err = e as { killed?: boolean; stderr?: string; message: string };
@@ -54,7 +54,7 @@ export async function cloneAt(url: string, dir: string): Promise<string> {
   if (existsSync(dir)) throw new Error(`${dir} already exists`);
   mkdirSync(dirname(dir), { recursive: true });
   try {
-    await git(['clone', '--quiet', '--depth', '1', '--no-tags', '--', url, dir], 120);
+    await git(['clone', '--quiet', '--depth', '1', '--no-tags', '--', url, dir], 120, undefined, dir);
     const commit = (await git(['rev-parse', 'HEAD'], 10, dir)).trim();
     rmSync(join(dir, '.git'), { recursive: true, force: true });
     return commit;

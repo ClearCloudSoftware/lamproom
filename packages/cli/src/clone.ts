@@ -104,7 +104,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
   const child = spawn(gh, ['repo', 'clone', input.repo, folder, '--', '--progress'], {
     detached,
     windowsHide: true,
-    env: absolutePath({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
+    env: absolutePath({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }, [folder]),
   });
   if (detached) endWithProcess(child); // the server's end ends the clone's group too
   const end = (patch: Partial<CloneJob>) => Object.assign(job, patch, { finishedAt: Date.now() });

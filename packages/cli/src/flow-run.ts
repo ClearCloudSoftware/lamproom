@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
-import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
+import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, plantedGits, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
 import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapters';
 import { advance, entries, GIT, INFRA_RETRIES, isEgressHost, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand, RunEnd } from '@lamproom/core';
@@ -20,7 +20,7 @@ import { agentNeeds, DIRECT_MODEL, inside, loadFlow, NEEDS, toMermaid } from './
 import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
-import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
+import { baseProjectFile, dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
@@ -42,7 +42,7 @@ import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
 import { commitStep, snapshot } from './workspace-git.ts';
 import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, SERENA_PROJECT, serenaTool } from './knowledge.ts';
-import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
+import { knowledgeView, lamproomTracked, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, OWN_RUNS, stamp } from './run.ts';
 import type { RunDeps } from './run.ts';
 import { pinIntact, publish, replaceFile, writePin } from './pin.ts';
@@ -197,6 +197,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     capped = c;
   }
   // A workspace is made only for a flow that loads, then the flow is loaded again to work in it.
+  let projectFile: string | null | undefined;
   if (loaded.ok && v.workspace !== undefined) {
     const ws = await openWorkspace(loaded.config.folder, v.workspace, dataDir, (path) => print(`-- making the workspace ${path}`), v.from);
     if ('error' in ws) {
@@ -204,7 +205,14 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
     print(`-- workspace ${ws.path} on branch ${ws.branch}${ws.reused ? `, picked up again${v.from === undefined ? '' : ' (--from ignored: the workspace exists)'}` : `, new${v.from === undefined ? '' : `, building on lr/task-${v.from}`}`}`);
-    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }) }, recipe, models);
+    // The check and the limits as the base branch has them: the task's agents may have edited the worktree's copy.
+    const base = baseProjectFile(isolated!.repoPath, findProject(dataDir, loaded.config.folder)!.baseBranch, relative(ws.path, ws.folder));
+    if ('error' in base) {
+      printErr(`${yaml}: --workspace: ${base.error}`);
+      return 2;
+    }
+    projectFile = base.file;
+    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }), projectFile }, recipe, models);
   }
   if (!loaded.ok) {
     loaded.errors.forEach((l) => printErr(l));
@@ -227,7 +235,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   config.isolation = isolated!.isolation;
   let limitsLine: string | undefined;
   if (config.sandbox) {
-    const project = projectLimits(config.folder);
+    const project = projectLimits(config.folder, projectFile);
     if (!project.ok) {
       project.errors.forEach((l) => printErr(l));
       return 2;
@@ -495,11 +503,9 @@ function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { ser
   const tier = iso.isolation.tier;
   const worktree = inWorktree(iso.repoPath, config.folder);
   if ((config.folder !== iso.repoPath && !worktree) || tier === 'opensandbox' || !iso.knowledge.built) return {};
-  // a worktree run reads the base's maps folder: a link planted there by a run is never followed
-  if (worktree && !realDir(join(iso.repoPath, KNOWLEDGE_DIR))) return {};
-  const tracked = hostGit(iso.repoPath, iso.repoPath, ['ls-files', '--', '.lamproom']);
-  // Not a git repo: nothing can be tracked. A git Lamproom refuses to run in, or that fails: nothing is trusted.
-  if ('refused' in tracked ? existsSync(join(iso.repoPath, '.git')) : tracked.status !== 0 || tracked.stdout.trim()) return {};
+  // the maps folder as the build made it: a link planted there by a run is never followed, in a worktree run or the repo's own
+  if (!realDir(join(iso.repoPath, KNOWLEDGE_DIR))) return {};
+  if (lamproomTracked(iso.repoPath)) return {};
   const where = tier === 'host' ? 'host' : 'box';
   const yml = join(iso.repoPath, SERENA_PROJECT);
   // lr-serena exists only in Lamproom's own image; a box from another image gets the report alone
@@ -593,7 +599,7 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
   };
   let last: Budget | undefined;
   const budget = () => {
-    if (last && appSettingsFallback(dataDir)) return last;
+    if (last && appSettingsFallback(dataDir, 'budget')) return last;
     const p = known().find((x) => x.id === project.id) ?? project;
     return (last = resolveSettings(readAppSettings(dataDir), p.type, p.overrides).budget.value);
   };
@@ -993,9 +999,10 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     capped.lines.forEach((l) => print(l));
     proxyLines.forEach((l) => print(l));
     const runs = given.maxRuns ?? pinned.maxRuns ?? Infinity;
-    // A new budget goes into the pin, for the next resume.
+    // A new budget goes into the pin, for the next resume; signed again either way, so a pin from before the run's name
+    // was signed has it from now on.
     const pin = given.budget === undefined ? text! : JSON.stringify({ ...pinned, config }, null, 2) + '\n';
-    if (pin !== text) writePin(dataDir, runDir, pin);
+    writePin(dataDir, runDir, pin);
     // The maps a worktree's box reads are the base repo's, as they are now: the pin holds the agents' line, not the mount.
     const mapsDir = config.sandbox?.runtime === 'docker' ? knowledgeFor(now, config, dataDir).mount : undefined;
     return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, choices: ChoicesSchema.parse((parsed as { choices?: unknown }).choices), maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(mapsDir && { mapsDir }), ...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }), ...(meter && { meter }) }, deps);
@@ -1047,8 +1054,8 @@ const BOX_SECONDS = 86_400;
  * Each step's box: the folder (its cwd) and the artifacts read-write, `mounts` read-only; only agents go online.
  * The git dir of the project's repo at `repoPath` (its worktrees' too) is mounted read-only over the folder:
  * Lamproom's own git calls on this machine use only it (`hostGit`), and would run a `core.fsmonitor` a box
- * wrote there. Flows commit on the host (workspace-git.ts), never in a box. `maps`: a task worktree's run also reads the
- * base repo's maps folder, read-only (the worktree is a folder of its own, outside it).
+ * wrote there. Flows commit on the host (workspace-git.ts), never in a box. `maps`: a task worktree's agents also read the
+ * base repo's maps folder, read-only (the worktree is a folder of its own, outside it); a check's offline box gets none.
  * Lamproom's data folder (`dataDir`) and the runs folder (`runsDir`) are hidden from every box, wherever the cwd or a mount
  * brings them in (a project on Lamproom's own repo holds both): the data folder holds the API key and `secrets.json`, the
  * runs folder every run's logs, questions and answers, and a paused run's `flow.json`. A box needs nothing from either.
@@ -1066,7 +1073,7 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       image: sb.image,
       egressAllow: online && proxy ? sb.egress : [],
       ...(sb.limits && { limits: sb.limits }),
-      mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : []), ...(maps && realDir(maps) ? [maps] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
+      mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : []), ...(maps && online && realDir(maps) ? [maps] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
       env: online ? sb.env.filter((k) => !proxy || !Object.hasOwn(CREDENTIALS, k)) : [], // names: the exec host reads the values, so the step log holds none
@@ -1274,6 +1281,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const ctx: ExecContext = {
     keep,
     recall: recallFor,
+    remembers: () => memoryOf() !== undefined,
     artifactsDir: d.artifactsDir,
     logDir: d.runDir,
     show,
@@ -1784,6 +1792,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   } catch (e) {
     print(`-- warning: the artifacts were not kept in the run folder: ${why(e)}`);
   }
+  // A Docker box wrote the folder on this machine: a .git it left there would run its config for the next git anyone runs in it.
+  if (config.sandbox?.runtime === 'docker') plantedGits(d.repoPath, config.folder).forEach((l) => print(`-- warning: ${printableLine(l)}`));
   // Only a run that ended done commits, on the host: from its declared artifacts and the answers it collected.
   if (status === 'done') {
     try {

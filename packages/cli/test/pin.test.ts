@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,34 @@ test('a pin is intact until its text or its signature changes', () => {
   assert.equal(pinIntact(data, run, 'texts'), false);
   writeFileSync(join(run, 'flow.json.sig'), 'x'.repeat(64));
   assert.equal(pinIntact(data, run, 'text'), false);
+});
+
+test("a pin is signed with its run's name: the pair copied into another run's folder is not intact there", () => {
+  const { data, run } = dirs();
+  writePin(data, run, 'text');
+  const other = join(run, '..', 'other');
+  mkdirSync(other);
+  for (const f of ['flow.json', 'flow.json.sig']) writeFileSync(join(other, f), readFileSync(join(run, f)));
+  assert.equal(pinIntact(data, other, 'text'), false);
+  assert.equal(pinIntact(data, run, 'text'), true);
+});
+
+test('a pin signed before the name was (its text alone) is still intact for a run started before 2026-12-14, so it resumes', () => {
+  const { data, run } = dirs();
+  writePin(data, run, 'x'); // makes the key
+  const key = readFileSync(join(data, 'run-key'), 'utf8').trim();
+  const sig = createHmac('sha256', key).update('text').digest('hex');
+  const at = (name: string) => {
+    const dir = join(run, '..', name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'flow.json.sig'), sig);
+    return dir;
+  };
+  const old = at('2026-12-13T23-59-59-0001');
+  assert.equal(pinIntact(data, old, 'text'), true);
+  assert.equal(pinIntact(data, old, 'texts'), false);
+  assert.equal(pinIntact(data, at('2026-12-14T00-00-00-0001'), 'text'), false); // started since: the old form expired
+  assert.equal(pinIntact(data, at('not-a-run-name'), 'text'), false);
 });
 
 test('a malformed run key is an error that says what to do, and is never replaced', () => {
