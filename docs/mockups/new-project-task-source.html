@@ -157,6 +157,12 @@ input[aria-invalid="true"]{border-color:var(--fail)}
 .jps{border:1px solid var(--line-2);background:var(--surface)}
 .jp{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:10px;align-items:baseline;width:100%;padding:5px 10px;border-bottom:1px solid var(--line);font-size:12px}
 .jp:last-child{border-bottom:0}
+.mdfiles{max-height:168px;overflow:auto}
+.mdfiles .jp{grid-template-columns:minmax(0,1fr) 84px 64px}
+.mdfiles .jp b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mdfiles .jp .dir{color:var(--ink-3);font-family:var(--mono)}
+.mdfiles .jp[aria-checked="true"] .dir{color:var(--done)}
+.mdfiles .jp small:last-child{text-align:right}
 .jp b{font-weight:600}
 .jp span{font-family:var(--sans);color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jp em{font-style:normal;color:var(--run);font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-left:6px}
@@ -342,7 +348,8 @@ const FLOWS = { delivery: { steps: 5, check: true }, 'review-loop': { steps: 2, 
  */
 const REPOS = [
   { owner: 'lamproom', name: 'api', text: 'REST handlers and the board projection', lang: 'TypeScript', pushed: '2 h ago', branch: 'main', branches: ['main', 'develop', 'release/2.4'], mb: 48, objects: 18342, priv: true,
-    files: ['package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'BACKLOG.md', '.github/workflows/ci.yml'], scripts: ['build', 'lint', 'typecheck', 'test'], ci: ['pnpm lint', 'pnpm test'] },
+    files: ['package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'BACKLOG.md', '.github/workflows/ci.yml'],
+    docs: [['BACKLOG.md', 24, '2 h ago'], ['README.md', 0, '1 w ago'], ['docs/endpoints.md', 0, '5 d ago']], scripts: ['build', 'lint', 'typecheck', 'test'], ci: ['pnpm lint', 'pnpm test'] },
   { owner: 'lamproom', name: 'runner', text: 'Runs one flow step in its sandbox', lang: 'TypeScript', pushed: 'yesterday', branch: 'main', branches: ['main', 'docker-limits'], mb: 31, objects: 9021, priv: true,
     files: ['package.json', 'pnpm-lock.yaml', 'Dockerfile'], scripts: ['lint', 'test'] },
   { owner: 'lamproom', name: 'core', text: 'Engine, flow graph, guards', lang: 'TypeScript', pushed: '5 h ago', branch: 'main', branches: ['main'], mb: 12, objects: 4410, priv: true, taken: 'Core', files: [] },
@@ -358,7 +365,8 @@ const REPOS = [
     files: ['Cargo.toml', 'Cargo.lock'] },
   { owner: 'alex', name: 'dotfiles', text: 'zsh, tmux, nvim', lang: 'Shell', pushed: '2 mo ago', branch: 'main', branches: ['main'], mb: 1, objects: 380, priv: false, files: ['install.sh', 'zshrc'] },
   { owner: 'clearcloud-labs', name: 'ingest-pipeline', text: 'Nightly import of partner feeds', lang: 'Python', pushed: '9 d ago', branch: 'develop', branches: ['develop', 'main'], mb: 64, objects: 12890, priv: true,
-    files: ['pyproject.toml', 'uv.lock', 'ruff.toml', '.github/workflows/ci.yml'], ci: ['uv run ruff check', 'uv run pytest -q'] },
+    files: ['pyproject.toml', 'uv.lock', 'ruff.toml', '.github/workflows/ci.yml'],
+    docs: [['planning/q1-backlog.md', 31, '9 d ago'], ['docs/roadmap.md', 17, '3 w ago'], ['docs/partner-feeds.md', 0, '2 mo ago'], ['README.md', 0, '9 d ago'], ['CHANGELOG.md', 6, '9 d ago']], ci: ['uv run ruff check', 'uv run pytest -q'] },
   { owner: 'clearcloud-labs', name: 'partner-sdk', text: 'Python client for the partner API', lang: 'Python', pushed: '3 w ago', branch: 'main', branches: ['main', 'v2'], mb: 6, objects: 1450, priv: false,
     files: ['pyproject.toml', 'poetry.lock'] },
   { owner: 'clearcloud-labs', name: 'ops-runbooks', text: 'On-call runbooks', lang: 'Markdown', pushed: '1 mo ago', branch: 'main', branches: ['main'], mb: 3, objects: 900, priv: true, files: ['README.md'] },
@@ -442,7 +450,13 @@ const jiraProject = () => JIRA.projects.find((p) => p.key === st.jira.key);
 const jiraGuess = () => JIRA.projects.find((p) => slugify(p.name) === slugify(repo()?.name ?? ''));
 const defaultJql = (key) => `project = ${key} AND statusCategory != Done`;
 const mdProblem = () => (/^[^/~][^\s]*\.md$/.test(st.md.path.trim()) ? '' : 'a path inside the repo ending in .md, like BACKLOG.md or docs/backlog.md');
-const mdFound = () => repo()?.files.includes(st.md.path.trim());
+/* The repo's markdown files, listed through GitHub before anything is cloned. */
+const mdFiles = () => repo()?.docs ?? (repo()?.files ?? []).filter((f) => f.endsWith('.md')).map((f) => [f, 0, '']);
+const mdFile = () => mdFiles().find(([f]) => f === st.md.path.trim());
+const mdFound = () => !!mdFile();
+/* What the first import makes of the file: tasks the parser reads, or the importer agent for prose. */
+const mdTasks = () => mdFile()?.[1] ?? 0;
+const mdWhat = () => (mdTasks() ? `${mdTasks()} tasks` : 'tasks the importer agent reads from its prose');
 function tasksOk() {
   if (!st.task || !ready(st.task)) return false;
   if (st.task === 'jira') return !!st.jira.key && st.jira.check !== 'bad' && st.jira.jql.trim() !== '';
@@ -726,13 +740,18 @@ function cfg(id) {
   }
   if (id === 'markdown') {
     const bad = mdProblem();
+    const files = mdFiles();
     return `<div class="tcfg">
       <div class="row"><span class="lbl">backlog file, in ${esc(repo().name)}</span>
-        <input id="mdpath" value="${esc(st.md.path)}" spellcheck="false" aria-label="Backlog file" ${bad ? 'aria-invalid="true"' : ''}>
+        <input id="mdpath" value="${esc(st.md.path)}" spellcheck="false" aria-label="Backlog file" placeholder="BACKLOG.md" ${bad ? 'aria-invalid="true"' : ''}>
         ${bad ? `<em class="count" style="color:var(--fail);font-style:normal">${bad}</em>`
-          : mdFound() ? `<span class="count"><b>found on ${repo().branch}</b> · imported right after the clone</span>`
-          : `<span class="count" style="color:var(--wait)">not on ${repo().branch} yet: the board starts empty, and the first sync after you push it imports it</span>`}</div>
-      <p class="tnote">Headings are statuses, list items are tasks; a <code>{#id .story parent=…}</code> block sets type and parent.</p></div>`;
+          : mdFound() ? `<span class="count"><b>${mdTasks() ? `${mdTasks()} tasks` : 'no headings or lists the parser reads'}</b> · ${mdTasks() ? 'imported right after the clone' : 'the importer agent reads it after the clone, a few cents on haiku'}</span>`
+          : `<span class="count" style="color:var(--wait)">not on ${repo().branch}: pick one of its files below, or push this one later; the first sync after that imports it</span>`}</div>
+      ${files.length ? `<div class="row"><span class="lbl">markdown files on ${repo().branch} · ${files.length}</span>
+        <div class="jps mdfiles" role="radiogroup" aria-label="Markdown files in the repository">${files.map(([f, n, when]) =>
+          `<button class="jp" role="radio" data-md="${esc(f)}" aria-checked="${st.md.path.trim() === f}"><b>${f.includes('/') ? `<span class="dir">${esc(f.slice(0, f.lastIndexOf('/') + 1))}</span>` : ''}${esc(f.slice(f.lastIndexOf('/') + 1))}</b><small>${n ? `${n} tasks` : 'prose: agent'}</small><small>${when}</small></button>`).join('')}</div></div>`
+        : `<p class="tnote">${esc(repo().name)} has no markdown files on ${repo().branch} yet.</p>`}
+      <p class="tnote">Each <code>##</code> heading or list item becomes a task; <code>{#id .story parent=…}</code> after it sets its key, type and parent. Importing again updates tasks instead of adding copies.</p></div>`;
   }
   return '';
 }
@@ -916,12 +935,14 @@ function importLines() {
     const c = jiraCount();
     return [`<span class="fb">-- import: ${c.n} issues from Jira ${st.jira.key} → the board${c.kinds ? ` (${c.kinds})` : ''}</span>`];
   }
-  if (st.task === 'markdown' && mdFound()) return [`<span class="fb">-- import: ${esc(st.md.path)} → 24 tasks on the board</span>`];
+  if (st.task === 'markdown' && mdFound())
+    return mdTasks() ? [`<span class="fb">-- import: ${esc(st.md.path)} → ${mdTasks()} tasks on the board</span>`]
+      : [`<span class="fb">-- import: ${esc(st.md.path)} has no headings or lists; importer agent (haiku) read 9 tasks, $0.01</span>`];
   return [];
 }
 const taskDone = () => {
   if (st.task === 'jira') return st.jira.importNow ? `${jiraCount().n} imported from Jira ${st.jira.key}` : `Jira ${st.jira.key}, nothing imported yet: sync from the board`;
-  if (st.task === 'markdown') return mdFound() ? `24 imported from ${st.md.path}` : `${st.md.path}, once it is on ${repo().branch}`;
+  if (st.task === 'markdown') return mdFound() ? `${mdTasks() || 9} imported from ${st.md.path}` : `${st.md.path}, once it is on ${repo().branch}`;
   return 'none: make them by hand on the board';
 };
 
@@ -1009,6 +1030,7 @@ function pickRepo(id) {
   const g = jiraGuess();
   st.jira = { key: g?.key ?? '', jql: g ? defaultJql(g.key) : '', check: 'ok', importNow: true };
   if (!g && st.task === 'jira') st.task = null;
+  st.md = { path: 'BACKLOG.md' };
 }
 function reset() {
   Object.assign(st, { step: 0, reached: 0, type: null, source: null, repo: null, q: '', task: null, clone: null, adv: false, dest: 'default', makeDefault: false, accepted: {} });
@@ -1043,6 +1065,7 @@ document.addEventListener('click', (e) => {
   else if (d.kn) st.v.knowledge[d.kn] = d.val === 'true' ? true : d.val === 'false' ? false : d.val;
   else if (d.set) st.v[d.set] = d.val === 'true' ? true : d.val === 'false' ? false : d.val;
   else if (d.task) st.task = d.task;
+  else if (d.md) st.md.path = d.md;
   else if (d.jp) Object.assign(st.jira, { key: d.jp, jql: defaultJql(d.jp), check: 'ok' });
   else if (d.importnow !== undefined) st.jira.importNow = b.checked;
   else if (d.jiraopen !== undefined) (JIRA.opened = true), (JIRA.nope = false); // the settings tab, where you connect it
@@ -1106,7 +1129,9 @@ document.addEventListener('input', (e) => {
   render();
 });
 /* ?jira=off opens on the same step with Jira not set up in app settings. */
-if (new URLSearchParams(location.search).get('jira') === 'off') Object.assign(JIRA, { state: 'none' }), (st.task = null);
+const qs = new URLSearchParams(location.search);
+if (qs.get('jira') === 'off') Object.assign(JIRA, { state: 'none' }), (st.task = null);
+if (qs.get('task') === 'markdown') st.task = 'markdown';
 document.addEventListener('keydown', (e) => {
   if ($('veil').hidden) return;
   if (e.key === 'Escape') return ($('veil').hidden = true), render();

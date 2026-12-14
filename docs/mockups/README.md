@@ -161,10 +161,12 @@ browser, or run `python3 -m http.server` in this folder.
     marked *not set up*, with *Open Jira settings ↗* and *Check again*; the unbuilt ones (GitHub Issues,
     Linear, Webhook) sit on one *coming soon* line. *No task source* means tasks made by hand. Picking Jira
     asks for the Jira project (the one whose name matches the repo is first) and a JQL filter, shows how
-    many issues match, and offers to import them right after the clone; Markdown asks for the backlog file
-    and says whether it is on the base branch. Review, the clone log and the projects list show the source.
+    many issues match, and offers to import them right after the clone; Markdown asks for the backlog file: the
+    path starts as `BACKLOG.md`, and the repo's markdown files (listed through GitHub before the clone)
+    can be picked instead, each with how many tasks the parser finds in it, or *prose: agent* when only
+    the importer agent can read it. A path not on the base branch is allowed; its first sync imports it. Review, the clone log and the projects list show the source.
     The mockup bar disconnects Jira in app settings, so a project already set to Jira marks the Tasks step;
-    `?jira=off` opens with Jira not set up.
+    `?jira=off` opens with Jira not set up; `?task=markdown` opens on the Markdown option.
   - **[`new-project-page.html`](./new-project-page.html)**: one page where each
     answered step folds into a one-line summary you can change; the clone
     log runs inline.
