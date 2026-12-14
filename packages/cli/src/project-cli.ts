@@ -9,7 +9,7 @@ import { readAppSettings } from './app-settings.ts';
 import { printable, printableLine } from './ask/terminal.ts';
 import { listRuns } from './flow-logs.ts';
 import { projectSettings } from './project.ts';
-import { createProject, readProjects, removeProject, repoRoot, updateProject } from './projects.ts';
+import { createProject, ownerOf, readProjects, removeProject, repoRoot, updateProject } from './projects.ts';
 import { type From, type Overrides, type Resolved, resolveSettings, TRUST, type Trust } from './settings.ts';
 
 export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string }
@@ -17,13 +17,13 @@ export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; r
 const USAGE = `usage: pnpm lr-project list [--json]
        pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
        pnpm lr-project set <project> [--trust trusted|normal|untrusted|inherit] [--budget-usd <dollars>|inherit] [--check-command <command>]
-       pnpm lr-project remove <project> --yes
-<project>: its slug or id. An empty --check-command removes it.`;
+       pnpm lr-project remove <project> --yes [--purge]
+<project>: its slug or id. An empty --check-command removes it. --purge deletes its runs and knowledge assets too.`;
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   list: { json: { type: 'boolean' } },
   add: { name: { type: 'string' }, trust: { type: 'string' }, 'check-command': { type: 'string' } },
   set: { trust: { type: 'string' }, 'budget-usd': { type: 'string' }, 'check-command': { type: 'string' } },
-  remove: { yes: { type: 'boolean' } },
+  remove: { yes: { type: 'boolean' }, purge: { type: 'boolean' } },
 };
 const FROM: Record<From, string> = { project: 'this project', type: 'its type', app: 'Lamproom settings' };
 const trustLine = ({ value, from }: Resolved['trust']) => `-- trust: ${TRUST[value].label}, ${TRUST[value].tier} (${FROM[from]})`;
@@ -85,10 +85,16 @@ export function projectCli(args: string[], io: { out: (line: string) => void; er
     const p = readProjects(deps.dataDir).find((x) => x.slug === pos[0] || x.id === pos[0]);
     if (!p) return refused(`no project ${pos[0]}; pnpm lr-project list names them`);
     if (cmd === 'remove') {
-      if (!v.yes) return refused(`removing ${p.name} forgets its memory, imported tasks and import history; its repo, runs and .lamproom.yaml stay. Add --yes to remove it`);
-      const r = removeProject(deps.dataDir, p.id, listRuns(deps.runsDir));
+      const runs = listRuns(deps.runsDir);
+      const projects = readProjects(deps.dataDir);
+      const mine = runs.filter((r) => ownerOf(projects, r.folder)?.id === p.id);
+      const theirs = `its ${mine.length} run${mine.length === 1 ? '' : 's'}`;
+      const spent = mine.reduce((n, r) => n + r.spentUsd, 0).toFixed(2);
+      if (!v.yes && !v.purge) return refused(`removing ${p.name} forgets its memory, imported tasks and import history; its repo, runs and .lamproom.yaml stay. Add --yes to remove it, with --purge to delete its runs too`);
+      if (!v.yes) return refused(`removing ${p.name} with --purge forgets its memory, imported tasks and import history, and deletes ${theirs} and its knowledge assets for good: the cost page loses its $${spent} of spend. Its repo and .lamproom.yaml stay. Add --yes to remove it`);
+      const r = removeProject(deps.dataDir, p.id, runs, v.purge ? { runsDir: deps.runsDir } : undefined);
       if (!r.ok) return refused(r.error);
-      out(`-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
+      out(v.purge ? `-- removed ${p.name} and deleted ${theirs}; its repo and .lamproom.yaml stay` : `-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
       return 0;
     }
     // set: updateProject replaces the whole set of overrides, so the project's others go back in unchanged.

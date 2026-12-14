@@ -82,6 +82,22 @@ test('remove asks for --yes, and never removes a project with a run still going'
   assert.deepEqual(readProjects(d.dataDir), []);
 });
 
+test('remove --purge says what it deletes, then deletes the run folders too', () => {
+  const d = setup();
+  const r = repo();
+  cli(['add', r], d);
+  const [p] = readProjects(d.dataDir);
+  const run = join(d.runsDir, '2026-12-08T10-00-00-delivery');
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, 'flow.json'), JSON.stringify({ config: { name: 'delivery', folder: r } }));
+  writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'done', runs: [{ costUsd: 0.5 }] }));
+  assert.match(cli(['remove', p.slug], d).err, /with --purge to delete its runs too$/m);
+  assert.match(cli(['remove', p.slug, '--purge'], d).err, /deletes its 1 run and its knowledge assets for good: the cost page loses its \$0\.50 of spend\. Its repo and \.lamproom\.yaml stay\. Add --yes to remove it$/m);
+  assert.equal(existsSync(run), true);
+  assert.match(cli(['remove', p.slug, '--yes', '--purge'], d).out, /^-- removed .+ and deleted its 1 run; its repo and \.lamproom\.yaml stay$/m);
+  assert.deepEqual([readProjects(d.dataDir), existsSync(run)], [[], false]);
+});
+
 test('usage errors exit 2', () => {
   const d = setup();
   for (const args of [[], ['nope'], ['list', '--yes'], ['add'], ['add', 'a', 'b'], ['add', '.', '--trust', 'inherit'], ['remove']]) assert.equal(cli(args, d).code, 2, args.join(' '));
