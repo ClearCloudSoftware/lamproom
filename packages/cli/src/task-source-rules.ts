@@ -7,8 +7,8 @@ import { z } from 'zod';
 /** A backlog larger than this is not one a person keeps by hand. */
 export const MAX_BACKLOG_BYTES = 256 * 1024;
 
-/** A Markdown file's path inside a repo: relative, no `..`, no spaces, ending `.md` or `.markdown`. */
-export const MD_PATH = /^(?!.*(^|\/)\.\.(\/|$))[^/~\s][^\s]*\.(md|markdown)$/i;
+/** A Markdown file's path inside a repo: relative, no `..`, no spaces, ending `.md` or `.markdown`. `\` separates too, as on Windows. */
+export const MD_PATH = /^(?!.*(^|[\\/])\.\.([\\/]|$))[^/\\~\s][^\s]*\.(md|markdown)$/i;
 
 /** Minutes between automatic Jira syncs. */
 export type Every = 15 | 60 | 1440;
@@ -16,7 +16,7 @@ export const EVERY: Record<Every, string> = { 15: 'every 15 min', 60: 'every hou
 
 /** Where a project's tasks come from: a Markdown backlog it imported once, a Jira query it syncs, or its GitHub repo's open issues, synced. */
 export type TaskSource =
-  | { kind: 'markdown'; label: string }
+  | { kind: 'markdown'; label: string; fromMachine?: true }
   | { kind: 'jira'; label: string; jql: string; sync: 'auto' | 'manual'; everyMin: Every }
   | { kind: 'github'; label: string; sync: 'auto' | 'manual'; everyMin: Every };
 

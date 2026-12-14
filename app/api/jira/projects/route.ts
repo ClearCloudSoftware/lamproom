@@ -1,7 +1,7 @@
 /** GET /api/jira/projects — the connected Jira site's projects, for the project picker. */
 
 import { jiraProjects, redactJiraTokens } from '../../../../packages/adapters/src/index.ts';
-import { collectJiraTokens, ensureFreshCredential, readJiraSettings, restOptionsOf } from '../../../../packages/cli/src/jira-import.ts';
+import { collectJiraTokens, ensureFreshCredential, readJiraSettings, resolveClientSecret, restOptionsOf } from '../../../../packages/cli/src/jira-import.ts';
 import { dataDir, refused } from '../../flows/local.ts';
 
 export async function GET(request: Request) {
@@ -18,6 +18,6 @@ export async function GET(request: Request) {
     return Response.json({ projects: await jiraProjects(restOptionsOf(cred)) });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: redactJiraTokens(message, ...collectJiraTokens(cred)) }, { status: 502 });
+    return Response.json({ error: redactJiraTokens(message, ...collectJiraTokens(cred), resolveClientSecret(settings)) }, { status: 502 });
   }
 }

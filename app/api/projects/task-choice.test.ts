@@ -40,7 +40,7 @@ test('a file on this machine is imported from its content with its name', async 
   const r = await applyTaskChoice(project, { kind: 'markdown', fileName: 'ingest-q1-plan.md', content: '- [ ] a task' }, say, deps);
   assert.equal(r.importId, 'imp-1');
   assert.deepEqual(calls.markdown, [{ content: '- [ ] a task', fileName: 'ingest-q1-plan.md' }]);
-  assert.deepEqual(readTaskSource(db, project.id), { kind: 'markdown', label: 'ingest-q1-plan.md', lastSyncAt: null });
+  assert.deepEqual(readTaskSource(db, project.id), { kind: 'markdown', label: 'ingest-q1-plan.md', fromMachine: true, lastSyncAt: null });
   assert.deepEqual(lines, ['-- import started: ingest-q1-plan.md (import imp-1)']);
 });
 

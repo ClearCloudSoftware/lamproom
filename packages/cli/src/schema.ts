@@ -134,6 +134,7 @@ export const taskSourcesTable = sqliteTable('task_sources', {
   kind: text('kind', { enum: ['markdown', 'jira', 'github'] }).notNull(),
   label: text('label').notNull(), // what the project shows: a path, a file name, a Jira key, a GitHub owner/repo
   jql: text('jql'), // Jira only
+  fromMachine: integer('from_machine', { mode: 'boolean' }), // Markdown only: true when the file came from this machine, not the repo
   sync: text('sync', { enum: ['auto', 'manual'] }), // Jira and GitHub
   everyMin: integer('every_min'), // Jira and GitHub: minutes between automatic syncs
   lastSyncAt: text('last_sync_at'),

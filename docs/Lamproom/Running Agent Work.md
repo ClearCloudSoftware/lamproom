@@ -1075,18 +1075,20 @@ The keys are `trust`, `escalation`, `memory`, `knowledge`, `draft`, `budget`, `p
 
 ### lr-import
 
-Imports a backlog into a project's tasks, and saves a Jira token. `markdown` and `jira` do what the project's import dialogs do. A project runs one import of each source at a time, so a markdown import and a Jira import can run together.
+Imports a backlog into a project's tasks, and saves or removes a Jira token. `markdown` and `jira` do what the project's import dialogs do. A project runs one import of each source at a time, so a markdown import and a Jira import can run together.
 
 ```
 usage: pnpm lr-import markdown <file> --project <project> [--json]
        pnpm lr-import jira-login --base-url https://<site>.atlassian.net --email <email> [--jql <default query>]
        pnpm lr-import jira --project <project> [--jql <query>] [--json]
+       pnpm lr-import jira-logout
 <project>: its slug or id. <file> is read here, so it may be anywhere on this machine (at most 256 KB).
 markdown: the importer agent reads the backlog first, the parser if it can't. Ctrl+C marks the import failed and stops
 waiting; the importer's run keeps going (see pnpm lr-runs list), up to its own budget.
 jira-login: saves a Jira API token. The token is never an argument: set LAMPROOM_JIRA_TOKEN, or type it at the hidden
 prompt. It is never printed. jira: --jql, else the default query saved with the login or in the app. Ctrl+C marks the
-import failed and stops it.
+import failed and stops it. jira-logout: removes the saved Jira credential, API token or OAuth sign-in, as the app's
+Disconnect does; the default query stays.
 One import of a project's backlog, and one of its Jira issues, runs at a time.
 ```
 
@@ -1094,15 +1096,16 @@ One import of a project's backlog, and one of its Jira issues, runs at a time.
 |---|---|---|
 | `markdown` | Reads a backlog file, which can be anywhere on this machine and at most 256 KB, and imports it. The importer agent reads it first, and the parser if the agent can't. It prints `-- imported: <n> created, <n> updated`, and a note when the parser read it. `--json` prints only the final import row. | The project's tasks. The importer's run is a real run: it can spend up to its own budget, and `pnpm lr-runs list` shows it. |
 | `jira-login` | Saves a Jira API token. `--base-url` must be exactly `https://<site>.atlassian.net`. `--jql` saves a default query. The token is never an argument. Type it at the hidden prompt, or set `LAMPROOM_JIRA_TOKEN` for a script. Typing `LAMPROOM_JIRA_TOKEN=… pnpm lr-import jira-login …` puts the token in your shell history. It is printed nowhere. | `jira.json` in the data folder, the same file the app's Jira page uses. |
-| `jira` | Imports Jira issues, with `--jql`, or else the default query saved with the login or in the app. It prints `-- imported: <n> created, <n> updated`. `--json` prints only the final import row. | The project's tasks. |
+| `jira` | Imports Jira issues, with `--jql`, or else the default query saved with the login or in the app. It prints `-- imported: <n> created, <n> updated`. `--json` prints only the final import row. An OAuth sign-in that has to be refreshed uses the client secret saved on the app's Jira page, else `ATLASSIAN_CLIENT_SECRET`, from the environment or from the repo's `.env.local`, as the app reads it. | The project's tasks. |
+| `jira-logout` | Removes the saved Jira credential, an API token or an OAuth sign-in, as **Disconnect** on the app's Jira page does. It prints `-- Jira credentials removed`, or `-- no Jira credentials saved` when there was none. The default query stays. | `jira.json` in the data folder. |
 
-If an import of that project and source is already running, in the app or in another terminal, the command doesn't wait. It exits 1 and names the process and the import. Ctrl+C marks your import failed (`interrupted from the terminal`) and exits 130. The importer's run for a markdown import keeps going.
+If an import of that project and source is already running, in the app or in another terminal, the command doesn't wait. It exits 1 and names the process and the import. Ctrl+C marks your import failed (`interrupted from the terminal`) and exits 130, even when it comes while the import is being started. The importer's run for a markdown import keeps going.
 
 | Exit | Meaning |
 |---|---|
 | 0 | Done. |
 | 1 | No such project. A file that is missing, unreadable, empty or over 256 KB. An import of that project and source already running. An import that failed. No Jira credentials saved, or no query given and no default saved. A `--base-url` that isn't `https://<site>.atlassian.net`. |
-| 2 | A bad argument: no `--project`, no file, or no `--base-url` and `--email`. `jira-login` with no terminal and no `LAMPROOM_JIRA_TOKEN`. |
+| 2 | A bad argument: no `--project`, no file, or no `--base-url` and `--email`. `jira-login` with no terminal and no `LAMPROOM_JIRA_TOKEN`. An argument after `jira-logout`. |
 | 130 | Ctrl+C at the token prompt, or while an import runs. |
 
 ### lr-run-flow

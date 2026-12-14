@@ -19,7 +19,7 @@ pnpm lr-inbox                                    # what waits on you, each with 
 pnpm lr-workspace list | diff <id> | update <id> | land <id> --strategy merge|squash|ff | clean <id>   # task workspaces
 pnpm lr-library list | add <git url> | check | remove <name> --yes      # the skills library
 pnpm lr-settings show [<key>] | set '<json>'     # app settings
-pnpm lr-import markdown <file> --project <p> | jira --project <p> | jira-login --base-url https://<site>.atlassian.net --email <email>
+pnpm lr-import markdown <file> --project <p> | jira --project <p> | jira-login --base-url https://<site>.atlassian.net --email <email> | jira-logout
 pnpm lr-run-flow --folder <dir> --task <file> <flow.yaml>    # run a flow; --check, --mermaid and --resume too
 pnpm lr-run-agent <task.yaml>                    # run one agent
 ```

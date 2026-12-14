@@ -47,6 +47,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Batch 1 review]]
 - [[#Batch 2 review]]
 - [[#Batch 3 review]]
+- [[#Batch 4 review]]
 
 ## Questions for Alex
 
@@ -300,7 +301,7 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | Issue | Effect | Where |
 |---|---|---|
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
-| A group heading with only an HTML comment reads as a task | A `##` whose only content of its own, before its first `###`, is an HTML comment (a common way to annotate a group) is read by the parser as one task, with its `###` tasks folded into that task's text. A line holding only an `{#id ...}` block does the same. The importer agent, which runs first, may still read it right | `packages/adapters/src/ticket/markdown/normalize.ts` (`groupSpans`). Skip `html` nodes when looking for the first child. With that fix, also assert that *a ## with text keeps an unknown ### section* keeps the criteria out of the body, and pin a group task's `### Acceptance criteria` |
+| A group heading with only an `{#id ...}` line reads as a task | A `##` whose only content of its own, before its first `###`, is a line holding only an `{#id ...}` block is read by the parser as one task, with its `###` tasks folded into that task's text. An HTML comment there no longer does this (`fix/deferred-b4-imports`). The importer agent, which runs first, may still read it right | `packages/adapters/src/ticket/markdown/normalize.ts` (`groupSpans`). Whether such a line names the group (as an id in the heading does, ruling 8 of [[#Deferred fixes review]]) or is text is a call to make first |
 
 ## Desktop app
 
@@ -319,25 +320,17 @@ What `feature/deferred-answers` (2026-12-09) left for later in the desktop app: 
 Built on `feature/wizard-task-provider` (2026-12-14): a Tasks step in the new project wizard, and a Task source page in the project's settings; the mockup is `docs/mockups/new-project-task-source.html`. Left open:
 
 1. **The repo file list shows sizes, not each file's task count.** The mockup shows counts; that needs one GitHub call per file.
-2. **The Jira project list shows no open-issue count per project, and lists at most 100 projects.** The mockup shows the count.
+2. **The Jira project list shows no open-issue count per project.** The mockup shows the count.
 3. **A notice is only raised for Markdown imports from a named file.** Jira imports raise none.
 4. **The Jira-connected parts were never looked at in a browser.** Jira is not connected on the build machine, so the wizard's Tasks step and the Task source page (project list, JQL count, sync choices, `Save and sync now`, `Sync now`) were only tested in code.
-5. **A Markdown source imported from a file on this machine reopens as a repo path.** In Settings → Task source, `taskDraftOf` knows only the label, so the page shows it as not in the repo.
-6. **The Task source page's repo file list comes from the checkout's tracked files but is labelled with the base branch.**
-7. **The wizard's repo file list ignores GitHub's `truncated: true`,** so a very large repo can hide `BACKLOG.md` from the list (`ghMarkdownFiles`, `packages/cli/src/github.ts`).
-8. **When the repo file list fails or is still loading, the Tasks step lets Continue pass;** the clone log then says `-- import not started: … no such file`.
-9. **A branch GitHub does not know gives 502 from `/api/github/files`, not 404.**
-10. **`MD_PATH` only treats `/` as a separator,** so `..\x.md` passes the client check; the server's real-path check in `textOf` still refuses it (Windows).
-11. **The backlog preview cache key in the Tasks step leaves out the repo owner.**
-12. **`/api/jira/count` and `/api/jira/projects` read Jira settings before their `try`,** so a settings read error is not redacted or handled.
 13. **`/api/import/markdown` and `/api/import/jira` have no UI caller any more;** kept as API entry points.
-14. **A backlog import that gives up holds the folder.** The importer's run is not stopped when it passes its 10 minutes or waits at a gate, so after a clone the knowledge build and the analysis waiting for it are refused (`startBacklogImport`, `packages/cli/src/backlog-import.ts`).
 15. **GitHub Issues and Jira write-back were only partly run against the real services** (`feature/task-source-github-jira-writeback`, 2026-12-14). Tests cover them with stubs; one real fetch through the `gh` token reached GitHub (a repo with no open issues). Owed: a whole import of a repo that has issues, the Tasks step's GitHub row in a browser on localhost, and a Jira card moved on a site whose workflow has the board's statuses.
 16. **No write-back to GitHub.** A GitHub card's status stays on the board: the ruled design (a label per status, `done` and `wontfix` closing the issue) is not built.
 17. **Write-back from Start run and a run that ended goes only to the server's log.** Only a move by hand shows Jira's notes, under *Move to*; the others are fire-and-forget (`app/api/jira/follow.ts`). Moves made by a terminal command (`lr-workspace land` aside) are not written back.
 18. **The scheduler's names still say Jira** (`jiraSyncPass`, `startJiraSync` in `app/api/jira/sync.ts`) though it syncs GitHub sources too.
 19. **`lr-import` has no GitHub source,** and there is no `/api/import/github`: GitHub imports start only from a task source.
 20. **The GitHub source imports open issues only.** A closed issue is never imported, and one closed after an import stays on the board as it was.
+21. **A typed path in a file list cut short passes Continue even when the file is missing** (`fix/deferred-b4-imports`). When GitHub cuts a large repo's tree short, or there are more than 500 Markdown files, a path not in the list is checked only by its preview, which says *no such file*; Continue doesn't wait on the preview, so the clone's log then says `-- import not started: … no such file`. Have `tasksProblem` read the preview's answer if that bites.
 
 ### Task source rulings to review
 
@@ -348,7 +341,7 @@ What Claude decided on Alex's behalf while building and reviewing `feature/wizar
 3. **Settings → Task source drops the wizard's "after the clone" wording.** The sync note there says "The first sync runs when you save.", and the "import right after the clone" checkbox is hidden, because *Save and sync now* and *Sync now* cover it. If wrong: two copy edits.
 4. **The settings page's Markdown preview adds "imported when you press Import"**, for the same reason as ruling 3. If wrong: one copy edit.
 5. **Saving a task source still resets "last synced"**, as the plan says (`setTaskSource`). If wrong: re-saving an unchanged by-hand Jira source shows "never".
-6. **A backlog import that gives up holding the folder was recorded, not fixed** (item 14 above). The final review's one fix wave made the build wait for the import and for the lock, which covers every import that finishes; the cheap fix for the rest is to stop the importer's run when it passes its 10 minutes or waits at a gate. If wrong: now and then a new project gets no analysis.
+6. **A backlog import that gives up holding the folder was recorded, not fixed** (item 14, since fixed on `fix/deferred-b4-imports`). The final review's one fix wave made the build wait for the import and for the lock, which covers every import that finishes; the cheap fix for the rest is to stop the importer's run when it passes its 10 minutes or waits at a gate. If wrong: now and then a new project gets no analysis.
 
 ## Desktop app on Windows
 
@@ -714,8 +707,7 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 - **`lr-settings`:** an address with `user:pass@` is accepted and printed, as on the page; and no test covers a value of the wrong type or a second positional argument.
 - **`lr-library`:** a clean-up error after a no or a Ctrl+C (Windows' EPERM or EBUSY while antivirus scans a fresh clone) turns the exit code into 1; and no test covers an install refused after yes, or `--yes` at a terminal never asking.
 - **`lr-workspace`:** `clean` works on a detached HEAD, which the page refuses, as the old command did; `clean --project` doesn't see a lock alone in a subfolder whose run sits in another runs folder (the page can't either); and two tests are POSIX-only and should skip on Windows.
-- **`lr-import`:** a Ctrl+C between claiming the import and setting up its handler kills the process and leaves a `running` row with a dead pid, which the next start's check cleans up; and `findRunningImport` is exported but only tests use it.
-- **Jira comments:** every error from refreshing the sign-in, a failed disk write included, reads "connect Jira again"; a token endpoint that hangs keeps a command alive until Node's own fetch time-out (on purpose); and the note on a failed comment when a pull request opens is untested.
+- **Jira comments:** a token endpoint that hangs keeps a command alive until Node's own fetch time-out (on purpose).
 - **Two starts of the same task can still interleave** after a failed start's clean-up. Git refuses to delete a branch checked out elsewhere, so nothing is lost. No test.
 - **Help:** `--name=--help` has no test, `--` isn't covered for `lr-runs` or `lr-inbox`, and `list -- --help` doesn't check that nothing printed. `lr-doctor`, `lr-run-flow` and `lr-run-agent` look for `--help` past `--`, while the shared kit stops there. `lr-inbox` fakes a subcommand, `parse` could take the kit's result instead of four arguments, and the doctor's help case is a loop inside another test.
 
@@ -723,9 +715,7 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 The commands are built; the reference for them is in [[Running Agent Work#Command line]]. What is left:
 
-- **Removing a saved Jira token from a terminal.** `lr-import jira-login` saves a token and overwrites it, but nothing removes it; the Jira page's **Disconnect** does (`clearJiraCredential`, `jira.ts`).
 - **The hidden Jira token prompt and Ctrl+C on Windows.** `lr-import jira-login`'s masked prompt and Ctrl+C (during it, and during `lr-import jira`) have not been run there.
-- **The OAuth client secret in `.env.local`.** The app reads `ATLASSIAN_CLIENT_SECRET` from `.env.local`; `lr-import` does not load that file, so an OAuth import that has to refresh fails unless the secret is saved on the app's Jira page. The error now says so, for the refresh before an import only, not one the import makes by itself. And `saveRefreshed` compares only the refresh token; comparing the site id too would keep a refreshed sign-in from ever landing on another site's credentials.
 - **A recycled pid can hold an import for up to an hour** (a `ponytail:` comment on `ownerGone`, `cli/src/storage.ts`). The guard tells a dead import from a live one by its pid, and gives up on any import older than `IMPORT_MAX_AGE_MS` (1 hour). If the owner died and another process took its pid, that process looks like the owner: the project's source cannot start a new import until the hour is up, and a start that reused the dead import waits that long. Store the process's start time next to the pid if an hour is too long.
 - **`lr-project set` can't change a project's name, default flow or base branch.** The project's Settings page can (`ProjectEdit`, `projects.ts`). `set` has no flag for any of the three.
 - **A tag named like a task's own branch gets in the way.** The stack's checks and Update name a parent's branch in full (`refs/heads/lr/task-<id>`), but the list's counts, the diff, the land's dry run and the land's merges name the task's own branch short, and git takes a tag of the same name first. With a tag `lr/task-<id>`, those see and land the tag's commit, not the branch's. The pages run the same code. Fix: name `refs/heads/<branch>` in those calls too (`packages/cli/src/workspace-git.ts`).
@@ -763,7 +753,6 @@ Problems in the app's pages, and the routes behind them, that no one feature own
 15. **New run's preview command puts the folder in bare** (`app/runs/new-run.tsx`), where the Land and Workspaces pages quote every path. A folder with a space breaks the pasted command.
 16. **Test gaps:** `withoutFiles`'s test sits in `commands.test.ts`, and the single-flight test covers the latch, not the Start button's wiring.
 17. **The wizard's Analyse waits out the whole knowledge build.** With the maps on, the done card's Analyse stays greyed until the build ends: 69 s for a small repo in the 2026-12-10 browser pass, where with no maps it could be pressed at 2.9 s. Beside it the card says only *after the knowledge build*, not that the build holds the project's folder, or how long it takes. The wait itself is meant: a click during the build would be refused by the folder lock (`building` in `app/projects/analysis.tsx`, older than `feature/deferred-answers`). The branch made it show by ending the wizard before the build (B3). No code change was made: a known problem for Alex.
-18. **After a second Jira start, nothing watches the import that was running.** If that import's process dies without failing it (a crash, or a kill), it reads as running, in the toast too, until the project's next Jira import start or a restart. A second markdown start watches it (`importEnded` in `packages/cli/src/storage.ts`) and fails it within seconds. The Jira route answers a running import before it claims one (`app/api/import/jira/route.ts`).
 
 ## Test suite
 
@@ -1056,3 +1045,29 @@ What Alex should look at from `fix/deferred-b3-isolation` (2026-12-14): isolatio
 2. **A real Docker run** that plants a `.git`: the tests use stand-ins for Docker and the agent.
 3. **A real knowledge build** refused for tracked `.lamproom/` files, and the maps folder removed with both maps off, on a real project.
 4. **The code review** of this branch; the coordinating session runs it.
+
+## Batch 4 review
+
+What Alex should look at from `fix/deferred-b4-imports` (2026-12-14): imports, the task source and Jira. Each call is explained in full in [[Batch 4 Imports Handoff#Calls made without asking]]. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+1. **The Jira project list stops at 10,000 projects**, counted as they arrive, whatever page size Jira uses. If wrong: a larger site lists only the first 10,000.
+2. **A file from this machine is recorded in a new column, `task_sources.from_machine`** (migration `0009_task-source-from-machine`), and the page reopens it with *on this machine* picked and no file chosen. If wrong: a migration later batches number after.
+3. **Task source 6: the Settings list is labelled *in the checkout*,** not changed to list the base branch, because an import reads the checkout's file. If wrong: one label and one route.
+4. **A file list cut short lets a typed path through Continue,** checked only by its preview ([[#Task source]] item 21). If wrong: a typo in a very large repo is caught after the clone.
+5. **No retry for a file list that failed**: the Tasks step says to pick a file on this machine. If wrong: one button.
+6. **`docs\backlog.md` passes the browser's check**; the server says whether it exists. If wrong: a Windows-style path fails only at import on macOS.
+7. **Task source 12 was closed with no code change**: `readJira` catches every error, so there is nothing to redact. If wrong: a later `readJira` that throws reaches those routes unhandled.
+8. **Any question the importer asks gives the import up at once**, not only a gate. If wrong: an importer that would ask is never answered.
+9. **The GitHub start got the same watch as Jira's** (App pages 18 named Jira only).
+10. **Only HTML comments are skipped** when looking for a group's first child; a `<div>` stays the `##` task's text.
+11. **`.env.local` is the repo root's, and `lr-workspace` reads it too**, for the Jira comment a land or a pull request makes. It is read only when a refresh needs the secret, and never put in the environment, so no run, git or `gh` the commands start inherits it.
+12. **`jira-logout` also removes an OAuth client secret saved on the Jira page**, as Disconnect does.
+13. **A refresh error is never quoted but `fetch failed`**: `lr-import jira`, the app's Jira import and preview, and the Jira notes all print one fixed text (`refreshFailure`); the app's Jira count and project list also redact the client secret.
+
+### Checks no one has run
+
+1. **The Tasks step and Settings → Task source in a browser**: the *listing the repo's files…* wait, the failed-list line, *the first 500; type a path for another*, *markdown files in the checkout*, and a machine file reopening. The wizard asks GitHub, so this batch didn't open it.
+2. **A Jira site with more than 100 projects**, and a real OAuth refresh with the secret only in `.env.local`, from `lr-import jira` and from a `lr-workspace land`. Owed with the other Jira checks ([[#Task source]] item 4).
+3. **A real importer run stopped for its time or a question**: tested with a stand-in run only.

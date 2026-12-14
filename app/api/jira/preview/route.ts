@@ -15,7 +15,7 @@ import {
   McpClient,
   redactJiraTokens,
 } from '../../../../packages/adapters/src/index.ts';
-import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, makeRefreshOAuthFn, readJiraSettings, staticResolver } from '../../../../packages/cli/src/jira-import.ts';
+import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, makeRefreshOAuthFn, readJiraSettings, refreshFailure, resolveClientSecret, staticResolver } from '../../../../packages/cli/src/jira-import.ts';
 import { dataDir, refused } from '../../flows/local.ts';
 
 export async function GET(request: Request) {
@@ -46,8 +46,7 @@ export async function GET(request: Request) {
     cred = r.cred;
     currentSettings = r.settings;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: `Jira token refresh failed: ${message}` }, { status: 401 });
+    return Response.json({ error: refreshFailure(err, settings) }, { status: 401 }); // a fixed text: Atlassian's answer can echo the client secret
   }
   if (cred === undefined) {
     return Response.json({ error: 'no credentials configured' }, { status: 400 });
@@ -74,6 +73,6 @@ export async function GET(request: Request) {
       return Response.json({ error: 'credentials missing' }, { status: 401 });
     }
     const message = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: redactJiraTokens(message, ...collectJiraTokens(cred)) }, { status: 502 });
+    return Response.json({ error: redactJiraTokens(message, ...collectJiraTokens(cred), resolveClientSecret(currentSettings)) }, { status: 502 });
   }
 }

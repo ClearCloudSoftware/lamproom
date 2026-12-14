@@ -9,7 +9,7 @@ import { GithubTaskSource, redactToken } from '../../../packages/adapters/src/in
 import { ghToken, slugOk } from '../../../packages/cli/src/github.ts';
 import { startIntake } from '../../../packages/cli/src/intake.ts';
 import { readProjects } from '../../../packages/cli/src/projects.ts';
-import { findLiveImport, openDb } from '../../../packages/cli/src/storage.ts';
+import { findLiveImport, importEnded, openDb } from '../../../packages/cli/src/storage.ts';
 import { dataDir } from '../flows/local.ts';
 
 export type GithubIntakeResult = { ok: true; importId: string; reused: boolean } | { ok: false; status: 400 | 404; error: string };
@@ -19,7 +19,10 @@ export async function startGithubIntake(projectId: string, repo: string, token =
   if (!slugOk(repo)) return { ok: false, status: 400, error: `not a GitHub repository name: ${repo}` };
   const db = openDb(join(dataDir(), 'lamproom.db'));
   const running = findLiveImport(db, projectId, 'github');
-  if (running !== undefined) return { ok: true, importId: running.id, reused: true };
+  if (running !== undefined) {
+    importEnded(db, running.id).catch(() => {}); // watched, so it is failed within seconds if its process dies
+    return { ok: true, importId: running.id, reused: true };
+  }
   const t = await token();
   if (!t.ok) return { ok: false, status: 400, error: t.error };
   const [owner, name] = repo.split('/') as [string, string];

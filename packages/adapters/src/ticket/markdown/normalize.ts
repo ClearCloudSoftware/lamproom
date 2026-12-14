@@ -172,11 +172,19 @@ const isSectionName = (node: MdastNode): boolean => {
   return ACCEPTANCE_RE.test(text) || NON_GOALS_RE.test(text);
 };
 
-/** A `##` span with no text of its own before a `###` that isn't a section name is a group: its tasks are the `###`s. */
+/** An HTML comment alone, `<!-- … -->`: a note to readers of the file, not text of the task's own. */
+const isComment = (n: MdastNode | undefined) => n?.type === 'html' && /^<!--[\s\S]*-->$/.test((n.value ?? '').trim());
+
+/**
+ * A `##` span with no text of its own (an HTML comment doesn't count) before a `###` that isn't a section name is a
+ * group: its tasks are the `###`s.
+ */
 function groupSpans(span: Span, children: MdastNode[]): Span[] {
-  const first = children[span.from];
+  let at = span.from;
+  while (at < span.to && isComment(children[at])) at++;
+  const first = children[at];
   if (NON_GOALS_RE.test(textContent(span.heading).trim())) return [span]; // `## Out of scope` is skipped whole
-  if (span.from >= span.to || first?.type !== 'heading' || first.depth !== 3 || isSectionName(first)) return [span];
+  if (at >= span.to || first?.type !== 'heading' || first.depth !== 3 || isSectionName(first)) return [span];
   const starts: number[] = [];
   for (let i = span.from; i < span.to; i++) {
     const n = children[i]!;

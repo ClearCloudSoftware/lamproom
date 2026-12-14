@@ -211,7 +211,7 @@ export const jiraCountQuery = (jql: string) => queryOptions({ queryKey: ['jira',
 export const repoMarkdownFilesQuery = (repo: string, branch: string) =>
   queryOptions({
     queryKey: ['github', 'files', repo, branch],
-    queryFn: () => call<{ files: { path: string; sizeKb: number }[] }>(`/api/github/files?${new URLSearchParams({ repo, branch }).toString()}`),
+    queryFn: () => call<{ files: { path: string; sizeKb: number }[]; truncated?: boolean }>(`/api/github/files?${new URLSearchParams({ repo, branch }).toString()}`),
     staleTime: 60_000,
   });
 /** How many tasks a backlog holds, and the first titles: from its text, a file on GitHub (404 when it is not there), or a file in a project's repo. */
@@ -219,7 +219,7 @@ export const previewBacklog = (body: { content: string } | { repo: string; branc
 
 /** The Markdown files git tracks in a project's repo, `BACKLOG.md` first. */
 export const projectMarkdownFilesQuery = (projectId: string) =>
-  queryOptions({ queryKey: ['project-files', projectId], queryFn: () => call<{ files: { path: string; sizeKb: number }[] }>(`/api/projects/${projectId}/markdown-files`), staleTime: 60_000 });
+  queryOptions({ queryKey: ['project-files', projectId], queryFn: () => call<{ files: { path: string; sizeKb: number }[]; truncated?: boolean }>(`/api/projects/${projectId}/markdown-files`), staleTime: 60_000 });
 /**
  * Saves the project's task source and starts the import it calls for; `importId` to poll with `importQuery`, `lines` say
  * what happened. `reused`: an import of the project was already running, so `importId` is that one's and none started.

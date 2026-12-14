@@ -67,6 +67,20 @@ test('a ## with text keeps an unknown ### section in its text', () => {
   assert.match(t!.body!, /And after/);
   assert.match(t!.body!, /after\.$/);
   assert.deepEqual(t!.acceptanceCriteria, ['one']);
+  assert.doesNotMatch(t!.body!, /Acceptance criteria|one/);
+});
+
+test('a group whose only content before its first ### is an HTML comment is still a group', () => {
+  const tasks = parseMarkdown('## G\n\n<!-- notes for the team -->\n\n### T\n\nbody.\n\n### U\n\nu.\n', 'markdown');
+  assert.deepEqual(tasks.map((t) => [t.title, t.body]), [['T', 'body.'], ['U', 'u.']]);
+  // Other HTML is text of its own: the ## stays one task.
+  assert.deepEqual(parseMarkdown('## G\n\n<div>kept</div>\n\n### T\n\nbody.\n', 'markdown').map((t) => t.title), ['G']);
+});
+
+test('### Acceptance criteria under a group\'s task is that task\'s criteria', () => {
+  const [t, ...rest] = parseMarkdown('## G\n\n### T\n\nbody.\n\n### Acceptance criteria\n\n- x\n', 'markdown');
+  assert.equal(rest.length, 0);
+  assert.deepEqual([t!.title, t!.body, t!.acceptanceCriteria], ['T', 'body.', ['x']]);
 });
 
 test('a file mixing a ## task and a ## group reads both', () => {

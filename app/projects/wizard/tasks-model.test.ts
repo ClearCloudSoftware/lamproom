@@ -40,7 +40,18 @@ test('a repo file must be a good path and, when the files are known, be in the r
   assert.equal(tasksProblem(repo, { ...ok, repoFiles: ['README.md'] }), 'pick a file that is in the repo');
   assert.equal(tasksProblem({ ...repo, md: { where: 'repo', path: '../x.md' } }, ok), 'pick a file that is in the repo');
   assert.equal(tasksProblem(repo, { ...ok, repoFiles: ['BACKLOG.md'] }), '');
-  assert.equal(tasksProblem(repo, ok), '');
+});
+
+test('a repo file waits for the file list, and a list that failed or was cut short says so', () => {
+  assert.equal(tasksProblem(repo, ok), 'listing the repo’s files…');
+  assert.equal(tasksProblem(repo, { ...ok, repoFilesFailed: true }), 'the repo’s files could not be listed: pick a file on this machine');
+  // A list GitHub cut short may not hold the file: the preview says whether it is there.
+  assert.equal(tasksProblem(repo, { ...ok, repoFiles: ['README.md'], repoFilesPartial: true }), '');
+});
+
+test('a Markdown path takes \\ as a separator too, so ..\\ cannot climb out', () => {
+  assert.equal(mdPathProblem('docs\\roadmap.md'), '');
+  for (const p of ['..\\x.md', 'docs\\..\\..\\x.md', '\\x.md', 'docs/..\\..\\x.md']) assert.notEqual(mdPathProblem(p), '', p);
 });
 
 test('a file from this machine must be chosen; Jira rules do not apply to Markdown', () => {
@@ -74,6 +85,7 @@ test('taskDraftOf turns the saved source back into a draft', () => {
   assert.equal(j.kind, 'jira');
   assert.deepEqual(j.jira, { key: 'ING', jql: 'project = ING', sync: 'manual', everyMin: 60, importNow: false });
   assert.deepEqual(taskDraftOf({ kind: 'markdown', label: 'docs/backlog.md' }).md, { where: 'repo', path: 'docs/backlog.md' });
+  assert.deepEqual(taskDraftOf({ kind: 'markdown', label: 'ingest-q1-plan.md', fromMachine: true }).md, { where: 'machine', path: 'BACKLOG.md' });
   assert.equal(taskDraftOf(null).kind, 'later');
 });
 

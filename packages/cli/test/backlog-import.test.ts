@@ -69,6 +69,22 @@ test('unreadable agent output falls back to the parser; a re-import creates noth
   }
 });
 
+test('an importer run that waits on a question, or passes its time, is stopped so it lets go of the folder', async () => {
+  const cases: [RunLook, number, string][] = [
+    [() => ({ status: 'waiting' }), 60_000, 'read by the parser: the importer agent asked a question; its run was stopped'],
+    [() => ({ status: 'running' }), 0, 'read by the parser: the importer agent took longer than 0 minutes; its run was stopped'],
+  ];
+  for (const [look, maxMs, note] of cases) {
+    const { db, dataDir, runsDir, project } = await setup();
+    const stopped: string[] = [];
+    const r = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG }, { start: started, look, stop: (run) => stopped.push(run), pollMs: 1, maxMs });
+    assert.ok(r.ok);
+    await r.finished;
+    assert.deepEqual(stopped, ['run-1']);
+    assert.equal(getImport(db, r.importId)!.note, note);
+  }
+});
+
 test('a failed run with a backlog the parser cannot read either fails the import', async () => {
   const { db, dataDir, runsDir, project } = await setup();
   const r = await startBacklogImport(db, dataDir, runsDir, project, { content: 'just prose' }, { start: started, look: () => ({ status: 'failed' }), pollMs: 1 });
