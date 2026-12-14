@@ -12,6 +12,7 @@ export function setTaskSource(db: LamproomDb, projectId: string, s: TaskSource, 
     kind: s.kind,
     label: s.label,
     jql: s.kind === 'jira' ? s.jql : null,
+    fromMachine: s.kind === 'markdown' && s.fromMachine ? true : null,
     sync: s.kind === 'markdown' ? null : s.sync,
     everyMin: s.kind === 'markdown' ? null : s.everyMin,
     lastSyncAt: null,
@@ -23,7 +24,7 @@ export function setTaskSource(db: LamproomDb, projectId: string, s: TaskSource, 
 export function readTaskSource(db: LamproomDb, projectId: string): (TaskSource & { lastSyncAt: string | null }) | undefined {
   const r = db.select().from(T).where(eq(T.projectId, projectId)).get();
   if (!r) return undefined;
-  if (r.kind === 'markdown') return { kind: 'markdown', label: r.label, lastSyncAt: r.lastSyncAt };
+  if (r.kind === 'markdown') return { kind: 'markdown', label: r.label, ...(r.fromMachine && { fromMachine: true as const }), lastSyncAt: r.lastSyncAt };
   if (r.kind === 'github') return { kind: 'github', label: r.label, sync: r.sync!, everyMin: r.everyMin as Every, lastSyncAt: r.lastSyncAt };
   return { kind: 'jira', label: r.label, jql: r.jql!, sync: r.sync!, everyMin: r.everyMin as Every, lastSyncAt: r.lastSyncAt };
 }

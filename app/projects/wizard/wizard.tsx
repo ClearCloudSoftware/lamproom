@@ -88,6 +88,8 @@ export function Wizard({ onClose }: { onClose: () => void }) {
     ...(st.repo && { github: `${st.repo.owner}/${st.repo.name}` }),
     branch,
     files: mdFiles.data?.files,
+    truncated: mdFiles.data?.truncated,
+    filesFailed: mdFiles.isError,
     preview: (path) => previewBacklog({ repo: `${st.repo!.owner}/${st.repo!.name}`, branch: branch!, path }),
   };
   const tasksHint = tasksProblem(st.tasks, useTasksFacts(st.tasks, repoFiles));

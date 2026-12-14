@@ -7,7 +7,10 @@ import { dataDir, refused } from '../../../flows/local.ts';
 
 type Params = { params: Promise<{ id: string }> };
 
-/** The Markdown files git tracks in the project's repo, `{ files: { path, sizeKb }[] }`, `BACKLOG.md` first, then by path. */
+/**
+ * The Markdown files git tracks in the project's checkout, `{ files: { path, sizeKb }[], truncated? }`, `BACKLOG.md`
+ * first, then by path: what an import of a repo path reads (`textOf`). `truncated`: there were more than 500.
+ */
 // ponytail: the first 500, as GitHub's list (`ghMarkdownFiles`); a repo with more needs a search box
 export async function GET(request: Request, { params }: Params) {
   await connection();
@@ -27,5 +30,5 @@ export async function GET(request: Request, { params }: Params) {
     }
   });
   files.sort((a, b) => Number(b.path === 'BACKLOG.md') - Number(a.path === 'BACKLOG.md') || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return Response.json({ files: files.slice(0, 500) });
+  return Response.json({ files: files.slice(0, 500), ...(files.length > 500 && { truncated: true }) });
 }

@@ -206,7 +206,7 @@ export function ProjectTaskSource() {
 /** The saved source as one line. */
 function sourceText(s: ProjectView['taskSource']) {
   if (!s) return 'Not defined yet: tasks are made by hand';
-  if (s.kind === 'markdown') return `Markdown backlog · ${s.label} · imported once`;
+  if (s.kind === 'markdown') return s.fromMachine ? `Markdown file · ${s.label} from this machine · imported once` : `Markdown backlog · ${s.label} · imported once`;
   const last = `last synced ${s.lastSyncAt ? ago(s.lastSyncAt) : 'never'}`;
   if (s.kind === 'github') return `GitHub Issues · ${s.label} · open issues · ${syncText(s)} · ${last}`;
   return `Jira · ${s.label} · ${s.jql} · ${syncText(s)} · ${last}`;
@@ -224,8 +224,17 @@ function TaskSource({ p }: { p: ProjectView }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(() => taskDraftOf(p.taskSource));
   const files = useQuery(projectMarkdownFilesQuery(p.id));
-  // ponytail: the files git tracks in the checkout, named for the base branch, which is usually what is checked out (the project's problems say when not)
-  const repo: RepoFiles = { name: p.name, ...(p.source.kind === 'github' && { github: p.source.repo }), branch: p.baseBranch ?? 'HEAD', files: files.data?.files, preview: (path) => previewBacklog({ projectId: p.id, path }) };
+  // The files git tracks in the checkout, which is what an import of a repo path reads, so the list says so.
+  const repo: RepoFiles = {
+    name: p.name,
+    ...(p.source.kind === 'github' && { github: p.source.repo }),
+    branch: p.baseBranch ?? 'HEAD',
+    files: files.data?.files,
+    truncated: files.data?.truncated,
+    filesFailed: files.isError,
+    listed: 'in the checkout',
+    preview: (path) => previewBacklog({ projectId: p.id, path }),
+  };
   const problem = tasksProblem(draft, useTasksFacts(draft, repo));
   const save = useMutation({
     // A Jira or GitHub source by hand imports only on Sync now; an automatic one always syncs when saved.
