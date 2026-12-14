@@ -50,18 +50,24 @@ export function pageAnswerer(runDir: string) {
         rmSync(ask, { force: true });
         rmSync(answer, { force: true });
       };
+      const read = (): unknown => {
+        try {
+          return JSON.parse(readFileSync(answer, 'utf8'));
+        } catch {
+          return undefined; // none, or still being written
+        }
+      };
+      // An answer the page wrote just as the question was taken down (the run parked) is handed on, not dropped.
       const aborted = () => {
+        const late = read();
         done();
-        reject(signal.reason);
+        if (complete(questions, late)) resolve(late);
+        else reject(signal.reason);
       };
       const timer = setInterval(() => {
         if (!existsSync(answer)) return;
-        let a: unknown;
-        try {
-          a = JSON.parse(readFileSync(answer, 'utf8'));
-        } catch {
-          return; // still being written
-        }
+        const a = read();
+        if (a === undefined) return; // still being written
         done();
         if (complete(questions, a)) resolve(a);
         else reject(new Error('the page sent an incomplete answer'));

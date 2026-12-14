@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
 import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapters';
 import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
-import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
+import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand, RunEnd } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
 import { appPidOf, clearStops, either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
@@ -19,7 +19,7 @@ import { isDir, isFile, toAbs } from './config.ts';
 import { agentNeeds, DIRECT_MODEL, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
-import type { ExecContext, StepRun } from './flow-exec.ts';
+import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
@@ -1171,6 +1171,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const pausedManual = new Set<number>();
   /** Runs a page Stop ended (`stops/<id>`): a Pause in the same poll leaves them stopped. */
   const stoppedByYou = new Set<number>();
+  /** Parked runs whose question was answered as they parked (`StepEnd.answers`): picked up again, never asked. */
+  const lateAnswered = new Set<number>();
   /** What host.json says: a due run waits for a slot and none of this flow's runs is going. */
   let hostQueued = false;
   const inbox: FlowEvent[] = [];
@@ -1218,6 +1220,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     return p && resolveSettings(readAppSettings(d.dataDir), p.type, p.overrides).memory.value ? { id: iso.projectId, trust: iso.trust } : undefined;
   };
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0];
+  const withoutAnswers = ({ answers: _, ...end }: StepEnd): RunEnd => end;
   /** This machine's line for run slots, shared by every lr-run-flow (Settings → General → Runs at once). */
   let slots: RunQueue;
   try {
@@ -1423,6 +1426,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (asker && !stopping && !pausing) askGate(c.step, c.gate, asker); // once stopping or pausing, --resume asks it again
     }
     else if (c.type === 'park') {
+      if (lateAnswered.has(c.run)) return; // answered as it parked: it is picked up at once, nothing to ask
       show(`-- ${c.step} parked: its question waits for you; nothing runs or bills meanwhile`);
       if (asker && !stopping && !pausing) askPark(c, asker);
     }
@@ -1544,7 +1548,14 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
           const made = commitStep(d.repoPath, wsRoot, `${commitSubject(cmd.step, step.run.spec.prompt.preamble, basename(wsRoot))}\n\nLamproom-Run: ${basename(d.runDir)}`);
           if ('error' in made) show(printableLine(`-- ${cmd.step}: Lamproom could not commit: ${made.error}`));
         }
-        post({ type: 'run_ended', run: cmd.run, ...end });
+        const late = end.answers;
+        if (late) lateAnswered.add(cmd.run);
+        post({ type: 'run_ended', run: cmd.run, ...withoutAnswers(end) });
+        if (late) {
+          // Answered as it parked: picked up with that answer, as an answer to its parked question would be.
+          keep(choicesOf(cmd.step, end.parked!.questions, late));
+          post({ type: 'answered', run: cmd.run, answers: late });
+        }
       })
       .catch(crash);
   };
@@ -1610,7 +1621,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       for (const x of runs) if (config.steps[x.cmd.step].kind === 'ai') await d.proxy.end(x.cmd.run).catch(() => {});
       await d.proxy.flush().catch(() => {}); // each one's last spend line is in before its end is fed
     }
-    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], ...(!ends[i].parked && { interrupted: true }) }));
+    // ponytail: an answer that came as a Stop parked its run is not kept here; --resume asks the question again
+    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...withoutAnswers(ends[i]), ...(!ends[i].parked && { interrupted: true }) }));
     unlaunched.forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
   };
 

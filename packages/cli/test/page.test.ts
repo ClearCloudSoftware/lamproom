@@ -42,6 +42,20 @@ test('the first answer wins and withdraws the other; an abort withdraws both', a
   await assert.rejects(asked, /stopping/);
 });
 
+test('an answer the page wrote just before the question is taken down is handed on, not dropped; a half one is not', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  for (const [text, kept] of [[JSON.stringify({ decision: 'approve', note: null }), true], ['{"decision":', false]] as const) {
+    const ab = new AbortController();
+    const asked = pageAnswerer(dir)(qs, ab.signal);
+    const [file] = readdirSync(join(dir, 'asks'));
+    writeFileSync(join(dir, 'answers', file), text); // before the page answerer's next look
+    ab.abort(new Error('parked'));
+    if (kept) assert.deepEqual(await asked, { decision: 'approve', note: null });
+    else await assert.rejects(asked, /parked/);
+    assert.deepEqual([readdirSync(join(dir, 'asks')), readdirSync(join(dir, 'answers'))], [[], []]);
+  }
+});
+
 test('a stop file from the page stops the flow once', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
   let stops = 0;

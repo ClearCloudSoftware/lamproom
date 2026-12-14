@@ -41,7 +41,9 @@ export const isTransient = (error: string): boolean => TRANSIENT.test(error);
  * `kill()`: SIGKILL now, for a host that must exit before the run ends.
  * `park()`: true when an agent's question was open and the run now saves its place and ends parked; false otherwise.
  */
-export interface StepRun { ended: Promise<RunEnd>; stop(reason?: string): void; kill(): void; park(): boolean }
+export interface StepRun { ended: Promise<StepEnd>; stop(reason?: string): void; kill(): void; park(): boolean }
+/** A run's end; a parked one may carry `answers`, given for its question as it parked, which the host resumes it with. */
+export type StepEnd = RunEnd & { answers?: Answers };
 
 /** How long an agent's question waits for an answer before the run is parked. */
 export const PARK_AFTER_MS = 20 * 60_000;
@@ -442,7 +444,8 @@ export function execAi(
   };
   /** Withdraws the owner's open approval questions once the run is stopped or over. */
   const approving = new AbortController();
-  const ended = (async (): Promise<RunEnd> => {
+  let late: Answers | undefined;
+  const ended = (async (): Promise<StepEnd> => {
     let logger: ReturnType<typeof runLog> | undefined;
     const log: Log = (kind, body) => logger?.log(kind, body);
     // The broker calls these from its own code, where a throw would go unhandled: they log best effort.
@@ -495,9 +498,15 @@ export function execAi(
             quietly('withdrawn', { batch });
             ctx.show(shown ? WITHDRAWN : WITHDRAWN_QUEUED);
           },
-          onParked: (batch) => {
+          onParked: (batch, answers) => {
+            const qs = asked.get(batch);
             closed(batch);
             quietly('parked', { batch, notes });
+            // Answered as it parked: kept when that batch is all the run parked on, else asked again with the rest.
+            if (answers && qs?.length === parkedQs?.length) {
+              late = answers;
+              quietly('answer', { batch, answers });
+            }
           },
           onFailed: closed, // nothing waits on it any more: its park time must not run on
           onDone: () => {},
@@ -614,7 +623,7 @@ export function execAi(
       }
       // Parked: no outcome and no missing outputs, since the attempt is not over. Only the grace's own stop is forgiven.
       if (parkedQs && !stopReason && (graceStopped || (!result.error && result.exitCode === 0))) {
-        return { costUsd, parked: { questions: parkedQs, notes, ...(sessionId && { sessionId }) } };
+        return { costUsd, parked: { questions: parkedQs, notes, ...(sessionId && { sessionId }) }, ...(late && { answers: late }) };
       }
       const error = stopReason ?? result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
       if (error) return { costUsd, error, ...(!stopReason && isTransient(error) && { transient: true as const }) };

@@ -1157,6 +1157,18 @@ test("an agent's question unanswered past the park time parks the run; the answe
   assert.deepEqual(state().runs.map((r) => [r.attempt, r.wasted, !!r.parked, r.resumes]), [[1, false, true, undefined], [1, false, false, 1]]);
 });
 
+test('an answer the page wrote as the run parked is not dropped: the run resumes with it once parked, and asks nothing again', { timeout: 10_000 }, async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'pass'] });
+  deps.parkAfterMs = 150; // the park time runs out before the page's next look (every 400 ms) reads the answer
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  let answered = 0;
+  when(() => open().length > 0, () => (answered++, writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ colour: 'red' }))));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(answered, 1, 'answered once');
+  assert.ok(script.specs[1].prompt.preamble.startsWith('Your questions have been answered:\n- Colour?: red'), script.specs[1].prompt.preamble);
+  assert.deepEqual(state().runs.map((r) => [!!r.parked, r.answers, r.resumes]), [[true, { colour: 'red' }, undefined], [false, undefined, 1]]);
+});
+
 /** Parks the run on its question, answers it when asked again, and takes Retry at the gate that follows. */
 function parkThenRetry() {
   let asked = 0;

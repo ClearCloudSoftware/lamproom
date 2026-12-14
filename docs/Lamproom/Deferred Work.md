@@ -541,7 +541,7 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 8. **An expired OpenSandbox box cannot use the replay fallback.** The box lives 24 h unattended. A forked resume whose session is gone now starts over with the answers, but `connectBox` refuses an expired box before any step starts, so the fallback never gets to run.
 10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
 11. **The page cannot discard one parked run by its id.**
-12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
+12. **An answer that races a Stop or Ctrl+C parking its run is still dropped.** Since `fix/deferred-b1-run-engine` an answer the page wrote as a run parked on its park time or a Pause is kept, and the run is picked up with it (`StepEnd.answers`, `cli/src/flow-exec.ts`). After a Stop or Ctrl+C the flow ends at once, so `stopAll` (`cli/src/flow-run.ts`) leaves the answer out and `--resume` asks the question again; so does a park that took a queued batch with it. Feed it as `answered` there too if the second ask is felt.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
 24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
