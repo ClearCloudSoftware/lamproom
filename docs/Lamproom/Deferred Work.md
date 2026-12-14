@@ -994,7 +994,7 @@ What Alex should look at from `fix/deferred-b1-run-engine` (2026-12-14): the cal
 1. The runs-folder refusal is for Docker runs only; a host run whose runs folder is the repo still runs.
 2. An app check `command` keeps tab and newline; `\r` and other control characters are refused.
 3. `refusalLine` falls back to the last line when every line starts with `-- `.
-4. "waits its turn" prints once per run that waits; an automatic retry never prints it, a Retry at a gate or a pick-up after an answer does.
+4. "waits its turn" prints once per run that waits; an automatic retry prints it only when no run of its attempt has, a Retry at a gate or a pick-up after an answer prints it again.
 5. Flow versions are keyed by real path; history saved under a link path starts again at v1 once.
 6. A `state.json` that can't be read still reads paused, not failed.
 7. What a check left behind gets SIGKILL 5 s after its stop, or at once when the host exits.

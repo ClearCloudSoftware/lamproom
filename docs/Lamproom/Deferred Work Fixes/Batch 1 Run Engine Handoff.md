@@ -19,7 +19,7 @@ to review and the checks no one has run are listed in [[Deferred Work#Batch 1 re
 - A retry no longer picks up a worktree git is still making: a task workspace whose git folder holds `locked` is refused, naming `git worktree unlock`.
 - A Docker run whose runs folder is its `--folder`, or holds it, is refused at start: the box would have worked in an empty folder.
 - When the run queue fails in the middle of a run, the run warns once and carries on, instead of failing.
-- "waits its turn" is printed once per run that waits, and an automatic retry doesn't print it again; a run you start with Retry at a gate, or a parked run picked up with your answer, does.
+- "waits its turn" is printed once per run that waits, and an automatic retry prints it only when no run of its attempt has; a run you start with Retry at a gate, or a parked run picked up with your answer, prints it again.
 - A resume says so when a step could not start on its earlier session (`-- <step>: it could not start on its earlier session (<why>); it starts over with your answers`), instead of saying the session is gone.
 - The docs now state that a resume restarts the retry count (no change in behaviour).
 
@@ -61,7 +61,7 @@ to review and the checks no one has run are listed in [[Deferred Work#Batch 1 re
 1. **The runs-folder refusal is for Docker runs only.** A host run whose runs folder is the repo is a supported setup, and refusing every run would break it. If wrong: a host run in that layout keeps writing its run folder inside the repo.
 2. **An app command keeps tab and newline; `\r` is refused.** A multi-line command is valid shell; a `\r` is the mark of a Windows paste that breaks the shell line. If wrong: a command with a `\r` that worked by luck is refused.
 3. **`refusalLine` falls back to the last line when every line starts with `-- `.** An existing test's expectation changed with it. If wrong: a refusal that is all progress lines shows the last progress line.
-4. **"waits its turn" is keyed per run, and an automatic retry never prints it.** A Retry at a gate and a pick-up after an answer reuse the attempt number, so keying by attempt hid their waits; they are runs you started, so they print. An automatic retry whose first run ran at once and that then waits prints nothing; `host.json` and the runs page still show `queued`. If wrong: that retry's wait goes unsaid in the terminal.
+4. **"waits its turn" is keyed per run, and an automatic retry by its step attempt.** A Retry at a gate and a pick-up after an answer reuse the attempt number, so keying by attempt hid their waits; they are runs you started, so they print. An automatic retry prints only when no run of its attempt printed. If wrong: after a gate Retry that ran at once, its automatic retry's wait goes unsaid, because the first run of that attempt said it.
 5. **Versions are keyed by real path.** Rows an earlier build saved under a link path no longer match, so such a recipe's history starts again at v1 once. If wrong: nothing else.
 6. **A `state.json` that can't be read still reads paused, not failed.** It may be a live write half done, or damage you can fix; failed would hide it. If wrong: such a run shows as paused.
 7. **What a check left behind gets SIGKILL 5 s after the step's stop (`KILL_GRACE_MS`), or at once when the host exits**, instead of the old 2-second timer. If wrong: a check's leftovers live 3 s longer after a Stop.

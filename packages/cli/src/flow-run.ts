@@ -1166,7 +1166,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const place = (c: RunCommand) => ({ runDir: d.runDir, run: c.run });
   /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the runs that said so. */
   let slotWait = false;
-  const told = new Set<number>(); // by run; an automatic retry never says it: the run it retries has
+  const told = new Set<string>(); // by run, and by step attempt for the automatic retries
   /** Manual runs a Pause ended: interrupted, not failed, so --resume asks them again. */
   const pausedManual = new Set<number>();
   /** Runs a page Stop ended (`stops/<id>`): a Pause in the same poll leaves them stopped. */
@@ -1581,8 +1581,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         slots.enqueue(place(cmd));
         if (!slots.claim(place(cmd), atOnce)) {
           slotWait = true;
-          if (!cmd.retry && !told.has(cmd.run)) {
-            told.add(cmd.run);
+          // A run you started (the first, a Retry at a gate, a pick-up) says it; an automatic retry only if its attempt hasn't
+          const said = cmd.retry ? `${cmd.step}#${cmd.attempt}` : `run ${cmd.run}`;
+          if (!told.has(said)) {
+            told.add(said).add(`${cmd.step}#${cmd.attempt}`);
             show(`-- ${cmd.step} waits its turn: this machine runs ${atOnce} at once (Settings → General → Runs at once)`);
           }
           i++;
