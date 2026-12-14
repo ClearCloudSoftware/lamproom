@@ -145,6 +145,7 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
     const made = createProject(dataDir, flowsDir, { name, owner, repoPath: folder, type: input.type, source: { kind: 'github', repo: input.repo }, overrides: ov.data, limits: input.limits });
     if (!made.ok) return end({ phase: 'failed', error: made.error });
     const { notCommitted, ...p } = made.value;
+    job.project = p; // known from here, so the wizard shows its notices while the analysis is still starting; `done` is the phase
     if (notCommitted) job.notCommitted = notCommitted;
     const own = Object.keys(p.overrides);
     const limits = [input.limits.memoryMb && `${input.limits.memoryMb} MB`, input.limits.cpus && `${input.limits.cpus} CPUs`].filter(Boolean).join(' · ');

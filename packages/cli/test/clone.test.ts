@@ -226,6 +226,20 @@ test('a clone starts the repo analyst once the project is registered; a refusal 
   assert.equal(calls.length, 0);
 });
 
+test('the job carries the project from its registration, while the analysis is still starting', async () => {
+  let release!: () => void;
+  let during: CloneJob | undefined;
+  const job = value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, () => {
+    during = structuredClone(job);
+    return new Promise((r) => (release = () => r({ ok: true as const, run: 'x' })));
+  }));
+  while (!during) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(during.phase, 'setting up');
+  assert.equal(during.project?.slug, 'a3');
+  release();
+  assert.equal((await finished(job)).phase, 'done');
+});
+
 test('a task choice that does not pass is refused before cloning, saying tasks', () => {
   const r = startClone(temp(), flows(), input(temp(), { tasks: { kind: 'markdown', path: '../x.md' } }), 'gh-never-run');
   assert.equal(r.ok, false);
