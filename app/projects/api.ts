@@ -3,6 +3,7 @@ import { mutationOptions, queryOptions, type QueryClient } from '@tanstack/react
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
 import type { GhRepo, GhStatus } from '../../packages/cli/src/github.ts';
 import type { CloneInput, CloneJob } from '../../packages/cli/src/clone.ts';
+import type { RunStatus } from '../../packages/cli/src/flow-logs.ts';
 import type { NewProject, Project, ProjectEdit, ProjectView, Saved } from '../../packages/cli/src/projects.ts';
 import type { AppSettings, ApprovedModel, Catalogue, Harness } from '../../packages/cli/src/settings.ts';
 import type { KeyTest, KeyView } from '../../packages/cli/src/openrouter.ts';
@@ -56,8 +57,8 @@ export interface TaskRow {
   workspace: string | null;
   run: string | null;
   pr: string | null;
-  /** How the run is doing; left off a closed card and a card with no run, or whose run folder is gone. Mirrors `RunStatus` in `flow-logs.ts`. */
-  runStatus?: 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed' | 'dismissed';
+  /** How the run is doing; left off a closed card and a card with no run, or whose run folder is gone. */
+  runStatus?: RunStatus | 'dismissed';
 }
 
 const PAGE = 500;
@@ -129,12 +130,6 @@ export const forgetAllMemory = (id: string) => call<{ ok: true }>(`/api/projects
 export const dismissNotice = (projectId: string, id: string) => call<{ ok: true }>(`/api/projects/${projectId}/notices/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' });
 /** `purge` deletes its runs and knowledge assets too. */
 export const removeProject = (id: string, purge: boolean) => call<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE', body: JSON.stringify({ purge }) });
-
-/** The run's folder is the project's repo or inside it (`owns` on the server, which this page cannot import), with either path separator. */
-export const inProject = (repoPath: string, folder: string) => {
-  const [repo, at] = [repoPath, folder].map((x) => x.replaceAll('\\', '/')); // a Windows path has \\
-  return at === repo || at.startsWith(`${repo}/`);
-};
 
 /** `/runs` with the New run sheet open on this flow and folder. */
 export const newRunHref = (p: Project) => `/runs?new=${encodeURIComponent(p.defaultFlow ?? '')}&folder=${encodeURIComponent(p.repoPath)}`;

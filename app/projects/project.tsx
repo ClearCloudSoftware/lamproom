@@ -25,7 +25,7 @@ import { LIVE, runsQuery } from '../runs/api.ts';
 import type { RunStatus } from '../runs/api.ts';
 import { budgetState } from '../../packages/cli/src/budget.ts';
 import { PROJECT_TYPES } from '../../packages/cli/src/settings.ts';
-import { inProject, newRunHref, projectsQuery, removeProject, usd } from './api.ts';
+import { newRunHref, projectsQuery, removeProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
 import { Analysis } from './analysis.tsx';
 import { Knowledge } from './knowledge.tsx';
@@ -155,7 +155,7 @@ export function ProjectPage() {
   const projects = useQuery(projectsQuery);
   const runs = useQuery(runsQuery);
   const p = projects.data?.find((x) => x.slug === slug);
-  const mine = p ? (runs.data ?? []).filter((r) => inProject(p.repoPath, r.folder)) : [];
+  const mine = p ? (runs.data ?? []).filter((r) => r.project === p.id) : [];
   const live = mine.filter((r) => LIVE.has(r.status)).length;
 
   return (

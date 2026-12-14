@@ -2,17 +2,23 @@ import { z } from 'zod';
 import { TASK_ID } from '../../../packages/adapters/src/workspace/worktree.ts';
 import { listRuns, liveRuns } from '../../../packages/cli/src/flow-logs.ts';
 import { startRun } from '../../../packages/cli/src/flow-start.ts';
+import { readProjects, runOwner } from '../../../packages/cli/src/projects.ts';
 import { startLinked } from './linked.ts';
 import { body, dataDir, flowsDir, refused, runsDir, withReason } from '../flows/local.ts';
 
-/** The run folders, newest first; `?flow=` keeps the runs of that flow, `?live=1` only the ones going now (the desktop app asks before quitting). */
+/**
+ * The run folders, newest first, each with `project`: the id of the project that owns its folder (`runOwner`, the
+ * innermost), none when no project does. `?flow=` keeps the runs of that flow, `?live=1` only the ones going now (the
+ * desktop app asks before quitting).
+ */
 export const GET = withReason(async (request: Request) => {
   const no = refused(request);
   if (no) return no;
   const params = new URL(request.url).searchParams;
   if (params.get('live') === '1') return Response.json(liveRuns(runsDir()));
   const flow = params.get('flow');
-  const runs = listRuns(runsDir());
+  const projects = readProjects(dataDir());
+  const runs = listRuns(runsDir()).map((r) => ({ ...r, project: runOwner(projects, r.folder)?.id }));
   return Response.json(flow ? runs.filter((r) => r.flow === flow) : runs);
 });
 

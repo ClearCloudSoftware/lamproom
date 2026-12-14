@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../flows/api.ts';
-import { cloneJobQuery, cloneLost, doctorQuery, inProject, moveTaskMutation, projectTasksQuery } from './api.ts';
+import { cloneJobQuery, cloneLost, doctorQuery, moveTaskMutation, projectTasksQuery } from './api.ts';
 
 test('a clone is polled until it ends, through a passing error; only a 404 means Lamproom forgot it', () => {
   const q = cloneJobQuery('j');
@@ -28,11 +28,6 @@ test('moveTaskMutation: whatever the outcome, the project\'s tasks are refreshed
   assert.deepEqual(calls, [{ queryKey: ['project-tasks', 'p'] }]);
 });
 
-test('inProject reads both path separators', () => {
-  assert.equal(inProject('C:\\r', 'C:\\r\\.lamproom\\worktrees\\task-1'), true);
-  assert.equal(inProject('/r', '/r/.lamproom/worktrees/task-1'), true);
-  assert.equal(inProject('C:\\r', 'C:\\r-other\\x'), false);
-});
 
 test('the board reads every page of tasks', async () => {
   const realFetch = globalThis.fetch;
