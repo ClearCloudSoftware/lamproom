@@ -71,7 +71,7 @@ pnpm build               # also typechecks the app
 
 `pnpm test:live` runs real agents and costs money.
 
-`pnpm test:app` and `pnpm test:packages` load `scripts/test-temp.mjs` into each test file's process: it points `TMPDIR` (and `TMP` and `TEMP`, which Windows reads) at a temp folder of that process's own and removes it when the process exits. So the temp folders a test makes, and those of the programs it starts, go with it; a test needs no clean-up of its own. A file run alone with `node --test <file>` doesn't load it: add `--import ./scripts/test-temp.mjs` to clean up after it.
+`pnpm test:app` and `pnpm test:packages` load `scripts/test-temp.mjs` into each test file's process: it points `TMPDIR` (and `TMP` and `TEMP`, which Windows reads) at a temp folder of that process's own and removes it when the process exits. So the temp folders a test makes, and those of the programs it starts, go with it; a test needs no clean-up of its own. That is `TMPDIR` only: a folder made in `/tmp` itself, as a Unix socket's short path needs, is the test's to remove. A file run alone with `node --test <file>` doesn't load it: add `--import ./scripts/test-temp.mjs` to clean up after it.
 
 ### Testing a route
 

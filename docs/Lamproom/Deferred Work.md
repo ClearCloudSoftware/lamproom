@@ -251,6 +251,7 @@ The final review declined to judge these. I left each as it is.
 From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open to your review*; m-numbers to its *Review*.
 
 - **A rebuild of the base repo's maps can delete them while a worktree run reads them.** A build starts by deleting `.lamproom/knowledge/` and takes the lock of the base folder, not the worktree's, so a scheduled or manual rebuild during a task's run leaves its agents with a missing or half-written map until the build ends. A Docker box that starts while the folder is gone could also make Docker create it (`docker run -v` makes a missing source folder itself, owned by root on Linux, so a later build as you may not be able to write into it). `sandboxFor` checks that the folder is there as each box starts and mounts it only then (`flow-run.ts`, `realDir(maps)`), so only a deletion between that check and the mount is left. Accepted for now. Better: `dueBuild` skips while a run holds a worktree lock under the repo, or the build writes to a new folder and swaps it in.
+- **`inWorktree`'s check that `.lamproom/worktrees` is no link can't be reached, so it has no test.** `--folder` (and with it a workspace's path) is made a real path first (`loadFlow`, `packages/cli/src/flow-config.ts`), so a folder reached through a linked `worktrees` never looks to be inside it and gets no maps before the guard is asked (`inWorktree`, `packages/cli/src/flow-run.ts`). Defence in depth, for a caller that one day passes a folder as given.
 - **Serena is not offered in a Docker box for a worktree run.** Serena in a box needs the base checkout's source files, and mounting the checkout would show a sandboxed agent its untracked files, `.env` included (a worktree holds only tracked files). A worktree run in a box gets graphify's report only, through a read-only mount; a Trusted worktree run gets both. Better: mount a read-only `git archive` of the base commit and point Serena at that. `knowledgeFor` in `packages/cli/src/flow-run.ts`.
 - **A resumed run's prompt and its maps can disagree.** A resume pins the prompt's line about the maps, while the mount follows today's build state, so after a rebuild or a settings change the line can name a map that isn't mounted, or miss one that is.
 
@@ -712,6 +713,7 @@ Problems in the app's pages, and the routes behind them, that no one feature own
 
 What the test files themselves leave for later, found on `feature/deferred-answers` (2026-12-10).
 
+- **Runs cut off in tests can leave folders in `/tmp`.** A run's own temp folders sit in `/tmp` itself on macOS and Linux, not `TMPDIR`, to keep a Unix socket's path short (`runTemp`, `packages/cli/src/ask/broker.ts`), so `scripts/test-temp.mjs` doesn't take them. A run removes them as it ends; one a test cuts off may not. Not counted: other sessions use `/tmp` too.
 - **A test file run on its own still leaves its temp folders.** `pnpm test:packages` and `pnpm test:app` give each test process a temp folder of its own, removed as it exits (`scripts/test-temp.mjs`, since Batch 7), but `node --test <file>` alone loads no such clean-up, and most older test files don't remove what they make. Add `--import ./scripts/test-temp.mjs` to such a run, or an `after()` to the file, if the leftovers bite.
 - **The open pull request test can time out on this Mac** when its file runs together with others in one `node --test`: macOS's first-launch check (`syspolicyd`) stalls the first start of a new program. `pnpm test:packages` passes.
 
@@ -1129,7 +1131,8 @@ What Alex should look at from `fix/deferred-b7-tests` (2026-12-15, cut from `int
 3. **New run's Start wiring moved into `latched`, and the clone's follow-up into `cloneFollowUp`,** so plain Node can test them; the app has no React test library.
 4. **The Run Engine Gaps Handoff keeps its 2026-12-07 test counts, now dated,** as the branch's record, instead of new counts.
 5. **OpenCode's retry policy was read from the 1.19.3 binary on this Mac,** not from its GitHub source.
-6. **Two readings of the entries:** "a worktrees folder reached through a symlink" as `.lamproom/worktrees` itself being a link, and "keying per step" as each step's parked run counting its own pick-ups.
+6. **"Keying per step"** was read as each step's parked run counting its own pick-ups.
+7. **No test for a worktrees folder reached through a link:** `inWorktree`'s guard can't be reached through `--folder`, which is made a real path first ([[#Knowledge assets]]). The code review found that the first test passed with the guard deleted, so it was dropped.
 
 ### Checks no one has run
 
@@ -1139,5 +1142,5 @@ What Alex should look at from `fix/deferred-b7-tests` (2026-12-15, cut from `int
 
 ### Worth knowing
 
-- **Test counts at the finish:** `pnpm test:packages` 1869 tests, 1861 pass, 0 fail, 8 skipped (Docker up); `pnpm test:app` 221 pass. `typecheck:packages`, `typecheck:app`, `lint` and `pnpm build` clean (the build's 17 file-tracing warnings name none of the files changed).
+- **Test counts at the finish:** `pnpm test:packages` 1868 tests, 1860 pass, 0 fail, 8 skipped (Docker up); `pnpm test:app` 221 pass. `typecheck:packages`, `typecheck:app`, `lint` and `pnpm build` clean (the build's 17 file-tracing warnings name none of the files changed).
 - **No code review yet:** the coordinating session runs it.

@@ -30,7 +30,8 @@ This note is the record of what changed, written for the user guide that will co
 ### Cost And Control
 
 - **What a draft step stuck on 429 answers does is written down,** read in OpenCode 1.19.3's own code: OpenCode retries
-  the call up to 5 times, waiting as long as the answer's `retry-after` says, or 2 to 32 s; then the step fails,
+  the call up to 5 times, waiting as long as the answer's `retry-after` says, or else 2, 4, 8, 16 and 32 s, each plus
+  up to a quarter more (the last capped at 30 s when the error carries no headers at all); then the step fails,
   Lamproom retries it 3 times (30 s, 2 min, 8 min), and with no long `retry-after` it reaches the *run failed* gate
   after about 15 minutes. A long `retry-after` keeps OpenCode waiting until the draft run's 30-minute step limit ends
   it. The detail is [[Deferred Work#Draft mode]] item 3; [[Draft Mode]] says it in one line.
@@ -41,8 +42,12 @@ This note is the record of what changed, written for the user guide that will co
   `scripts/test-temp.mjs` into each test file's process (`--import` in `package.json`). It points `TMPDIR`, `TMP` and
   `TEMP` at a folder of that process's own under the system's temp folder and removes it when the process exits, so
   what the tests make, and what the programs they start make, goes with it. One run of `pnpm test:packages` left
-  1,661 folders before (`lr-flow-*` 442, `lr-projects-*` 130, `lr-clone-*` 99 and so on) and none after.
-  `docs/Development.md` says so under *Tests and checks*.
+  1,661 folders in `TMPDIR` before (`lr-flow-*` 442, `lr-projects-*` 130, `lr-clone-*` 99 and so on) and none after.
+  That covers `TMPDIR` only. A Unix socket's path is limited to about 104 characters, so a few places use `/tmp`
+  itself: the OpenSandbox relay test's socket folders (`/tmp/lr-t-*`, which it now removes in an `after()`), the ask
+  test's (`/tmp/lr-*`, which it already removed), and a run's own temp folders (`runTemp` in
+  `packages/cli/src/ask/broker.ts`, `/tmp/lr-*` and `/tmp/lr-h-*`), which a run removes as it ends and a test that cuts
+  a run off may leave. `docs/Development.md` says so under *Tests and checks*.
 - **The snapshot's hint has one copy in the code:** `SNAPSHOT_HINT` in `packages/cli/src/flow-run.ts`, which the test
   imports.
 - **The clone's follow-up is a function of its own,** `cloneFollowUp` in `app/api/projects/task-choice.ts`, which the
@@ -61,8 +66,8 @@ This note is the record of what changed, written for the user guide that will co
   - The clone's background follow-up with a synchronous throw; and the quiet-timer test runs on `node:test`'s mock
     timers instead of waiting 2.3 s (`clone.test.ts`).
   - The wizard's *analyse* box reaches `skipAnalysis` (`task-choice.test.ts`).
-  - A resumed worktree run in a Docker box mounts the base repo's maps again; a task folder reached through a link at
-    `.lamproom/worktrees` gets no maps (`flow-run.test.ts`).
+  - A resumed worktree run in a Docker box mounts the base repo's maps again (`flow-run.test.ts`). No test for a
+    worktrees folder reached through a link: see call 7.
   - A `costAt` far in the future or the past counts on that day, in no day of the window (`costs.test.ts`).
   - The resume path: the `replay` log line; an overload before the agent starts is retried as a fork, not started
     over; a host stop before the agent starts is not started over; in a flow with two agent steps each step's parked
@@ -90,8 +95,12 @@ This note is the record of what changed, written for the user guide that will co
    the counts are the branch's on 2026-12-07 and that later handoffs give their own.
 6. **OpenCode's retry policy was read from the 1.19.3 binary on this Mac** (Homebrew's, which carries its JavaScript),
    not from the GitHub source. Whether OpenRouter's 429 carries `retry-after` was not checked: that takes a live call.
-7. **"A worktrees folder reached through a symlink"** was read as `.lamproom/worktrees` itself being a link, to a
-   folder inside the repo. Such a run gets no maps, as any subfolder that is no worktree.
+7. **"A worktrees folder reached through a symlink" has no test, because nothing can reach it.** `inWorktree`
+   (`flow-run.ts`) trusts a folder under `.lamproom/worktrees` only while that folder is real, not a link. But
+   `--folder`, and a workspace's path with it, is made a real path first (`loadFlow`, `flow-config.ts`), so a folder
+   reached through a linked `worktrees` never looks to be inside it, and the run gets no maps before the guard is
+   asked. The guard is defence in depth. A first test of it was dropped after the code review: it passed with the
+   guard deleted. If wrong: a future caller that passes an unresolved folder gets the guard, untested.
 8. **"Keying per step"** was read as each step's parked run counting its own pick-ups (`pickedUpBefore`, `flow-run.ts`):
    one step's pick-up must not make the next step's replay instead of fork.
 9. **The two starts were raced with a `git` first on `PATH`** that runs the other start's `worktree add` just before
@@ -101,16 +110,21 @@ This note is the record of what changed, written for the user guide that will co
 
 - **Written first, and seen failing:** the live-SIGKILL app check test (it failed before the watchdog fix: the app was
   still running 3 s later).
-- **Each new test was seen to fail with the code it covers broken** (each change put back after): the snapshot test
-  with OpenSandbox steps snapshotted, the crash test without the check's `exit` handler, both clone tests (no
-  `clearTimeout` at close; no async wrapper), the resumed mount test without the resume's `mapsDir`, the overload and
-  host-stop tests without `isTransient` and `stopReason` in the start-over condition, and the two-step test with pick-ups
-  counted across steps.
+- **Seen to fail with the code they cover broken** (each change put back after): the snapshot test with OpenSandbox
+  steps snapshotted, the crash test without the check's `exit` handler, both clone tests (no `clearTimeout` at close;
+  no async wrapper), the resumed mount test without the resume's `mapsDir`, the overload and host-stop tests without
+  `isTransient` and `stopReason` in the start-over condition, and the two-step test with pick-ups counted across steps.
+- **Not checked that way:** the draft limit below 30, the `replay` log line, the far `costAt`, the two starts, the
+  analyse box (`cloneFollowUp`) and `latched`. They pass against the code as it is.
 - **Leftover temp folders,** counted with `TMPDIR` set to an empty folder for one run of `pnpm test:packages`: 1,661
-  before, none after (only Node's `node-compile-cache`).
-- **Suites:** `pnpm test:packages` 1869 tests, 1861 pass, 0 fail, 8 skipped, with Docker up (1859 before the batch: 10 new tests); `pnpm test:app` 221 pass (219 before: 2 new). `pnpm typecheck:packages`, `pnpm typecheck:app`, `pnpm lint` and `pnpm build` clean (the build's 17 file-tracing warnings name none of the files changed).
+  before, none after (only Node's `node-compile-cache`). `/tmp` itself was not counted: other sessions use it too.
+- **After the code review:** the app check's two timing bounds were widened for a loaded machine (the check's exit
+  under 2.5 s, not 2 s; the watchdog within 4 s, not 3 s), the far-`costAt` test builds its times in local time, as
+  its days are, and the linked-worktrees test was dropped (call 7).
+- **Suites:** `pnpm test:packages` 1868 tests, 1860 pass, 0 fail, 8 skipped, with Docker up (1859 before the batch: 9 new tests); `pnpm test:app` 221 pass (219 before: 2 new). `pnpm typecheck:packages`, `pnpm typecheck:app`, `pnpm lint` and `pnpm build` clean (the build's 17 file-tracing warnings name none of the files changed).
 - No code review yet: the coordinating session runs it. No browser check.
 
 ## Left for later
 
-- [[Deferred Work#Test suite]]: a test file run on its own still leaves its temp folders.
+- [[Deferred Work#Test suite]]: a test file run on its own still leaves its temp folders, and a run a test cuts off can leave its folders in `/tmp`.
+- [[Deferred Work#Knowledge assets]]: `inWorktree`'s link guard, unreachable and so untested.
