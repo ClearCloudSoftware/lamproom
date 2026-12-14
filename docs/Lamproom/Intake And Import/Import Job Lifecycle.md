@@ -84,7 +84,7 @@ This is how the code works today. The guard is per project and per source: a Jir
 - When the app server starts, it fails the `running` rows whose owner is gone (`failRunningImports`, with `Lamproom restarted during the import; import again`). A row whose owner is alive, such as a terminal import running when the app starts, is left alone.
 - A pid that another process took after a crash looks alive. Such a dead import holds its project's source for up to one hour, then counts as gone. Storing the process start time next to the pid would remove the wait; nothing does yet.
 - The app and the terminal must run on the same machine for the pid check to mean anything.
-- In the app, a second start that reused a running import closes the dialog and keeps what you typed (the backlog or the JQL), and the progress toast says that an import of this project was already running and yours was not started.
+- In the app, a second start that reused a running import is said where it was started: on Settings → Task source, that an import of this project was already running and yours was not started; in the wizard, as a `-- import not started: …` line in the clone's log.
 
 > [!note] From a terminal
 > `pnpm lr-import markdown` and `pnpm lr-import jira` start the same import from a terminal, under the same one-at-a-time rule. All the commands are in [[Running Agent Work#Command line]].

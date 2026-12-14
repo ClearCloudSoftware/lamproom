@@ -292,7 +292,7 @@ function ImportProgress({ id, reused = false }: { id: string; reused?: boolean }
   if (q.data.state === 'failed') return <span className="text-fail">import failed: {q.data.error}</span>;
   return (
     <>
-      {q.data.created} new, {q.data.updated} updated
+      {q.data.created} new, {q.data.updated} updated{q.data.note && ` · ${q.data.note}`}
     </>
   );
 }

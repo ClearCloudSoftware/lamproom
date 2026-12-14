@@ -51,7 +51,8 @@ Migrations live in `packages/cli/drizzle/`, one `NNNN_<name>.sql` each, listed i
 | `0004_run-queue` | Creates `run_queue`. |
 | `0005_flow-versions` | Creates `flow_versions`. |
 | `0006_plugins` | Creates `plugins`. |
-| `0007_import-owner` | Adds `imports.pid`, a nullable integer: the process running the import. Nothing is backfilled; an old `running` row has no pid, its owner counts as dead, and the next import of that project or the next app start fails it. See [[Import Job Lifecycle]]. |
+| `0007_task-sources` | Creates `task_sources` (a project's task source and its sync) and `project_notices` (the delete-the-backlog note). |
+| `0008_import-owner-and-task-runs` | Adds `tasks.workspace`, `tasks.run` and `tasks.pr`, and `imports.pid`, a nullable integer: the process running the import. Nothing is backfilled; an old `running` row has no pid, its owner counts as dead, and the next import of that project or the next app start fails it. See [[Import Job Lifecycle]]. |
 
 ## Gaps
 

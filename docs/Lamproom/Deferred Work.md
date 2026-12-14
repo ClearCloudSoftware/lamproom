@@ -752,7 +752,6 @@ The commands are built; the reference for them is in [[Running Agent Work#Comman
 - **The OAuth client secret in `.env.local`.** The app reads `ATLASSIAN_CLIENT_SECRET` from `.env.local`; `lr-import` does not load that file, so an OAuth import that has to refresh fails unless the secret is saved on the app's Jira page. The error now says so, for the refresh before an import only, not one the import makes by itself. And `saveRefreshed` compares only the refresh token; comparing the site id too would keep a refreshed sign-in from ever landing on another site's credentials.
 - **A recycled pid can hold an import for up to an hour** (a `ponytail:` comment on `ownerGone`, `cli/src/storage.ts`). The guard tells a dead import from a live one by its pid, and gives up on any import older than `IMPORT_MAX_AGE_MS` (1 hour). If the owner died and another process took its pid, that process looks like the owner: the project's source cannot start a new import until the hour is up, and a start that reused the dead import waits that long. Store the process's start time next to the pid if an hour is too long.
 - **`lr-project set` can't change a project's name, default flow or base branch.** The project's Settings page can (`ProjectEdit`, `projects.ts`). `set` has no flag for any of the three.
-- **`lr-project remove --purge`.** Another session's branch, `feature/remove-project-purge`, lets the app's **Remove** also delete the project's run folders and knowledge maps. Once it lands, `lr-project remove` gets `--purge` to do the same (it passes `{ runsDir: deps.runsDir }`), and its `--yes` message, "its repo, runs and .lamproom.yaml stay", becomes conditional.
 - **A tag named like a task's own branch gets in the way.** The stack's checks and Update name a parent's branch in full (`refs/heads/lr/task-<id>`), but the list's counts, the diff, the land's dry run and the land's merges name the task's own branch short, and git takes a tag of the same name first. With a tag `lr/task-<id>`, those see and land the tag's commit, not the branch's. The pages run the same code. Fix: name `refs/heads/<branch>` in those calls too (`packages/cli/src/workspace-git.ts`).
 
 ### Kept in the app
@@ -988,14 +987,12 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
    - Backslash paths, such as `docs\BACKLOG.md`, reaching git for a backlog tick.
    - `lr-import jira-login`'s hidden prompt, and Ctrl+C in `lr-import`.
    - Keeping a run's artifacts, which sets file times with `lutimes`.
-8. **Import, pressed in a browser.** The browser pass opened both import dialogs but pressed Import in neither, so no import, and no refusal of a second one, was seen there.
+8. **Import, pressed in a browser.** The import dialogs are gone since the merge with dev; imports start from Settings → Task source and the wizard's Tasks step. Start one there while another import of the project runs (from `lr-import`, say) and check the page says *An import of this project was already running … yours was not started*.
 9. **`pnpm test:live`,** not run on this branch. (`pnpm build` passed after the final review's fixes.)
 10. **The Costs page's spend by day, with real spend.** No run in the browser pass spent anything, so it only loaded `/costs`. A run spread over two days should show its cost on both, and the project's week and month figures should count the same days.
 
 ### Worth knowing
 
-- **Merging:** the branch adds the migrations `0007_import-owner` and `0008_task-runs`. If dev gains a migration meanwhile, the drizzle journal conflicts, and one of them must be generated again (`pnpm db:generate`).
-- **`feature/remove-project-purge`,** another session's branch, touches `packages/cli/src/projects.ts` and `app/projects/project.tsx`. Resolve the `projects.ts` import as `readFileSync, realpathSync, rmSync`. It adds shadcn's checkbox, which is why the wizard's analysis box is a native one for now. Once it lands, `lr-project remove` gets `--purge` ([[#Known problems]]).
 - **The main checkout's `next dev` on :3000, and its uncommitted files, belong to another session.** The browser pass ran its own server on 5267.
 - **Fixed on the way, worth a look:** a Jira token leak (an address like `https://x@evil.example` passed, E11); a box-planted submodule's config running on the host during a push (F5, verified); host git calls a box could aim at your own checkout by deleting a worktree's gitfile (F1); and backlog ticks that could have swept in other changes (F7).
 - **`--allow-shell` takes broad prefixes** from a terminal, such as `git` ([[#Saved shell rules and the guard]]).
