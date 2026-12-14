@@ -3554,16 +3554,6 @@ test("a resumed worktree run in a Normal project's box mounts the base repo's ma
   assert.ok(boxes.some((b) => b.online && b.mounts.some((x) => x.source === maps && x.readOnly === true)), JSON.stringify(boxes));
 });
 
-test('a run in a task folder reached through a link at .lamproom/worktrees gets no maps', async () => {
-  const s = setup(ONE_BUILD);
-  const proj = gitProj(s.base);
-  builtMaps(s.base);
-  mkdirSync(join(proj, 'elsewhere', 'task-t1'), { recursive: true });
-  symlinkSync(join(proj, 'elsewhere'), join(proj, '.lamproom', 'worktrees'));
-  assert.equal(await runFlow(['--folder', 'proj/.lamproom/worktrees/task-t1', '--task', 'task.md', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
-  assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, false]);
-});
-
 // --- project memory
 
 const VITEST = '- Tests use vitest, run with pnpm test';

@@ -65,8 +65,8 @@ test('spendOf: a run that started before the window books an entry inside it on 
 test('a costAt far in the future or far in the past is not clamped: its spend counts on that day, so in no day of the window and no month near it', () => {
   const runs = tmp();
   mkRun(runs, '2026-12-06T09-00-00-delivery', { runs: [
-    { ...kept(1, 'plan', 4), costAt: '9999-06-01T12:00:00.000Z' },
-    { ...kept(2, 'build', 2), costAt: '1970-01-01T12:00:00.000Z' },
+    { ...kept(1, 'plan', 4), costAt: new Date(9999, 5, 1, 12).toISOString() }, // noon local, as the days are
+    { ...kept(2, 'build', 2), costAt: new Date(1970, 0, 1, 12).toISOString() },
     { ...kept(3, 'check', 1), costAt: '+275761-01-01T00:00:00.000Z' }, // past the last time a Date holds: the run's start day
   ] });
   const s = spendOf(runs, listRuns(runs), [], 30, now);
