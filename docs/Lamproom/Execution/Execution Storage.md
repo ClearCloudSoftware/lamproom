@@ -39,7 +39,7 @@ As built (2026-11-10), the sandboxes and the runs page add these:
 | `<run folder>/sandbox.json` | OpenSandbox only: `{ id, token }`, the box and its relay token, mode 0600, for `--resume` |
 | `<run folder>/changes.patch` | OpenSandbox only: the box's edits when the run is `done` or `failed`, for `git apply` |
 | `<run folder>/resume.log` | The output of a `lr-run-flow --resume` started from the page |
-| `runs/.started/<id>.task.md`, `<id>.log` | A run started from the page: its task text and `lr-run-flow`'s output. A dot folder, so it is never listed as a run |
+| `runs/.started/<id>.task.md`, `<id>.log`, `<id>.log.start` | A run started from the page: its task text, `lr-run-flow`'s output, and the start's file (`LAMPROOM_START_FILE`), made by whichever comes first: the page when it gives up on the start, or `lr-run-flow` just before it names its run folder. It holds the maker's pid. A dot folder, so it is never listed as a run |
 | `<artifacts>/.outcomes/<NNN>-<step>.json` | OpenSandbox only: where `set_outcome` writes in the box; pulled back after the step, in place of `<NNN>-<step>.outcome.json` |
 
 - **The verdict under Docker.** The run folder is not mounted in a container, so `set_outcome` writes in the run's temp folder, and the host copies it to `<run folder>/<NNN>-<step>.outcome.json` after the run.

@@ -24,7 +24,7 @@ This note is the record of what changed, written for the user guide that will co
 
 - **On Windows the doctor asks for no sandbox.** Every sandboxed run is refused there (sandboxes need Linux paths), so it no longer asks for Docker, the box image, gVisor, the Claude token for containers or OpenSandbox. The `docker` check reads `sandboxes aren't available on Windows`, and Docker isn't probed at all:
   - Skipped (`not needed: sandboxes aren't available on Windows`) when nothing needs a sandbox: every project Trusted, as new ones are on Windows, and no flow with `sandbox:`.
-  - A `fail` when a Normal or Untrusted project, or a flow's `sandbox:`, needs one, since those runs are refused. Its fix reads *set the Normal and Untrusted projects to Trusted, or run Lamproom inside WSL2*, or *run Lamproom inside WSL2* when only a flow's `sandbox:` asks for a box.
+  - A `fail` when a Normal or Untrusted project, or a flow with `sandbox:` (Docker or OpenSandbox), needs one, since those runs are refused. The fix depends on the cause, as `isolationFor` refuses a flow's own `sandbox:` at any trust: *set the Normal and Untrusted projects to Trusted, or run Lamproom inside WSL2* when only projects need a box; *run Lamproom inside WSL2, or take sandbox: out of flow <names>* when a flow does, with *and set the Normal and Untrusted projects to Trusted* added when projects do too.
   - `docker.image`, `docker.gvisor`, `token.claude` and `opensandbox` are skipped with the same words.
 
   The doctor also works out a new project's trust for the OS it checks, not the one it runs on (`readSetup`'s platform), so a report for Windows counts new projects as Trusted. Code: `doctorNeeds` and `NO_SANDBOXES` in `packages/cli/src/doctor-needs.ts`, `dockerRun` in `packages/cli/src/doctor.ts`.
@@ -39,6 +39,9 @@ This note is the record of what changed, written for the user guide that will co
   - On Windows that file alone asks `lr-run-flow` to stop, and it isn't killed: there, what a process started ends with it, so a stop would cut the `git worktree add` it waits on off mid-checkout, and the next run of that task would pick the half-made worktree up. `lr-run-flow` looks for the file after the OpenRouter catalogue fetch, the first slow step, and ends with `the runs page gave up on this start; stopped before checking the project's isolation`. The page says `lr-run-flow named no run folder after 60 s with no new output, so it was asked to stop before its next setup step`.
   - On macOS and Linux `lr-run-flow` is stopped at once as before, alone, and what it waits on finishes.
   - Just before it names its run folder, `lr-run-flow` makes the same file itself. Whoever makes it first wins. When the page finds it already made, the start is past giving up: the page waits for the run folder's line (on every OS) and returns the run, instead of stopping a run that had just begun. When `lr-run-flow` finds the page's file there, it ends with `…stopped before making the run folder`, after a workspace it was making is whole, and lets the folder's lock go.
+
+  - `lr-run-flow` takes `LAMPROOM_START_FILE` out of its environment as soon as it starts, so no step, and no `lr-run-flow` a step starts (a check that runs Lamproom's own tests, say), inherits it and reads the claim as the page giving up.
+  - A retry of the same task while a given-up start's `git worktree add` is still checking out is refused: `<path> is locked: git may still be making it…` (Batch 1's `<gitdir>/locked` check), and a folder git hasn't finished setting up is refused as not a worktree. The given-up `lr-run-flow` itself has no time limit on Windows: it ends when that checkout does.
 
   Code: `launch` and `claimStart` in `packages/cli/src/flow-start.ts`; `givenUp` and the claim before the run folder in `runFlow`, `packages/cli/src/flow-run.ts`.
 
@@ -56,6 +59,8 @@ This note is the record of what changed, written for the user guide that will co
 6. **On macOS and Linux the page still stops `lr-run-flow` at once** after making the file, as before: the file only spares a run that had just claimed its start. A start that names its run folder after the page made the file can't happen now; before, such a run was stopped and returned as a stopped run.
 7. **`lr-run-flow` checks the file twice:** after the catalogue fetch, and at its claim just before the run folder. On Windows nothing slow lies between the first check and making the workspace (sandboxes, with their Docker checks, are refused there), and the claim comes after the workspace is whole. If wrong: on macOS and Linux the Docker checks of a start the page gave up on still run, but `lr-run-flow` is stopped there anyway.
 8. **The page waits up to 10 more seconds of quiet for the run folder** when `lr-run-flow` claimed its start first. Nothing between the claim and the folder's line waits on anything, so this is only for a slow machine.
+9. **A given-up start on Windows has no time limit.** It ends once its current setup step does; a `git worktree add` that hangs (a filter waiting on the network, say) keeps it running, as a start not given up on would. A retry meanwhile is refused while git holds the worktree's `locked` file, so it can't pick a half-made worktree up. Found by the code review; not changed, since a bound would need a kill, which is what cuts the checkout off. If wrong: a stuck `lr-run-flow` stays until someone ends it in Task Manager.
+10. **The Windows doctor counts a flow with an OpenSandbox `sandbox:` in Docker's row** (found by the code review): it is refused there too, though it never needed Docker elsewhere.
 
 ## How it was checked
 
@@ -65,8 +70,9 @@ This note is the record of what changed, written for the user guide that will co
   - `launch` with `'win32'`: a quiet start is asked to stop, ends itself and is never killed; a start that claimed its file first is waited for, on `'win32'` and `'darwin'` (`packages/cli/test/flow-start.test.ts`).
   - `sshProgram` takes no platform, as git reads the setting the same everywhere; its test uses Windows paths (`packages/cli/test/workspace-git.test.ts`).
 - **Seen failing before the change:** the `hostCommand` refusal (the old code returned the bare name), both doctor tests, and the `lr-run-flow` give-up test (`packages/cli/test/flow-run.test.ts`).
+- **From the code review, seen failing first:** a page-started run's step saw `LAMPROOM_START_FILE` (`a page-started run's start file never reaches its steps…`, `flow-run.test.ts`); the Windows doctor offered Trusted for a flow's own `sandbox:` and left an OpenSandbox flow out of Docker's row (`doctor.test.ts`).
 - **Run for real on macOS:** a push through a `GIT_SSH_COMMAND` whose ssh sits in a folder with a space, escaped with `\` and in single quotes, gets the options, through real git (`open PR keeps its ssh…`); `lr-run-flow` with the file there before it starts, made as its workspace is announced, and absent (it then makes the file itself and the run passes).
-- **Suites:** `pnpm test:packages` 1858 tests, 1850 pass, 0 fail, 8 skipped (Docker up, so the Docker-gated tests ran); `pnpm test:app` 219 pass; `pnpm typecheck:packages` and `pnpm lint` clean. No `app/` change, so no `typecheck:app` or build.
+- **Suites:** `pnpm test:packages` 1859 tests, 1851 pass, 0 fail, 8 skipped (Docker up, so the Docker-gated tests ran); `pnpm test:app` 219 pass; `pnpm typecheck:packages` and `pnpm lint` clean. No `app/` change, so no `typecheck:app` or build.
 - **No code review yet:** the coordinating session runs it.
 - No browser check: no page changed. The runs page's give-up message changed on Windows only.
 
