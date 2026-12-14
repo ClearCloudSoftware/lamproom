@@ -74,6 +74,7 @@ The doctor first works out what your setup needs, from what Lamproom already kno
 
 - **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and a Claude token (`CLAUDE_CODE_OAUTH_TOKEN`, or one saved in Settings → Agents). An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
 - **The trust a new project gets.** What only that would need is a warning. On Windows a new project starts Trusted, because Windows has no sandbox yet, so the doctor does not ask for Docker for it.
+- **Windows.** No sandbox can start there, so the doctor asks for no image, gVisor, Claude token or OpenSandbox, and doesn't run Docker. Its `docker` check says `sandboxes aren't available on Windows`: skipped when nothing needs a sandbox, and a `fail` when a Normal or Untrusted project or a flow's `sandbox:` would, since those runs are refused there. Its fix says to set those projects to Trusted, or to run Lamproom inside WSL2 (a flow's own `sandbox:` needs WSL2).
 - **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped. In a project in draft mode, a flow with an AI step needs only OpenRouter, with OpenCode to reach it, since draft mode runs every AI step there; it needs neither Claude Code nor Ollama.
 
 Then it runs 16 checks, each through the function the runs or the Settings pages already use, each with a 30-second timeout:
@@ -82,7 +83,7 @@ Then it runs 16 checks, each through the function the runs or the Settings pages
 |---|---|---|
 | Core | `node`, `pnpm`, `git` | The version. Node below 22.18 fails, below 24 warns. pnpm warns when its major version isn't the pinned one. git below 2.38 warns: landing a workspace needs 2.38 or later. |
 | Core | `data` | The data folder exists and is writable, and `settings.json` and `projects.json` parse. |
-| Containers | `docker` | Docker is installed and its daemon answers; shows Docker's memory. |
+| Containers | `docker` | Docker is installed and its daemon answers; shows Docker's memory. On Windows it says sandboxes aren't available there instead. |
 | Containers | `docker.image` | Each image a run would use exists: `lamproom:cli` (or `LAMPROOM_IMAGE`) and any image a flow's `sandbox:` names. |
 | Containers | `docker.gvisor` | Docker has the `runsc` runtime. Never on macOS. |
 | Containers | `token.claude` | `CLAUDE_CODE_OAUTH_TOKEN` is set, or a token is saved in Settings → Agents, and it has the shape `claude setup-token` makes. Never shown. |
@@ -864,6 +865,8 @@ pnpm lr-settings set '{\"maxRuns\":8}'
 ```
 
 Both rely on the Windows rule that a backslash before a quote is a quote in the text. On macOS the text this leaves, `{"maxRuns":8}`, was checked to parse as JSON and to save. These two forms have not been run on Windows. If one fails there, change the setting on the Settings page.
+
+Lamproom starts `git` and the agent CLIs by their full path, found in the absolute folders on your `PATH`, because Windows would look for a bare name in the project's folder first, where a repo could ship its own `git.exe`. A program it can't find there is refused with `<name> is not installed, or not on PATH: install it, then start Lamproom again`. This has not been run on Windows yet.
 
 The commands that suggest a next command quote a path with a space, and every Windows path (`C:\…`), in single quotes, as a POSIX shell does. PowerShell and Git Bash accept that; cmd.exe doesn't, so there quote the path with double quotes yourself. A name that holds a `'` is escaped the POSIX way, which PowerShell may not read as one word.
 
