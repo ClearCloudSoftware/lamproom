@@ -16,6 +16,7 @@ export async function PUT(request: Request, { params }: Params) {
   const project = readProjects(dataDir()).find((p) => p.id === id);
   if (!project) return Response.json({ error: `no project ${id}` }, { status: 404 });
   const lines: string[] = [];
-  const r = await applyTaskChoice(project, input.data.tasks, (l) => lines.push(l), taskChoiceDeps());
-  return Response.json({ ...r, lines });
+  // Answers once the import has started; `finished` is not waited for.
+  const { importId } = await applyTaskChoice(project, input.data.tasks, (l) => lines.push(l), taskChoiceDeps());
+  return Response.json({ importId, lines });
 }

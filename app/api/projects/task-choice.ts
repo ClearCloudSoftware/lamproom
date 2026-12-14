@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 import { type BacklogImportStarted, type ImportInput, startBacklogImport } from '../../../packages/cli/src/backlog-import.ts';
 import { type LamproomDb, openDb } from '../../../packages/cli/src/db.ts';
+import { buildThenAnalyse } from '../../../packages/cli/src/knowledge-run.ts';
 import type { Project } from '../../../packages/cli/src/projects.ts';
 import { clearTaskSource, markSynced, setTaskSource, type TaskChoice } from '../../../packages/cli/src/task-sources.ts';
 import { dataDir, runsDir } from '../flows/local.ts';
@@ -19,11 +20,14 @@ export function taskChoiceDeps(): TaskChoiceDeps {
   return { db, markdown: (p, i) => startBacklogImport(db, dataDir(), runsDir(), p, i), jira: startJiraIntake };
 }
 
+/** What a choice started: the import's id, and for a Markdown import, `finished`, which settles (never rejects) once it ended. */
+export type TaskChoiceApplied = { importId?: string; finished?: Promise<void> };
+
 /**
  * Saves `c` as the project's task source and starts the import it calls for, saying what happened; only the start is
  * awaited, not the import's end. Never throws: a save or start that fails is said, so the analysis that follows still runs.
  */
-export async function applyTaskChoice(p: Project, c: TaskChoice, say: (line: string) => void, deps: TaskChoiceDeps, now = new Date()): Promise<{ importId?: string }> {
+export async function applyTaskChoice(p: Project, c: TaskChoice, say: (line: string) => void, deps: TaskChoiceDeps, now = new Date()): Promise<TaskChoiceApplied> {
   try {
     return await apply(p, c, say, deps, now);
   } catch (e) {
@@ -32,14 +36,14 @@ export async function applyTaskChoice(p: Project, c: TaskChoice, say: (line: str
   }
 }
 
-async function apply(p: Project, c: TaskChoice, say: (line: string) => void, deps: TaskChoiceDeps, now: Date): Promise<{ importId?: string }> {
+async function apply(p: Project, c: TaskChoice, say: (line: string) => void, deps: TaskChoiceDeps, now: Date): Promise<TaskChoiceApplied> {
   const { db } = deps;
   if (c.kind === 'later') {
     clearTaskSource(db, p.id);
     return {};
   }
   let what: string;
-  let start: () => Promise<{ ok: true; importId: string } | { ok: false; error: string }>;
+  let start: () => Promise<{ ok: true; importId: string; finished?: Promise<void> } | { ok: false; error: string }>;
   if (c.kind === 'markdown') {
     const path = 'path' in c;
     what = path ? c.path : c.fileName;
@@ -54,5 +58,22 @@ async function apply(p: Project, c: TaskChoice, say: (line: string) => void, dep
   }
   const r = await start();
   say(r.ok ? `-- import started: ${what} (import ${r.importId})` : `-- import not started: ${r.error}`);
-  return r.ok ? { importId: r.importId } : {};
+  if (!r.ok) return {};
+  return { importId: r.importId, ...(r.finished && { finished: r.finished.catch((e: unknown) => say(`-- import failed: ${e instanceof Error ? e.message : String(e)}`)) }) };
+}
+
+/**
+ * The clone's hook: the choice, then the maps and the analyst. A Markdown import's run takes the repo's folder lock,
+ * which refuses any other run there, so they wait for it to end, done or failed (at most its own 10 minutes). Jira's
+ * import runs in this server and takes no lock, so nothing waits for it.
+ */
+export async function applyThenAnalyse(
+  p: Project,
+  c: TaskChoice,
+  say: (line: string) => void,
+  deps: TaskChoiceDeps,
+  analyse = (p: Project, say: (line: string) => void) => buildThenAnalyse(dataDir(), runsDir(), p, say),
+): ReturnType<typeof buildThenAnalyse> {
+  await (await applyTaskChoice(p, c, say, deps)).finished;
+  return analyse(p, say);
 }

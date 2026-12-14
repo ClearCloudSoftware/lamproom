@@ -7,7 +7,7 @@ import type { ImportInput } from '../../../packages/cli/src/backlog-import.ts';
 import { openDb } from '../../../packages/cli/src/db.ts';
 import type { Project } from '../../../packages/cli/src/projects.ts';
 import { readTaskSource, setTaskSource } from '../../../packages/cli/src/task-sources.ts';
-import { applyTaskChoice, type TaskChoiceDeps } from './task-choice.ts';
+import { applyTaskChoice, applyThenAnalyse, type TaskChoiceDeps } from './task-choice.ts';
 
 const project = { id: 'p1' } as Project;
 const now = new Date('2026-12-14T10:00:00Z');
@@ -28,7 +28,7 @@ function setup(jira: ReturnType<TaskChoiceDeps['jira']> = Promise.resolve({ ok: 
 test('a repo backlog: saved as the source, imported by path, and said', async () => {
   const { db, calls, deps, lines, say } = setup();
   const r = await applyTaskChoice(project, { kind: 'markdown', path: 'planning/q1-backlog.md' }, say, deps);
-  assert.deepEqual(r, { importId: 'imp-1' });
+  assert.equal(r.importId, 'imp-1');
   assert.deepEqual(calls.markdown, [{ path: 'planning/q1-backlog.md' }]);
   assert.deepEqual(readTaskSource(db, project.id), { kind: 'markdown', label: 'planning/q1-backlog.md', lastSyncAt: null });
   assert.deepEqual(lines, ['-- import started: planning/q1-backlog.md (import imp-1)']);
@@ -37,7 +37,7 @@ test('a repo backlog: saved as the source, imported by path, and said', async ()
 test('a file on this machine is imported from its content with its name', async () => {
   const { db, calls, deps, lines, say } = setup();
   const r = await applyTaskChoice(project, { kind: 'markdown', fileName: 'ingest-q1-plan.md', content: '- [ ] a task' }, say, deps);
-  assert.deepEqual(r, { importId: 'imp-1' });
+  assert.equal(r.importId, 'imp-1');
   assert.deepEqual(calls.markdown, [{ content: '- [ ] a task', fileName: 'ingest-q1-plan.md' }]);
   assert.deepEqual(readTaskSource(db, project.id), { kind: 'markdown', label: 'ingest-q1-plan.md', lastSyncAt: null });
   assert.deepEqual(lines, ['-- import started: ingest-q1-plan.md (import imp-1)']);
@@ -92,4 +92,22 @@ test('a database write that throws is said, never thrown', async () => {
   assert.deepEqual(await applyTaskChoice(project, { kind: 'markdown', path: 'a.md' }, say, deps), {});
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^-- import not started: .+/);
+});
+
+test('after a clone, the analysis waits for a Markdown import to end (its run holds the folder), and a failed one never stops it', async () => {
+  const { deps, say, lines } = setup();
+  let end!: () => void;
+  deps.markdown = async () => ({ ok: true, importId: 'imp-1', finished: new Promise<void>((r) => (end = r)) });
+  const order: string[] = [];
+  const analyse = async () => (order.push('analyse'), { ok: true as const, run: 'a-run' });
+  const done = applyThenAnalyse(project, { kind: 'markdown', path: 'a.md' }, say, deps, analyse);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(order, []);
+  end();
+  assert.deepEqual(await done, { ok: true, run: 'a-run' });
+
+  deps.markdown = async () => ({ ok: true, importId: 'imp-2', finished: Promise.reject(new Error('database is closed')) });
+  assert.deepEqual(await applyThenAnalyse(project, { kind: 'markdown', path: 'a.md' }, say, deps, analyse), { ok: true, run: 'a-run' });
+  assert.deepEqual(order, ['analyse', 'analyse']);
+  assert.equal(lines.at(-1), '-- import failed: database is closed');
 });
