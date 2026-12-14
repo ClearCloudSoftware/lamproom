@@ -20,7 +20,7 @@ displays them on a kanban board.
 | **Storage** — one `data/lamproom.db` SQLite file. Two tables: `tasks` (PK `project_id + source_id + import_key`) and `imports` (one row per button click, carries state + counters) | `packages/cli/src/{schema,db,storage}.ts` |
 | **Intake loop** — drains a TaskSource into storage, honours a 500-task / 5-minute budget, redacts tokens on failure, writes progress mid-run | `packages/cli/src/intake.ts` |
 | **HTTP API** — `POST /api/import/jira`, `GET /api/imports/<id>`, `GET /api/projects/<id>/tasks`, `DELETE /api/projects/<id>/tasks` | `app/api/import/jira/`, `app/api/imports/[id]/`, `app/api/projects/[id]/tasks/` |
-| **UI** — "Import from Jira" button + JQL dialog + progress toast on the project page; kanban board at `/p/<slug>/tasks` with click-to-expand detail sheet | `app/projects/import-jira.tsx`, `app/projects/tasks-board.tsx`, `app/p/[slug]/tasks/page.tsx` |
+| **UI** — the project's Settings → Task source page (`/p/<slug>/settings/tasks`: Jira project, JQL, sync, import progress); kanban board at `/p/<slug>/tasks` with click-to-expand detail sheet | `app/projects/project-settings.tsx`, `app/projects/tasks-board.tsx`, `app/p/[slug]/tasks/page.tsx` |
 | **Settings** — Jira OAuth + API-token + client-secret management, no `.env.local` required | `app/settings/connections/tasks/jira/JiraPage.tsx`, `app/api/jira/*` |
 
 Not here yet: drag-and-drop, writes to Jira, incremental sync, Linear,
@@ -94,10 +94,11 @@ the TLS module.
 6. **Save a default JQL (optional)** — only exposed on the API-token tab
    today. OAuth users just paste a JQL each import.
 
-7. **Import** — open any project at `/p/<slug>`, click **Import from Jira**,
-   enter JQL in the dialog (`project = KAN ORDER BY updated DESC`), submit.
-   A floating toast polls progress every 1.5s. On success, click **Open the
-   board** for the kanban view.
+7. **Import** — open any project's Settings → Task source
+   (`/p/<slug>/settings/tasks`), pick Jira, the Jira project and the JQL
+   (`project = KAN ORDER BY updated DESC`), then **Save and sync now** (or
+   **Save**, then **Sync now**, when syncing by hand). The page shows the
+   import's progress; the tasks land on the board at `/p/<slug>/tasks`.
 
 ## Codebase layout
 
