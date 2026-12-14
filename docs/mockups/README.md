@@ -164,9 +164,11 @@ browser, or run `python3 -m http.server` in this folder.
     many issues match, and offers to import them right after the clone; Markdown asks for the backlog file: the
     path starts as `BACKLOG.md`, and the repo's markdown files (listed through GitHub before the clone)
     can be picked instead, each with how many tasks the parser finds in it, or *prose: agent* when only
-    the importer agent can read it. A path not on the base branch is allowed; its first sync imports it. Review, the clone log and the projects list show the source.
+    the importer agent can read it. A path not on the base branch is allowed; its first sync imports it. Or the file is *on this machine*: a
+    real file chooser reads it once, shows how many tasks it holds and the first few, and imports it right
+    after the clone. It is never synced; the user reimports it from the board to bring changes in. Review, the clone log and the projects list show the source.
     The mockup bar disconnects Jira in app settings, so a project already set to Jira marks the Tasks step;
-    `?jira=off` opens with Jira not set up; `?task=markdown` opens on the Markdown option.
+    `?jira=off` opens with Jira not set up; `?task=markdown` opens on the Markdown option, `?task=local` with a file on this machine chosen.
   - **[`new-project-page.html`](./new-project-page.html)**: one page where each
     answered step folds into a one-line summary you can change; the clone
     log runs inline.

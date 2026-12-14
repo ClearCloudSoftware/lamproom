@@ -437,7 +437,7 @@ const JIRA = {
 };
 const TASK_SOURCES = [
   { id: 'jira', name: 'Jira', text: 'A Jira project’s issues, as tasks on the board.' },
-  { id: 'markdown', name: 'Markdown backlog', text: 'A backlog file in this repository. Importing again updates the tasks instead of adding copies.' },
+  { id: 'markdown', name: 'Markdown backlog', text: 'A backlog file, in this repository or on this machine. Importing again updates the tasks instead of adding copies.' },
   { id: 'none', name: 'No task source', text: 'You make every task by hand on the board.' },
   { id: 'github', name: 'GitHub Issues', soon: true },
   { id: 'linear', name: 'Linear', soon: true },
@@ -449,6 +449,30 @@ const jiraProject = () => JIRA.projects.find((p) => p.key === st.jira.key);
 /* The Jira project whose name matches the repository's, offered first. */
 const jiraGuess = () => JIRA.projects.find((p) => slugify(p.name) === slugify(repo()?.name ?? ''));
 const defaultJql = (key) => `project = ${key} AND statusCategory != Done`;
+/*
+ * A file on this machine is read once, when you pick it: its text is what gets imported. Lamproom keeps no link to
+ * it, so changes to it reach the board only when you reimport it from the board.
+ */
+const local = () => st.md.where === 'local';
+/* What the parser makes of a file: `##` headings (else `###`), else top-level list items; nothing → the agent's. */
+function parseBacklog(text) {
+  const lines = text.split('\n');
+  const strip = (l) => l.replace(/^\s*(#{2,3}|[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, '').replace(/\s*\{[^}]*\}\s*$/, '').trim();
+  const h2 = lines.filter((l) => /^##\s/.test(l));
+  const h3 = lines.filter((l) => /^###\s/.test(l));
+  const items = lines.filter((l) => /^([-*+]|\d+[.)])\s/.test(l));
+  const hit = h2.length ? h2 : h3.length ? h3 : items;
+  return hit.map(strip).filter(Boolean);
+}
+function readLocal(f) {
+  const r = new FileReader();
+  r.onload = () => {
+    const titles = parseBacklog(String(r.result));
+    st.md.file = { name: f.name, kb: Math.max(0.1, f.size / 1024).toFixed(1), tasks: titles.length, titles: titles.slice(0, 3) };
+    render();
+  };
+  r.readAsText(f);
+}
 const mdProblem = () => (/^[^/~][^\s]*\.md$/.test(st.md.path.trim()) ? '' : 'a path inside the repo ending in .md, like BACKLOG.md or docs/backlog.md');
 /* The repo's markdown files, listed through GitHub before anything is cloned. */
 const mdFiles = () => repo()?.docs ?? (repo()?.files ?? []).filter((f) => f.endsWith('.md')).map((f) => [f, 0, '']);
@@ -460,7 +484,7 @@ const mdWhat = () => (mdTasks() ? `${mdTasks()} tasks` : 'tasks the importer age
 function tasksOk() {
   if (!st.task || !ready(st.task)) return false;
   if (st.task === 'jira') return !!st.jira.key && st.jira.check !== 'bad' && st.jira.jql.trim() !== '';
-  if (st.task === 'markdown') return !mdProblem();
+  if (st.task === 'markdown') return local() ? !!st.md.file : !mdProblem();
   return true;
 }
 /* `short`: the few words the rail shows. */
@@ -470,7 +494,8 @@ function taskSummary(short) {
     if (!p) return 'Jira';
     return short ? `Jira · ${p.key}` : `Jira · ${p.key} ${p.name} · ${st.jira.jql}`;
   }
-  if (st.task === 'markdown') return short ? st.md.path : `Markdown backlog · ${st.md.path} on ${repo().branch}`;
+  if (st.task === 'markdown' && local()) return short ? (st.md.file?.name ?? 'a file') : `Markdown file · ${st.md.file?.name} from this machine · imported once, not synced`;
+  if (st.task === 'markdown') return short ? st.md.path : `Markdown backlog · ${st.md.path} on ${repo().branch} · synced`;
   return short ? 'by hand' : 'none: tasks are made by hand';
 }
 /* How many issues the query matches, as Jira would answer it. Your own query is checked, after a pause. */
@@ -525,7 +550,7 @@ const ON_LIMIT = { pause: 'pause new runs', ask: 'ask me first' };
 const st = {
   account: 'alex', switching: false, orgHelp: false,
   step: 3, reached: 3, type: 'software', source: 'github', gh: 'connected', owner: 'clearcloud-labs', q: '', repo: 'clearcloud-labs/ingest-pipeline',
-  task: 'jira', jira: { key: 'ING', jql: 'project = ING AND statusCategory != Done', check: 'ok', importNow: true }, md: { path: 'BACKLOG.md' },
+  task: 'jira', jira: { key: 'ING', jql: 'project = ING AND statusCategory != Done', check: 'ok', importNow: true }, md: { where: 'repo', path: 'BACKLOG.md', file: null },
   sub: 3, adv: false, dest: 'default', custom: '~/work/clearcloud', makeDefault: false, clone: null, accepted: {},
   ov: { trust: false, budget: true, escalation: false, memory: false, knowledge: false, draft: false },
   v: { trust: 'normal', cap: '150', alertAt: '80', onLimit: 'pause', channel: '#lamproom', nudge: '5', memory: false, knowledge: { serena: true, graphify: true, rebuild: 'push' }, draft: false, memMb: '', cpus: '' },
@@ -739,9 +764,20 @@ function cfg(id) {
       <p class="tnote">Jira statuses are matched to the board’s by name; the project’s Types page flags the ones Jira is missing.</p></div>`;
   }
   if (id === 'markdown') {
+    const where = `<div class="row"><span class="lbl">the file is</span><div class="seg2" role="radiogroup" aria-label="Where the file is">${[['repo', `in ${esc(repo().name)} · synced`], ['local', 'on this machine · imported once']].map(([v, l]) => `<button role="radio" data-mdwhere="${v}" aria-pressed="${st.md.where === v}" aria-checked="${st.md.where === v}">${l}</button>`).join('')}</div></div>`;
+    if (local()) {
+      const f = st.md.file;
+      return `<div class="tcfg">${where}
+      <div class="row"><span class="lbl">markdown file</span>
+        <div class="srow" style="align-items:center"><label class="act" for="mdlocal" style="cursor:pointer">${f ? 'Choose another file…' : 'Choose a file…'}</label>
+          <input type="file" id="mdlocal" accept=".md,.markdown,text/markdown" hidden>
+          ${f ? `<span><b>${esc(f.name)}</b> <span class="count">· ${f.kb} KB</span></span>` : '<span class="count">any .md file: a plan, an export, notes</span>'}</div>
+        ${f ? `<span class="count">${f.tasks ? `<b>${f.tasks} tasks</b>: ${f.titles.map(esc).join(' · ')}${f.tasks > 3 ? ' …' : ''}` : '<b>no headings or lists the parser reads</b> · the importer agent reads it, a few cents on haiku'}</span>` : ''}</div>
+      <p class="tnote">Read once, now, and imported right after the clone. Lamproom doesn’t watch the file: when it changes, reimport it from the board to bring the changes in. Tasks you already have are updated, not copied.</p></div>`;
+    }
     const bad = mdProblem();
     const files = mdFiles();
-    return `<div class="tcfg">
+    return `<div class="tcfg">${where}
       <div class="row"><span class="lbl">backlog file, in ${esc(repo().name)}</span>
         <input id="mdpath" value="${esc(st.md.path)}" spellcheck="false" aria-label="Backlog file" placeholder="BACKLOG.md" ${bad ? 'aria-invalid="true"' : ''}>
         ${bad ? `<em class="count" style="color:var(--fail);font-style:normal">${bad}</em>`
@@ -935,6 +971,11 @@ function importLines() {
     const c = jiraCount();
     return [`<span class="fb">-- import: ${c.n} issues from Jira ${st.jira.key} → the board${c.kinds ? ` (${c.kinds})` : ''}</span>`];
   }
+  if (st.task === 'markdown' && local()) {
+    const f = st.md.file;
+    return [f.tasks ? `<span class="fb">-- import: ${esc(f.name)} (from this machine, read once) → ${f.tasks} tasks on the board; not synced</span>`
+      : `<span class="fb">-- import: ${esc(f.name)} (from this machine) has no headings or lists; importer agent (haiku) read 9 tasks, $0.01; not synced</span>`];
+  }
   if (st.task === 'markdown' && mdFound())
     return mdTasks() ? [`<span class="fb">-- import: ${esc(st.md.path)} → ${mdTasks()} tasks on the board</span>`]
       : [`<span class="fb">-- import: ${esc(st.md.path)} has no headings or lists; importer agent (haiku) read 9 tasks, $0.01</span>`];
@@ -942,6 +983,7 @@ function importLines() {
 }
 const taskDone = () => {
   if (st.task === 'jira') return st.jira.importNow ? `${jiraCount().n} imported from Jira ${st.jira.key}` : `Jira ${st.jira.key}, nothing imported yet: sync from the board`;
+  if (st.task === 'markdown' && local()) return `${st.md.file.tasks || 9} imported from ${st.md.file.name}; reimport it from the board when it changes`;
   if (st.task === 'markdown') return mdFound() ? `${mdTasks() || 9} imported from ${st.md.path}` : `${st.md.path}, once it is on ${repo().branch}`;
   return 'none: make them by hand on the board';
 };
@@ -1030,7 +1072,7 @@ function pickRepo(id) {
   const g = jiraGuess();
   st.jira = { key: g?.key ?? '', jql: g ? defaultJql(g.key) : '', check: 'ok', importNow: true };
   if (!g && st.task === 'jira') st.task = null;
-  st.md = { path: 'BACKLOG.md' };
+  st.md = { where: 'repo', path: 'BACKLOG.md', file: null };
 }
 function reset() {
   Object.assign(st, { step: 0, reached: 0, type: null, source: null, repo: null, q: '', task: null, clone: null, adv: false, dest: 'default', makeDefault: false, accepted: {} });
@@ -1066,6 +1108,7 @@ document.addEventListener('click', (e) => {
   else if (d.set) st.v[d.set] = d.val === 'true' ? true : d.val === 'false' ? false : d.val;
   else if (d.task) st.task = d.task;
   else if (d.md) st.md.path = d.md;
+  else if (d.mdwhere) st.md.where = d.mdwhere;
   else if (d.jp) Object.assign(st.jira, { key: d.jp, jql: defaultJql(d.jp), check: 'ok' });
   else if (d.importnow !== undefined) st.jira.importNow = b.checked;
   else if (d.jiraopen !== undefined) (JIRA.opened = true), (JIRA.nope = false); // the settings tab, where you connect it
@@ -1118,6 +1161,7 @@ document.addEventListener('click', (e) => {
   if (b.name === 'dest' && b.value === 'custom') $('custom')?.focus();
   if (d.ov && b.checked) document.querySelector('.set.on input:not([type=checkbox])')?.focus();
 });
+document.addEventListener('change', (e) => e.target.id === 'mdlocal' && e.target.files[0] && readLocal(e.target.files[0]));
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'q') st.q = t.value;
@@ -1132,6 +1176,8 @@ document.addEventListener('input', (e) => {
 const qs = new URLSearchParams(location.search);
 if (qs.get('jira') === 'off') Object.assign(JIRA, { state: 'none' }), (st.task = null);
 if (qs.get('task') === 'markdown') st.task = 'markdown';
+if (qs.get('task') === 'local')
+  Object.assign(st, { task: 'markdown', md: { where: 'local', path: 'BACKLOG.md', file: { name: 'ingest-q1-plan.md', kb: '6.4', tasks: 22, titles: ['Retry partner feeds that time out', 'Move the S3 drop to per-partner prefixes', 'Alert when a feed is 2 h late'] } } });
 document.addEventListener('keydown', (e) => {
   if ($('veil').hidden) return;
   if (e.key === 'Escape') return ($('veil').hidden = true), render();
