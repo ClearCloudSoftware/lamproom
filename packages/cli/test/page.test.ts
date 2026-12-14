@@ -138,3 +138,23 @@ test('the watch leaves files the page wrote before it started; clearStops remove
   clearStops(dir);
   assert.deepEqual(readdirSync(dir), []);
 });
+
+test('a callback that throws is reported to warn, and the watch goes on: the host does not die in its timer', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  const warned: string[] = [];
+  let stops = 0;
+  const unwatch = watchStop(dir, {
+    stop: () => stops++,
+    pause: () => {
+      throw new Error('EPERM: rename host.json');
+    },
+    warn: (e) => warned.push(String((e as Error).message)),
+  });
+  writeFileSync(join(dir, 'pause'), '');
+  await until(() => warned.length > 0);
+  writeFileSync(join(dir, 'stop'), '');
+  await until(() => stops > 0);
+  unwatch();
+  assert.deepEqual(warned, ['EPERM: rename host.json']);
+  assert.equal(stops, 1);
+});

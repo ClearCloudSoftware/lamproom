@@ -24,6 +24,8 @@ import { DRAFT_MODEL, isLocal } from './settings.ts';
 
 /** How much of a shell step's output its artifact keeps: the end, where failures are. */
 export const OUTPUT_TAIL = 20_000;
+/** How much of a check's output its run log keeps as `output` lines (characters): every page poll reads the whole log. */
+export const OUTPUT_LOGGED = 1_000_000;
 const KILL_AFTER_MS = 2000;
 /** How long a check's output may still arrive after its shell exits. */
 const DRAIN_MS = 200;
@@ -220,14 +222,18 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   const ended = new Promise<RunEnd>((resolve) => (settle = resolve));
   let done = false;
   let tail = '';
+  let logged = 0;
   for (const s of [child.stdout, child.stderr]) {
     s.setEncoding('utf8');
     s.on('data', (d: string) => {
       tail = (tail + d).slice(-OUTPUT_TAIL);
-      // The live log, a line per chunk as it arrives; the result line still keeps the tail.
-      // ponytail: the whole output is kept, as an agent's events are; cap it if a chatty check's log grows too big to read
+      // The live log, a line per chunk as it arrives, up to OUTPUT_LOGGED; the result line still keeps the tail.
+      if (done || logged > OUTPUT_LOGGED) return;
+      const text = d.slice(0, OUTPUT_LOGGED - logged);
+      logged += d.length > text.length ? OUTPUT_LOGGED + 1 : text.length;
       try {
-        if (!done) log('output', { text: d });
+        if (text) log('output', { text });
+        if (logged > OUTPUT_LOGGED) log('output', { text: `-- the rest of the output is left out of this log, past ${OUTPUT_LOGGED} characters; its last ${OUTPUT_TAIL} are in the result\n` });
       } catch {
         // best effort, like the result line
       }

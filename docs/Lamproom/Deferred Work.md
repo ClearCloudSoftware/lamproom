@@ -542,7 +542,7 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 8. **An expired OpenSandbox box cannot use the replay fallback.** The box lives 24 h unattended. A forked resume whose session is gone now starts over with the answers, but `connectBox` refuses an expired box before any step starts, so the fallback never gets to run.
 10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
 11. **The page cannot discard one parked run by its id.**
-12. **An answer that races a Stop or Ctrl+C parking its run is still dropped.** Since `fix/deferred-b1-run-engine` an answer the page wrote as a run parked on its park time or a Pause is kept, and the run is picked up with it (`StepEnd.answers`, `cli/src/flow-exec.ts`). After a Stop or Ctrl+C the flow ends at once, so `stopAll` (`cli/src/flow-run.ts`) leaves the answer out and `--resume` asks the question again; so does a park that took a queued batch with it. Feed it as `answered` there too if the second ask is felt.
+12. **An answer that races a Stop or Ctrl+C parking an agent's question is still dropped.** Since `fix/deferred-b1-run-engine` an answer the page wrote as a run parked on its park time or a Pause is kept, and the run is picked up with it (`StepEnd.answers`, `cli/src/flow-exec.ts`). When a Stop or Ctrl+C parks the agent, the flow ends at once, so `stopAll` (`cli/src/flow-run.ts`) leaves the answer out and `--resume` asks the question again; so does a park that took a queued batch with it. A question the run had already parked on (the host's own ask, `askPark`) is not in this case: its answer is kept, and `--resume` doesn't ask again. Feed the agent's late answer as `answered` in `stopAll` too if the second ask is felt.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
 24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
@@ -994,18 +994,20 @@ What Alex should look at from `fix/deferred-b1-run-engine` (2026-12-14): the cal
 1. The runs-folder refusal is for Docker runs only; a host run whose runs folder is the repo still runs.
 2. An app check `command` keeps tab and newline; `\r` and other control characters are refused.
 3. `refusalLine` falls back to the last line when every line starts with `-- `.
-4. "waits its turn" prints once per step attempt, not once per step.
+4. "waits its turn" prints once per run that waits; an automatic retry never prints it, a Retry at a gate or a pick-up after an answer does.
 5. Flow versions are keyed by real path; history saved under a link path starts again at v1 once.
 6. A `state.json` that can't be read still reads paused, not failed.
 7. What a check left behind gets SIGKILL 5 s after its stop, or at once when the host exits.
-8. A check's `output` log lines are a chunk each, uncapped.
+8. A check's `output` log lines stop at 1,000,000 characters a run, then one line says the rest is left out.
 9. After a mid-run queue failure the run warns once and claims go through uncapped.
-10. SIGHUP's re-send on Windows is unchecked.
+10. SIGHUP's re-send on Windows is unchecked. On macOS a `nohup`'d server already died on SIGHUP before the hook (Node resets signals at start); the hook only ends its clones first.
 11. The resume line for a step that couldn't start on its earlier session.
 12. `--resume` clears stale `stop`, `pause` and `stops/` files; the watch no longer clears them.
 13. A refused rename is retried on EPERM, EBUSY and EACCES for up to 0.8 s, blocking the host meanwhile.
 14. An answer given as a run parks is kept only when its batch is all the run parked on.
-15. An answer given as a Stop or Ctrl+C parks the run is not kept; `--resume` asks again.
+15. An answer to an agent's question that a Stop or Ctrl+C parks is not kept; `--resume` asks again.
+16. A page answer file that is whole when its question is taken down counts, gates included: a gate answered as a Stop or Pause comes in is decided as the flow ends.
+17. A Stop or Pause that throws while the host carries it out prints a warning instead of ending the host; the Pause writes `host.json` last.
 
 ### Checks no one has run
 
@@ -1014,3 +1016,4 @@ Run at the end on macOS (2026-12-14): `pnpm typecheck:packages`, `pnpm typecheck
 1. **Windows:** the stop and pause file retries, the rename retry, SIGHUP, and the check's process group (the SIGKILL-at-exit path is macOS and Linux only).
 2. **A real OpenCode server** for the Stop while its event stream connects: only the fake server was used.
 3. **The runs page in a browser** for a check's live `output` lines and a run that reads failed.
+4. **No test** of a gate, or a question the run had parked on, answered in the same moment as a Stop, Ctrl+C or Pause (calls 16 and the Run engine gaps 12 entry); read from the code only.

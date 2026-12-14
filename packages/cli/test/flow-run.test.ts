@@ -3661,6 +3661,22 @@ test('a retry that waits for a slot again does not say "waits its turn" again', 
   assert.equal(waits(), 1, out.join('\n'));
 });
 
+test('a Retry at a gate that waits for a slot says "waits its turn" again: it is your new run, not an automatic retry', { timeout: 15_000 }, async () => {
+  const { out, deps, script } = setup(ONE_BUILD, { build: ['error', 'pass'] });
+  deps.answer = async () => (await delay(300), { decision: 'retry', note: null }); // time for the other host to take the slot back
+  updateAppSettings(deps.dataDir!, { maxRuns: 1 });
+  deps.queuePollMs = 20;
+  const other = openRunQueue(deps.dataDir!);
+  const theirs = { runDir: '/elsewhere', run: 1 };
+  const hold = () => (other.enqueue(theirs), other.claim(theirs, 1));
+  assert.ok(hold());
+  const waits = () => out.filter((l) => l.startsWith('-- build waits its turn')).length;
+  when(() => waits() === 1, () => other.release(theirs));
+  when(() => script.timeline.includes('end:build') && hold(), () => setTimeout(() => other.release(theirs), 700));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(waits(), 2, out.join('\n'));
+});
+
 const FAN_AFTER = `${HEAD}steps:
   plan: { prompt: prompts/plan.md }
   a: { prompt: prompts/a.md }

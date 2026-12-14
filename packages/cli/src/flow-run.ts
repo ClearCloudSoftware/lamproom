@@ -1164,9 +1164,9 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   /** Runs waiting to launch; `due` is when, in ms since the epoch (0: now), later for an automatic retry's wait. */
   const queued: { cmd: RunCommand; due: number }[] = [];
   const place = (c: RunCommand) => ({ runDir: d.runDir, run: c.run });
-  /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the step attempts that said so. */
+  /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the runs that said so. */
   let slotWait = false;
-  const told = new Set<string>(); // by step and attempt: a retry, the same attempt, has said so already
+  const told = new Set<number>(); // by run; an automatic retry never says it: the run it retries has
   /** Manual runs a Pause ended: interrupted, not failed, so --resume asks them again. */
   const pausedManual = new Set<number>();
   /** Runs a page Stop ended (`stops/<id>`): a Pause in the same poll leaves them stopped. */
@@ -1581,8 +1581,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         slots.enqueue(place(cmd));
         if (!slots.claim(place(cmd), atOnce)) {
           slotWait = true;
-          if (!told.has(`${cmd.step}#${cmd.attempt}`)) {
-            told.add(`${cmd.step}#${cmd.attempt}`);
+          if (!cmd.retry && !told.has(cmd.run)) {
+            told.add(cmd.run);
             show(`-- ${cmd.step} waits its turn: this machine runs ${atOnce} at once (Settings → General → Runs at once)`);
           }
           i++;
@@ -1660,7 +1660,6 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (stopAsked || stopping || pausing) return;
       pausing = true;
       show('-- pausing: the runs going now finish, and nothing new starts');
-      writeHost();
       queued.forEach(({ cmd }) => slots.release(place(cmd))); // none starts now: they must not hold the line for other hosts
       for (const { cmd, run } of live.values()) {
         // One that has ended, or that a Stop in this same poll ended, keeps its end: a Not done, a "stopped by you"
@@ -1673,6 +1672,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       }
       abortAsks(); // --resume asks them again
       wake();
+      writeHost(); // last: should it throw, the pause has still been made, and the watch only warns
     },
     run: (id) => {
       if (stopAsked || stopping) return;
@@ -1688,6 +1688,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         post({ type: 'run_ended', run: id, costUsd: 0, error: STOPPED_BY_YOU });
       } // any other id is ignored
     },
+    warn: (e) => show(`-- warning: ${why(e)}; the run carries on`),
   });
 
   try {

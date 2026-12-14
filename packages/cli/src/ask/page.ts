@@ -123,17 +123,25 @@ function took(path: string): boolean {
  * Calls `on.stop` once `<runDir>/stop` appears (the file is taken away), and once when the app that started the run
  * (`appPidOf`) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that appears (also taken away); calls
  * `on.pause` once `<runDir>/pause` appears (taken away too). A file is acted on only once it is taken away; a file call
- * that fails is tried again at the next poll, never thrown from the timer. What a crashed host left is `clearStops`'s.
+ * that fails is tried again at the next poll, never thrown from the timer; a callback that throws is passed to `on.warn`
+ * and the watch goes on. What a crashed host left is `clearStops`'s.
  * Returns the function that stops watching.
  */
-export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void }, appPid = appPidOf()): () => void {
+export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void; warn?(e: unknown): void }, appPid = appPidOf()): () => void {
   const file = join(runDir, 'stop');
   const stops = join(runDir, 'stops');
   const pause = join(runDir, 'pause');
+  const safely = (f: () => void) => {
+    try {
+      f();
+    } catch (e) {
+      on.warn?.(e); // thrown from this timer it would end the host, with the file already taken away
+    }
+  };
   const timer = setInterval(() => {
     if (appPid && !alive(appPid)) {
       appPid = undefined; // ponytail: a 400 ms poll; a reused pid keeps the run going until its own end or a Stop
-      on.stop();
+      safely(on.stop);
     }
     let names: string[] = [];
     try {
@@ -141,9 +149,9 @@ export function watchStop(runDir: string, on: { stop(): void; pause?(): void; ru
     } catch {
       // unreadable now: the next poll
     }
-    for (const name of names) if (/^[1-9]\d*$/.test(name) && took(join(stops, name))) on.run?.(Number(name));
-    if (existsSync(pause) && took(pause)) on.pause?.();
-    if (existsSync(file) && took(file)) on.stop();
+    for (const name of names) if (/^[1-9]\d*$/.test(name) && took(join(stops, name))) safely(() => on.run?.(Number(name)));
+    if (existsSync(pause) && took(pause)) safely(() => on.pause?.());
+    if (existsSync(file) && took(file)) safely(on.stop);
   }, POLL_MS);
   timer.unref?.();
   return () => clearInterval(timer);

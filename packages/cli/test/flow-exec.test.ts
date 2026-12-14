@@ -12,7 +12,7 @@ import type { AgentProvider, AskReply, ExecHost, NormalizedEvent, Question, RunC
 import type { Choice } from '../src/memory.ts';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { appStepCommand, artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
+import { appStepCommand, artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_LOGGED, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
 import { APP_CHECK, loadFlow } from '../src/flow-config.ts';
 import { q } from '../src/knowledge.ts';
@@ -268,6 +268,17 @@ test("a check's output reaches its run log as it arrives, before the check ends"
   await waitFor(() => outputs().includes('one\n'), 'the first line is not in the log while the check runs');
   await run.ended;
   assert.deepEqual(outputs(), ['one\n', 'two\n']);
+});
+
+test("a check's logged output stops at OUTPUT_LOGGED characters, with one line saying the rest was left out", { timeout: 20_000 }, async () => {
+  const s = stepSetup();
+  const run = execShell(`head -c ${OUTPUT_LOGGED + 500_000} /dev/zero | tr '\\0' a`, s.folder, RUN, [], s.ctx);
+  await run.ended;
+  const lines = readFileSync(join(s.ctx.logDir, '007-check.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const outputs = lines.filter((l) => l.kind === 'output').map((l) => l.text as string);
+  assert.equal(outputs.slice(0, -1).join('').length, OUTPUT_LOGGED);
+  assert.match(outputs.at(-1)!, /^-- the rest of the output is left out of this log/);
+  assert.equal(lines.find((l) => l.kind === 'result').output.length, OUTPUT_TAIL, 'the result keeps its tail');
 });
 
 // --- agent steps
