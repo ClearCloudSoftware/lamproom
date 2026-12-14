@@ -135,6 +135,6 @@ No page renders it. Pieces live on `/runs`, `/costs` and `/inbox`. ([[Monitor Sc
 - [ ] Flow and step levels in the settings order (merges app → type → project only). Partial. ([[Project Settings]])
 - [ ] Per-project library at `/p/[slug]/library`. Partial: global `/library` only. ([[Projects Roadmap]])
 - [ ] Project cards count tasks by status, not runs. Partial. ([[Projects List Page]])
-- [ ] GitHub Issues import wired into the app; the adapter exists in `packages/adapters/src/ticket/github/`. Partial. ([[Future Task Sources]])
+- [ ] GitHub write-back: a card's status as a label, `done` and `wontfix` closing the issue. Jira write-back is built. ([[Task Types And Statuses]], [[Future Task Sources]])
 - [ ] Jira Server / Data Center and a multi-site picker. ([[Future Task Sources]])
 - [ ] Theme setting: light, dark, system. ([[Appearance And Theme]])

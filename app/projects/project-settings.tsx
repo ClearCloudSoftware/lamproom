@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/loader';
 import { libraryQuery } from '../flows/api.ts';
 import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
-import { EVERY } from '../../packages/cli/src/task-source-rules.ts';
+import { syncText } from '../../packages/cli/src/task-source-rules.ts';
 import { type Section, SettingsNav } from '../settings/nav.tsx';
 import { ErrorLine, Field, Head, ul } from '../settings/settings.tsx';
 import { appSettingsQuery, importQuery, previewBacklog, projectMarkdownFilesQuery, projectsQuery, type ProjectView, type Saved, saveTaskSource, updateProject } from './api.ts';
@@ -207,7 +207,9 @@ export function ProjectTaskSource() {
 function sourceText(s: ProjectView['taskSource']) {
   if (!s) return 'Not defined yet: tasks are made by hand';
   if (s.kind === 'markdown') return `Markdown backlog · ${s.label} · imported once`;
-  return `Jira · ${s.label} · ${s.jql} · ${s.sync === 'auto' ? `synced ${EVERY[s.everyMin]}` : 'synced by hand'} · last synced ${s.lastSyncAt ? ago(s.lastSyncAt) : 'never'}`;
+  const last = `last synced ${s.lastSyncAt ? ago(s.lastSyncAt) : 'never'}`;
+  if (s.kind === 'github') return `GitHub Issues · ${s.label} · open issues · ${syncText(s)} · ${last}`;
+  return `Jira · ${s.label} · ${s.jql} · ${syncText(s)} · ${last}`;
 }
 
 /** The newest import as one line. */
@@ -223,13 +225,13 @@ function TaskSource({ p }: { p: ProjectView }) {
   const [draft, setDraft] = useState(() => taskDraftOf(p.taskSource));
   const files = useQuery(projectMarkdownFilesQuery(p.id));
   // ponytail: the files git tracks in the checkout, named for the base branch, which is usually what is checked out (the project's problems say when not)
-  const repo: RepoFiles = { name: p.name, branch: p.baseBranch ?? 'HEAD', files: files.data?.files, preview: (path) => previewBacklog({ projectId: p.id, path }) };
+  const repo: RepoFiles = { name: p.name, ...(p.source.kind === 'github' && { github: p.source.repo }), branch: p.baseBranch ?? 'HEAD', files: files.data?.files, preview: (path) => previewBacklog({ projectId: p.id, path }) };
   const problem = tasksProblem(draft, useTasksFacts(draft, repo));
   const save = useMutation({
-    // A Jira source by hand imports only on Sync now; an automatic one always syncs when saved.
+    // A Jira or GitHub source by hand imports only on Sync now; an automatic one always syncs when saved.
     mutationFn: (importNow: boolean) => {
       const c = toChoice(draft);
-      return saveTaskSource(p.id, c.kind === 'jira' ? { ...c, importNow } : c);
+      return saveTaskSource(p.id, c.kind === 'jira' || c.kind === 'github' ? { ...c, importNow } : c);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
   });
@@ -238,10 +240,12 @@ function TaskSource({ p }: { p: ProjectView }) {
   const label =
     draft.kind === 'markdown'
       ? `Import ${draft.md.where === 'repo' ? draft.md.path : (draft.md.file?.name ?? 'the file')}`
-      : draft.kind === 'jira' && draft.jira.sync === 'auto'
+      : (draft.kind === 'jira' && draft.jira.sync === 'auto') || (draft.kind === 'github' && draft.github.sync === 'auto')
         ? 'Save and sync now'
         : 'Save';
-  const syncNow = draft.kind === 'jira' && draft.jira.sync === 'manual' && s?.kind === 'jira' && s.label === draft.jira.key;
+  const syncNow =
+    (draft.kind === 'jira' && draft.jira.sync === 'manual' && s?.kind === 'jira' && s.label === draft.jira.key) ||
+    (draft.kind === 'github' && draft.github.sync === 'manual' && s?.kind === 'github');
   const blocked = problem !== '' || save.isPending;
   return (
     <>

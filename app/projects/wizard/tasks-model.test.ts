@@ -10,6 +10,7 @@ test('a fresh draft has no kind and the defaults', () => {
   assert.deepEqual(freshTaskDraft(), {
     kind: undefined,
     jira: { key: '', jql: '', sync: 'auto', everyMin: 15, importNow: true },
+    github: { sync: 'auto', everyMin: 15, importNow: true },
     md: { where: 'repo', path: 'BACKLOG.md' },
   });
 });
@@ -74,4 +75,14 @@ test('taskDraftOf turns the saved source back into a draft', () => {
   assert.deepEqual(j.jira, { key: 'ING', jql: 'project = ING', sync: 'manual', everyMin: 60, importNow: false });
   assert.deepEqual(taskDraftOf({ kind: 'markdown', label: 'docs/backlog.md' }).md, { where: 'repo', path: 'docs/backlog.md' });
   assert.equal(taskDraftOf(null).kind, 'later');
+});
+
+test('GitHub issues: gh must be logged in and the repo on GitHub; then the draft is the choice', () => {
+  const gh = { ...freshTaskDraft(), kind: 'github' as const };
+  assert.equal(tasksProblem(gh, { ...ok, github: 'signed-out' }), 'the GitHub CLI is not logged in');
+  assert.equal(tasksProblem(gh, { ...ok, github: 'local' }), 'this repo is not on GitHub');
+  assert.equal(tasksProblem(gh, { jiraConnected: false, jql: 'bad', github: 'ok' }), '');
+  assert.deepEqual(toChoice({ ...gh, github: { sync: 'manual', everyMin: 60, importNow: false } }), { kind: 'github', sync: 'manual', everyMin: 60, importNow: false });
+  assert.equal(railText(gh), 'GitHub Issues');
+  assert.deepEqual(taskDraftOf({ kind: 'github', label: 'acme/shop', sync: 'auto', everyMin: 1440 }).github, { sync: 'auto', everyMin: 1440, importNow: false });
 });

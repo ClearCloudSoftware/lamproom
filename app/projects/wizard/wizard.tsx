@@ -85,6 +85,7 @@ export function Wizard({ onClose }: { onClose: () => void }) {
   const mdFiles = useQuery({ ...repoMarkdownFilesQuery(st.repo ? `${st.repo.owner}/${st.repo.name}` : '', branch ?? ''), enabled: !!st.repo && !!branch && st.step >= TASKS });
   const repoFiles: RepoFiles = {
     name: st.repo?.name ?? '',
+    ...(st.repo && { github: `${st.repo.owner}/${st.repo.name}` }),
     branch,
     files: mdFiles.data?.files,
     preview: (path) => previewBacklog({ repo: `${st.repo!.owner}/${st.repo!.name}`, branch: branch!, path }),

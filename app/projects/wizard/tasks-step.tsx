@@ -1,8 +1,8 @@
 'use client';
 /**
  * Where a project's tasks come from (`docs/mockups/new-project-task-source.html`): Jira when it is connected in app
- * settings, a Markdown backlog in the repo or on this machine, or none yet. The wizard's Tasks step, and the project
- * settings' Task source page (`mode: 'settings'`).
+ * settings, the repo's GitHub issues when the GitHub CLI is logged in, a Markdown backlog in the repo or on this
+ * machine, or none yet. The wizard's Tasks step, and the project settings' Task source page (`mode: 'settings'`).
  */
 import { useDebouncedValue } from '@tanstack/react-pacer';
 import { useQuery } from '@tanstack/react-query';
@@ -14,12 +14,16 @@ import { Input } from '@/components/ui/input';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Loader } from '@/components/loader';
 import { EVERY, type Every, MAX_BACKLOG_BYTES } from '../../../packages/cli/src/task-source-rules.ts';
-import { jiraCountQuery, jiraProjectsQuery, jiraStatusQuery, previewBacklog } from '../api.ts';
-import { defaultJql, jiraGuess, type JqlState, mdPathProblem, type TaskDraft } from './tasks-model.ts';
+import { type GitHubView, githubQuery, jiraCountQuery, jiraProjectsQuery, jiraStatusQuery, previewBacklog } from '../api.ts';
+import { defaultJql, type GithubState, jiraGuess, type JqlState, mdPathProblem, type TaskDraft } from './tasks-model.ts';
 
-/** The repo the backlog would be in: its Markdown files (once GitHub listed them) and how to preview one. `branch` null: an empty repo. */
+/**
+ * The repo the backlog would be in: its Markdown files (once GitHub listed them) and how to preview one. `branch` null:
+ * an empty repo. `github`: its `owner/repo` when it is on GitHub, where its issues are.
+ */
 export interface RepoFiles {
   name: string;
+  github?: string;
   branch: string | null;
   files?: { path: string; sizeKb: number }[];
   preview: (path: string) => Promise<{ tasks: number; titles: string[] }>;
@@ -52,12 +56,15 @@ function useJiraCount(d: TaskDraft, connected: boolean) {
   return { state, n: q.data?.count, error: q.error?.message };
 }
 
+const githubState = (gh: GitHubView | undefined, repo: RepoFiles): GithubState => (!repo.github ? 'local' : gh?.status.state === 'connected' ? 'ok' : 'signed-out');
+
 /** `tasksProblem`'s inputs, for the wizard's footer and the settings page's button. */
-export function useTasksFacts(draft: TaskDraft, repo: RepoFiles): { jiraConnected: boolean; repoFiles?: string[]; jql: JqlState } {
+export function useTasksFacts(draft: TaskDraft, repo: RepoFiles): { jiraConnected: boolean; repoFiles?: string[]; jql: JqlState; github: GithubState } {
   const jira = useQuery(jiraStatusQuery);
+  const gh = useQuery(githubQuery);
   const jiraConnected = jira.data?.connected === true;
   const { state } = useJiraCount(draft, jiraConnected);
-  return { jiraConnected, repoFiles: repo.branch === null ? [] : repo.files?.map((f) => f.path), jql: state };
+  return { jiraConnected, repoFiles: repo.branch === null ? [] : repo.files?.map((f) => f.path), jql: state, github: githubState(gh.data, repo) };
 }
 
 function Radio({ on }: { on: boolean }) {
@@ -76,7 +83,27 @@ function Pick({ on, name, state, text, onPick }: { on: boolean; name: string; st
   );
 }
 
+type SyncDraft = TaskDraft['github'];
+
 const JIRA_TEXT = 'A Jira project’s issues, as tasks on the board.';
+
+/** A source that can't be picked yet: shown, so you know it exists, with why and what to do. `lost`: it was picked, and went away. */
+function Unavailable({ name, text, state, lost, children }: { name: string; text: string; state: string; lost?: boolean; children?: ReactNode }) {
+  return (
+    <>
+      <div
+        aria-disabled
+        className={`${row} text-muted-foreground ${lost ? 'bg-[var(--wait-soft)] shadow-[inset_3px_0_0_var(--wait)]' : 'bg-[repeating-linear-gradient(135deg,transparent_0_6px,var(--secondary)_6px_7px)]'}`}
+      >
+        <span aria-hidden className="row-span-2 size-3.5 justify-self-center border border-dashed border-input bg-card" />
+        <b>{name}</b>
+        <span className={`${lbl} text-wait`}>{state}</span>
+        <small className="col-start-2 font-sans text-xs">{text}</small>
+      </div>
+      {children && <div className="grid gap-2 border-b border-border py-2.5 pr-3.5 pb-3 pl-[52px] font-sans text-xs text-[var(--ink-2)]">{children}</div>}
+    </>
+  );
+}
 
 export function TasksStep({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; repo: RepoFiles; mode: 'wizard' | 'settings' }) {
   const jira = useQuery(jiraStatusQuery);
@@ -100,18 +127,9 @@ export function TasksStep({ draft, onChange, repo, mode }: { draft: TaskDraft; o
     // Not set up in app settings: shown, so you know it exists, but it can't be picked until it is.
     const lost = draft.kind === 'jira';
     jiraRow = (
-      <>
-        <div
-          aria-disabled
-          className={`${row} text-muted-foreground ${lost ? 'bg-[var(--wait-soft)] shadow-[inset_3px_0_0_var(--wait)]' : 'bg-[repeating-linear-gradient(135deg,transparent_0_6px,var(--secondary)_6px_7px)]'}`}
-        >
-          <span aria-hidden className="row-span-2 size-3.5 justify-self-center border border-dashed border-input bg-card" />
-          <b>Jira</b>
-          <span className={`${lbl} text-wait`}>{j ? (lost ? 'disconnected' : 'not set up') : ''}</span>
-          <small className="col-start-2 font-sans text-xs">{JIRA_TEXT}</small>
-        </div>
+      <Unavailable name="Jira" text={JIRA_TEXT} state={j ? (lost ? 'disconnected' : 'not set up') : ''} lost={lost}>
         {j && (
-          <div className="grid gap-2 border-b border-border py-2.5 pr-3.5 pb-3 pl-[52px] font-sans text-xs text-[var(--ink-2)]">
+          <>
             <span>
               {lost ? (
                 'Jira stopped accepting Lamproom’s connection. Reconnect it in app settings, or pick another source.'
@@ -131,15 +149,16 @@ export function TasksStep({ draft, onChange, repo, mode }: { draft: TaskDraft; o
                 {jira.isFetching ? 'Checking…' : 'Check again'}
               </Button>
             </div>
-          </div>
+          </>
         )}
-      </>
+      </Unavailable>
     );
   }
 
   return (
     <div className="mb-3.5 border border-border">
       {jiraRow}
+      <GithubRow draft={draft} onChange={onChange} pick={() => pick('github')} repo={repo} mode={mode} />
       <Pick
         on={draft.kind === 'markdown'}
         name="Markdown backlog"
@@ -156,7 +175,7 @@ export function TasksStep({ draft, onChange, repo, mode }: { draft: TaskDraft; o
         state={<span />}
       />
       <div className="flex flex-wrap items-center gap-2 px-3.5 py-[9px] text-xs text-muted-foreground">
-        <span className={soonCls}>coming soon</span>GitHub Issues, Linear, Webhook
+        <span className={soonCls}>coming soon</span>Linear, Webhook
       </div>
     </div>
   );
@@ -167,7 +186,7 @@ function JiraPanel({ draft, onChange, guess, projects, mode }: { draft: TaskDraf
   const set = (p: Partial<TaskDraft['jira']>) => onChange({ ...draft, jira: { ...draft.jira, ...p } });
   const list = projects.data?.projects ?? [];
   const ordered = [...list.filter((p) => p.key === guess), ...list.filter((p) => p.key !== guess)];
-  const { key, jql, sync, everyMin, importNow } = draft.jira;
+  const { key, jql } = draft.jira;
   return (
     <div className={cfg}>
       <div className="grid gap-1">
@@ -211,43 +230,88 @@ function JiraPanel({ draft, onChange, guess, projects, mode }: { draft: TaskDraf
               )}
             </span>
           </div>
-          <div className="grid gap-1">
-            <span className={lbl}>sync</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <ToggleGroup type="single" size="sm" variant="outline" spacing={0} aria-label="Sync" value={sync} onValueChange={(v) => v && set({ sync: v as 'auto' | 'manual' })}>
-                <ToggleGroupItem value="auto" className={seg}>
-                  automatically
-                </ToggleGroupItem>
-                <ToggleGroupItem value="manual" className={seg}>
-                  by hand
-                </ToggleGroupItem>
-              </ToggleGroup>
-              {sync === 'auto' && (
-                <ToggleGroup type="single" size="sm" variant="outline" spacing={0} aria-label="How often" value={String(everyMin)} onValueChange={(v) => v && set({ everyMin: Number(v) as Every })}>
-                  {Object.entries(EVERY).map(([m, l]) => (
-                    <ToggleGroupItem key={m} value={m} className={seg}>
-                      {l}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-              )}
-            </div>
-            {sync === 'auto' ? (
-              <span className={note}>{mode === 'wizard' ? 'The first sync runs right after the clone.' : 'The first sync runs when you save.'} Each sync brings in new issues and updates changed ones; tasks are never deleted because an issue left the query.</span>
-            ) : (
-              // In settings, the page's Sync now button does this.
-              mode === 'wizard' && (
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ink-2)]">
-                  <Checkbox checked={importNow} onCheckedChange={(v) => set({ importNow: v === true })} />
-                  import them right after the clone; after that, sync from the project’s settings → Task source
-                </label>
-              )
-            )}
-          </div>
+          <SyncFields value={draft.jira} onChange={set} mode={mode} kept="an issue left the query" />
         </>
       )}
       <p className={note}>Jira statuses are matched to the board’s by name; the project’s Types page flags the ones Jira is missing.</p>
     </div>
+  );
+}
+
+/** How a Jira or GitHub source syncs: automatically every so often, or by hand. `kept`: what does not delete a task. */
+function SyncFields({ value, onChange: set, mode, kept }: { value: SyncDraft; onChange: (p: Partial<SyncDraft>) => void; mode: 'wizard' | 'settings'; kept: string }) {
+  const { sync, everyMin, importNow } = value;
+  return (
+    <div className="grid gap-1">
+      <span className={lbl}>sync</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <ToggleGroup type="single" size="sm" variant="outline" spacing={0} aria-label="Sync" value={sync} onValueChange={(v) => v && set({ sync: v as 'auto' | 'manual' })}>
+          <ToggleGroupItem value="auto" className={seg}>
+            automatically
+          </ToggleGroupItem>
+          <ToggleGroupItem value="manual" className={seg}>
+            by hand
+          </ToggleGroupItem>
+        </ToggleGroup>
+        {sync === 'auto' && (
+          <ToggleGroup type="single" size="sm" variant="outline" spacing={0} aria-label="How often" value={String(everyMin)} onValueChange={(v) => v && set({ everyMin: Number(v) as Every })}>
+            {Object.entries(EVERY).map(([m, l]) => (
+              <ToggleGroupItem key={m} value={m} className={seg}>
+                {l}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        )}
+      </div>
+      {sync === 'auto' ? (
+        <span className={note}>{mode === 'wizard' ? 'The first sync runs right after the clone.' : 'The first sync runs when you save.'} Each sync brings in new issues and updates changed ones; tasks are never deleted because {kept}.</span>
+      ) : (
+        // In settings, the page's Sync now button does this.
+        mode === 'wizard' && (
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ink-2)]">
+            <Checkbox checked={importNow} onCheckedChange={(v) => set({ importNow: v === true })} />
+            import them right after the clone; after that, sync from the project’s settings → Task source
+          </label>
+        )
+      )}
+    </div>
+  );
+}
+
+function GithubRow({ draft, onChange, pick, repo, mode }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; pick: () => void; repo: RepoFiles; mode: 'wizard' | 'settings' }) {
+  const gh = useQuery(githubQuery);
+  const state = githubState(gh.data, repo);
+  const text = `${repo.github ?? 'The repo'}’s open issues, as tasks on the board.`;
+  if (state === 'ok') {
+    const login = gh.data?.status.state === 'connected' ? gh.data.status.login : '';
+    return (
+      <>
+        <Pick on={draft.kind === 'github'} name="GitHub Issues" text={text} onPick={pick} state={<span className={`${lbl} text-run`}>gh · {login}</span>} />
+        {draft.kind === 'github' && (
+          <div className={cfg}>
+            <SyncFields value={draft.github} onChange={(p) => onChange({ ...draft, github: { ...draft.github, ...p } })} mode={mode} kept="an issue was closed" />
+            <p className={note}>Read through the GitHub CLI’s login, as the repo is. The board’s status changes are not written back to GitHub yet.</p>
+          </div>
+        )}
+      </>
+    );
+  }
+  if (state === 'local') return <Unavailable name="GitHub Issues" text={text} state="not on GitHub" lost={draft.kind === 'github'} />;
+  return (
+    <Unavailable name="GitHub Issues" text={text} state={gh.data ? 'gh not logged in' : ''} lost={draft.kind === 'github'}>
+      {gh.data && (
+        <>
+          <span>
+            Log the GitHub CLI in: <code className="bg-secondary px-1 py-px">gh auth login</code> in a terminal. <b>App settings → Connections → Source repositories</b> says what it holds.
+          </span>
+          <div>
+            <Button size="sm" variant="outline" disabled={gh.isFetching} onClick={() => void gh.refetch()}>
+              {gh.isFetching ? 'Checking…' : 'Check again'}
+            </Button>
+          </div>
+        </>
+      )}
+    </Unavailable>
   );
 }
 

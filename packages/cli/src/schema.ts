@@ -131,11 +131,11 @@ export const pluginsTable = sqliteTable('plugins', {
 /** A project's one task source (task-sources.ts): where its tasks come from; no row means it has none yet. */
 export const taskSourcesTable = sqliteTable('task_sources', {
   projectId: text('project_id').primaryKey(),
-  kind: text('kind', { enum: ['markdown', 'jira'] }).notNull(),
-  label: text('label').notNull(), // what the project shows: a path, a file name, a Jira key
+  kind: text('kind', { enum: ['markdown', 'jira', 'github'] }).notNull(),
+  label: text('label').notNull(), // what the project shows: a path, a file name, a Jira key, a GitHub owner/repo
   jql: text('jql'), // Jira only
-  sync: text('sync', { enum: ['auto', 'manual'] }), // Jira only
-  everyMin: integer('every_min'), // Jira only: minutes between automatic syncs
+  sync: text('sync', { enum: ['auto', 'manual'] }), // Jira and GitHub
+  everyMin: integer('every_min'), // Jira and GitHub: minutes between automatic syncs
   lastSyncAt: text('last_sync_at'),
   setAt: text('set_at').notNull(),
 });

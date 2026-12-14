@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../../../packages/cli/src/storage.ts';
 import { markSynced, readTaskSource, setTaskSource } from '../../../packages/cli/src/task-sources.ts';
-import { jiraSyncPass } from './sync.ts';
-import type { startJiraIntake } from './intake.ts';
+import { jiraSyncPass, type SyncStarts } from './sync.ts';
 
 const JQL = 'project = ING AND statusCategory != Done';
 const now = new Date('2026-12-14T12:00:00Z');
@@ -17,13 +16,15 @@ async function setup(everyMin: 15 | 60 = 15) {
   return db;
 }
 
-function stub(result: Awaited<ReturnType<typeof startJiraIntake>> | Error) {
-  const calls: [string, string][] = [];
-  const start: typeof startJiraIntake = async (projectId, jql) => {
-    calls.push([projectId, jql]);
+/** Both starts answer `result`; `calls` records the kind, project and query or repo of each. */
+function stub(result: Awaited<ReturnType<SyncStarts['github']>> | Error) {
+  const calls: string[][] = [];
+  const answer = async (...call: string[]) => {
+    calls.push(call);
     if (result instanceof Error) throw result;
     return result;
   };
+  const start: SyncStarts = { jira: (projectId, jql) => answer(projectId, jql), github: (projectId, repo) => answer('github', projectId, repo) };
   return { calls, start };
 }
 
@@ -64,4 +65,16 @@ test('a source that is not due is left alone', async () => {
   const { calls, start } = stub({ ok: true, importId: 'i1', reused: false });
   await jiraSyncPass(db, now, start, () => {});
   assert.equal(calls.length, 0);
+});
+
+test('a due GitHub source imports its repo’s issues, said as a github sync', async () => {
+  const db = await setup();
+  markSynced(db, 'p1', now); // the Jira source is not due
+  setTaskSource(db, 'p2', { kind: 'github', label: 'acme/shop', sync: 'auto', everyMin: 60 }, now);
+  const { calls, start } = stub({ ok: true, importId: 'i2', reused: false });
+  const lines: string[] = [];
+  await jiraSyncPass(db, now, start, (l) => lines.push(l));
+  assert.deepEqual(calls, [['github', 'p2', 'acme/shop']]);
+  assert.equal(readTaskSource(db, 'p2')!.lastSyncAt, now.toISOString());
+  assert.deepEqual(lines, ['-- github sync: p2: import i2']);
 });

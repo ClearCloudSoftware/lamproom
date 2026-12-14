@@ -9,17 +9,18 @@ import type { Project } from '../../../packages/cli/src/projects.ts';
 import { readTaskSource, setTaskSource } from '../../../packages/cli/src/task-sources.ts';
 import { applyTaskChoice, applyThenAnalyse, type TaskChoiceDeps } from './task-choice.ts';
 
-const project = { id: 'p1' } as Project;
+const project = { id: 'p1', source: { kind: 'github', repo: 'acme/shop' } } as Project;
 const now = new Date('2026-12-14T10:00:00Z');
 const JQL = 'project = ING AND statusCategory != Done';
 
 function setup(jira: ReturnType<TaskChoiceDeps['jira']> = Promise.resolve({ ok: true, importId: 'imp-2', reused: false })) {
   const db = openDb(join(mkdtempSync(join(tmpdir(), 'lr-task-choice-')), 'lamproom.db'));
-  const calls = { markdown: [] as ImportInput[], jira: [] as string[][] };
+  const calls = { markdown: [] as ImportInput[], jira: [] as string[][], github: [] as string[][] };
   const deps: TaskChoiceDeps = {
     db,
     markdown: async (_p, i) => (calls.markdown.push(i), { ok: true, importId: 'imp-1', finished: Promise.resolve(), reused: false }),
     jira: (id, jql) => (calls.jira.push([id, jql]), jira),
+    github: async (id, repo) => (calls.github.push([id, repo]), { ok: true, importId: 'imp-3', reused: false }),
   };
   const lines: string[] = [];
   return { db, calls, deps, lines, say: (l: string) => lines.push(l) };
@@ -117,4 +118,24 @@ test('after a clone, the analysis waits for a Markdown import to end (its run ho
   assert.deepEqual(await applyThenAnalyse(project, { kind: 'markdown', path: 'a.md' }, say, deps, analyse), { ok: true, run: 'a-run' });
   assert.deepEqual(order, ['analyse', 'analyse']);
   assert.equal(lines.at(-1), '-- import failed: database is closed');
+});
+
+test('GitHub issues: the project’s own repo is saved and imported; by hand without importNow, only saved', async () => {
+  const { db, calls, deps, lines, say } = setup();
+  const r = await applyTaskChoice(project, { kind: 'github', sync: 'auto', everyMin: 60, importNow: false }, say, deps, now);
+  assert.equal(r.importId, 'imp-3');
+  assert.deepEqual(calls.github, [['p1', 'acme/shop']]);
+  assert.deepEqual(readTaskSource(db, project.id), { kind: 'github', label: 'acme/shop', sync: 'auto', everyMin: 60, lastSyncAt: now.toISOString() });
+  assert.deepEqual(lines, ['-- import started: GitHub issues of acme/shop (import imp-3)']);
+  await applyTaskChoice(project, { kind: 'github', sync: 'manual', everyMin: 60, importNow: false }, say, deps, now);
+  assert.equal(calls.github.length, 1, 'by hand: nothing imported until Sync now');
+});
+
+test('GitHub issues for a project whose repo is not on GitHub: nothing saved, and said', async () => {
+  const { db, calls, deps, lines, say } = setup();
+  const local = { id: 'p1', source: { kind: 'local' } } as Project;
+  assert.deepEqual(await applyTaskChoice(local, { kind: 'github', sync: 'auto', everyMin: 60, importNow: true }, say, deps), {});
+  assert.equal(readTaskSource(db, 'p1'), undefined);
+  assert.deepEqual(calls.github, []);
+  assert.deepEqual(lines, ["-- import not started: this project's repo is not on GitHub, so it has no GitHub issues to import"]);
 });
