@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deleteTasks, getTask, linkTaskRun, moveTask, openDb, upsertTask } from '../../../packages/cli/src/storage.ts';
@@ -11,7 +11,7 @@ const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-runs-start-')));
 process.env.LAMPROOM_DATA_DIR = data;
 process.env.LAMPROOM_RUNS_DIR = join(data, 'runs');
 process.env.LAMPROOM_FLOWS_DIR = join(data, 'no-flows'); // an empty folder: a start that got past a guard would find no recipe, not the repo's real ones
-const { POST } = await import('./route.ts');
+const { GET, POST } = await import('./route.ts');
 const { startLinked } = await import('./linked.ts');
 
 // A project whose repo is a real git folder, and another folder that is no project's.
@@ -150,4 +150,25 @@ test('`from` with a workspace reaches the start: lr-run-flow runs, and refuses t
   const { error } = (await r.json()) as { error: string };
   assert.ok(error.endsWith(`${join(data, 'no-flows', 'delivery.yaml')}: file: not found`), error);
   assert.ok(existsSync(join(data, 'runs', '.started')), 'startRun wrote the task file');
+});
+
+test('GET lists the runs with their owner, and still lists them, with none, when the projects list can’t be read', async () => {
+  const get = () => GET(new Request('http://localhost:3000/api/runs', { headers: { host: 'localhost:3000', cookie: `lamproom_key=${apiKey()}` } }));
+  mkdirSync(join(data, 'runs', 'owned'), { recursive: true });
+  writeFileSync(join(data, 'runs', 'owned', 'flow.json'), JSON.stringify({ config: { name: 'f', folder: repo } }));
+  writeFileSync(join(data, 'runs', 'owned', 'state.json'), JSON.stringify({ status: 'done', runs: [], steps: {} }));
+  const owned = async () => ((await (await get()).json()) as Array<{ name: string; project?: string }>).find((r) => r.name === 'owned');
+  assert.equal((await owned())?.project, 'p1');
+  const file = join(data, 'projects.json');
+  const kept = readFileSync(file, 'utf8');
+  writeFileSync(file, '{ not json');
+  try {
+    const r = await get();
+    assert.equal(r.status, 200);
+    const run = ((await r.json()) as Array<{ name: string; project?: string }>).find((x) => x.name === 'owned');
+    assert.ok(run, 'the run is still listed');
+    assert.equal(run.project, undefined);
+  } finally {
+    writeFileSync(file, kept);
+  }
 });

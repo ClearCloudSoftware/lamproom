@@ -25,6 +25,7 @@ import {
   toFlowValues,
   toValues,
   upstream,
+  isMapping,
 } from './draft.ts';
 import type { Draft } from './draft.ts';
 
@@ -265,6 +266,13 @@ test("a sandbox: that isn't a mapping is kept as written, for the check to name,
   assert.equal(fromFlowValues({ ...toFlowValues(d), budget: '2' }, d).sandbox, 'docker');
   // picking a runtime replaces it with a mapping
   assert.deepEqual(fromFlowValues({ ...toFlowValues(d), sandbox: 'docker', image: 'x' }, d).sandbox, { runtime: 'docker', image: 'x' });
+});
+
+test('a sandbox: written as a list is kept as written too, not read as docker', () => {
+  const d = { budget_usd: 1, steps: {}, sandbox: ['docker'] } as unknown as Draft;
+  assert.equal(toFlowValues(d).sandbox, '');
+  assert.deepEqual(fromFlowValues({ ...toFlowValues(d), budget: '2' }, d).sandbox, ['docker']);
+  assert.equal(isMapping(d.sandbox), false);
 });
 
 test('a sandbox with no runtime loads as docker', () => {

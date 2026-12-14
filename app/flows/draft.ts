@@ -39,8 +39,11 @@ export interface Step extends Launch {
   timeout_minutes?: number;
   write_roots?: string[];
 }
-/** The flow's `sandbox:`: docker takes `env`, opensandbox takes `egress` and `credentials`; the loader refuses the other's keys. */
+/** The flow's `sandbox:`: both runtimes take `egress`; docker takes `env`, opensandbox `credentials`; the loader refuses the other's key. */
 export interface Sandbox { runtime?: 'docker' | 'opensandbox'; image?: string; env?: string[]; egress?: string[]; credentials?: string[] }
+/** A YAML mapping: an object that is neither null nor a list. */
+export const isMapping = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 export interface Draft {
   budget_usd?: number;
   entry?: string;
@@ -337,7 +340,7 @@ export function toFlowValues(d: Draft): FlowValues {
     effort: text(l.effort),
     run_budget: text(l.limits?.budget_usd),
     max_turns: text(l.limits?.max_turns),
-    sandbox: typeof box !== 'object' || box === null ? '' : box.runtime === 'opensandbox' ? 'opensandbox' : 'docker', // the loader's default runtime is docker
+    sandbox: !isMapping(box) ? '' : box.runtime === 'opensandbox' ? 'opensandbox' : 'docker', // the loader's default runtime is docker
     image: text(box?.image),
     env: names(box?.env),
     egress: names(box?.egress),
@@ -355,7 +358,7 @@ const FLOW_KEYS = ['budget_usd', 'entry', 'defaults', 'sandbox', 'steps', 'edges
  */
 const sandboxOf = (v: FlowValues, was: unknown): unknown =>
   v.sandbox === ''
-    ? typeof was === 'object' && was !== null ? undefined : was
+    ? isMapping(was) ? undefined : was
     : assign<Sandbox>({ runtime: v.sandbox }, { image: str(v.image), ...(v.sandbox === 'docker' ? { env: list(v.env), egress: list(v.egress) } : { egress: list(v.egress), credentials: list(v.credentials) }) });
 
 /** `base` is the defaults the form opened with, whose keys the form has no field for stay. */

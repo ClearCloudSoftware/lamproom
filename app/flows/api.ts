@@ -38,7 +38,10 @@ export async function request(url: string | URL, init?: RequestInit): Promise<Re
     return await fetch(url, { ...init, signal: AbortSignal.timeout(DEADLINE_MS) });
   } catch (e) {
     if ((e as Error).name !== 'TimeoutError') throw e;
-    throw new Error(`${init?.method ?? 'GET'} ${String(url)}: the server didn't answer in ${DEADLINE_MS / 60_000} minutes`);
+    const method = init?.method ?? 'GET';
+    // The page stops waiting, not the server: a push, a merge or a clean-up it was asked for may still finish.
+    const after = method === 'GET' ? '' : '. It may still be doing it: check before you try again';
+    throw new Error(`${method} ${String(url)}: the server didn't answer in ${DEADLINE_MS / 60_000} minutes${after}`);
   }
 }
 

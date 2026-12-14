@@ -175,8 +175,9 @@ else {
     win.focus();
   });
   app.whenReady().then(async () => {
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
-    // The checks pages run without asking (navigator.permissions, a few APIs) get the same answer, and only for the app's origin.
+    // Clipboard writes (Copy buttons) only, and only for the app's own pages: `requestingUrl` is the asking frame's page.
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permission === 'clipboard-sanitized-write' && ours(details.requestingUrl)));
+    // The checks pages run without asking (navigator.permissions, a few APIs) get the same answer.
     session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => permission === 'clipboard-sanitized-write' && ours(origin));
     powerMonitor.on('shutdown', () => (quitOk = true)); // a system shutdown must never wait on the dialog
     if (badPort) return fail(`LAMPROOM_PORT is ${JSON.stringify(PORT)}, which is not a port. Set it to a whole number from 1 to 65535, or remove it to use Lamproom's usual port.`);

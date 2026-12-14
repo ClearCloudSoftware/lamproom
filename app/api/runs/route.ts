@@ -8,7 +8,7 @@ import { body, dataDir, flowsDir, refused, runsDir, withReason } from '../flows/
 
 /**
  * The run folders, newest first, each with `project`: the id of the project that owns its folder (`runOwner`, the
- * innermost), none when no project does. `?flow=` keeps the runs of that flow, `?live=1` only the ones going now (the
+ * innermost), none when no project does or the projects list can't be read. `?flow=` keeps the runs of that flow, `?live=1` only the ones going now (the
  * desktop app asks before quitting).
  */
 export const GET = withReason(async (request: Request) => {
@@ -17,8 +17,20 @@ export const GET = withReason(async (request: Request) => {
   const params = new URL(request.url).searchParams;
   if (params.get('live') === '1') return Response.json(liveRuns(runsDir()));
   const flow = params.get('flow');
-  const projects = readProjects(dataDir());
-  const runs = listRuns(runsDir()).map((r) => ({ ...r, project: runOwner(projects, r.folder)?.id }));
+  // A projects list that can't be read leaves the runs without an owner rather than failing the list the pages poll.
+  let projects: ReturnType<typeof readProjects> = [];
+  try {
+    projects = readProjects(dataDir());
+  } catch {
+    // no owners
+  }
+  // One owner lookup (a realpath) per folder, not per run: most runs share their project's folder.
+  const owners = new Map<string, string | undefined>();
+  const owner = (folder: string) => {
+    if (!owners.has(folder)) owners.set(folder, runOwner(projects, folder)?.id);
+    return owners.get(folder);
+  };
+  const runs = listRuns(runsDir()).map((r) => ({ ...r, project: owner(r.folder) }));
   return Response.json(flow ? runs.filter((r) => r.flow === flow) : runs);
 });
 

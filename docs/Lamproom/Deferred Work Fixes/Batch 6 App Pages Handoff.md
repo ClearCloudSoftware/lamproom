@@ -38,7 +38,7 @@ is still there. The calls made without asking and the checks no one has run are 
 ### Workspaces
 
 - The Land page no longer logs a 404 for a run with no review.
-- The pull request box keeps what you typed when you pick another way and come back, and can't be typed in while the run's review loads. The `.github/` tick is a proper checkbox.
+- The pull request box keeps what you typed when you pick another way and come back, and neither it nor **Push** can be used while the run's review loads. The `.github/` tick is a proper checkbox.
 - A default description over GitHub's 60,000 characters is cut, keeping the `Lamproom-Task` line.
 - *What clean up does* goes away once the workspace is cleaned up.
 - The sidebar shows the workspace's own project on a workspace page, not the last project you opened.
@@ -60,22 +60,22 @@ is still there. The calls made without asking and the checks no one has run are 
 ### Behind the scenes
 
 - `request` (`app/flows/api.ts`) is the one fetch with a deadline; `call`, the Jira page, the settings status and workspace actions use it.
-- `GET /api/runs` adds each run's owning project (`runOwner`, innermost project); `inProject` is deleted.
+- `GET /api/runs` adds each run's owning project (`runOwner`, innermost project), looked up once per folder in a request; a projects list it can't read leaves the runs listed with no owner instead of a 500. `inProject` is deleted.
 - `GET /api/runs/:run/artifact?optional=1` answers `null` for a missing artifact.
 - `BODY_MAX` lives in `packages/cli/src/land-message.ts`; the route and the page import it.
 - `timesOf` (`app/runs/api.ts`) splits a run's time into agent and waiting.
 
 ## Calls made without asking
 
-1. **5 minutes for every page request.** Long enough for a clone or import step; polling pages start the next request anyway. If wrong: a request that may rightly take longer fails.
+1. **5 minutes for every page request.** Long enough for a clone or import step; polling pages start the next request anyway. Only the page stops waiting: a land, pull request, update or clean-up the server was asked for may still finish, so a request other than a GET that runs out says *It may still be doing it: check before you try again*, not that it failed. If wrong: a request that may rightly take longer reports a timeout.
 2. **The pull request box is read-only while the review loads.** If wrong: a second or two of a box that refuses keys.
 3. **One lucide icon per run status on the board's run line.** If wrong: icons to swap.
 4. **176 px board columns** (from 226 px). If wrong: narrower cards than wanted.
 5. **The app-wide intros' wording.** If wrong: wording.
 6. **The designer writes `egress` for docker.** The loader takes it; dropping it was a bug. If wrong: none; the old behaviour lost data.
-7. **A non-mapping `sandbox:` is kept as written, with a note.** If wrong: the designer could instead replace it.
+7. **A non-mapping `sandbox:` is kept as written, with a note**, a YAML list included (`isMapping`, `app/flows/draft.ts`). If wrong: the designer could instead replace it.
 8. **The quit dialog asks when the list is unread.** If wrong: one more dialog on a slow quit.
-9. **Clipboard writes allowed for the app's own origin only**; every other permission check is refused.
+9. **Clipboard writes allowed for the app's own origin only**, both when a page asks (`setPermissionRequestHandler`, by the asking frame's `requestingUrl`) and when it checks; every other permission is refused.
 10. **`optional=1` on the artifact route** instead of a separate route.
 11. **Restore asks once.**
 12. **`inProject` deleted**, ownership from the server.

@@ -18,7 +18,7 @@ test('a request has a deadline, and a server that never answers is named', async
     signal = init?.signal ?? undefined;
     throw new DOMException('The operation timed out.', 'TimeoutError');
   });
-  await assert.rejects(call('/api/x', { method: 'POST', body: '{}' }), { message: "POST /api/x: the server didn't answer in 5 minutes" });
+  await assert.rejects(call('/api/x', { method: 'POST', body: '{}' }), { message: "POST /api/x: the server didn't answer in 5 minutes. It may still be doing it: check before you try again" });
   assert.ok(signal, 'a deadline signal goes with the request');
   await assert.rejects(request('/api/y'), { message: "GET /api/y: the server didn't answer in 5 minutes" });
 });

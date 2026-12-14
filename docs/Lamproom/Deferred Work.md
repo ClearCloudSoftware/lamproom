@@ -980,20 +980,21 @@ What Alex should look at from `fix/deferred-b6-pages` (2026-12-14): the app page
 
 ### Calls to review
 
-1. **Every page request gives up after 5 minutes** and names the request that didn't answer (`request` in `app/flows/api.ts`). Long enough for a slow clone or import step; the pages that poll start the next request anyway. If wrong: a request that may rightly take longer fails.
-2. **The pull request box can't be typed in while the run's review loads**, so the review can't overwrite what you typed. If wrong: a second or two of a box that refuses keys.
+1. **Every page request gives up after 5 minutes** and names the request that didn't answer (`request` in `app/flows/api.ts`). Long enough for a slow clone or import step; the pages that poll start the next request anyway. A land, pull request, update or clean-up that runs out says the server may still be doing it, to check before trying again. If wrong: a request that may rightly take longer reports a timeout.
+2. **The pull request box and its Push button can't be used while the run's review loads**, so the review can't overwrite what you typed. If wrong: a second or two of a box that refuses keys.
 3. **The board's run line has an icon per run status**: Play (starting, running), Clock (queued), Hand (waiting on you), Pause, GitMerge (done) and CircleAlert (failed, dismissed).
 4. **Board columns shrink to 176 px**, from 226 px, so six columns fit a 1280 px window beside the sidebar.
 5. **The app-wide budget, memory, knowledge and draft pages got intros of their own**, and the memory summary now reads *runs remember facts about their project's code*.
 6. **The designer keeps and shows a docker sandbox's `egress`**: it used to drop it on any edit (found by Batch 6). Env shows for docker only and Credentials for opensandbox only, as the loader allows.
-7. **A `sandbox:` that isn't a mapping is kept as written**, with a note in the designer, until you pick a runtime; the check names the problem.
+7. **A `sandbox:` that isn't a mapping is kept as written**, a YAML list included, with a note in the designer, until you pick a runtime; the check names the problem.
 8. **The desktop app asks before quitting when it can't read its server's list of runs**, and says so, instead of quitting.
-9. **The desktop window allows clipboard writes for the app's own origin only**, and refuses `<webview>` and every other permission check.
+9. **The desktop window allows clipboard writes for the app's own origin only**, asked or checked, and refuses `<webview>` and every other permission.
 10. **A route answers `null` for a missing artifact when asked with `optional=1`**, so the Land page no longer logs a 404 for a run with no review.
 11. **Restore with an unsaved edit asks once.**
 12. **`inProject` is gone**: the board, the project page and the sidebar count a run under the project the server says owns it (the innermost one).
 13. **A long task key wraps on its card** instead of overflowing (found during the browser pass).
 14. **Batch 6's item 18 (a re-asked parked question keeps its card) was left**, since its fix runs through the park path Batch 1 was changing ([[#Inbox]]).
+15. **`GET /api/runs` lists the runs with no owner when the projects list can't be read**, instead of answering 500, and looks a folder's owner up once per request (found by the review). If wrong: during a damaged `projects.json`, the board and project pages show no runs as theirs rather than an error.
 
 ### Checks no one has run
 

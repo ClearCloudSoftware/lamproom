@@ -17,6 +17,7 @@ import {
   fromFlowValues,
   fromValues,
   modelText,
+  isMapping,
   NAME,
   remove,
   reworked,
@@ -212,7 +213,7 @@ function exclusive(name: string, form: { getFieldValue: (n: 'class' | 'model') =
 }
 
 /** The flow file's `sandbox:` key, which the designer keeps as written. */
-const sandboxed = (draft: Draft) => typeof draft.sandbox === 'object' && draft.sandbox !== null;
+const sandboxed = (draft: Draft) => isMapping(draft.sandbox);
 
 function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems: string[] }) {
   const step = stepsOf(draft)[id];

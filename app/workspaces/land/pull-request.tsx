@@ -134,7 +134,7 @@ export function PullRequest({ r, folder, edited, setEdited, onOpened, onUpdated,
             </p>
           )}
           <div className="ws-acts">
-            <button type="button" className="act primary" disabled={open.isPending || update.isPending || noTitle || tooLong || bodyTooLong || (!!files?.length && !allow)} onClick={push}>
+            <button type="button" className="act primary" disabled={open.isPending || update.isPending || loading || noTitle || tooLong || bodyTooLong || (!!files?.length && !allow)} onClick={push}>
               <GitPullRequest size={13} aria-hidden />
               {open.isPending ? 'Pushing…' : res?.ok ? 'Push again' : 'Push and open a pull request'}
             </button>

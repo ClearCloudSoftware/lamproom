@@ -8,7 +8,6 @@ export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'que
 
 const at = (run: string) => `/api/runs/${encodeURIComponent(run)}`;
 
-/** Every run, newest first, polled so a new one shows up. */
 /** The run page's two clocks: time steps ran, and time a person held the run up (its gates, and its manual steps, which wait on you). */
 export function timesOf(run: RunDetail, now: number): { agentMs: number; waitingMs: number } {
   const manual = new Set(run.steps.filter((s) => s.kind === 'manual').map((s) => s.name));
@@ -25,6 +24,7 @@ export function timesOf(run: RunDetail, now: number): { agentMs: number; waiting
 
 /** A run as GET /api/runs lists it: `project` is the id of the project that owns its folder, as the server works it out. */
 export type RunRow = RunSummary & { project?: string };
+/** Every run, newest first, polled so a new one shows up. */
 export const runsQuery = queryOptions({ queryKey: ['runs'], queryFn: () => call<RunRow[]>('/api/runs'), refetchInterval: 5000 });
 
 /**
