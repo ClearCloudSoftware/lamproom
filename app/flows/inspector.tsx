@@ -1,6 +1,6 @@
 'use client';
 /** The inspector: the selected step, the selected route, or with nothing selected, the flow itself. */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useForm } from '@tanstack/react-form';
 import type { AnyFieldApi } from '@tanstack/react-form';
@@ -17,6 +17,7 @@ import {
   fromFlowValues,
   fromValues,
   modelText,
+  isMapping,
   NAME,
   remove,
   reworked,
@@ -188,22 +189,44 @@ type TextKey = 'shell' | 'model' | 'prompt' | 'skill' | 'budget' | 'max_turns' |
 /** Every field of the step form that holds a list of chips. */
 type ListKey = { [K in keyof StepValues]: StepValues[K] extends string[] ? K : never }[keyof StepValues];
 
+/**
+ * A class and a model never share a step or the defaults: whichever was just filled in empties the other. `emptied`
+ * holds the class a typed model emptied, and clearing the model brings it back.
+ */
+function exclusive(name: string, form: { getFieldValue: (n: 'class' | 'model') => string; setFieldValue: (n: 'class' | 'model', v: string) => void }, emptied: { current: string }) {
+  if (name === 'class') {
+    // Only a class picked forgets the one remembered: emptying it here, for a typed model, comes through this listener too.
+    if (form.getFieldValue('class')) {
+      emptied.current = '';
+      form.setFieldValue('model', '');
+    }
+  } else if (name === 'model') {
+    const cls = form.getFieldValue('class');
+    if (form.getFieldValue('model')) {
+      if (cls) emptied.current = cls;
+      form.setFieldValue('class', '');
+    } else if (emptied.current) {
+      form.setFieldValue('class', emptied.current);
+      emptied.current = '';
+    }
+  }
+}
+
 /** The flow file's `sandbox:` key, which the designer keeps as written. */
-const sandboxed = (draft: Draft) => typeof draft.sandbox === 'object' && draft.sandbox !== null;
+const sandboxed = (draft: Draft) => isMapping(draft.sandbox);
 
 function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems: string[] }) {
   const step = stepsOf(draft)[id];
   // The form holds every field it shows, so each change is laid over the step as it was when selected: a field
   // emptied and filled again keeps its key's place in the file. Only this form edits a step's keys while it is open.
   const [selected] = useState(step);
+  const emptied = useRef('');
   const form = useForm({
     defaultValues: toValues(id, step),
     listeners: {
       onChange: ({ formApi, fieldApi }) => {
         if (fieldApi.name === 'name') return; // a rename lands when the field is left
-        // a class and a model never share a step: whichever was just filled in empties the other
-        if (fieldApi.name === 'class' && fieldApi.state.value) formApi.setFieldValue('model', '');
-        if (fieldApi.name === 'model' && fieldApi.state.value) formApi.setFieldValue('class', '');
+        exclusive(fieldApi.name, formApi, emptied);
         const at = selectedStep(); // read now: a rename may have moved it since this field was drawn
         if (at !== undefined) editor.actions.edit((d) => setStep(d, at, fromValues(formApi.state.values, selected)));
       },
@@ -659,13 +682,12 @@ function RoutePanel({ index, draft }: { index: number; draft: Draft }) {
 
 function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
   const [opened] = useState(draft.defaults);
+  const emptied = useRef('');
   const form = useForm({
     defaultValues: toFlowValues(draft),
     listeners: {
       onChange: ({ formApi, fieldApi }) => {
-        // a class and a model never share the defaults: whichever was just filled in empties the other
-        if (fieldApi.name === 'class' && fieldApi.state.value) formApi.setFieldValue('model', '');
-        if (fieldApi.name === 'model' && fieldApi.state.value) formApi.setFieldValue('class', '');
+        exclusive(fieldApi.name, formApi, emptied);
         editor.actions.edit((d) => fromFlowValues(formApi.state.values, d, opened));
       },
     },
@@ -673,8 +695,9 @@ function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
   const steps = Object.keys(stepsOf(draft));
   const starts = entries({ ...flowDef(draft), entry: undefined });
   const classUnset = `${draft.defaults?.class ?? 'standard'} class`; // what a step with no model of its own gets
-  const field = (name: 'model' | 'run_budget' | 'max_turns' | 'image', label: string, props: InputHTMLAttributes<HTMLInputElement>, check?: (v: string) => string | undefined) => (
-    <form.Field name={name} validators={check && { onChange: ({ value }) => check(value) }}>
+  // `now`: the check speaks as the field shows, not only after a change (the image, which a sandbox can't run without).
+  const field = (name: 'model' | 'run_budget' | 'max_turns' | 'image', label: string, props: InputHTMLAttributes<HTMLInputElement>, check?: (v: string) => string | undefined, now = false) => (
+    <form.Field name={name} validators={check && { onChange: ({ value }) => check(value), onMount: now ? ({ value }) => check(value) : undefined }}>
       {(f) => (
         <Row id={`g-${name}`} label={label} errors={f.state.meta.errors}>
           <input id={`g-${name}`} value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} onBlur={f.handleBlur} spellCheck={false} autoComplete="off" {...props} />
@@ -779,26 +802,30 @@ function FlowPanel({ draft, problems }: { draft: Draft; problems: string[] }) {
             {(runtime) =>
               runtime === '' ? null : (
                 <>
-                  {field('image', 'Image', { placeholder: 'lamproom:cli' })}
-                  {runtime === 'docker' ? (
+                  {field('image', 'Image', { placeholder: 'lamproom:cli', required: true }, (v) => (v.trim() ? undefined : 'required: the image every step runs in'), true)}
+                  {runtime === 'docker' && (
                     <Row id="g-env" label="Env">
                       {chips('env', { none: 'none passed in', add: 'add a variable name, like CLAUDE_CODE_OAUTH_TOKEN', check: (v) => (VAR_NAME.test(v) ? undefined : 'a variable name: letters, digits and _') })}
                     </Row>
-                  ) : (
-                    <>
-                      <Row id="g-egress" label="Egress">
-                        {chips('egress', { none: "only what the steps' agents need", add: 'add a host, like registry.npmjs.org or *.github.com', check: egressError })}
-                      </Row>
-                      <Row id="g-credentials" label="Credentials">
-                        {chips('credentials', { none: "only what the steps' agents need", add: 'add a credential', options: CREDENTIALS, check: (v) => (CREDENTIALS.includes(v) ? undefined : `OpenSandbox injects only ${CREDENTIALS.join(' and ')}`) })}
-                      </Row>
-                    </>
+                  )}
+                  <Row id="g-egress" label="Egress">
+                    {chips('egress', { none: "only what the steps' agents need", add: 'add a host, like registry.npmjs.org or *.github.com', check: egressError })}
+                  </Row>
+                  {runtime === 'opensandbox' && (
+                    <Row id="g-credentials" label="Credentials">
+                      {chips('credentials', { none: "only what the steps' agents need", add: 'add a credential', options: CREDENTIALS, check: (v) => (CREDENTIALS.includes(v) ? undefined : `OpenSandbox injects only ${CREDENTIALS.join(' and ')}`) })}
+                    </Row>
                   )}
                 </>
               )
             }
           </form.Subscribe>
         </div>
+        {draft.sandbox !== undefined && !sandboxed(draft) && (
+          <p className="in-note">
+            The file&rsquo;s <code>sandbox:</code> isn&rsquo;t a mapping, so it is kept as written and the check refuses it. Pick a runtime to replace it.
+          </p>
+        )}
         <p className="in-note">The project&rsquo;s trust sets the floor: this can keep its isolation or make it stricter, never weaker.</p>
         {problems.length > 0 && (
           <div className="chip bad problems">

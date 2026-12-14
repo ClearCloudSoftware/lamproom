@@ -15,10 +15,12 @@ import type { VersionRow } from './api.ts';
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 /** `onRestore` gets the old text; it says why not (a text the designer cannot draw) by returning a message. */
-export function History({ name, own, open, onClose, onRestore }: {
+export function History({ name, own, dirty, open, onClose, onRestore }: {
   name: string;
   /** The version the open file is, if it is one. */
   own: number | undefined;
+  /** The designer holds an unsaved edit, which a Restore drops: the one question about it is asked here. */
+  dirty: boolean;
   open: boolean;
   onClose: () => void;
   onRestore: (version: number, text: string) => string | undefined;
@@ -30,7 +32,7 @@ export function History({ name, own, open, onClose, onRestore }: {
   const shown = useQuery({ ...versionQuery(name, viewing ?? 0), enabled: open && viewing !== undefined });
 
   const restore = async (v: number) => {
-    if (!window.confirm(`Load v${v} as an edit? Save makes it the newest version.`)) return;
+    if (!window.confirm(`Load v${v} as an edit?${dirty ? ' Your unsaved changes are dropped.' : ''} Save makes it the newest version.`)) return;
     try {
       const old = await queryClient.fetchQuery(versionQuery(name, v));
       const why = onRestore(v, old.text);

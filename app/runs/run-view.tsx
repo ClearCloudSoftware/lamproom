@@ -8,7 +8,7 @@ import { ArrowUpRight, Pause, Square } from 'lucide-react';
 import { INFRA_RETRIES } from '../../packages/core/src/flow/engine.ts';
 import type { Question } from '../../packages/core/src/hitl/question.ts';
 import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
-import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, pauseRun, resumeRun, runQuery, stopRun } from './api.ts';
+import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, pauseRun, resumeRun, runQuery, stopRun, timesOf } from './api.ts';
 import type { RunDetail, StepLog } from './api.ts';
 import type { ApiError } from '../flows/api.ts';
 import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
@@ -110,7 +110,7 @@ export function RunView({ name }: { name: string }) {
 }
 
 function Summary({ run, logs, now }: { run: RunDetail; logs: StepLog[]; now: number }) {
-  const agentMs = run.runs.reduce((n, r) => n + (r.startedAt ? (r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt) : 0), 0);
+  const { agentMs, waitingMs } = timesOf(run, now);
   const retries = run.runs.filter((r) => r.attempt > 1).length;
   const started = logs[0]?.lines[0]?.at as string | undefined;
   return (
@@ -129,7 +129,7 @@ function Summary({ run, logs, now }: { run: RunDetail; logs: StepLog[]; now: num
       </div>
       <div>
         <span className="lbl">waiting on you</span>
-        <b>{span(new Date(0).toISOString(), new Date(run.waitingMs).toISOString(), now)}</b>
+        <b>{span(new Date(0).toISOString(), new Date(waitingMs).toISOString(), now)}</b>
       </div>
       <div>
         <span className="lbl">retries</span>

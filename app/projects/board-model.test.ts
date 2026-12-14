@@ -189,6 +189,9 @@ test('runLine: a live run links to the run; a done one to Land; failed and dismi
   assert.equal(runLine(row('failed', 'wontfix'), repo), undefined);
   assert.equal(runLine(t('a', 'task', 'backlog'), repo), undefined);
   assert.equal(runLine({ ...t('a', 'task', 'backlog'), run: 'r' }, repo), undefined); // no runStatus: the run folder is gone
+  for (const [s, text] of [['starting', 'run starting'], ['queued', 'run queued'], ['paused', 'run paused']] as const) assert.deepEqual(runLine(row(s), repo), { text, href: run });
+  // done with no workspace (a run started in the repo folder): nothing to land, so the line links to the run
+  assert.deepEqual(runLine({ ...row('done', 'ready-for-human'), workspace: null }, repo), { text: 'run done: land it', href: run });
 });
 
 test('prUrl: only an https address is a link; stored data with any other scheme, or none, is not', () => {

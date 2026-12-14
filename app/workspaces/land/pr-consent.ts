@@ -2,7 +2,7 @@ import type { PrResult } from '../api.ts';
 
 /** The route's limits for a pull request's title and description. */
 export const TITLE_MAX = 256;
-export const BODY_MAX = 60_000;
+export { BODY_MAX } from '../../../packages/cli/src/land-message.ts';
 
 /**
  * The server's `.github/` refusal ends with the files it lists (the command line prints that sentence whole); the page

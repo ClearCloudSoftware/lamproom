@@ -1,15 +1,15 @@
 import { z } from 'zod';
 import { readPrompt, writePrompt } from '../../../packages/cli/src/flow-files.ts';
-import { body, flowsDir, refused } from '../flows/local.ts';
+import { body, flowsDir, refused, withReason } from '../flows/local.ts';
 
 /** A step's prompt file, `?path=` relative to the flows folder: its text, and a version to save over (null: not there yet). */
-export async function GET(request: Request) {
+export const GET = withReason(async (request: Request) => {
   const no = refused(request);
   if (no) return no;
   const path = new URL(request.url).searchParams.get('path') ?? '';
   const file = readPrompt(flowsDir(), path);
   return file ? Response.json(file) : Response.json({ error: `${path}: a prompt must be a file inside the flows folder` }, { status: 400 });
-}
+});
 
 const Save = z.object({ path: z.string(), text: z.string(), version: z.string().nullable() });
 

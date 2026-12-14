@@ -299,9 +299,13 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
       const path = toAbs(merged.prompt, recipeDir);
       if (!isFile(path)) err(2, `${at}.prompt: not a file: ${path}`);
       else {
-        template = readFileSync(path, 'utf8');
-        if (!template.trim()) err(2, `${at}.prompt: file is empty`);
-        if (PLACEHOLDER.test(template)) warnings.push(`${at}.prompt: {{…}} is not filled in; the agent reads it as written`);
+        try {
+          template = readFileSync(path, 'utf8');
+        } catch (e) {
+          err(2, `${at}.prompt: can't read ${path}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`);
+        }
+        if (template !== undefined && !template.trim()) err(2, `${at}.prompt: file is empty`);
+        if (template !== undefined && PLACEHOLDER.test(template)) warnings.push(`${at}.prompt: {{…}} is not filled in; the agent reads it as written`);
       }
     } else if (merged.skill === undefined && merged.system_prompt === undefined) {
       err(3, `${at}: an ai step needs prompt, skill or system_prompt; set one on the step or in defaults`);

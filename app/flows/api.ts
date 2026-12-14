@@ -26,8 +26,27 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * How long a page waits on the server: past the slowest normal request (a pull request's push and `gh` calls, a library
+ * clone, a run's start), so only a server that hangs reaches it. Event streams don't go through here.
+ */
+const DEADLINE_MS = 5 * 60_000;
+
+/** `fetch` with the deadline; a server that never answers rejects with a message that says so. */
+export async function request(url: string | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(DEADLINE_MS) });
+  } catch (e) {
+    if ((e as Error).name !== 'TimeoutError') throw e;
+    const method = init?.method ?? 'GET';
+    // The page stops waiting, not the server: a push, a merge or a clean-up it was asked for may still finish.
+    const after = method === 'GET' ? '' : '. It may still be doing it: check before you try again';
+    throw new Error(`${method} ${String(url)}: the server didn't answer in ${DEADLINE_MS / 60_000} minutes${after}`);
+  }
+}
+
 export async function call<T>(url: string, init?: { method: string; body: string }): Promise<T> {
-  const res = await fetch(url, init && { ...init, headers: { 'content-type': 'application/json' } });
+  const res = await request(url, init && { ...init, headers: { 'content-type': 'application/json' } });
   const body = await res.json().catch(() => ({}));
   // No `error` in the body: a 404 then is most likely another app answering on this port; a 500, a failure our server didn't explain.
   const guess = res.status === 404 ? ': is another app on this port?' : '';

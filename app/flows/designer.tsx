@@ -79,9 +79,11 @@ export function Designer() {
   };
   const leave = () => !dirty || window.confirm(`Discard your changes to ${file?.name}.yaml?`);
 
-  /** An old version's text as an edit: the chip then reads `edited — not saved`, and Save writes it as the newest version. */
+  /**
+   * An old version's text as an edit: the chip then reads `edited — not saved`, and Save writes it as the newest version.
+   * History has asked already, and said an unsaved edit goes, so this asks nothing.
+   */
   const restore = (_version: number, text: string) => {
-    if (!leave()) return 'Restore cancelled: your edit is still open.';
     let raw: unknown;
     try {
       raw = parse(text);
@@ -213,7 +215,7 @@ export function Designer() {
           </button>
         </header>
 
-        {file && <History name={file.name} own={file.saved?.version} open={history} onClose={() => setHistory(false)} onRestore={restore} />}
+        {file && <History name={file.name} own={file.saved?.version} dirty={dirty} open={history} onClose={() => setHistory(false)} onRestore={restore} />}
 
         {(notice || (changed && dirty)) && (
           <div className="notice" role="status">
