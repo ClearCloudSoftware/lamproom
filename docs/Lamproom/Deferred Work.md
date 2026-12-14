@@ -51,14 +51,15 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Batch 5 review]]
 - [[#Batch 6 review]]
 - [[#Batch 8 review]]
+- [[#Batch 7 review]]
 
 ## Questions for Alex
 
 Everything Claude can't settle alone, in plain words, as of 2026-12-10. You answered the 22 questions of 2026-12-08 on 2026-12-09; what was built from your answers is in [[Deferred Answers Handoff]]. Answer the new ones the same way, by number and letter, like "23b 24c", or say "all picks" to take every pick below. An answered question goes, and so does its entry once the answer is built.
 
-### Before you merge feature/deferred-answers
+### Two steps in Atlassian's console
 
-Two things to do in Atlassian's developer console, for Lamproom's Atlassian app (its client ID is in `packages/adapters/src/ticket/jira/oauth.ts`):
+`feature/deferred-answers` merged into `dev` as 100b616, but these two steps still stand. Two things to do in Atlassian's developer console, for Lamproom's Atlassian app (its client ID is in `packages/adapters/src/ticket/jira/oauth.ts`):
 
 - **Add the new sign-in address,** `http://127.0.0.1:5267/api/jira/auth/callback`. Lamproom moved to port 5267, and Atlassian sends you back only to an address it knows.
 - **Allow the `write:jira-work` scope,** then connect Jira again in Lamproom. Lamproom now comments on a Jira issue when its task lands or gets a pull request, and commenting needs that scope.
@@ -189,8 +190,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 - **A file force-added to git inside a folder the snapshot leaves out** (the run's folder or the runs folder) makes the snapshot fail, so that step starts with a warning and no snapshot. It can't happen with `.lamproom` alone.
-- **The snapshot's hint is written three times,** in the code, its test and the docs.
-- **Untested:** the draft-mode limit with a step value below 30; that a Docker step gets a snapshot and an OpenSandbox one doesn't; the app check's crash exit; and a live SIGKILL in the test named for one (the app check exits at about 1.3 s, and a separate test covers the watchdog).
 
 ## Projects and the wizard
 
@@ -200,8 +199,6 @@ What the projects server still leaves for later, after `fix/deferred-batches-1-3
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **The clone's background wrapper is untested for a synchronous throw** (`packages/cli/src/clone.ts`, where the knowledge build and the analysis start after a clone).
-- **`clone.test.ts` waits a fixed 2300 ms** to show that a timer didn't fire. It passes, but costs time and leans on the machine's speed.
 - **An analyser that never returns keeps the wizard polling** every 500 ms while the wizard stays open. Finished clone jobs are dropped only when the next clone starts. Unlikely: the first line comes from `startKnowledgeBuild`'s own return.
 - **Saving a setting into a bare `.lamproom.yaml` moves a comment on its `---` line** above the marker. The comment and the YAML stay valid.
 
@@ -243,10 +240,6 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 
 From [[Analysis Agent Handoff]]. Decision numbers refer to its *Decisions open to your review*.
 
-Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
-
-- **No test that the clone route maps the wizard's box** (`analyse`) to `skipAnalysis`.
-
 ### Set aside by the analysis review
 
 The final review declined to judge these. I left each as it is.
@@ -260,7 +253,6 @@ From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open
 - **A rebuild of the base repo's maps can delete them while a worktree run reads them.** A build starts by deleting `.lamproom/knowledge/` and takes the lock of the base folder, not the worktree's, so a scheduled or manual rebuild during a task's run leaves its agents with a missing or half-written map until the build ends. A Docker box that starts while the folder is gone could also make Docker create it (`docker run -v` makes a missing source folder itself, owned by root on Linux, so a later build as you may not be able to write into it). `sandboxFor` checks that the folder is there as each box starts and mounts it only then (`flow-run.ts`, `realDir(maps)`), so only a deletion between that check and the mount is left. Accepted for now. Better: `dueBuild` skips while a run holds a worktree lock under the repo, or the build writes to a new folder and swaps it in.
 - **Serena is not offered in a Docker box for a worktree run.** Serena in a box needs the base checkout's source files, and mounting the checkout would show a sandboxed agent its untracked files, `.env` included (a worktree holds only tracked files). A worktree run in a box gets graphify's report only, through a read-only mount; a Trusted worktree run gets both. Better: mount a read-only `git archive` of the base commit and point Serena at that. `knowledgeFor` in `packages/cli/src/flow-run.ts`.
 - **A resumed run's prompt and its maps can disagree.** A resume pins the prompt's line about the maps, while the mount follows today's build state, so after a rebuild or a settings change the line can name a map that isn't mounted, or miss one that is.
-- **Untested:** the worktree mount of a resumed Docker run, and a worktrees folder reached through a symlink.
 
 ## Project budget
 
@@ -494,7 +486,11 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 
 1. **A testing aid, kept until Alex says it ends** (D-12, answered 2026-12-09). Draft mode runs everything on OpenRouter's free router while Lamproom is being built. When Alex ends it, it is removed or given back its PRD meaning, the cheapest paid models; that choice is made then.
 2. **The router is a black box.** Accepted with approach C, which chose the free router knowing this. OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, the run doesn't say which model answered, and OpenCode's catalogue caps its output at 8k tokens.
-3. **Free limits stall or end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429. OpenCode retries provider errors itself, and the run log now shows each retry as a `warning` line, but OpenCode may keep retrying them inside its own CLI, so a step stuck on 429s ends at the 30-minute limit a draft run gives an AI step at the latest (a step's own `timeout_minutes` wins, and a `max_turns` limit can end it sooner), and waits at the *run failed* gate. Not checked against OpenCode 1.19.3's retry policy.
+3. **Free limits stall or end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429. What a step stuck on 429 answers does, read in OpenCode 1.19.3's own code (its binary carries it; Batch 7, 2026-12-15):
+   - **OpenCode retries a model call itself, up to 5 times** (`SessionRetry`, `RETRY_MAX_RETRIES = 5`), for a 429, a 408, a 409, any 5xx, and errors whose text reads as a rate limit, an overload or a network failure. Its provider SDK retries nothing on top (`maxRetries: 0`). Each retry is a `retry` status, which the run log shows as a `warning` line (`retry <n>: <why>; next try in <s> s`).
+   - **The wait between them** is what the answer's `retry-after-ms` or `retry-after` header says, with no upper bound. Without one it is 2, 4, 8, 16 and 32 s, each plus up to a quarter more, the last capped at 30 s when the error carries no headers at all: a minute or so in all. Whether OpenRouter's 429 carries `retry-after` was not checked.
+   - **After the fifth retry** OpenCode gives up: the step's run fails with the provider's error. Its text (`Rate limit exceeded: …`, or `Too Many Requests`) reads as transient to Lamproom (`isTransient`), so Lamproom retries the step 3 times, 30 s, 2 min and 8 min apart, each a fresh OpenCode run with its own 5 retries. With no long `retry-after`, a step that meets 429s on every call reaches the *run failed* gate after about 15 minutes.
+   - **A long `retry-after`** (a daily limit's) keeps OpenCode waiting inside the call, and the step ends at the 30-minute limit a draft run gives an AI step (a step's own `timeout_minutes` wins, and a `max_turns` limit can end it sooner), then waits at the *run failed* gate.
 4. **Not everywhere, by design.** `lr-run-agent`, `lr-run-flow --check` and the flow designer ignore draft mode (a test pins `--check` and `--mermaid`).
 5. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
 6. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked is under *Real runs*.
@@ -544,8 +540,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 27. **Not checked on Windows:** the pid check, the stop and pause files, and the quit path in item 7. The test of two processes claiming the last slot at once (`cli/test/run-queue.test.ts`) has run on macOS only.
 29. **The stop and pause files and the renames of `host.json` and `state.json`: fixed, not checked on Windows.** `watchStop` (`cli/src/ask/page.ts`) now acts on a file only once it has taken it away and tries a refused file call again at its next poll, and `publish` and `save()` try a rename Windows refuses again for up to 0.8 s (`replaceFile` in `cli/src/pin.ts`, `fix/deferred-b1-run-engine`). On Windows a handle opened without share-delete (an antivirus scan) is what refuses them; that it now passes there has not been seen.
 30. **Some of the new screens have not been seen in a browser.** The 2026-12-10 browser pass of `feature/deferred-answers` pressed **Pause** on the run page, and saw a manual step's repeated **Not done** flagged there; Batch 6's pass (2026-12-14) pressed a manual step's **Done**, and saw the step inspector's groups (**Agent**, **Limits**, **Prompt** and the rest). Not seen yet: **Stop this run**, **Resume**, the queued banner, **Not done** pressed, **History** with **View** and **Restore**, and the **Runs at once** field. Check them against a copy of the data folder ([[Run Engine Gaps Handoff#Merging]]); the browser tool died before Batch 6 reached them.
-33. **The [[Run Engine Gaps Handoff]]'s test counts are from 2026-12-07.**
-37. **Untested in the resume path:** the replay's log line; a transient or host-stopped failure before the agent starts, which must skip the start-over fallback; and keying per step in a flow with several agent steps.
 
 ## Real runs
 
@@ -620,7 +614,6 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
 5. **OpenCode's $0 for a model it can't price counts as free outside Docker**, in spend and in the burn rate. The run warns about it as it ends (`flow-exec.ts`). In a Docker run the proxy counts each OpenRouter call at what OpenRouter says it billed (`usage.cost`), or at the price saved when the model was approved when the answer gives none, but the burn rate still reads the CLI's figure, so it stays $0 there. A rate table, or OpenRouter's own price list, would fix it.
 8. **From the final review (minors, left as they are):**
    - A `state.json` record without `id`, `step` or `attempt` adds its cost to the budget (`listRuns`) but not to `/costs` (`spendOf`). The engine never writes one, and an agent that can write the file can lower a cost anyway.
-9. **No test for a far-future or far-past `costAt`** (from `feature/deferred-answers`). A forged date isn't clamped, by ruling 11 in [[#Deferred answers review]].
 
 ## SDLC flow
 
@@ -683,7 +676,6 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 - **`lr-settings`:** an address with `user:pass@` is accepted and printed, as on the page.
 - **`lr-workspace`:** `clean --project` doesn't see a lock alone in a subfolder whose run sits in another runs folder (the page can't either).
 - **Jira comments:** a token endpoint that hangs keeps a command alive until Node's own fetch time-out (on purpose).
-- **Two starts of the same task can still interleave** after a failed start's clean-up. Git refuses to delete a branch checked out elsewhere, so nothing is lost. No test.
 
 ### Known problems
 
@@ -713,8 +705,6 @@ Problems in the app's pages, and the routes behind them, that no one feature own
 4. **The run routes' error wrapper would also catch Next's own throws.** `withReason` (`app/api/flows/local.ts`) answers any error a run route throws as a 500 with its message, and that would include the errors Next throws to steer a request: `notFound()`, `redirect()`, and a build's prerender stopped at request data. None reaches it today: no wrapped route calls `notFound()` or `redirect()`, and `next build` runs none of them, as each takes a run's name or, like GET `/api/runs`, shares its file with a POST, which Next never prerenders. Its build log is clean (checked 2026-12-09). Before a wrapped route can meet one, call `unstable_rethrow(e)` first in the catch, imported in a way both runners accept: `next/navigation` doesn't load in the app's tests, which run in plain Node (`next` has no `exports` map), and `next/navigation.js` fails `next build` ("Could not parse module … app-router-context.js").
 5. **Builds on is slow with many workspaces.** The list behind it (`GET /api/workspaces?…&landed=1`) took 181 ms with one workspace and 2.4 to 3.4 s with nine, in the 2026-12-10 browser pass: the landed check costs about 0.3 s a workspace. Until it answers, the select reads "None: start from the base" with no other choice. Once, 2.5 s after a reload, the command still showed `<flow.yaml>`.
 6. **`GET /api/projects` gets slow as projects grow,** and the project page asks for it every 2 s during a knowledge build: 270 to 460 ms of the server's own time with 2 projects (once 565 ms), 570 to 630 ms with 3, and 850 to 1210 ms with 9.
-14. **The import dialogs say little about a running import.** They show one only after you press Import, Cancel keeps what you typed (markdown and JQL), and nothing says one import runs at a time. Ruled not a defect on `feature/deferred-answers`: the server refuses safely, and the toast says why.
-16. **Test gaps:** `withoutFiles`'s test sits in `commands.test.ts`, and the single-flight test covers the latch, not the Start button's wiring.
 17. **The wizard's Analyse waits out the whole knowledge build.** With the maps on, the done card's Analyse stays greyed until the build ends: 69 s for a small repo in the 2026-12-10 browser pass, where with no maps it could be pressed at 2.9 s. Beside it the card says only *after the knowledge build*, not that the build holds the project's folder, or how long it takes. The wait itself is meant: a click during the build would be refused by the folder lock (`building` in `app/projects/analysis.tsx`, older than `feature/deferred-answers`). The branch made it show by ending the wizard before the build (B3). No code change was made: a known problem for Alex.
 19. **A card's run that ended done with no workspace says *run done: land it*** (found by Batch 6, 2026-12-14). `runLine` (`app/projects/board-model.ts`) links such a run to the run page, since there is no workspace to land, but keeps the words. A card's Start always makes a workspace, so only a run linked some other way meets it. Say *run done* there.
 
@@ -722,7 +712,7 @@ Problems in the app's pages, and the routes behind them, that no one feature own
 
 What the test files themselves leave for later, found on `feature/deferred-answers` (2026-12-10).
 
-- **Older test files leave temp folders behind.** About 1,000 `lr-backlog-*`, `lr-wsg-*` and similar folders sat in the system's temp folder, from test files that don't clean up. `fakeGh` now removes its own. Add an `after()` clean-up to every test file that makes temp folders.
+- **A test file run on its own still leaves its temp folders.** `pnpm test:packages` and `pnpm test:app` give each test process a temp folder of its own, removed as it exits (`scripts/test-temp.mjs`, since Batch 7), but `node --test <file>` alone loads no such clean-up, and most older test files don't remove what they make. Add `--import ./scripts/test-temp.mjs` to such a run, or an `after()` to the file, if the leftovers bite.
 - **The open pull request test can time out on this Mac** when its file runs together with others in one `node --test`: macOS's first-launch check (`syspolicyd`) stalls the first start of a new program. `pnpm test:packages` passes.
 
 ## Deferred fixes review
@@ -869,7 +859,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 69. **`lr-workspace` refusals exit 1; a bad task id exits 2** (E5). If wrong: a script expecting 2 for a held workspace misreads it.
 70. **A running import refuses a terminal start with exit 1 and doesn't wait** (E10, E11). If wrong: scripts retry by themselves.
 71. **An import's owner is gone after an hour, whatever its pid** (E9): a recycled pid would block imports for good. If wrong: a real hour-long import is failed.
-72. **The import dialogs' wording the browser pass flagged is not a defect** (E9): the server refuses safely, and the toast says why. If wrong: [[#App pages]] item 14 lists what to change.
+72. **The import dialogs' wording the browser pass flagged is not a defect** (E9): the server refuses safely, and the toast says why. If wrong: nothing to change any more; the Task source page replaced those dialogs, and Batch 7 removed the entry (App pages 14) that listed what to change.
 74. **`set --trust` prints the tier's warnings; `add --trust` doesn't** (E7). If wrong: adding a Trusted project from a terminal shows no warning.
 75. **Counts agree in number ("1 memory")** (E8). If wrong: nothing.
 76. **Git below 2.38 is a warning, not a problem that stops runs** (S2a): only landing needs it. If wrong: a land gets git's own error.
@@ -1126,4 +1116,28 @@ What Alex should look at from `fix/deferred-b8-windows` (2026-12-14, cut from `i
 ### Worth knowing
 
 - **Test counts at the finish:** `pnpm test:packages` 1859 tests, 1851 pass, 0 fail, 8 skipped; `pnpm test:app` 219 pass. `typecheck:packages` and `lint` clean; no `app/` change, so no `typecheck:app` or build.
+- **No code review yet:** the coordinating session runs it.
+
+## Batch 7 review
+
+What Alex should look at from `fix/deferred-b7-tests` (2026-12-15, cut from `integration/deferred-batches` at `6ee3e31`): the missing tests Deferred Work named, the test suite's temp folders, OpenCode's retry policy, and housekeeping in this list. Each call is explained in full in [[Batch 7 Tests Handoff#Calls made without asking]]. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+1. **The tests' temp folders are cleaned per test process,** not by an `after()` in each of the ~95 test files: `scripts/test-temp.mjs`, loaded by `pnpm test:packages` and `pnpm test:app`, gives each process a temp folder and removes it on exit. If wrong: a file run alone still leaves its folders ([[#Test suite]]); `pnpm test:live` doesn't load it.
+2. **The app check's watchdog now ignores SIGTERM,** a fix beyond the entry, which asked only for a test: the check's own stop ended the watchdog, so a check killed during that stop left an app that ignores SIGTERM running.
+3. **New run's Start wiring moved into `latched`, and the clone's follow-up into `cloneFollowUp`,** so plain Node can test them; the app has no React test library.
+4. **The Run Engine Gaps Handoff keeps its 2026-12-07 test counts, now dated,** as the branch's record, instead of new counts.
+5. **OpenCode's retry policy was read from the 1.19.3 binary on this Mac,** not from its GitHub source.
+6. **Two readings of the entries:** "a worktrees folder reached through a symlink" as `.lamproom/worktrees` itself being a link, and "keying per step" as each step's parked run counting its own pick-ups.
+
+### Checks no one has run
+
+1. **Whether OpenRouter's 429 carries `retry-after`,** and how long a free model's daily-limit one is: it decides whether a draft step waits inside OpenCode until its 30-minute limit ([[#Draft mode]] item 3). It takes a live call.
+2. **New run's Start in a browser:** a double click sends one start, and a refused start can be sent again.
+3. **The two-starts test on Windows:** it races with a shell script, so it is skipped there.
+
+### Worth knowing
+
+- **Test counts at the finish:** `pnpm test:packages` 1869 tests, 1861 pass, 0 fail, 8 skipped (Docker up); `pnpm test:app` 221 pass. `typecheck:packages`, `typecheck:app`, `lint` and `pnpm build` clean (the build's 17 file-tracing warnings name none of the files changed).
 - **No code review yet:** the coordinating session runs it.
