@@ -546,6 +546,21 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   assert.ok(many.githubFiles?.every((f) => !/[\x00-\x1f]/.test(f)), 'the list is clean too');
 });
 
+test('open PR still asks about .github/ when a tag is named like the branch or the base: the gate reads the branch it pushes', unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  const clean = git(s.root, 'rev-parse', 'HEAD').trim(); // the base's tip: no .github/ change
+  mkdirSync(join(s.wt, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(s.wt, '.github', 'workflows', 'ci.yml'), 'on: push\n');
+  git(s.wt, 'add', '.');
+  git(s.wt, 'commit', '-qm', 'ci');
+  git(s.root, 'tag', 'lr/task-t1', clean); // a step's tag at an innocent commit
+  git(s.root, 'tag', 'main', s.tip().trim()); // and one at the branch's tip, where a merge-base with it finds nothing
+  const refused = await s.open();
+  assert.ok(!refused.ok && refused.githubFiles?.includes('.github/workflows/ci.yml'), JSON.stringify(refused));
+  assert.equal(s.remoteRef(), '', 'nothing was pushed');
+});
+
 test('open PR counts a deleted workflow, a file moved out of .github/ and a submodule under .github/ as changes there', unix, async (t) => {
   const s = await prSetup();
   t.after(() => cleanup(s));

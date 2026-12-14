@@ -37,7 +37,7 @@ has run and what is worth knowing are listed for review in [[Deferred Work#Batch
 
 ### Workspaces
 
-- The list's counts, the diff, the land's dry run and the land itself name a task's branch in full (`refs/heads/lr/task-<id>`), so a tag of the same name can't stand in for it.
+- The list's counts, the diff, the land's dry run, the land itself and the pull request's `.github/` check name a task's branch and the base branch in full (`refs/heads/…`), so a tag of the same name can't stand in for either. Before, a step that made a tag named like its branch, at a commit with no `.github/` change, could get a branch that changes workflows pushed without the question.
 - A task that builds on another task's branch is compared with that branch until it lands: the Land page's commit list and diff, `lr-workspace diff`, and the pull request's default title and description show only the task's own commits. The Land page says what it compares with.
 - `lr-workspace clean` refuses while the checkout is on no branch, as the page does.
 - A push that runs out of time stops everything it started, an ssh included, not git alone.
@@ -96,10 +96,11 @@ Each choice made on Alex's behalf: what was decided, why, and what it costs if i
 
 - Each fixed item has a new or changed test; the help and `lr-settings` tests pin behaviour that already worked.
 - Item 6: `host-git.test.ts` runs a git alias whose shell ignores SIGTERM and sleeps, and checks that the sleep is gone after the 1.5 s time limit.
-- Item 7: `workspace-git.test.ts` builds a task on another task's branch and checks its commit list and diff against the parent, then against `main` once the parent lands; a second test adds a tag named like the branch and checks the counts, the diff, the dry run and the land still use the branch.
+- Item 7: `workspace-git.test.ts` builds a task on another task's branch and checks its commit list and diff against the parent, then against `main` once the parent lands; a second test adds a tag named like the branch and checks the counts, the diff, the dry run and the land still use the branch. A third (from the code review) tags `lr/task-t1` at the base's tip and `main` at the branch's tip, and checks Open PR still refuses the branch's `.github/` change and pushes nothing.
 - Item 16: `flow-files.test.ts` saves a recipe with a library skill while `lamproom.db` is a folder: the file is written, the check warns, and the version record says it failed.
 - Item 13: `doctor.test.ts` installs a plugin row and checks a flow naming it loads and one naming a missing plugin doesn't.
 - At the finish: `pnpm test:packages` 1773 tests, 1765 pass, 0 fail, 8 skipped; `pnpm test:app` 205 pass, 0 fail; `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` clean; `pnpm build` passes. An earlier full run failed once, in `app-check.test.ts` (*an app that never answers…*), which this branch doesn't touch, while other suites ran on the machine; it passed 3 runs of 3 alone, and in the final full run.
+- After the code review's fixes: `pnpm test:packages` 1774 tests, 1747 pass, 2 fail, 25 skipped, with Docker stopped on the machine (its socket gone): 17 more Docker tests skipped, and the 2 failures (*a docker flow with checks only opens no proxy*, *a run in the person's own folder commits nothing, in any tier*) fail the same way on the commit before the fixes, with `docker.sock` not found. `pnpm test:app` 205 pass; typecheck and lint clean.
 - The built server resolves `packages/cli/src/app-settings.ts`'s `import.meta.url` to its source path (seen in `.next/server/chunks`), as `flow-start.ts` already relies on, so the app's runs folder is the repo root's `runs/`.
 - No browser pass: the Land page's new labels and the Library page's hooks wording have not been seen in a browser.
 
@@ -113,3 +114,5 @@ Entries of [[Deferred Work]] this branch rewrote or added:
 - [[Deferred Work#Skills library]]: item 21, *Old commit folders go only at the next update* (added).
 - [[Deferred Work#SDLC flow]]: *Shell steps aren't told the base branch* and *Clean says a stacked task's branch "is merged now"* (added).
 - [[Deferred Work#Batch 5 review]]: the rulings and the checks no one has run (added).
+- [[Deferred Work#Command line]]: *A tag named like the base branch makes two other checks read the branch as another* (added, from the code review).
+- [[Deferred Work#Deferred answers review]]: ruling 73 removed, its follow-up (three flags) done.

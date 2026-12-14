@@ -732,6 +732,8 @@ The commands are built; the reference for them is in [[Running Agent Work#Comman
 - **The OAuth client secret in `.env.local`.** The app reads `ATLASSIAN_CLIENT_SECRET` from `.env.local`; `lr-import` does not load that file, so an OAuth import that has to refresh fails unless the secret is saved on the app's Jira page. The error now says so, for the refresh before an import only, not one the import makes by itself. And `saveRefreshed` compares only the refresh token; comparing the site id too would keep a refreshed sign-in from ever landing on another site's credentials.
 - **A recycled pid can hold an import for up to an hour** (a `ponytail:` comment on `ownerGone`, `cli/src/storage.ts`). The guard tells a dead import from a live one by its pid, and gives up on any import older than `IMPORT_MAX_AGE_MS` (1 hour). If the owner died and another process took its pid, that process looks like the owner: the project's source cannot start a new import until the hour is up, and a start that reused the dead import waits that long. Store the process's start time next to the pid if an hour is too long.
 
+- **A tag named like the base branch makes two other checks read the branch as another.** `git symbolic-ref --short HEAD` answers `heads/main` when a tag `main` exists too. The task workspaces read the branch in full since batch 5, but `currentBranch` and the commit of `.lamproom.yaml` (`packages/cli/src/projects.ts`) and the knowledge build's branch check (`packages/cli/src/knowledge-run.ts`) still use `--short`, so with such a tag the file stays uncommitted and says another branch is checked out. Nothing wrong is written.
+
 ### Kept in the app
 
 These are Claude's calls from the same review, open to Alex's review. None of them needs a command, for the reason given.
@@ -919,7 +921,6 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 70. **A running import refuses a terminal start with exit 1 and doesn't wait** (E10, E11). If wrong: scripts retry by themselves.
 71. **An import's owner is gone after an hour, whatever its pid** (E9): a recycled pid would block imports for good. If wrong: a real hour-long import is failed.
 72. **The import dialogs' wording the browser pass flagged is not a defect** (E9): the server refuses safely, and the toast says why. If wrong: [[#App pages]] item 14 lists what to change.
-73. **`lr-project set` covers every setting but name, default flow and base branch** (E12): the plan's "every setting" was false. If wrong: three flags later.
 74. **`set --trust` prints the tier's warnings; `add --trust` doesn't** (E7). If wrong: adding a Trusted project from a terminal shows no warning.
 75. **Counts agree in number ("1 memory")** (E8). If wrong: nothing.
 76. **Git below 2.38 is a warning, not a problem that stops runs** (S2a): only landing needs it. If wrong: a land gets git's own error.

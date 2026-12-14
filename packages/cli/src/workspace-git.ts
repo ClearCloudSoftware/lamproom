@@ -56,9 +56,10 @@ export function openRepo(input: string, dataDir: string): Repo | { error: string
   if (!isAbsolute(folder)) return { error: 'the folder must be an absolute path, or start with ~/' };
   const r = repoOf(folder, dataDir);
   if ('error' in r) return r;
-  const base = git(r.root, 'symbolic-ref', '--short', 'HEAD');
+  // In full and cut by hand: `--short` says `heads/main` when a tag `main` exists too.
+  const base = git(r.root, 'symbolic-ref', 'HEAD');
   if (!base.ok) return { error: `${r.root} is not on a branch; check out the branch tasks land in first` };
-  return { ...r, base: base.out.trim(), head: git(r.root, 'rev-parse', '--short', 'HEAD').out.trim() };
+  return { ...r, base: base.out.trim().replace(/^refs\/heads\//, ''), head: git(r.root, 'rev-parse', '--short', 'HEAD').out.trim() };
 }
 
 const wtPath = (repo: Repo, id: string) => join(repo.root, '.lamproom', 'worktrees', `task-${id}`);
@@ -164,7 +165,7 @@ function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: 
     }
   }
   if (hasBranch(repo, branch)) {
-    const [behind, ahead] = git(repo.root, 'rev-list', '--left-right', '--count', `${repo.base}...${heads(branch)}`).out.trim().split(/\s+/).map(Number);
+    const [behind, ahead] = git(repo.root, 'rev-list', '--left-right', '--count', `${heads(repo.base)}...${heads(branch)}`).out.trim().split(/\s+/).map(Number);
     row.ahead = ahead || 0;
     row.behind = behind || 0;
     const [sha, subject, when] = git(repo.root, 'log', '-1', '--format=%h%x1f%s%x1f%cr', heads(branch)).out.trim().split('\x1f');
@@ -251,13 +252,14 @@ export function review(input: string, id: string, runsDir: string, dataDir: stri
   const row = inspectOne(repo, id, runsDir);
   if (!hasBranch(repo, row.branch)) return { error: `task ${id} has no branch ${row.branch}` };
   const to = against(repo, row);
-  const from = to === repo.base ? repo.base : heads(to);
+  const from = heads(to);
   const branch = heads(row.branch);
   const cut = git(repo.root, 'merge-base', from, branch).out.trim().slice(0, 7);
   const names = (range: string) => new Set(lines(git(repo.root, 'diff', '--name-only', range).out));
-  const ours = names(`${repo.base}...${branch}`);
-  const overlap = [...names(`${branch}...${repo.base}`)].filter((f) => ours.has(f));
-  return { repo, row, against: to, cut, commits: commits(repo, `${from}..${branch}`), baseCommits: commits(repo, `${branch}..${repo.base}`), overlap };
+  const base = heads(repo.base);
+  const ours = names(`${base}...${branch}`);
+  const overlap = [...names(`${branch}...${base}`)].filter((f) => ours.has(f));
+  return { repo, row, against: to, cut, commits: commits(repo, `${from}..${branch}`), baseCommits: commits(repo, `${branch}..${base}`), overlap };
 }
 
 /** The diff of the whole branch against the base, or a stacked task's parent until it lands (`commit` absent), or of one commit on either side. */
@@ -270,10 +272,10 @@ export function diffOf(input: string, id: string, dataDir: string, commit?: stri
   let args: string[];
   if (commit === undefined) {
     const to = diffBase(repo, id);
-    args = ['diff', `${to === repo.base ? repo.base : heads(to)}...${heads(branch)}`];
+    args = ['diff', `${heads(to)}...${heads(branch)}`];
   } else {
     // Only a commit of this comparison: the page asks for a diff, not for any object in the repo.
-    const known = lines(git(repo.root, 'rev-list', `${repo.base}...${heads(branch)}`).out);
+    const known = lines(git(repo.root, 'rev-list', `${heads(repo.base)}...${heads(branch)}`).out);
     const full = /^[0-9a-f]{4,40}$/.test(commit) ? known.find((s) => s.startsWith(commit)) : undefined;
     if (!full) return { error: `${commit} is not a commit of ${branch} or of ${repo.base} since the branch was cut` };
     args = ['show', '--format=', full];
@@ -298,12 +300,12 @@ export function diffOf(input: string, id: string, dataDir: string, commit?: stri
 function landedIn(repo: Repo, branch: string): boolean {
   const [sha, tip] = git(repo.root, 'config', '--get', `branch.${branch}.lamproomLanded`).out.trim().split(' ');
   const hex = /^[0-9a-f]{40,64}$/;
-  if (hex.test(sha) && hex.test(tip) && tip === git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).out.trim() && git(repo.root, 'merge-base', '--is-ancestor', sha, repo.base).ok) return true;
-  return addsNothing(repo, git(repo.root, 'merge-tree', '--write-tree', repo.base, `refs/heads/${branch}`));
+  if (hex.test(sha) && hex.test(tip) && tip === git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).out.trim() && git(repo.root, 'merge-base', '--is-ancestor', sha, heads(repo.base)).ok) return true;
+  return addsNothing(repo, git(repo.root, 'merge-tree', '--write-tree', heads(repo.base), `refs/heads/${branch}`));
 }
 
 /** Whether a `merge-tree --write-tree` of the base and a branch left the base's tree as it is: the branch adds nothing to it. */
-const addsNothing = (repo: Repo, merged: Git) => merged.ok && merged.out.split('\n')[0].trim() === git(repo.root, 'rev-parse', `${repo.base}^{tree}`).out.trim();
+const addsNothing = (repo: Repo, merged: Git) => merged.ok && merged.out.split('\n')[0].trim() === git(repo.root, 'rev-parse', `${heads(repo.base)}^{tree}`).out.trim();
 
 /** The task branch a stacked task builds on (its upstream), and whether git says that branch is gone; nothing for a task that builds on none. */
 function stackedOn(repo: Repo, branch: string): Pick<WorkspaceRow, 'on' | 'onGone'> {
@@ -368,7 +370,7 @@ export function dryRun(input: string, id: string, runsDir: string, dataDir: stri
   const r = ready(input, id, runsDir, dataDir);
   if ('error' in r) return { ok: false, error: r.error };
   const checks = preflight(r.repo, r.row);
-  const m = git(r.repo.root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', r.repo.base, heads(r.row.branch));
+  const m = git(r.repo.root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', heads(r.repo.base), heads(r.row.branch));
   // Land finds a squash that cancels out after `merge --squash`; here the merged tree is the base's own. A branch with nothing to land already failed its check.
   const no = as && (strategyRefusal(r.row, as.strategy, as.message) ?? (as.strategy === 'squash' && r.row.ahead > 0 && addsNothing(r.repo, m) ? "nothing to land: the task's changes cancel out" : undefined));
   if (no) checks.push({ ok: false, text: no });
@@ -430,7 +432,7 @@ export function land(input: string, id: string, strategy: Strategy, message: str
 }
 
 /** `git rebase <args>` in the workspace (the base by default); a conflict is undone in full and named, `onto` being where it was replaying. */
-function rebase(repo: Repo, row: WorkspaceRow, args: string[] = [repo.base], onto = repo.base): Act {
+function rebase(repo: Repo, row: WorkspaceRow, args: string[] = [heads(repo.base)], onto = repo.base): Act {
   const b = gitIn(repo.root, row.path, 'rebase', ...args);
   if (b.ok) return { ok: true };
   if (b.refused) return { ok: false, error: b.err };
@@ -476,7 +478,7 @@ export function updateFromBase(input: string, id: string, runsDir: string, dataD
     // Where the task's own commits start above its parent. Not a bare `git rebase`: whether that follows a rewritten parent depends on the person's `rebase.forkPoint`.
     const target = parent === 'open' ? row.on! : repo.base;
     const from = ownStart(repo, row, target);
-    u = 'error' in from ? { ok: false, error: from.error } : rebase(repo, row, ['--onto', parent === 'open' ? `refs/heads/${row.on}` : repo.base, from.sha], target);
+    u = 'error' in from ? { ok: false, error: from.error } : rebase(repo, row, ['--onto', heads(parent === 'open' ? row.on! : repo.base), from.sha], target);
   } else u = rebase(repo, row);
   if (!u.ok) return u;
   if (parent === 'landed' || parent === 'gone') {
@@ -579,9 +581,9 @@ async function openPr(input: string, id: string, opts: { title: string; body: st
   if (!opts.allowGithubChanges) {
     // Plumbing over the trees, so a submodule (gitlink) under .github/ is listed, not skipped; no rename detection, so a
     // move out of .github/ lists its old path too.
-    const mb = git(repo.root, 'merge-base', repo.base, branch);
+    const mb = git(repo.root, 'merge-base', heads(repo.base), heads(branch));
     if (!mb.ok) return fail(`git merge-base: ${tail(mb.err)}`);
-    const d = git(repo.root, 'diff-tree', '-r', '--name-only', '-z', '--no-renames', mb.out.trim(), branch);
+    const d = git(repo.root, 'diff-tree', '-r', '--name-only', '-z', '--no-renames', mb.out.trim(), heads(branch));
     if (!d.ok) return fail(`git diff-tree: ${tail(d.err)}`);
     const files = d.out.split('\0').filter((f) => f === '.github' || f.startsWith('.github/'));
     if (files.length) {
