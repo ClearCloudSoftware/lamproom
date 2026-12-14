@@ -166,9 +166,12 @@ browser, or run `python3 -m http.server` in this folder.
     can be picked instead, each with how many tasks the parser finds in it, or *prose: agent* when only
     the importer agent can read it. A path not on the base branch blocks Continue, as there is nothing to import. Or the file is *on this machine*: a
     real file chooser reads it once, shows how many tasks it holds and the first few, and imports it right
-    after the clone. Either way a backlog is imported once and never synced. Once it is imported, the
-    finished screen asks the user to delete the file themselves (Lamproom never touches it), so nobody
-    edits a list the board no longer reads; *I've deleted it* dismisses the note. `?task=done` opens there. The source can be switched later on the project page (start from a backlog file, move to Jira). Review, the clone log and the projects list show the source.
+    after the clone. Either way a backlog is imported once and never synced. Once it is imported, Lamproom
+    asks the user to delete the file themselves (it never touches it), so nobody edits a list the board
+    no longer reads. The note belongs to the project, not the wizard: it is raised when the import
+    finishes, which is before the knowledge maps are built, so it reaches the project's card and the
+    Inbox even when the dialog was closed during the clone. *I've deleted it* dismisses it everywhere.
+    `?task=done` opens on the finished clone; `?task=closed` closes the dialog mid-clone. The source can be switched later on the project page (start from a backlog file, move to Jira). Review, the clone log and the projects list show the source.
     The mockup bar disconnects Jira in app settings, so a project already set to Jira marks the Tasks step;
     `?jira=off` opens with Jira not set up; `?task=markdown` opens on the Markdown option, `?task=local` with a file on this machine chosen.
   - **[`new-project-page.html`](./new-project-page.html)**: one page where each

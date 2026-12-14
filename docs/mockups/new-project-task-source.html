@@ -52,6 +52,14 @@ input[aria-invalid="true"]{border-color:var(--fail)}
 .bcard{background:var(--surface);border:1px solid var(--line);padding:14px 16px;min-height:120px;display:grid;align-content:start;gap:4px;transition:border-color var(--t)}
 .bcard b{font-family:var(--sans);font-size:15px}
 .bcard small{color:var(--ink-3);font-size:12px}
+.mdnote{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mdnote > span{flex:1;min-width:240px}
+.bcard .mdnote b{font-family:inherit;font-size:inherit}
+.bcard .mdnote{margin:6px 0 0}
+.ibx{position:relative}
+.ibx b{color:var(--wait)}
+.ibxp{position:absolute;right:0;top:calc(100% + 6px);z-index:5;width:min(440px,90vw);background:var(--surface);border:1px solid var(--line-2);padding:10px;display:grid;gap:8px}
+.ibxp .mdnote{margin:0}
 .bcard.new{border-color:var(--run);box-shadow:inset 3px 0 0 var(--run)}
 
 /* the dialog */
@@ -290,7 +298,7 @@ input[aria-invalid="true"]{border-color:var(--fail)}
     <div class="brand">lamproom<em>/</em><span>projects</span></div>
     <span class="sp"></span>
     <button class="act primary" data-new>+ New project</button>
-    <button class="act">Flows</button><button class="act">Runs</button><button class="act">Docs</button>
+    <button class="act">Flows</button><button class="act">Runs</button><span class="ibx"><button class="act" data-inbox>Inbox <b id="inboxn"></b></button><div class="ibxp" id="inboxpanel" hidden></div></span><button class="act">Docs</button>
   </header>
   <main class="behind" id="behind"></main>
 </div>
@@ -560,7 +568,7 @@ const type = () => TYPES.find((t) => t.id === st.type);
 const typeFlows = () => type()?.flows ?? [];
 /* The project is the repo: its name is the repo's, its address the name's, or owner-name when another project has it. */
 const pname = () => repo().name;
-const slug = () => (projects.some((p) => p.slug === slugify(pname())) ? slugify(`${repo().owner}-${pname()}`) : slugify(pname()));
+const slug = () => (projects.some((p) => p.slug === slugify(pname()) && p.repo !== st.repo) ? slugify(`${repo().owner}-${pname()}`) : slugify(pname()));
 const defaultParent = () => APP.projectsFolder ?? LR_PROJECTS;
 const parentDir = () => (st.dest === 'default' ? defaultParent() : st.custom.trim().replace(/\/+$/, ''));
 /* The clone's folder: the repo's name inside the chosen parent, numbered when that folder is taken. */
@@ -653,7 +661,11 @@ const expired = () => st.gh === 'expired' || (st.gh === 'waiting' && st.reconnec
 
 function behind() {
   $('behind').innerHTML = `<div class="bhead">Projects <span class="lbl">${projects.length}</span></div>
-    <div class="bgrid">${projects.map((p) => `<div class="bcard ${p.new ? 'new' : ''}"><b>${esc(p.name)}</b><span class="lbl" style="text-transform:none;letter-spacing:.02em">/p/${p.slug} · ${p.flow}${p.cap ? ` · $${p.cap}/mo cap` : ''}${p.tasks ? ` · tasks: ${esc(p.tasks)}` : ''}</span><small>${esc(p.where)}</small>${p.new ? '<small style="color:var(--run)">just created</small>' : ''}</div>`).join('')}</div>`;
+    <div class="bgrid">${projects.map((p) => `<div class="bcard ${p.new ? 'new' : ''}"><b>${esc(p.name)}</b><span class="lbl" style="text-transform:none;letter-spacing:.02em">/p/${p.slug} · ${p.flow}${p.cap ? ` · $${p.cap}/mo cap` : ''}${p.tasks ? ` · tasks: ${esc(p.tasks)}` : ''}</span><small>${esc(p.where)}</small>${p.building ? '<small style="color:var(--run)">building its knowledge…</small>' : p.new ? '<small style="color:var(--run)">just created</small>' : ''}${noticeHtml(p, 'card')}</div>`).join('')}</div>`;
+  const n = projects.filter((p) => p.notice);
+  $('inboxn').textContent = n.length || '';
+  $('inboxpanel').hidden = !st.inboxOpen;
+  $('inboxpanel').innerHTML = `<div class="lbl">inbox · ${n.length}</div>${n.map((p) => noticeHtml(p, 'inbox')).join('') || '<p class="tnote">Nothing waits on you.</p>'}`;
 }
 
 function rail() {
@@ -961,16 +973,30 @@ function cloneView() {
         <span>knowledge: ${esc(summary.knowledge())}</span>
         <span>tasks: ${esc(taskDone())}</span>
         ${limitsText() ? '<span style="color:var(--wait)">.lamproom.yaml is new in the repo: commit it so the limits travel with the code</span>' : ''}</div>${removeNote()}${proposals()}`
-      : `<div class="bar" aria-hidden="true"><i style="width:${Math.round(c.pct)}%"></i></div><div class="lbl" style="margin-bottom:6px">${c.phase} · ${Math.round(c.pct)}%</div>`}
+      : `<div class="bar" aria-hidden="true"><i style="width:${Math.round(c.pct)}%"></i></div><div class="lbl" style="margin-bottom:6px">${c.phase} · ${Math.round(c.pct)}%</div>${removeNote()}`}
     <div class="log" id="log" aria-live="polite">${c.lines.join('\n')}</div>`;
 }
 
 /* After a backlog file is imported: Lamproom never touches the file, so it asks you to delete it. */
-function removeNote() {
-  if (st.task !== 'markdown' || st.md.gone) return '';
-  const name = local() ? st.md.file.name : st.md.path;
-  const how = local() ? `Delete <b>${esc(name)}</b> from this machine; Lamproom only read it.` : `Delete <b>${esc(name)}</b> from ${esc(repo().name)} and commit that; Lamproom doesn’t change your files.`;
-  return `<div class="warn" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="sans" style="flex:1;min-width:240px">The tasks are on the board now, and the file won’t follow them. ${how} Otherwise someone edits the old list and nothing happens.</span><button class="act" data-mdgone>I’ve deleted it</button></div>`;
+/*
+ * The note is the project's, not the wizard's: it is raised when the import finishes, whether or not this dialog is
+ * still open, and it stays on the project (its card, its board) and in the Inbox until you say the file is gone.
+ */
+/* `where`: wizard, card (the project's own) or inbox (says which project). */
+function noticeHtml(p, where) {
+  const inWizard = where === 'wizard';
+  const n = p?.notice;
+  if (!n) return '';
+  const how = n.local ? `Delete <b>${esc(n.file)}</b> from this machine; Lamproom only read it.` : `Delete <b>${esc(n.file)}</b> from ${esc(n.repo)} and commit that; Lamproom doesn’t change your files.`;
+  return `<div class="warn mdnote"><span class="sans">${where === 'inbox' ? `<b>${esc(p.name)}</b>: ` : ''}${n.tasks} tasks were imported from it to the board, and the file won’t follow them. ${how} Otherwise someone edits the old list and nothing happens.${inWizard ? ' This note stays on the project and in your Inbox until you dismiss it, so you can close this dialog.' : ''}</span><button class="act" data-gone="${p.slug}">I’ve deleted it</button></div>`;
+}
+const removeNote = () => noticeHtml(projects.find((p) => p.repo === st.repo), 'wizard');
+/* The project exists as soon as the clone registers it; the wizard being open has nothing to do with it. */
+function register() {
+  if (projects.some((p) => p.repo === st.repo)) return;
+  projects.forEach((p) => delete p.new);
+  projects.push({ name: pname(), slug: slug(), repo: st.repo, flow: st.type, where: `${st.repo} → ${folder()}`, cap: st.ov.budget ? st.v.cap : null, tasks: taskSummary(true), new: true, building: true });
+  repo().taken = pname();
 }
 
 /* The first import, when there is one to run. */
@@ -1031,12 +1057,20 @@ function startClone() {
       ...(eff('knowledge').graphify ? [`<span class="fb">-- knowledge: graphify mapped ${Math.round(r.objects * 0.09).toLocaleString('en')} nodes in 1 min 12 s, $${graphifyCost(r)}, at ${r.branch} 4f1c2a9</span>`] : []),
     ];
     const agent = after.findIndex((l) => l.includes('analysis agent started'));
+    const notice = st.task === 'markdown' && { file: local() ? st.md.file.name : st.md.path, local: local(), repo: repo().name, tasks: local() ? st.md.file.tasks || 9 : mdTasks() || 9 };
     let i = 0;
     const more = () => {
       if (st.clone !== c) return;
       if (i === agent) c.phase = 'analysing';
-      if (i < after.length) return c.lines.push(after[i++]), render(), setTimeout(more, i > agent ? 700 : 340);
+      if (i < after.length) {
+        const line = after[i++];
+        c.lines.push(line);
+        if (line.includes('registered at')) register();
+        if (line.includes('read it again')) projects.find((p) => p.repo === st.repo).notice = notice;
+        return render(), setTimeout(more, i > agent ? 700 : 340);
+      }
       c.done = true;
+      delete projects.find((p) => p.repo === st.repo).building;
       if (st.dest === 'custom' && st.makeDefault) APP.projectsFolder = parentDir();
       render();
     };
@@ -1118,7 +1152,8 @@ document.addEventListener('click', (e) => {
   else if (d.task) st.task = d.task;
   else if (d.md) st.md.path = d.md;
   else if (d.mdwhere) st.md.where = d.mdwhere;
-  else if (d.mdgone !== undefined) st.md.gone = true;
+  else if (d.gone) delete projects.find((p) => p.slug === d.gone).notice;
+  else if (d.inbox !== undefined) st.inboxOpen = !st.inboxOpen;
   else if (d.jp) Object.assign(st.jira, { key: d.jp, jql: defaultJql(d.jp), check: 'ok' });
   else if (d.importnow !== undefined) st.jira.importNow = b.checked;
   else if (d.jiraopen !== undefined) (JIRA.opened = true), (JIRA.nope = false); // the settings tab, where you connect it
@@ -1158,9 +1193,7 @@ document.addEventListener('click', (e) => {
   else if (d.clone !== undefined) return startClone();
   else if (d.again !== undefined) reset();
   else if (d.finish !== undefined) {
-    projects.forEach((p) => delete p.new);
-    projects.push({ name: pname(), slug: slug(), flow: st.type, where: `${st.repo} → ${folder()}`, cap: st.ov.budget ? st.v.cap : null, tasks: taskSummary(true), new: true });
-    repo().taken = pname();
+    register();
     $('veil').hidden = true;
     reset();
   } else if (d.new !== undefined) {
@@ -1186,7 +1219,9 @@ document.addEventListener('input', (e) => {
 const qs = new URLSearchParams(location.search);
 if (qs.get('jira') === 'off') Object.assign(JIRA, { state: 'none' }), (st.task = null);
 if (qs.get('task') === 'markdown') st.task = 'markdown';
-if (qs.get('task') === 'done') Object.assign(st, { task: 'markdown', step: 5, reached: 5, md: { where: 'repo', path: 'planning/q1-backlog.md', file: null } }), setTimeout(startClone, 0);
+if (['done', 'closed'].includes(qs.get('task'))) Object.assign(st, { task: 'markdown', step: 5, reached: 5, md: { where: 'repo', path: 'planning/q1-backlog.md', file: null } }), setTimeout(startClone, 0);
+/* ?task=closed: the dialog is closed while it clones; the note still reaches the project and the Inbox. */
+if (qs.get('task') === 'closed') setTimeout(() => (($('veil').hidden = true), (st.inboxOpen = true), render()), 400);
 if (qs.get('task') === 'local')
   Object.assign(st, { task: 'markdown', md: { where: 'local', path: 'BACKLOG.md', file: { name: 'ingest-q1-plan.md', kb: '6.4', tasks: 22, titles: ['Retry partner feeds that time out', 'Move the S3 drop to per-partner prefixes', 'Alert when a feed is 2 h late'] } } });
 document.addEventListener('keydown', (e) => {
