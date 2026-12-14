@@ -11,6 +11,7 @@ import { type AppView, appSettingsQuery, switchAccount, updateAppSettings } from
 import { type Draft, draftFrom, type PageId, problems, toSettings } from '../projects/settings-model.ts';
 import { SettingsPanel } from '../projects/settings-pages.tsx';
 import { SOURCES } from '../projects/wizard/wizard.tsx';
+import { request } from '../flows/api.ts';
 import { GhFix } from './github.tsx';
 import { Loader } from '@/components/loader';
 
@@ -220,7 +221,7 @@ function JiraRow() {
   const status = useQuery({
     queryKey: ['jira', 'auth-status'] as const,
     queryFn: async () => {
-      const r = await fetch('/api/jira/auth/status');
+      const r = await request('/api/jira/auth/status');
       if (!r.ok) throw new Error(`status ${r.status}`);
       return (await r.json()) as { connected: boolean; kind?: string; siteName?: string; email?: string; baseUrl?: string };
     },

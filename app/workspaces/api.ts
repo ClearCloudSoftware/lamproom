@@ -2,7 +2,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { Commit, FileDiff, Preview, Repo, Review, Strategy, WorkspaceRow, WorkspaceState } from '../../packages/cli/src/workspace-git.ts';
 import { shown } from '../../packages/cli/src/page-shared.ts';
-import { call } from '../flows/api.ts';
+import { call, request } from '../flows/api.ts';
 
 export type { Commit, FileDiff, Preview, Repo, Review, Strategy, WorkspaceRow, WorkspaceState };
 
@@ -46,7 +46,8 @@ export type DryRun = ActResult & { checks?: Array<{ ok: boolean; text: string }>
 
 /** A refusal comes back as a result, not a throw: the page shows git's words where the button was. */
 async function act<T>(id: string, payload: Record<string, unknown>): Promise<T> {
-  const res = await fetch(at(id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+  const res = await request(at(id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }).catch((e: Error) => e);
+  if (res instanceof Error) return { ok: false, error: res.message } as T;
   return (await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))) as T;
 }
 export const dryRun = (folder: string, id: string) => act<DryRun>(id, { action: 'dry-run', folder });

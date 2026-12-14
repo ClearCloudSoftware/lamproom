@@ -10,6 +10,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { request } from '../../../../flows/api.ts';
 import { useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -41,14 +42,14 @@ interface ParsedTaskRow {
 const statusQuery = {
   queryKey: ['jira', 'status'] as const,
   queryFn: async (): Promise<JiraStatus> => {
-    const r = await fetch('/api/jira/auth/status');
+    const r = await request('/api/jira/auth/status');
     if (!r.ok) throw new Error(`status ${r.status}`);
     return (await r.json()) as JiraStatus;
   },
 };
 
 async function startOAuth(): Promise<{ authUrl: string }> {
-  const r = await fetch('/api/jira/auth/start', { method: 'POST' });
+  const r = await request('/api/jira/auth/start', { method: 'POST' });
   if (!r.ok) throw new Error(`start failed: ${r.status}`);
   return (await r.json()) as { authUrl: string };
 }
@@ -59,7 +60,7 @@ async function saveApiToken(input: {
   token: string;
   defaultJql?: string;
 }): Promise<JiraStatus> {
-  const r = await fetch('/api/jira/credentials', {
+  const r = await request('/api/jira/credentials', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -72,12 +73,12 @@ async function saveApiToken(input: {
 }
 
 async function signOut(): Promise<void> {
-  const r = await fetch('/api/jira/auth', { method: 'DELETE' });
+  const r = await request('/api/jira/auth', { method: 'DELETE' });
   if (!r.ok) throw new Error(`sign-out failed: ${r.status}`);
 }
 
 async function saveOauthSecret(secret: string): Promise<JiraStatus> {
-  const r = await fetch('/api/jira/oauth-secret', {
+  const r = await request('/api/jira/oauth-secret', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ secret }),
@@ -90,7 +91,7 @@ async function saveOauthSecret(secret: string): Promise<JiraStatus> {
 }
 
 async function forgetOauthSecret(): Promise<JiraStatus> {
-  const r = await fetch('/api/jira/oauth-secret', { method: 'DELETE' });
+  const r = await request('/api/jira/oauth-secret', { method: 'DELETE' });
   if (!r.ok) throw new Error(`forget failed: ${r.status}`);
   return (await r.json()) as JiraStatus;
 }
@@ -99,7 +100,7 @@ async function preview(jql: string): Promise<{ tasks: ParsedTaskRow[]; nextCurso
   const url = new URL('/api/jira/preview', window.location.origin);
   if (jql.trim() !== '') url.searchParams.set('jql', jql.trim());
   url.searchParams.set('limit', '10');
-  const r = await fetch(url);
+  const r = await request(url);
   if (!r.ok) {
     const { error } = (await r.json()) as { error?: string };
     throw new Error(error ?? `preview failed: ${r.status}`);
