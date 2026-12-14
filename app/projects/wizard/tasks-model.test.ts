@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultJql, freshTaskDraft, jiraGuess, mdPathProblem, railText, tasksProblem, toChoice } from './tasks-model.ts';
+import { defaultJql, freshTaskDraft, jiraGuess, mdPathProblem, railText, taskDraftOf, tasksProblem, toChoice } from './tasks-model.ts';
 
 const repo = { ...freshTaskDraft(), kind: 'markdown' as const };
 const jira = { ...freshTaskDraft(), kind: 'jira' as const, jira: { ...freshTaskDraft().jira, key: 'ING', jql: defaultJql('ING') } };
@@ -66,4 +66,12 @@ test('the rail says what was picked', () => {
   assert.equal(railText(repo), 'BACKLOG.md');
   assert.equal(railText({ ...repo, md: { where: 'machine', path: 'BACKLOG.md', file: { name: 'b.md', content: '', tasks: 0, titles: [] } } }), 'b.md');
   assert.equal(railText({ ...freshTaskDraft(), kind: 'later' }), 'later');
+});
+
+test('taskDraftOf turns the saved source back into a draft', () => {
+  const j = taskDraftOf({ kind: 'jira', label: 'ING', jql: 'project = ING', sync: 'manual', everyMin: 60 });
+  assert.equal(j.kind, 'jira');
+  assert.deepEqual(j.jira, { key: 'ING', jql: 'project = ING', sync: 'manual', everyMin: 60, importNow: false });
+  assert.deepEqual(taskDraftOf({ kind: 'markdown', label: 'docs/backlog.md' }).md, { where: 'repo', path: 'docs/backlog.md' });
+  assert.equal(taskDraftOf(null).kind, 'later');
 });

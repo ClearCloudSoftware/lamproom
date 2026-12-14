@@ -93,7 +93,7 @@ export function TasksStep({ draft, onChange, repo, mode }: { draft: TaskDraft; o
     jiraRow = (
       <>
         <Pick on={draft.kind === 'jira'} name="Jira" text={JIRA_TEXT} onPick={() => pick('jira')} state={<span className={`${lbl} text-run`}>connected{site && ` · ${site}`}</span>} />
-        {draft.kind === 'jira' && <JiraPanel draft={draft} onChange={onChange} guess={guess?.key} projects={projects} />}
+        {draft.kind === 'jira' && <JiraPanel draft={draft} onChange={onChange} guess={guess?.key} projects={projects} mode={mode} />}
       </>
     );
   } else {
@@ -162,7 +162,7 @@ export function TasksStep({ draft, onChange, repo, mode }: { draft: TaskDraft; o
   );
 }
 
-function JiraPanel({ draft, onChange, guess, projects }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; guess?: string; projects: { data?: { projects: { key: string; name: string }[] }; isPending: boolean; error: Error | null } }) {
+function JiraPanel({ draft, onChange, guess, projects, mode }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; guess?: string; projects: { data?: { projects: { key: string; name: string }[] }; isPending: boolean; error: Error | null }; mode: 'wizard' | 'settings' }) {
   const c = useJiraCount(draft, true);
   const set = (p: Partial<TaskDraft['jira']>) => onChange({ ...draft, jira: { ...draft.jira, ...p } });
   const list = projects.data?.projects ?? [];
@@ -233,12 +233,15 @@ function JiraPanel({ draft, onChange, guess, projects }: { draft: TaskDraft; onC
               )}
             </div>
             {sync === 'auto' ? (
-              <span className={note}>The first sync runs right after the clone. Each sync brings in new issues and updates changed ones; tasks are never deleted because an issue left the query.</span>
+              <span className={note}>{mode === 'wizard' ? 'The first sync runs right after the clone.' : 'The first sync runs when you save.'} Each sync brings in new issues and updates changed ones; tasks are never deleted because an issue left the query.</span>
             ) : (
-              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ink-2)]">
-                <Checkbox checked={importNow} onCheckedChange={(v) => set({ importNow: v === true })} />
-                import them right after the clone; after that, sync from the project’s settings → Task source
-              </label>
+              // In settings, the page's Sync now button does this.
+              mode === 'wizard' && (
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ink-2)]">
+                  <Checkbox checked={importNow} onCheckedChange={(v) => set({ importNow: v === true })} />
+                  import them right after the clone; after that, sync from the project’s settings → Task source
+                </label>
+              )
             )}
           </div>
         </>
@@ -347,7 +350,7 @@ function MdPanel({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: 
                   : preview.data && (
                       <span className={count}>
                         <b>{preview.data.tasks ? `${preview.data.tasks} tasks` : 'no headings or lists the parser reads'}</b> ·{' '}
-                        {preview.data.tasks ? 'imported right after the clone' : 'the importer agent reads it after the clone, a few cents on haiku'}
+                        {preview.data.tasks ? `imported ${mode === 'wizard' ? 'right after the clone' : 'when you press Import'}` : `the importer agent reads it${mode === 'wizard' ? ' after the clone' : ''}, a few cents on haiku`}
                       </span>
                     )}
           </div>

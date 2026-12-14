@@ -1,14 +1,22 @@
 /** What a new project does with the task choice the wizard sent: save it as the project's source, start its first import. */
-import type { BacklogImportStarted, ImportInput } from '../../../packages/cli/src/backlog-import.ts';
-import type { LamproomDb } from '../../../packages/cli/src/db.ts';
+import { join } from 'node:path';
+import { type BacklogImportStarted, type ImportInput, startBacklogImport } from '../../../packages/cli/src/backlog-import.ts';
+import { type LamproomDb, openDb } from '../../../packages/cli/src/db.ts';
 import type { Project } from '../../../packages/cli/src/projects.ts';
 import { clearTaskSource, markSynced, setTaskSource, type TaskChoice } from '../../../packages/cli/src/task-sources.ts';
-import type { startJiraIntake } from '../jira/intake.ts';
+import { dataDir, runsDir } from '../flows/local.ts';
+import { startJiraIntake } from '../jira/intake.ts';
 
 export interface TaskChoiceDeps {
   db: LamproomDb;
   markdown: (p: Project, input: ImportInput) => Promise<BacklogImportStarted>;
   jira: (projectId: string, jql: string) => ReturnType<typeof startJiraIntake>;
+}
+
+/** The real imports, in the data folder: what the clone and the Task source page apply a choice with. */
+export function taskChoiceDeps(): TaskChoiceDeps {
+  const db = openDb(join(dataDir(), 'lamproom.db'));
+  return { db, markdown: (p, i) => startBacklogImport(db, dataDir(), runsDir(), p, i), jira: startJiraIntake };
 }
 
 /**

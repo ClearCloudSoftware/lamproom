@@ -1,16 +1,12 @@
 import { connection } from 'next/server';
-import { join } from 'node:path';
 import { z } from 'zod';
-import { startBacklogImport } from '../../../../packages/cli/src/backlog-import.ts';
 import { cloneTarget, startClone } from '../../../../packages/cli/src/clone.ts';
-import { openDb } from '../../../../packages/cli/src/db.ts';
 import { buildThenAnalyse } from '../../../../packages/cli/src/knowledge-run.ts';
 import type { Overrides } from '../../../../packages/cli/src/settings.ts';
 import { FOLDER, FOLDER_RE } from '../../../../packages/cli/src/settings.ts';
 import { TaskChoiceSchema } from '../../../../packages/cli/src/task-sources.ts';
-import { startJiraIntake } from '../../jira/intake.ts';
 import { body, dataDir, flowsDir, refused, runsDir } from '../../flows/local.ts';
-import { applyTaskChoice, type TaskChoiceDeps } from '../task-choice.ts';
+import { applyTaskChoice, taskChoiceDeps } from '../task-choice.ts';
 
 /** `?parent=&name=`: the folder a clone of `name` would go to, `{ folder }`, numbered past one that holds something. */
 export async function GET(request: Request) {
@@ -42,11 +38,7 @@ export async function POST(request: Request) {
   if (no) return no;
   const input = Clone.safeParse(await body(request));
   if (!input.success) return Response.json({ error: 'send { repo, type, parent, makeDefault, overrides, limits, tasks }' }, { status: 400 });
-  const deps: TaskChoiceDeps = {
-    db: openDb(join(dataDir(), 'lamproom.db')),
-    markdown: (p, i) => startBacklogImport(deps.db, dataDir(), runsDir(), p, i),
-    jira: startJiraIntake,
-  };
+  const deps = taskChoiceDeps();
   // The choice is applied from the hook, so it still runs when the wizard's dialog has closed mid-clone.
   const r = startClone(dataDir(), flowsDir(), { ...input.data, overrides: input.data.overrides as Overrides }, 'gh', undefined, (p, say) =>
     applyTaskChoice(p, input.data.tasks, say, deps).then(() => buildThenAnalyse(dataDir(), runsDir(), p, say)));

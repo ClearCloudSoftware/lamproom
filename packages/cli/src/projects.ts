@@ -22,6 +22,8 @@ import { projectSlug } from './slug.ts';
 import { type AnalysisView, HOST, MAX_HOSTS } from './analysis.ts';
 import type { KnowledgeView } from './knowledge.ts';
 import type { Notice } from './notices.ts';
+import type { ImportRow } from './schema.ts';
+import type { TaskSource } from './task-source-rules.ts';
 import type { RunStatus, RunSummary } from './flow-logs.ts';
 import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
@@ -381,6 +383,10 @@ export interface ProjectView extends Project {
   knowledge: KnowledgeView;
   /** What it says until the user dismisses it, oldest first (`notices.ts`). */
   notices: Notice[];
+  /** Where its tasks come from (`task-sources.ts`), or null: made by hand. */
+  taskSource: (TaskSource & { lastSyncAt: string | null }) | null;
+  /** Its newest import, or null when it has had none (`listImports`). */
+  lastImport: Pick<ImportRow, 'state' | 'created' | 'updated' | 'error' | 'startedAt'> | null;
 }
 
 /** Until a caller passes `analysisView`: `projects.ts` cannot import it, as it reads runs (see `viewProjects`). */
@@ -452,11 +458,12 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
 
 /**
  * The pages' view of each project. `analysisOf` reads a repo analysis from its run (`analysisView`) and `knowledgeOf`
- * a knowledge build (`knowledgeView`), and `noticesOf` a project's notices (`listNotices`): they are passed in, because importing them here would loop back through
+ * a knowledge build (`knowledgeView`), `noticesOf` a project's notices (`listNotices`), `taskSourceOf` its task source
+ * (`readTaskSource`) and `lastImportOf` its newest import (`listImports`): they are passed in, because importing them here would loop back through
  * `flow-logs.ts` and `isolation.ts` to this module.
  */
 // ponytail: "this week" is the last seven calendar days, as on the Cost page, and a run's whole cost counts on the day it started (Projects OQ 11)
-export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt, noticesOf: (id: string) => Notice[] = () => []): ProjectView[] {
+export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt, noticesOf: (id: string) => Notice[] = () => [], taskSourceOf: (id: string) => ProjectView['taskSource'] = () => null, lastImportOf: (id: string) => ProjectView['lastImport'] = () => null): ProjectView[] {
   const week = new Set(windowDays(7, now));
   return projects.map((p) => {
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
@@ -491,6 +498,8 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       analysed: p.analysis ? analysisOf(p.analysis.run) : null,
       knowledge: knowledgeOf(p, resolved.knowledge.value),
       notices: noticesOf(p.id),
+      taskSource: taskSourceOf(p.id),
+      lastImport: lastImportOf(p.id),
     };
   });
 }

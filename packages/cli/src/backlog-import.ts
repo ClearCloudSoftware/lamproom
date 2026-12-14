@@ -55,7 +55,7 @@ export type BacklogImportStarted =
 const bad = (error: string) => ({ ok: false as const, status: 400 as const, error });
 
 /** The backlog's text: `content`, or the file at `path`, which must be in the project's repo (the API has no login). */
-function textOf(project: Project, input: ImportInput): { ok: true; text: string } | ReturnType<typeof bad> {
+export function textOf(project: Project, input: ImportInput): { ok: true; text: string } | ReturnType<typeof bad> {
   if (input.path !== undefined && input.fileName !== undefined) return bad('send fileName only with content');
   if ((input.content === undefined) === (input.path === undefined)) return bad('send the backlog as content or as a path in the repo, one of them');
   if (input.content !== undefined) {

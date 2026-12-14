@@ -2,7 +2,7 @@
  * The wizard's Tasks step, without React: the draft of what is picked, the rules Continue waits on, and the choice
  * the clone sends. The server checks the same choice again (`TaskChoiceSchema`).
  */
-import { type Every, MD_PATH, type TaskChoice } from '../../../packages/cli/src/task-source-rules.ts';
+import { type Every, MD_PATH, type TaskChoice, type TaskSource } from '../../../packages/cli/src/task-source-rules.ts';
 import { slugify } from '../../../packages/cli/src/slug.ts';
 
 export interface TaskDraft {
@@ -16,6 +16,14 @@ export const freshTaskDraft = (): TaskDraft => ({
   jira: { key: '', jql: '', sync: 'auto', everyMin: 15, importNow: true },
   md: { where: 'repo', path: 'BACKLOG.md' },
 });
+
+/** The project's saved source back as a draft, for its settings' Task source page; null: none yet, so Define later. */
+export function taskDraftOf(s: TaskSource | null): TaskDraft {
+  const d = freshTaskDraft();
+  if (s?.kind === 'jira') return { ...d, kind: 'jira', jira: { key: s.label, jql: s.jql, sync: s.sync, everyMin: s.everyMin, importNow: false } };
+  if (s?.kind === 'markdown') return { ...d, kind: 'markdown', md: { where: 'repo', path: s.label } };
+  return { ...d, kind: 'later' };
+}
 
 export const defaultJql = (key: string) => `project = ${key} AND statusCategory != Done`;
 
