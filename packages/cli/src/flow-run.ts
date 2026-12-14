@@ -48,6 +48,7 @@ import type { RunDeps } from './run.ts';
 import { pinIntact, publish, replaceFile, writePin } from './pin.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import { applySavedKey } from './openrouter.ts';
+import { asksHelp } from './cli-kit.ts';
 
 const USAGE = [
   'usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>',
@@ -94,8 +95,8 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     return 2;
   };
 
-  if (args.some((a) => a === '--help' || a === '-h')) {
-    USAGE.forEach(print); // --help or -h anywhere wins, as in the other lr- commands
+  if (asksHelp(args)) {
+    USAGE.forEach(print); // --help or -h before a --, as in the other lr- commands
     return 0;
   }
   let parsed;
@@ -337,12 +338,15 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
     const maps = knowledgeFor(isolated!, config, dataDir);
+    // Every agent step is told the project's base branch, so a review compares with it rather than guessing main.
+    const base = findProject(dataDir, config.folder)?.baseBranch;
+    const lines = [maps.line, base && `The project's base branch is ${printableLine(base)}: a task's branch starts from it and lands in it.`].filter(Boolean);
     for (const s of Object.values(config.steps)) {
       if (s.kind !== 'ai') continue;
       const guards = s.run.spec.guards!;
       s.run.spec.guards = { ...guards, denyPaths: [...(guards.denyPaths ?? []), ...(denyRun ? [denyRun] : [])], denyCommands: [...(guards.denyCommands ?? []), ...DISCARD_COMMANDS] };
       if (maps.serena) s.run.spec.tools = [...(s.run.spec.tools ?? []), maps.serena];
-      if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
+      if (lines.length) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: [s.run.spec.prompt.preamble, ...lines].join('\n\n') };
     }
     // Lamproom's own flows (the repo analyst, knowledge builds) change with each build: not versions of anything a person edits.
     const version = recipe === undefined || internal ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
@@ -363,7 +367,11 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
     print(`-- run folder ${shown}`);
-    if (process.env.LAMPROOM_RUNS_DIR && resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR) !== OWN_RUNS) print(`-- warning: LAMPROOM_RUNS_DIR puts this run in ${runsDir}: the app lists it and counts its spend only if it reads that folder too, and the project budget here counts only the runs in it`);
+    // The folder the variable names, which is this run's unless a caller passed its own (a test). Real paths, the
+    // system's own: a link to Lamproom's runs/, or a drive letter in another case, is the same folder.
+    const named = process.env.LAMPROOM_RUNS_DIR && resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR);
+    const real = (p: string) => (existsSync(p) ? realpathSync.native(p) : p);
+    if (named && real(named) !== real(OWN_RUNS)) print(`-- warning: LAMPROOM_RUNS_DIR puts this run in ${named}: the app lists it and counts its spend only if it reads that folder too, and the project budget here counts only the runs in it`);
     print(isolated!.line);
     capped!.lines.forEach((l) => print(l));
     if (limitsLine) print(limitsLine);

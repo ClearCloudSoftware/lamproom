@@ -546,6 +546,21 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   assert.ok(many.githubFiles?.every((f) => !/[\x00-\x1f]/.test(f)), 'the list is clean too');
 });
 
+test('open PR still asks about .github/ when a tag is named like the branch or the base: the gate reads the branch it pushes', unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  const clean = git(s.root, 'rev-parse', 'HEAD').trim(); // the base's tip: no .github/ change
+  mkdirSync(join(s.wt, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(s.wt, '.github', 'workflows', 'ci.yml'), 'on: push\n');
+  git(s.wt, 'add', '.');
+  git(s.wt, 'commit', '-qm', 'ci');
+  git(s.root, 'tag', 'lr/task-t1', clean); // a step's tag at an innocent commit
+  git(s.root, 'tag', 'main', s.tip().trim()); // and one at the branch's tip, where a merge-base with it finds nothing
+  const refused = await s.open();
+  assert.ok(!refused.ok && refused.githubFiles?.includes('.github/workflows/ci.yml'), JSON.stringify(refused));
+  assert.equal(s.remoteRef(), '', 'nothing was pushed');
+});
+
 test('open PR counts a deleted workflow, a file moved out of .github/ and a submodule under .github/ as changes there', unix, async (t) => {
   const s = await prSetup();
   t.after(() => cleanup(s));
@@ -1579,4 +1594,37 @@ test('a Jira issue whose workflow has no status named like the card’s is a not
     "Jira KAN-7 was not moved to done: its workflow has no move to a status named done (it can move to In Review, Closed); a Jira admin adds the board's statuses in Jira",
   ]);
   assert.deepEqual(await afterPullRequest(s.data, s.root, 't1', url, false, answering({ moved: false, already: true })), []);
+});
+
+test("a stacked task's commit list and diff compare with the branch it builds on until that lands, then with main", async (t) => {
+  const s = await stack(t);
+  const r = review(s.root, 'b', s.runs, s.data);
+  assert.ok(!('error' in r));
+  assert.equal(r.against, 'lr/task-a');
+  assert.deepEqual(r.commits.map((c) => c.subject), ['b one'], "a's commit is not b's");
+  const diff = diffOf(s.root, 'b', s.data);
+  assert.ok(Array.isArray(diff));
+  assert.deepEqual(diff.map((f) => f.path), ['b.txt']);
+  assert.ok(land(s.root, 'a', 'merge', 'Land a', s.runs, s.data).ok);
+  const after = review(s.root, 'b', s.runs, s.data);
+  assert.ok(!('error' in after));
+  assert.equal(after.against, 'main');
+});
+
+test('a tag named like a task branch changes nothing: the counts, the diff, the dry run and the land use the branch', async () => {
+  const s = setup();
+  await worktreeWorkspace(s.root).create({ id: 't1' });
+  const wt = join(s.root, '.lamproom', 'worktrees', 'task-t1');
+  s.commit(wt, 'b.txt', 'b\n', 'add b');
+  git(s.root, 'tag', 'lr/task-t1', 'main'); // a tag on main, named like the branch: git takes it first for the short name
+  const row = listWorkspaces(s.repo(), s.runs).find((r) => r.id === 't1')!;
+  assert.equal(row.ahead, 1);
+  assert.equal(row.lastCommit?.subject, 'add b');
+  const r = review(s.root, 't1', s.runs, s.data);
+  assert.ok(!('error' in r));
+  assert.deepEqual(r.commits.map((c) => c.subject), ['add b']);
+  assert.deepEqual((diffOf(s.root, 't1', s.data) as { path: string }[]).map((f) => f.path), ['b.txt']);
+  assert.equal(dryRun(s.root, 't1', s.runs, s.data).ok, true);
+  assert.ok(land(s.root, 't1', 'merge', 'Land t1', s.runs, s.data).ok);
+  assert.equal(existsSync(join(s.root, 'b.txt')), true, "the branch's commit landed, not the tag's");
 });

@@ -48,6 +48,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Batch 2 review]]
 - [[#Batch 3 review]]
 - [[#Batch 4 review]]
+- [[#Batch 5 review]]
 
 ## Questions for Alex
 
@@ -192,6 +193,11 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 - **An analyser that never returns keeps the wizard polling** every 500 ms while the wizard stays open. Finished clone jobs are dropped only when the next clone starts. Unlikely: the first line comes from `startKnowledgeBuild`'s own return.
 - **The wizard's Analyse placeholder stays greyed with no text** if `/api/projects` keeps failing (`app/projects/analysis.tsx`). It also repeats the button's markup.
 - **Saving a setting into a bare `.lamproom.yaml` moves a comment on its `---` line** above the marker. The comment and the YAML stay valid.
+
+Found by `fix/deferred-b5-commands` (2026-12-14), left for later:
+
+- **A committed limit above this machine's blocks the next limits save.** The bound applies only when a limit is written, so a `.lamproom.yaml` committed on a bigger machine runs here, but changing one limit writes both back and the other is refused until it is lowered (`limitsError`, `packages/cli/src/project.ts`).
+- **The Settings page's limits fields don't know the machine's bound.** The save refuses a limit above it and the page shows that refusal, but the fields themselves accept it until you save.
 
 ## Isolation enforcement
 
@@ -506,26 +512,20 @@ Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs
 
 Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-skills-library-design.md`, and the page is under *Capability Library* in [[Running Agent Work]]. Left open:
 
-1. **Old commit folders are never deleted.** An update keeps the folder it leaves, because a run may have mounted it. Delete one once no unfinished run's `flow.json` names it (`packages/cli/src/library.ts`).
 2. **The URL takes no branch, tag or subfolder.** Install takes the remote's default branch. A repository whose only skill is a `SKILL.md` at its root doesn't install (`packages/cli/src/library.ts`, `library-git.ts`).
 3. **Skills only (S1).** No agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt` ([[Capability Library Decisions]]).
 4. **Used by is partial.** It sees the recipes in the flows folder and the runs in the app's runs folder. Recipes elsewhere on disk, and runs in a folder `LAMPROOM_RUNS_DIR` names, aren't seen, so Remove can pass while one of them still names the plugin (`packages/cli/src/library.ts`, `usedBy` and `removePlugin`).
 5. **A step mounts one plugin.** D14's `extra_plugin_ids` isn't built, so a step can't mount a second plugin beside the one its `skill:` names (`packages/cli/src/config.ts`).
 6. **No size limit on a clone.** A preview clones whatever the remote holds, one commit deep (`packages/cli/src/library-git.ts`). Only the clone's 120-second time limit bounds it, on the Library page and in `lr-library add`.
-7. **A trailing slash makes a second plugin.** A URL is compared exactly after trimming, so `https://h/a/x/` and `https://h/a/x` of one repository count as two. The second gets a `409` instead of an update (`packages/cli/src/library.ts`).
-8. **Two processes can install one name at once.** The app and a CLI can both pass the URL check before the upsert. One process can't interleave with itself, because install is synchronous (`packages/cli/src/library.ts`).
-9. **A stale preview rolls a plugin back.** A preview of a URL, confirmed after a newer install of the same URL, moves the plugin to its older commit without a warning (`packages/cli/src/library.ts`, `installPreview`).
 10. **Git's own ssh settings are overridden.** `GIT_SSH_COMMAND` is always set, to keep ssh from prompting, so git's `core.sshCommand` and `GIT_SSH` are overridden; a user's own `GIT_SSH_COMMAND` is kept, with `-o BatchMode=yes` appended. The user's `~/.ssh/config` still applies (`packages/cli/src/library-git.ts`).
-11. **`lr-doctor` doesn't see the library.** It builds its own rules without it, so it doesn't flag a step naming a plugin the library lacks (`packages/cli/src/doctor-needs.ts`).
 12. **Remove knows two run statuses.** It counts a run as unfinished unless it is `done` or `failed`. A future terminal status would block Remove until it is added (`packages/cli/src/library.ts`, `removePlugin`).
 13. **A pending confirm survives Cancel and Esc.** Its late `onOpenChange(false)` can close a dialog opened since (`app/library/install.tsx`).
 14. **"Select a plugin." shows for a moment after an install.** The detail pane has no selection until the list refetches (`app/library/install.tsx`, `library.tsx`).
 15. **Reopening the install dialog during its exit animation keeps the old state** (`app/library/install.tsx`).
 16. **The page borrows the runs screen's `rn-list` class for its layout** (`app/library/library.tsx`).
-17. **An unexpected error after the clone is answered `400`, not `500`** (`packages/cli/src/library.ts`).
 18. **A URL holding credentials is shown as is.** `https://user:token@…` is stored in the `plugins` row and printed on the page (`packages/cli/src/library.ts`, `app/library/library.tsx`).
 19. **A paused run blocks Remove until it ends.** A stopped, parked or crashed run can still be resumed onto the plugin's folder, so Remove waits for it (Alex's call, 2026-12-07). The app can't discard a run, so a run that will never be resumed has to be deleted from the runs folder by hand (`packages/cli/src/library.ts`, `removePlugin`).
-20. **The hooks check misses two kinds.** The preview flags `hooks/`, hooks in `plugin.json`, and MCP servers, so `lr-library add --yes` needs `--allow-hooks` for hooks. A skill's or agent's frontmatter `hooks:`, and LSP servers (`.lsp.json`, `lspServers`), aren't flagged, so they install with `--yes` alone, if the Claude Code that mounts the plugin runs them (unverified) (`packages/cli/src/library.ts`).
+21. **Old commit folders go only at the next update** (`pruneCommits`, `packages/cli/src/library.ts`, a `ponytail:` comment). A folder an unfinished run kept stays until the plugin updates again; a folder that can't be deleted (Windows holding it open) is skipped without a word; and a run in a folder `LAMPROOM_RUNS_DIR` names doesn't keep its folder, as it doesn't block Remove (item 4).
 
 ## Run engine gaps
 
@@ -547,8 +547,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 27. **Not checked on Windows:** the pid check, the stop and pause files, and the quit path in item 7. The test of two processes claiming the last slot at once (`cli/test/run-queue.test.ts`) has run on macOS only.
 29. **The stop and pause files and the renames of `host.json` and `state.json`: fixed, not checked on Windows.** `watchStop` (`cli/src/ask/page.ts`) now acts on a file only once it has taken it away and tries a refused file call again at its next poll, and `publish` and `save()` try a rename Windows refuses again for up to 0.8 s (`replaceFile` in `cli/src/pin.ts`, `fix/deferred-b1-run-engine`). On Windows a handle opened without share-delete (an antivirus scan) is what refuses them; that it now passes there has not been seen.
 30. **Most of the new screens have not been seen in a browser.** The 2026-12-10 browser pass of `feature/deferred-answers` pressed **Pause** on the run page, and saw a manual step's repeated **Not done** flagged there. Not seen yet: **Stop this run**, **Resume**, the queued banner, the **Done** and **Not done** buttons themselves, **History** with **View** and **Restore**, the inspector's new groups and the **Runs at once** field. Check them against a copy of the data folder ([[Run Engine Gaps Handoff#Merging]]).
-31. **A recipe that uses a library skill still fails its check when the database cannot open.** The check reads the skill from the database (`installedDir` in `cli/src/library.ts`) and nothing catches the error, so Save answers 500 for such a recipe, though one without a library skill saves with a warning. It needs a broken database and a library skill at once, and the draft stays in the editor.
-32. **No test that the file's record works while the designer's fails** (Save with a broken database).
 33. **The [[Run Engine Gaps Handoff]]'s test counts are from 2026-12-07.**
 37. **Untested in the resume path:** the replay's log line; a transient or host-stopped failure before the agent starts, which must skip the start-over fallback; and keying per step in a flow with several agent steps.
 
@@ -632,7 +630,6 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
 What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [[SDLC Flow]].
 
 4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow. Alex wants the flow to build more than Node apps; which kinds, and the commands each needs, is a discussion item in [[#Questions for Alex]].
-6. **The review's base branch is `main` unless the agent works out another.** Fixed for stacked tasks only: a task that builds on another is reviewed against the branch it tracks. For every other task the flow still doesn't know the project's base branch, so the prompt names `main` and asks for the branch the task's branch started from otherwise.
 7. **OpenSandbox runs' work is not committed per step.** Lamproom commits an agent step's work in a task workspace on the host, but an OpenSandbox run's work comes back as `changes.patch` when the run ends, so nothing is committed for it (`packages/cli/src/flow-run.ts`, `drive`).
 8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
 9. **A run started by hand isn't linked to its card.** A run started from **New run** in a task's workspace is not linked to the task, so the card doesn't follow it. Only Start on the card links.
@@ -641,15 +638,14 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 12. **A pull request that is already open keeps its base.** A stacked task's pull request goes into the first task's branch while that one's pull request is open. After the first task lands, the open pull request still targets `lr/task-<A>`. GitHub may retarget it when the first task's branch is deleted on merge; that is unverified.
 13. **A squash-landed parent that is then deleted makes Update conflict.** If the first task was squash-landed and its branch was deleted before the second task was updated, Update replays the second task's whole branch on the base, which includes the first task's old commits, so it conflicts on them. The conflict is undone and named. The way out is the same `rebase --onto` by hand.
 14. **Update can't follow a rewritten parent once git forgets its old tips.** Git keeps a branch's old tips for 30 days by default. After that, if the first task was rewritten (amended or rebased) since the second was cut from it, Update refuses and prints the `rebase --onto` command to run by hand, followed by `branch --unset-upstream` once the first task has landed. A first task that only gained commits is refused too, because the two cases look the same without the old tips.
-15. **The Land page for a stacked task lists the first task's commits too.** The commit list and the diff compare the branch with the base, so a task that builds on a task that hasn't landed shows all of the first task's commits plus its own. Land is refused until the first task has landed, so nothing wrong lands, but the review is harder to read. Comparing with the branch it tracks, as the SDLC review prompt now does, would show only its own. Its pull request's `.github/` refusal also names the first task's files, because the check compares with the merge-base. That is intended: pushing the branch pushes them too.
 16. **The app step can't prepare what the app needs.** In a box the step is offline, and in any case it installs nothing: it uses the dependencies `implement` was told to install in the task's workspace. The demo app's check is only lint and a typecheck, so the app step is where a trial sees whether it starts. An app that can't start without something else (a font or remote config fetched at start, a database or other service, a download) fails, and the report shows it. Nothing in the flow starts a service or lets the step reach the network. The way out today is an app that starts without them. A fix would be a step before it that prepares the app, or a project's allowed hosts for this step.
 17. **A task's commits take whatever a check or app step wrote that `.gitignore` misses.** After each AI step in a task workspace, Lamproom commits everything but its own `.lamproom` folder. A build folder, log or database file that the check or the app wrote, and the project's `.gitignore` doesn't list, is therefore committed onto the task's branch by the next AI step (the review, or `implement` on a rework). Whether Lamproom should drop or list such files is question 24 in [[#Questions for Alex]].
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **A stacked task's first pull request takes its parent's commit as its title,** and its description lists the parent's commits too, though it goes into the parent's branch (seen in the browser pass). Item 12 covers the base an open pull request keeps.
+- **Shell steps aren't told the base branch** (from `fix/deferred-b5-commands`). Agent steps get it as a preamble line; a shell step that needs it reads `projects.json`. `LAMPROOM_BASE_BRANCH` in `execShell` (`packages/cli/src/flow-exec.ts`) would be a few lines.
+- **Clean says a stacked task's branch "is merged now"** when it has no commits of its own past its parent, though the parent hasn't landed (`app/workspaces/land/land.tsx`, `merged`, from `fix/deferred-b5-commands`). Git's own `branch -d` still keeps an unmerged branch, so only the message is wrong.
 - **The board's run line:** its tests don't cover starting, queued, paused, or done with no workspace; `app/projects/api.ts` copies the `RunStatus` union instead of importing the type; Play shows for queued, waiting and paused; and a refused Start doesn't refresh the project's task list.
-- **A push that times out stops git only,** so an ssh it started that ignores the signal can outlive it. The server isn't held up.
 - **The pull request form:** text typed before the review loads loses the review from the description; switching the radio away and back resets the edited text; and the `.github/` tick, like the app's other checkboxes, is a native one, not shadcn's.
 - **The default pull request description can pass 60,000 characters,** with 200 long commit subjects and a 50,000-character review. The page then says "description too long" and keeps the button off until you shorten it.
 - **A cosmetic nit** in `app/api/workspaces/[id]/route.ts`: the `;` sits inside the trailing comment. And the land test's clean-up would set `HOME` to "undefined" if `HOME` were ever unset.
@@ -668,7 +664,7 @@ These are Claude's calls while building, open to Alex's review.
 4. **Every row prints on one line, through `printableLine`.** Agents in Trusted runs can write run folders and `projects.json`. Text from them can't drive the terminal, or start a line that looks like one of the commands' own `→ pnpm …` hints. JSON output keeps its own line breaks.
 5. **A project is named by its slug or its id.**
 6. **`add` registers software projects only**, the one type offered. A project is named after its repo folder unless `--name` gives a name.
-7. **`set` covers every setting a project has except its name, its default flow and its base branch:** trust, the monthly budget and its alert and on-limit, the check command, memory, draft mode, escalation, the code maps, the sandbox limits, the hosts a sandbox may reach and the saved approvals. It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A setting of several fields keeps the fields you don't give at the values they have now.
+7. **`set` covers every setting a project has:** its name, its default flow and its base branch (since batch 5), trust, the monthly budget and its alert and on-limit, the check command, memory, draft mode, escalation, the code maps, the sandbox limits, the hosts a sandbox may reach and the saved approvals. It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A setting of several fields keeps the fields you don't give at the values they have now.
 8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going in the runs folder it reads; that check moved from the route into `removeProject`.
 9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. `lr-run-flow` uses the same folder, so a run started from a terminal lands where the app and the other commands read. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
 10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. In `show` and `answer`, an ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers. A paused run's leftover ask files get no answer hint, because `answerAsk` would refuse an answer to them.
@@ -683,33 +679,17 @@ Known limits:
 - **`projects.json` has another writer.** `lr-project add`, `set` and `remove` read, change and rewrite it, with no lock, while the app's scheduler may do the same. The list of writers at `projects.ts:71` doesn't name them. A `set` that races a knowledge build can be lost after it printed success.
 - **`settings.json` has another writer** (from the final review of `feature/deferred-answers`). `lr-settings set` reads the file, changes it and writes it back, with no lock (`updateAppSettings` in `app-settings.ts`), as the app does when you save a settings page, or when the new-project wizard makes a folder the default for new projects. The file is never torn: each write renames a whole new copy into place. But a `set` and a save in the same instant can lose one of the two changes, after `set` printed it as saved.
 - **`remove` sees only the runs in the folder it reads**, as the app's **Remove** does. A run in a folder `LAMPROOM_RUNS_DIR` names doesn't stop the removal.
-- **The app and the commands can disagree on the runs folder.** The app reads `<its working folder>/runs` (`runsDir()` in `app/api/flows/local.ts`), the commands read `runs/` in Lamproom's own folder (`defaultRunsDir`). They are the same only while the server starts at the repo root, as `pnpm dev` and the desktop app do. Fix: `runsDir()` uses `defaultRunsDir(process.cwd())`. Until then, a run the app starts in a folder other than Lamproom's own `runs/` prints the `LAMPROOM_RUNS_DIR` warning in its start log, though the app does read that folder. The warning has edges too: it compares paths as plain text, so a symlink to Lamproom's `runs/`, or a Windows drive letter in another case, warns for nothing; it names the runs folder Lamproom uses, which can differ from the one the variable names when a caller passes its own (tests, the app's child); and a relative `LAMPROOM_RUNS_DIR` resolves from the server's folder in the app, but from where pnpm ran in the commands. No test checks the variable's handling in `flow-start.ts` directly.
+- **A relative `LAMPROOM_RUNS_DIR` resolves from the server's folder in the app, but from where pnpm ran in the commands.** Since batch 5 the app and the commands read the same default runs folder, `runs/` in Lamproom's own folder, wherever the server starts.
 - **Suggested commands quote paths for POSIX shells.** A path with a space, and every Windows path (`C:\…`), prints in single quotes, as a POSIX shell quotes it and as in `lr-run-flow`'s own hint. PowerShell and Git Bash accept that; cmd.exe doesn't, so there you quote the path yourself. A file name with a `'` is escaped the POSIX way, which PowerShell may not read as one word. The fix is in [[#Smaller Windows gaps]].
-
-Minor findings from the branch's final review (2026-12-08), left for later:
-
-- **`add --check-command` is dropped without a word** when the repo's `.lamproom.yaml` doesn't parse, because `createProject` skips the write. `add` never prints the check command. It could print `-- check command: …` afterwards, as `set` does.
-- **`add` expands only `~/`.** `~\code\app` (cmd.exe) and a bare `~` are taken as folder names; `expandHome` (`config.ts`) handles all three.
-- **Wrong advice when a run's host dies while you answer.** You get `answerAsk`'s "start it with --page"; the paused run's `--resume` hint would be right.
-- **`answer` waits for Slack's repaint** before it prints `-- answered`, although the answer is already written. When Slack is unreachable, that's up to 15 seconds. It could print first, then wait.
-- **Small duplications.**
-  - The live-status set is in `projects.ts`, `flow-logs.ts` and `inbox.ts`.
-  - `openAsks` sorts an ask without a time as `NaN`, where the inbox ranks it.
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 - **A flag given twice takes the last value** silently, in every `lr-` command (`parseArgs`). Refuse it in the shared kit if it ever matters.
 - **`lr-project add --trust` prints none of the page's warnings,** while `set --trust` does.
-- **Sandbox limits have no upper bound.** `--memory-mb 9007199254740991` and `--cpus 99999999999999999999` are saved, and the page takes them too; a run then fails at Docker.
-- **A limits change in a repo git can't read** doesn't warn that `.lamproom.yaml` isn't committed; git's own problem shows instead. The page has the same gap.
-- **The "no monthly cap in effect" refusal exits 2,** though it depends on the project, which the conventions would make exit 1.
-- **`lr-project forget` by id:** there's no exact match, so a full old id that starts a longer one "matches 2"; matching is case-sensitive; and an old id under 8 characters can't be forgotten from a terminal. Its usage messages pick their words from `--all` alone, in a dense nested ternary (`project-cli.ts`).
-- **`lr-settings`:** an address with `user:pass@` is accepted and printed, as on the page; and no test covers a value of the wrong type or a second positional argument.
-- **`lr-library`:** a clean-up error after a no or a Ctrl+C (Windows' EPERM or EBUSY while antivirus scans a fresh clone) turns the exit code into 1; and no test covers an install refused after yes, or `--yes` at a terminal never asking.
-- **`lr-workspace`:** `clean` works on a detached HEAD, which the page refuses, as the old command did; `clean --project` doesn't see a lock alone in a subfolder whose run sits in another runs folder (the page can't either); and two tests are POSIX-only and should skip on Windows.
+- **`lr-settings`:** an address with `user:pass@` is accepted and printed, as on the page.
+- **`lr-workspace`:** `clean --project` doesn't see a lock alone in a subfolder whose run sits in another runs folder (the page can't either).
 - **Jira comments:** a token endpoint that hangs keeps a command alive until Node's own fetch time-out (on purpose).
 - **Two starts of the same task can still interleave** after a failed start's clean-up. Git refuses to delete a branch checked out elsewhere, so nothing is lost. No test.
-- **Help:** `--name=--help` has no test, `--` isn't covered for `lr-runs` or `lr-inbox`, and `list -- --help` doesn't check that nothing printed. `lr-doctor`, `lr-run-flow` and `lr-run-agent` look for `--help` past `--`, while the shared kit stops there. `lr-inbox` fakes a subcommand, `parse` could take the kit's result instead of four arguments, and the doctor's help case is a loop inside another test.
 
 ### Known problems
 
@@ -717,8 +697,8 @@ The commands are built; the reference for them is in [[Running Agent Work#Comman
 
 - **The hidden Jira token prompt and Ctrl+C on Windows.** `lr-import jira-login`'s masked prompt and Ctrl+C (during it, and during `lr-import jira`) have not been run there.
 - **A recycled pid can hold an import for up to an hour** (a `ponytail:` comment on `ownerGone`, `cli/src/storage.ts`). The guard tells a dead import from a live one by its pid, and gives up on any import older than `IMPORT_MAX_AGE_MS` (1 hour). If the owner died and another process took its pid, that process looks like the owner: the project's source cannot start a new import until the hour is up, and a start that reused the dead import waits that long. Store the process's start time next to the pid if an hour is too long.
-- **`lr-project set` can't change a project's name, default flow or base branch.** The project's Settings page can (`ProjectEdit`, `projects.ts`). `set` has no flag for any of the three.
-- **A tag named like a task's own branch gets in the way.** The stack's checks and Update name a parent's branch in full (`refs/heads/lr/task-<id>`), but the list's counts, the diff, the land's dry run and the land's merges name the task's own branch short, and git takes a tag of the same name first. With a tag `lr/task-<id>`, those see and land the tag's commit, not the branch's. The pages run the same code. Fix: name `refs/heads/<branch>` in those calls too (`packages/cli/src/workspace-git.ts`).
+
+- **A tag named like the base branch makes two other checks read the branch as another.** `git symbolic-ref --short HEAD` answers `heads/main` when a tag `main` exists too. The task workspaces read the branch in full since batch 5, but `currentBranch` and the commit of `.lamproom.yaml` (`packages/cli/src/projects.ts`) and the knowledge build's branch check (`packages/cli/src/knowledge-run.ts`) still use `--short`, so with such a tag the file stays uncommitted and says another branch is checked out. Nothing wrong is written.
 
 ### Kept in the app
 
@@ -906,7 +886,6 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 70. **A running import refuses a terminal start with exit 1 and doesn't wait** (E10, E11). If wrong: scripts retry by themselves.
 71. **An import's owner is gone after an hour, whatever its pid** (E9): a recycled pid would block imports for good. If wrong: a real hour-long import is failed.
 72. **The import dialogs' wording the browser pass flagged is not a defect** (E9): the server refuses safely, and the toast says why. If wrong: [[#App pages]] item 14 lists what to change.
-73. **`lr-project set` covers every setting but name, default flow and base branch** (E12): the plan's "every setting" was false. If wrong: three flags later.
 74. **`set --trust` prints the tier's warnings; `add --trust` doesn't** (E7). If wrong: adding a Trusted project from a terminal shows no warning.
 75. **Counts agree in number ("1 memory")** (E8). If wrong: nothing.
 76. **Git below 2.38 is a warning, not a problem that stops runs** (S2a): only landing needs it. If wrong: a land gets git's own error.
@@ -1071,3 +1050,37 @@ What Alex should look at from `fix/deferred-b4-imports` (2026-12-14): imports, t
 1. **The Tasks step and Settings → Task source in a browser**: the *listing the repo's files…* wait, the failed-list line, *the first 500; type a path for another*, *markdown files in the checkout*, and a machine file reopening. The wizard asks GitHub, so this batch didn't open it.
 2. **A Jira site with more than 100 projects**, and a real OAuth refresh with the secret only in `.env.local`, from `lr-import jira` and from a `lr-workspace land`. Owed with the other Jira checks ([[#Task source]] item 4).
 3. **A real importer run stopped for its time or a question**: tested with a stand-in run only.
+
+## Batch 5 review
+
+What Alex should look at from `fix/deferred-b5-commands` (2026-12-14): the calls Claude made on his behalf, the checks no one has run, and what is worth knowing. Remove an item once it is reviewed or done. What the branch changed is in [[Batch 5 Commands Handoff]].
+
+### Rulings to review
+
+[[Batch 5 Commands Handoff#Calls made without asking]] has each with its cost if wrong. In short:
+
+1. An empty `--flow` or `--base-branch` removes the value; an empty `--name` exits 2.
+2. The sandbox limits' upper bound is this machine's memory and CPU count, checked when a limit is written, never when a committed file is read.
+3. A git that can't read the repo counts as the file not committed.
+4. `lr-project forget` with a short id finds the project first, so `forget nope abc` exits 1.
+5. `lr-library add`'s clean-up warning goes to stderr.
+6. The base branch reaches agent steps as a preamble line, not an env variable; shell steps get nothing.
+7. The SDLC review prompt names the project's base branch, falling back to the branch the task started from.
+8. A stacked task's commit list and diff compare with its parent; the base commits, the overlap check and the `.github/` check stay against the base.
+9. Old commit folders are deleted on install only, and a failed delete is ignored.
+10. A preview is stale after any change to the plugin's row since the fetch.
+11. The hooks mark covers LSP servers and front matter `hooks:`, and reads *Ships hooks or LSP servers*.
+12. A broken database during Save is a warning on the `skill` field.
+13. `lr-doctor` reads the library as a run does; a broken database is its data error.
+14. Three `lr-workspace` tests skip on Windows.
+15. The runs-folder warning compares real paths.
+
+### Checks no one has run
+
+1. **The Land page's new labels and the Library page's hooks wording in a browser.**
+2. **The push time-out on Windows.** There `hostGitAsync` doesn't start git in a group of its own, and the kill is a tree kill; the test is POSIX-only.
+3. **The SDLC flow with a project whose base branch isn't `main`.**
+
+### Worth knowing
+
+- **Test counts at the finish:** `pnpm test:packages` 1773 tests, 1765 pass, 0 fail, 8 skipped; `pnpm test:app` 205 pass. One earlier full run failed once in `app-check.test.ts`, untouched here, under load; it passed alone and in the final run.

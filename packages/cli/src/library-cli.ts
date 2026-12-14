@@ -44,8 +44,9 @@ function rows(p: PluginView): string[] {
 }
 
 export async function libraryCli(args: string[], io: Io, deps: LibraryDeps): Promise<number> {
-  const { out, err, usage, refused, help } = cliKit('lr-library', USAGE, io);
-  const parsed = parse(args, OPTIONS, usage, help);
+  const kit = cliKit('lr-library', USAGE, io);
+  const { out, err, usage, refused } = kit;
+  const parsed = parse(args, OPTIONS, kit);
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
   const [least, most] = cmd === 'add' || cmd === 'remove' ? [1, 1] : [0, 0];
@@ -95,7 +96,7 @@ export async function libraryCli(args: string[], io: Io, deps: LibraryDeps): Pro
       out(p.installed ? `-- update ${p.name}: ${short(p.installed.commit)} → ${short(p.commit)} from ${p.url}` : `-- ${p.name} @ ${short(p.commit)} from ${p.url}`);
       if (p.installed) out(`-- ${short(p.installed.commit)} has: ${p.installed.skills.join(', ') || 'none'}`);
       for (const s of p.skills) out(`  ${s.slug}  ${s.description}  tools: ${s.tools.join(', ') || 'none'}`);
-      if (p.hooks) out('-- ships hooks/: commands Claude Code runs by itself in every step that mounts this plugin');
+      if (p.hooks) out('-- ships hooks or LSP servers: commands Claude Code runs by itself in every step that mounts this plugin');
       if (p.mcp) out('-- ships .mcp.json: MCP servers; they do not start in runs');
       if (v.yes) {
         if (p.hooks && !v['allow-hooks']) {
@@ -117,12 +118,18 @@ export async function libraryCli(args: string[], io: Io, deps: LibraryDeps): Pro
           return 0;
         }
       }
-      const done = installPreview(dataDir, flowsDir, p.id);
+      const done = installPreview(dataDir, flowsDir, p.id, deps.runsDir); // the app's runs folder, so an old commit a run still names stays
       if (!done.ok) return refused(done.error);
       out(p.installed ? `-- updated ${p.name} (${short(p.commit)})` : `-- installed ${p.name} (${short(p.commit)})`);
       return 0;
     } finally {
-      discardPreview(dataDir, p.id); // a no, Ctrl+C or a refusal leaves no fetched files; after an install there are none
+      // A no, Ctrl+C or a refusal leaves no fetched files; after an install there are none. A delete that fails (a virus
+      // scanner holding a fresh clone on Windows) is said, and the hour's sweep takes them: the exit code stands.
+      try {
+        discardPreview(dataDir, p.id);
+      } catch (e) {
+        err(`-- warning: the fetched files stay until a fetch an hour from now clears them: ${(e as Error).message}`);
+      }
     }
   } catch (e) {
     return refused((e as Error).message); // the store could not be read, or git is missing

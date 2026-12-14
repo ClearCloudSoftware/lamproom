@@ -4,12 +4,13 @@
  * (core.fsmonitor, hooks, filters, diff.external…). So the git dir is found here without running git, only the
  * repo's own (mounted read-only in a box) or a worktree git made in it is accepted, and git is told which.
  */
-import { execFile, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { absolutePath } from '../exec/host.ts';
+import { endWithProcess, killTree } from '../exec/terminate.ts';
 
 export type GitDirs = { gitDir: string; workTree: string } | { error: string; noRepo?: true };
 
@@ -165,20 +166,39 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
 
 /**
  * `hostGit` without blocking the server, for a call that waits on the network (a push). `timeoutMs` ends the wait: `error`
- * then says so. Only git is signalled: a transport it started (ssh, git-remote-http) can outlive the call, so the caller
- * bounds those itself (ssh `ConnectTimeout`, `ServerAliveInterval`; `http.lowSpeedTime`). A non-zero exit is a `status`, not an `error`; `error` is only for git not running or not finishing.
+ * then says so. Git leads a process group of its own (on Windows, a tree), and the time limit ends the whole of it, so
+ * a transport git started (ssh, git-remote-http) that ignores the signal goes too; what git leaves when it exits goes
+ * with it, and so does the group when this process ends. A non-zero exit is a `status`, not an `error`; `error` is only
+ * for git not running or not finishing.
  */
 export function hostGitAsync(repoRoot: string, cwd: string, args: string[], opts: { timeoutMs: number; env?: Record<string, string>; maxBuffer?: number }): Promise<{ status: number | null; stdout: string; stderr: string; error?: Error } | { refused: string }> {
   const c = hostGitCommand(repoRoot, cwd, args, opts.env);
   if ('refused' in c) return Promise.resolve(c);
-  return new Promise((done) =>
-    execFile('git', c.argv, { cwd, env: c.env, encoding: 'utf8', timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
-      if (!e) return done({ status: 0, stdout, stderr });
-      if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${opts.timeoutMs / 1000} s`) });
-      if (typeof e.code === 'number') return done({ status: e.code, stdout, stderr });
-      if (e.signal) return done({ status: null, stdout, stderr }); // a death by a signal is a null status, as in spawnSync
-      done({ status: null, stdout, stderr, error: e });
-    }),
-  );
+  return new Promise((done) => {
+    let late = false;
+    // spawn, not execFile, which doesn't pass `detached` on. `maxBuffer` caps what is kept of each stream.
+    const child = spawn('git', c.argv, { cwd, env: c.env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    endWithProcess(child);
+    const max = opts.maxBuffer ?? 16 * 1024 * 1024;
+    const out = { stdout: '', stderr: '' };
+    for (const k of ['stdout', 'stderr'] as const) {
+      child[k].setEncoding('utf8');
+      child[k].on('data', (d: string) => {
+        if (out[k].length < max) out[k] += d.slice(0, max - out[k].length);
+      });
+    }
+    const timer = setTimeout(() => {
+      late = true;
+      if (child.pid) killTree(child.pid, 'SIGKILL', true);
+    }, opts.timeoutMs);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      done({ status: null, ...out, error: e });
+    });
+    child.on('exit', () => clearTimeout(timer)); // the streams can close later, once what git left in its group is gone
+    child.on('close', (code, signal) => {
+      if (late) return done({ status: null, ...out, error: new Error(`timed out after ${opts.timeoutMs / 1000} s`) });
+      done({ status: signal ? null : code, ...out }); // a death by a signal is a null status, as in spawnSync
+    });
+  });
 }

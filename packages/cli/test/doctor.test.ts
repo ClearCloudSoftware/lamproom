@@ -11,6 +11,8 @@ import { type Check, CHECK_IDS, type DoctorReport, type Probes, realProbes, runD
 import { OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
 import { doctorCli, renderReport } from '../src/doctor-cli.ts';
 import { summaryLine } from '../src/doctor-view.ts';
+import { openDb } from '../src/db.ts';
+import { pluginsTable } from '../src/schema.ts';
 
 // --- needs --------------------------------------------------------------------------------------------------------
 
@@ -85,6 +87,19 @@ test('readSetup: missing data and flows folders are empty, not errors', () => {
   assert.deepEqual(s.unreadableFlows, []);
   assert.equal(readSetup('/no/such/data', '/no/such/flows', 'darwin').newProject.trust, 'normal');
   assert.equal(readSetup('/no/such/data', '/no/such/flows', 'win32').newProject.trust, 'trusted'); // a new project starts Trusted there
+});
+
+test('readSetup: a step naming a plugin the library lacks is a flow that does not load; one the library has loads', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-flows-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'lr-doctor-data-'));
+  const plugin = join(dataDir, 'skills', 'audit', 'a'.repeat(40));
+  mkdirSync(join(plugin, 'skills', 'lint'), { recursive: true });
+  writeFileSync(join(plugin, 'skills', 'lint', 'SKILL.md'), '---\nname: lint\ndescription: lint it.\n---\nLint.\n');
+  openDb(join(dataDir, 'lamproom.db')).insert(pluginsTable).values({ name: 'audit', url: 'file:///x', commit: 'a'.repeat(40), installedAt: '' }).run();
+  const step = (skill: string) => `budget_usd: 1\ndefaults: { adapter: claude-code, model: sonnet }\nsteps:\n  one: { skill: ${skill} }\n`;
+  writeFileSync(join(dir, 'has.yaml'), step('/audit:lint'));
+  writeFileSync(join(dir, 'lacks.yaml'), step('/nope:lint'));
+  assert.deepEqual(readSetup(dataDir, dir).unreadableFlows, ['lacks']);
 });
 
 test('readSetup: a flow that does not load is listed, others still count', () => {
@@ -430,10 +445,20 @@ test('doctorCli: exit 0 when ready, 1 on a fail, 2 on an unknown flag', async ()
   assert.equal(bad.code, 2);
   assert.match(bad.err, /usage: pnpm lr-doctor \[--json\]/);
   assert.equal(bad.out, '');
+});
+
+test('doctorCli --help or -h prints the usage and exits 0, before any other error, but not after --', async () => {
+  const run = async (args: string[]) => {
+    const c = cap();
+    const code = await doctorCli(args, { ...c.io, tty: false, env: {} }, { probes: fakeProbes(), dataDir: data([]), flowsDir: flows() });
+    return { code, ...c };
+  };
   for (const args of [['--help'], ['-h'], ['--nope', '-h']]) {
-    const help = await run(args, []);
+    const help = await run(args);
     assert.deepEqual([help.code, help.out, help.err], [0, 'usage: pnpm lr-doctor [--json]\n', ''], args.join(' ')); // help wins over any other error
   }
+  const text = await run(['--', '--help']); // the doctor takes no argument: after --, --help is one
+  assert.deepEqual([text.code, text.out], [2, '']);
 });
 
 test('doctorCli --json: stdout is one JSON document, no ANSI', async () => {

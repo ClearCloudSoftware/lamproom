@@ -226,7 +226,7 @@ test('clean refuses while a run holds the worktree, and uncommitted work without
   assert.deepEqual([r.code, r.err], [1, ['lr-workspace: task t1 has no workspace']]);
 });
 
-test('clean keeps an unmerged branch and says how to delete it', async (t) => {
+test('clean keeps an unmerged branch and says how to delete it', { skip: process.platform === 'win32' && 'expects a POSIX path, unquoted, in the command' }, async (t) => {
   const s = setup();
   t.after(() => rmSync(s.base, { recursive: true, force: true }));
   await s.make('k1');
@@ -256,7 +256,7 @@ test('diff prints the stat, --patch the hunks, and a control character in a patc
   assert.deepEqual((await s.run('diff', 'd1', '--commit', sha)).out, ['+1 -0  b.txt']);
 });
 
-test('diff names the command for a patch cut at 3000 lines', async (t) => {
+test('diff names the command for a patch cut at 3000 lines', { skip: process.platform === 'win32' && 'expects a POSIX path, unquoted, in the command' }, async (t) => {
   const s = setup();
   t.after(() => rmSync(s.base, { recursive: true, force: true }));
   await s.make('big');
@@ -266,7 +266,7 @@ test('diff names the command for a patch cut at 3000 lines', async (t) => {
   assert.equal(r.out.at(-1), `-- cut at 3000 lines; the rest: git -C ${s.root} diff main...lr/task-big -- 'my file.txt'`);
 });
 
-test('the command for a cut patch quotes a base branch with a character the shell expands', async (t) => {
+test('the command for a cut patch quotes a base branch with a character the shell expands', { skip: process.platform === 'win32' && 'expects a POSIX path, unquoted, in the command' }, async (t) => {
   const s = setup();
   t.after(() => rmSync(s.base, { recursive: true, force: true }));
   git(s.root, 'branch', '-m', 'main', 'rel-$x');
@@ -461,4 +461,14 @@ test('list calls a squash-landed workspace landed, and one with commits still to
   // --json is what New run's list gets (`/api/workspaces?landed=1`): the state, and `landed` on the one that has
   const rows = JSON.parse((await s.run('list', '--json')).out.join('\n')).rows as Array<{ id: string; state: string; landed?: true }>;
   assert.deepEqual(rows.map((x) => [x.id, x.state, x.landed]), [['done', 'unmerged', true], ['open', 'unmerged', undefined]]);
+});
+
+test('clean refuses a detached HEAD, as the page does', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('d1');
+  git(s.root, 'checkout', '-q', '--detach');
+  const r = await s.run('clean', 'd1');
+  assert.deepEqual([r.code, r.err], [1, [`lr-workspace: ${s.root} is not on a branch; check out the branch tasks land in first`]]);
+  assert.ok(existsSync(s.at('d1')));
 });

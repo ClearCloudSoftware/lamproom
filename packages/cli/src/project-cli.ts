@@ -3,11 +3,12 @@
  * functions the app's project routes call (projects.ts). Exit 0 done, 1 refused (with why), 2 a bad argument.
  */
 import { platform } from 'node:os';
-import { basename, resolve } from 'node:path';
+import { basename } from 'node:path';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { readAppSettings } from './app-settings.ts';
 import { printable } from './ask/terminal.ts';
 import { cliKit, type Io, parse } from './cli-kit.ts';
+import { toAbs } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import { forgetAll, forgetMemory, readMemories } from './memory.ts';
 import { projectSettings } from './project.ts';
@@ -20,7 +21,8 @@ export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; r
 
 const USAGE = `usage: pnpm lr-project list [--json]
        pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
-       pnpm lr-project set <project> [--trust trusted|normal|untrusted|inherit] [--check-command <command>]
+       pnpm lr-project set <project> [--name <name>] [--flow <flow>] [--base-branch <branch>]
+            [--trust trusted|normal|untrusted|inherit] [--check-command <command>]
             [--budget-usd <dollars>|inherit] [--budget-alert-at <1-100>] [--budget-on-limit pause|ask]
             [--memory on|off|inherit] [--draft on|off|inherit]
             [--escalation-channel <#channel>] [--escalation-nudge-min <1-120>] [--escalation inherit]
@@ -31,7 +33,8 @@ const USAGE = `usage: pnpm lr-project list [--json]
        pnpm lr-project memory <project> [--json]
        pnpm lr-project forget <project> <memory id> | --all --yes
        pnpm lr-project remove <project> --yes [--purge]
-<project>: its slug or id. An empty --check-command removes it. inherit drops the project's own value; a setting of
+<project>: its slug or id. An empty --check-command, --flow or --base-branch removes it; with no default flow, each run
+names one. inherit drops the project's own value; a setting of
 several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.
 --memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
 --drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files
@@ -40,7 +43,12 @@ away. --clear-approvals cannot go with another approvals flag. remove --purge de
 assets too.
 memory lists what runs saved about a project, newest first. forget takes one memory by its id or the first 8 or more
 characters of it, or every memory with --all --yes, which cannot be undone.`;
-/** The fewest characters of a memory id that `forget` takes. */
+/** The repo's check command as `.lamproom.yaml` holds it; `bad` heads the reason when the file does not pass. */
+function checkLine(repo: string, bad: string) {
+  const file = projectSettings(repo);
+  return `-- check command: ${file.ok ? (file.settings.checkCommand ?? 'none') : `${bad}, .lamproom.yaml does not pass: ${file.errors.join('; ')}`}`;
+}
+/** The fewest characters of a memory id that `forget` takes, unless the whole id is given. */
 const MIN_ID = 8;
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
@@ -53,13 +61,16 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
 };
 
 export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
-  const { out, usage, refused, help } = cliKit('lr-project', USAGE, io);
-  const parsed = parse(args, OPTIONS, usage, help);
+  const kit = cliKit('lr-project', USAGE, io);
+  const { out, usage, refused } = kit;
+  const parsed = parse(args, OPTIONS, kit);
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
-  // forget names the project and a memory (two), or the project and --all (one).
-  if (pos.length !== (cmd === 'list' ? 0 : cmd === 'forget' && !v.all ? 2 : 1)) return usage(cmd === 'forget' ? (v.all ? '--all forgets every memory; give no memory id with it' : 'give a memory id, or --all --yes') : undefined);
-  if (cmd === 'forget' && !v.all && pos[1].length < MIN_ID) return usage(`give at least ${MIN_ID} characters of a memory id; pnpm lr-project memory <project> lists them`);
+  if (cmd === 'forget') {
+    // forget names the project and a memory (two), or the project and --all (one).
+    if (v.all && pos.length !== 1) return usage('--all forgets every memory; give no memory id with it');
+    if (!v.all && pos.length !== 2) return usage('give a memory id, or --all --yes');
+  } else if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
   const trust = v.trust as string | undefined;
   if (trust !== undefined && !(Object.hasOwn(TRUST, trust) || (cmd === 'set' && trust === 'inherit'))) return usage(`--trust: trusted, normal, untrusted${cmd === 'set' ? ' or inherit' : ''}`);
   if (cmd === 'set' && SET_FLAGS.every((f) => v[f] === undefined)) return usage('nothing to set');
@@ -76,7 +87,7 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       return 0;
     }
     if (cmd === 'add') {
-      const top = repoRoot(pos[0].startsWith('~/') ? pos[0] : resolve(deps.cwd, pos[0]));
+      const top = repoRoot(toAbs(pos[0], deps.cwd));
       if (!top.ok) return refused(top.error);
       const r = createProject(deps.dataDir, deps.flowsDir, {
         type: 'software', // the one type offered; the others are coming soon
@@ -88,6 +99,7 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       if (!r.ok) return refused(r.error);
       out(`-- added ${r.value.name} (${r.value.slug}): ${r.value.repoPath}`);
       out(trustLine(resolveSettings(app, r.value.type, r.value.overrides).trust));
+      if (v['check-command'] !== undefined) out(checkLine(r.value.repoPath, 'not saved'));
       if (r.value.notCommitted) out(`-- .lamproom.yaml is not committed: ${r.value.notCommitted}`);
       return 0;
     }
@@ -126,7 +138,11 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
         out(memories.length ? `-- forgot ${some} of ${p.name}` : `-- nothing to forget: ${p.name} has no memories`);
         return 0;
       }
-      const hits = memories.filter((m) => m.id.startsWith(pos[1]));
+      // An exact id wins, so a full id that starts a longer one names one memory, and an old id shorter than MIN_ID can go; ids are matched in any case.
+      const want = pos[1].toLowerCase();
+      const exact = memories.filter((m) => m.id.toLowerCase() === want);
+      if (!exact.length && want.length < MIN_ID) return usage(`give at least ${MIN_ID} characters of a memory id; pnpm lr-project memory <project> lists them`);
+      const hits = exact.length ? exact : memories.filter((m) => m.id.toLowerCase().startsWith(want));
       if (hits.length > 1) return refused(`${pos[1]} matches ${hits.length} memories; give more of the id`);
       if (!hits.length || !forgetMemory(deps.dataDir, p.id, hits[0].id)) return refused(`no memory ${pos[1]}; pnpm lr-project memory ${p.slug} lists them`);
       out(`-- forgot ${hits[0].id.slice(0, MIN_ID)}`);
@@ -134,16 +150,17 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
     }
     // set: one updateProject call; it replaces the whole set of overrides, so buildEdit puts the project's others back in.
     const built = buildEdit(p, app, flags, deps.platform ?? platform());
-    if ('error' in built) return usage(built.error);
     if ('refused' in built) return refused(built.refused);
     const r = updateProject(deps.dataDir, deps.flowsDir, p.id, built.edit);
     if (!r.ok) return refused(r.error);
     const s = resolveSettings(app, r.value.type, r.value.overrides);
-    const file = projectSettings(r.value.repoPath);
+    if (built.edit.name !== undefined) out(`-- name: ${r.value.name}`);
+    if (built.edit.defaultFlow !== undefined) out(`-- default flow: ${r.value.defaultFlow ?? 'none: each run names one'}`);
+    if (built.edit.baseBranch !== undefined) out(`-- base branch: ${r.value.baseBranch ?? 'none'}`);
     out(trustLine(s.trust));
     out(`-- budget: ${budgetText(s.budget.value)} (${FROM[s.budget.from]})`);
     built.lines.forEach(out);
-    out(`-- check command: ${file.ok ? (file.settings.checkCommand ?? 'none') : `unknown, ${file.errors.join('; ')}`}`);
+    out(checkLine(r.value.repoPath, 'unknown'));
     if (r.value.notCommitted) out(`-- .lamproom.yaml is not committed: ${r.value.notCommitted}`);
     else if (built.edit.limits || built.edit.checkCommand !== undefined) {
       // On a branch other than the base the file is written and left uncommitted, with no reason from git: the page's problems line says it.

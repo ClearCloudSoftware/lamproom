@@ -4,6 +4,7 @@
  */
 import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { availableParallelism, totalmem } from 'node:os';
 import { join, sep } from 'node:path';
 import { hostGit } from '@lamproom/adapters';
 import { type Document, isMap, isScalar, parseDocument, YAMLMap } from 'yaml';
@@ -120,8 +121,19 @@ export const LimitsSchema = z.strictObject({
   cpus: z.number({ error: CPUS }).positive({ error: CPUS }).optional(),
 });
 
-/** What is wrong with the limits, in the words the pages use; undefined when nothing is. */
-export const limitsError = (limits: Limits) => LimitsSchema.safeParse(limits).error?.issues[0].message;
+/** This machine's memory in MB and its CPUs: the most a limit may ask for when it is set here. */
+export const machineLimits = () => ({ memoryMb: Math.floor(totalmem() / 2 ** 20), cpus: availableParallelism() });
+
+/**
+ * What is wrong with the limits, in the words the pages use; undefined when nothing is. Setting a limit also caps it
+ * at `machine` (this machine's), since a box can't get more; reading a committed file doesn't, as another machine may have more.
+ */
+export function limitsError(limits: Limits, machine = machineLimits()): string | undefined {
+  const bad = LimitsSchema.safeParse(limits).error?.issues[0].message;
+  if (bad) return bad;
+  if (limits.memoryMb !== undefined && limits.memoryMb > machine.memoryMb) return `${MEMORY}, at most ${machine.memoryMb}: this machine's memory`;
+  if (limits.cpus !== undefined && limits.cpus > machine.cpus) return `${CPUS}, at most ${machine.cpus}: this machine's CPUs`;
+}
 
 /** Sets `sandbox.memory_mb` and `sandbox.cpus` to the limits given, removing those left out, and `sandbox:` once empty. */
 export function setLimits(folder: string, limits: Limits): { ok: true } | { ok: false; errors: string[] } {

@@ -19,7 +19,7 @@ import { netTools, short, skillChanges } from './model.ts';
 /** The amber notes for what a plugin ships besides skills: the detail pane and this dialog show the same ones. */
 export function Marks({ hooks, mcp }: { hooks: boolean; mcp: boolean }) {
   const notes = [
-    hooks && 'Ships hooks/: commands Claude Code runs by itself in every step that mounts this plugin.',
+    hooks && 'Ships hooks or LSP servers: commands Claude Code runs by itself in every step that mounts this plugin.',
     mcp && "Ships .mcp.json: MCP servers. As built they don't start, because runs use a strict MCP config.",
   ].filter((x) => typeof x === 'string');
   return notes.map((n) => (

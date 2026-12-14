@@ -24,7 +24,7 @@ import type { KnowledgeView } from './knowledge.ts';
 import type { Notice } from './notices.ts';
 import type { ImportRow } from './schema.ts';
 import type { TaskSource } from './task-source-rules.ts';
-import type { RunStatus, RunSummary } from './flow-logs.ts';
+import { LIVE, type RunStatus, type RunSummary } from './flow-logs.ts';
 import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
@@ -191,8 +191,10 @@ export function commitRepoFile(repo: string, base: string | null, file: string, 
  * another branch the file stays uncommitted and `repoProblems` says so. Returns git's reason when git refuses.
  */
 function commitProjectFile(repo: string, base: string | null): string | undefined {
-  const st = base && currentBranch(repo) === base ? gitOut(repo, 'status', '--porcelain=v1', '--untracked-files=normal', '--', PROJECT_FILE) : undefined;
-  if (!st) return; // another branch, nothing changed, or git cannot read the repo, which repoProblems reports
+  const r = hostGit(repo, repo, ['status', '--porcelain=v1', '--untracked-files=normal', '--', PROJECT_FILE]);
+  if ('refused' in r || r.status !== 0) return `git cannot read ${repo}: ${'refused' in r ? r.refused : r.stderr?.trim() || r.error?.message || 'git status failed'}`;
+  const st = base && currentBranch(repo) === base ? r.stdout.trim() : undefined;
+  if (!st) return; // another branch, which repoProblems reports, or nothing changed
   const xy = st.slice(0, 2);
   const verb = xy === '??' || xy.includes('A') ? 'Add' : xy.includes('D') ? 'Remove' : 'Update';
   return commitRepoFile(repo, base, PROJECT_FILE, `${verb} ${PROJECT_FILE}, Lamproom's project settings`);
@@ -335,8 +337,6 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
   return { ok: true, value: projects[at] };
 }
 
-/** A run with a host still at it (the runs page's LIVE); a paused run can be resumed under any project. */
-const LIVE = new Set<RunStatus>(['starting', 'running', 'queued', 'waiting']);
 
 /**
  * Forgets the project, its memory, its imported tasks and its import history: 404 when there is none, 409 while `runs`
@@ -352,7 +352,7 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
   const projects = readProjects(dataDir);
   const p = projects.find((x) => x.id === id);
   if (!p) return fail(404, 'no such project');
-  const live = runs.filter((r) => LIVE.has(r.status) && owns(p, r.folder)).length;
+  const live = runs.filter((r) => LIVE.has(r.status) && owns(p, r.folder)).length; // a paused run can be resumed under any project
   if (live) return fail(409, `${live} of its runs ${live === 1 ? 'is' : 'are'} still going; stop ${live === 1 ? 'it' : 'them'} first`);
   if (purge) {
     for (const r of runs) if (ownerOf(projects, r.folder) === p) rmSync(join(purge.runsDir, r.name), { recursive: true, force: true });

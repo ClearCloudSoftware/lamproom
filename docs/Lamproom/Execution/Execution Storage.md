@@ -44,7 +44,7 @@ As built (2026-11-10), the sandboxes and the runs page add these:
 
 - **The verdict under Docker.** The run folder is not mounted in a container, so `set_outcome` writes in the run's temp folder, and the host copies it to `<run folder>/<NNN>-<step>.outcome.json` after the run.
 - **The broker under a sandbox.** Under Docker there is no socket: the shim reaches the broker over TCP, `host.docker.internal:<port>`, with a per-run token. Under OpenSandbox the shim's `ask.sock` is in the box's copy of the temp folder, and a tunnel joins it to the broker's socket in a second host folder, `/tmp/lr-h-*`.
-- **Where the app looks.** The app reads `runs/` and `flows/` in its own folder, or `LAMPROOM_RUNS_DIR` and `LAMPROOM_FLOWS_DIR` (`app/api/flows/local.ts`). `lr-run-flow` reads `LAMPROOM_RUNS_DIR` too (`cli/src/flow-run.ts`), and a run started from the page inherits it, so its run folder always lands where the page lists runs. A terminal `lr-run-flow` started with the same `LAMPROOM_RUNS_DIR` shows there as well.
+- **Where the app looks.** The app reads `flows/` in its own folder and `runs/` in Lamproom's own folder (the one the commands read, wherever the server starts), or `LAMPROOM_FLOWS_DIR` and `LAMPROOM_RUNS_DIR` (`app/api/flows/local.ts`). `lr-run-flow` reads `LAMPROOM_RUNS_DIR` too (`cli/src/flow-run.ts`), and a run started from the page inherits it, so its run folder always lands where the page lists runs. A terminal `lr-run-flow` started with the same `LAMPROOM_RUNS_DIR` shows there as well.
 
 ## The database is the only shared state
 

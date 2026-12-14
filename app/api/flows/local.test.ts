@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apiKey } from './key.ts';
-import { refused } from './local.ts';
+import { refused, runsDir } from './local.ts';
+import { OWN_RUNS } from '../../../packages/cli/src/run.ts';
 
 process.env.LAMPROOM_DATA_DIR = mkdtempSync(join(tmpdir(), 'lamproom-local-'));
 const key = apiKey();
@@ -60,4 +61,19 @@ test('a write with the key passes', () => {
 
 test('reads do not need the key', () => {
   assert.equal(refused(new Request('http://host.docker.internal:3210/api/projects/x', { headers: { host: 'localhost:3210' } })), undefined);
+});
+
+test('the runs folder is the one the commands read: Lamproom’s own runs/ wherever the server starts, else LAMPROOM_RUNS_DIR', () => {
+  const was = [process.cwd(), process.env.LAMPROOM_RUNS_DIR] as const;
+  delete process.env.LAMPROOM_RUNS_DIR;
+  process.chdir(tmpdir());
+  try {
+    assert.equal(runsDir(), OWN_RUNS);
+    process.env.LAMPROOM_RUNS_DIR = 'elsewhere';
+    assert.equal(runsDir(), join(process.cwd(), 'elsewhere'));
+  } finally {
+    process.chdir(was[0]);
+    if (was[1] === undefined) delete process.env.LAMPROOM_RUNS_DIR;
+    else process.env.LAMPROOM_RUNS_DIR = was[1];
+  }
 });

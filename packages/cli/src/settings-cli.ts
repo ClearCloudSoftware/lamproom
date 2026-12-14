@@ -16,8 +16,9 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = { show: { json: { type: 
 const KEYS = Object.keys(AppSettingsSchema.shape);
 
 export function settingsCli(args: string[], io: Io, deps: { dataDir: string }): number {
-  const { out, usage, refused, help } = cliKit('lr-settings', USAGE, io);
-  const parsed = parse(args, OPTIONS, usage, help);
+  const kit = cliKit('lr-settings', USAGE, io);
+  const { out, usage, refused } = kit;
+  const parsed = parse(args, OPTIONS, kit);
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
   if (pos.length > 1 || (cmd === 'set' && pos.length !== 1)) return usage();
