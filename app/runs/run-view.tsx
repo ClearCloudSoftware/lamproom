@@ -497,7 +497,8 @@ function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
   const [open, setOpen] = useState<string>();
   const art = run.artifacts.find((a) => a.type === open);
   const artifact = useQuery({ ...artifactQuery(run.name, open ?? '', art?.modifiedAt), enabled: !!open && open !== 'patch', placeholderData: sameArtifact(run.name, open ?? '') });
-  const byStep = run.steps.map((s) => ({ s, cost: run.runs.filter((r) => r.step === s.name).reduce((n, r) => n + (r.costUsd ?? 0), 0), n: run.runs.filter((r) => r.step === s.name).length })).filter((x) => x.n);
+  const launched = run.runs.filter((r) => r.error !== 'not launched'); // a Pause's unstarted run did nothing, as the terminal's count says
+  const byStep = run.steps.map((s) => ({ s, cost: launched.filter((r) => r.step === s.name).reduce((n, r) => n + (r.costUsd ?? 0), 0), n: launched.filter((r) => r.step === s.name).length })).filter((x) => x.n);
   const failed = run.runs.filter((r) => r.error && r.error !== 'superseded' && r.error !== 'not launched');
   return (
     <aside className="rv-side">
