@@ -1009,6 +1009,8 @@ What Alex should look at from `fix/deferred-b1-run-engine` (2026-12-14): the cal
 
 ### Checks no one has run
 
+Run at the end on macOS (2026-12-14): `pnpm typecheck:packages`, `pnpm typecheck:app`, `pnpm lint`, `pnpm test:app` (204 pass), `pnpm test:packages` (1768 tests, 1760 pass, 0 fail, 8 skipped) and `pnpm build`, all clean.
+
 1. **Windows:** the stop and pause file retries, the rename retry, SIGHUP, and the check's process group (the SIGKILL-at-exit path is macOS and Linux only).
 2. **A real OpenCode server** for the Stop while its event stream connects: only the fake server was used.
 3. **The runs page in a browser** for a check's live `output` lines and a run that reads failed.

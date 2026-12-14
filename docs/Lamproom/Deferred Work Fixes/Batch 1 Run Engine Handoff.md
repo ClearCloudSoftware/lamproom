@@ -88,7 +88,7 @@ Tests written first, each failing before its fix and passing after:
 - `run-queue.test.ts`: `guardQueue`. `flow-versions.test.ts`: a symlinked folder. `flow-logs.test.ts`: no state and no host reads failed.
 - `terminate.test.ts`: SIGHUP. `page.test.ts`: a `pause` and `stops` the watch can't take; files written before the watch starts; `clearStops`; a late answer handed on, a half one not. `pin.test.ts`: `replaceFile`.
 
-Full checks at the end: see [[Deferred Work#Batch 1 review]] for the counts. Windows was not run.
+Full checks at the end, on macOS: `pnpm typecheck:packages`, `pnpm typecheck:app` and `pnpm lint` clean; `pnpm test:app` 204 pass; `pnpm test:packages` 1768 tests, 1760 pass, 0 fail, 8 skipped; `pnpm build` clean. Windows was not run.
 
 ## Left for later
 
