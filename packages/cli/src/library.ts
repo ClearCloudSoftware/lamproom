@@ -56,6 +56,9 @@ const rowOf = (dataDir: string, name: string) => db(dataDir).select().from(P).wh
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const fail = (status: 400 | 404 | 409, error: string) => ({ ok: false as const, status, error });
 const otherRepo = (name: string, row: PluginRow) => `a plugin named "${name}" is installed from ${row.url}; remove it first`;
+/** A git URL without the trailing `/`s that name the same repository; a row saved before URLs were trimmed so compares equal too. */
+const bare = (url: string) => url.replace(/\/+$/, '');
+const sameUrl = (a: string, b: string) => bare(a) === bare(b);
 const GONE = 'that preview is gone (an hour old, or already used); fetch it again';
 const HOUR_MS = 3600_000;
 
@@ -100,12 +103,26 @@ function manifestOf(dir: string): Record<string, unknown> {
   return m;
 }
 
-/** What a plugin folder holds: its skills, and whether it brings hooks or MCP servers. */
+/** The `agents/*.md` files of a plugin folder, and those its manifest's `agents` names. */
+function agentFiles(dir: string, manifest: Record<string, unknown>): string[] {
+  const named = [manifest.agents].flat().filter((a): a is string => typeof a === 'string').map((a) => join(dir, a));
+  return [join(dir, 'agents'), ...named].flatMap((a) => (isDir(a) ? readdirSync(a).filter((f) => f.endsWith('.md')).map((f) => join(a, f)) : a.endsWith('.md') && inside(dir, a) && isFile(a) ? [a] : []));
+}
+
+/**
+ * What a plugin folder holds: its skills, and whether it brings hooks or MCP servers. `hooks` counts everything Claude
+ * Code may run by itself: `hooks/`, `hooks` in plugin.json or in a skill's or agent's front matter, and LSP servers
+ * (`.lsp.json`, `lspServers`).
+ */
 function contents(dir: string, manifest: Record<string, unknown>) {
+  const skills = skillsIn(dir);
+  const inFront = (text: string) => frontMatter(text).hooks != null;
   return {
-    hooks: isDir(join(dir, 'hooks')) || manifest.hooks != null,
+    hooks:
+      isDir(join(dir, 'hooks')) || manifest.hooks != null || isFile(join(dir, '.lsp.json')) || manifest.lspServers != null ||
+      skills.some((s) => inFront(s.manifest)) || agentFiles(dir, manifest).some((f) => inFront(readPlain(f, 64 * 1024) ?? '')),
     mcp: isFile(join(dir, '.mcp.json')) || manifest.mcpServers != null,
-    skills: skillsIn(dir),
+    skills,
   };
 }
 
@@ -163,7 +180,7 @@ export function installedDir(dataDir: string, name: string): string | undefined 
 
 /** Clones `url` into staging and says what installing it would add, or why it can't be installed. Nothing is installed. */
 export async function previewPlugin(dataDir: string, pasted: string): Promise<Result<Preview>> {
-  const url = pasted.trim();
+  const url = bare(pasted.trim());
   const problem = gitUrlProblem(url);
   if (problem) return fail(400, problem);
   sweep(dataDir);
@@ -180,6 +197,9 @@ export async function previewPlugin(dataDir: string, pasted: string): Promise<Re
   } catch (e) {
     return refuse(400, (e as Error).message);
   }
+  let name: string;
+  let found: ReturnType<typeof contents>;
+  // What the repository holds: whatever goes wrong here is the repository's (400).
   try {
     const root = realpathSync(checkout);
     // Walked by hand: readdirSync's `recursive` descends into linked folders and lists all of them before the first
@@ -203,31 +223,43 @@ export async function previewPlugin(dataDir: string, pasted: string): Promise<Re
     }
     const manifest = manifestOf(checkout);
     const named = typeof manifest.name === 'string' && manifest.name !== '';
-    const name = named ? (manifest.name as string) : urlName(url);
+    name = named ? (manifest.name as string) : urlName(url);
     if (name === SKILLS_PLUGIN) return refuse(400, `plugin name "${SKILLS_PLUGIN}" is Lamproom's own (a step's skills: folders); set another "name" in .claude-plugin/plugin.json`);
     if (!FLOW_NAME.test(name)) return refuse(400, `plugin name "${name}" must be lowercase letters, digits, - and _; set "name" in .claude-plugin/plugin.json`);
     // Claude Code names a plugin without one after its folder, which is the commit once installed.
     if (!named) writeJsonFile(join(checkout, '.claude-plugin', 'plugin.json'), { ...manifest, name });
-    const { hooks, mcp, skills } = contents(checkout, manifest);
-    if (!skills.length) return refuse(400, 'no skills: a plugin keeps each skill in skills/<name>/SKILL.md');
-    const row = rowOf(dataDir, name);
-    if (row && row.url !== url) return refuse(409, otherRepo(name, row));
-    const dir = row && commitDir(dataDir, row);
-    const installed = row && { commit: row.commit, skills: isDir(dir!) ? skillsIn(dir!).map((s) => s.slug) : [] };
-    writeJsonFile(join(at, 'preview.json'), { url, name, commit });
-    return { ok: true, value: { id, url, name, commit, hooks, mcp, skills, ...(installed && { installed }) } };
+    found = contents(checkout, manifest);
+    if (!found.skills.length) return refuse(400, 'no skills: a plugin keeps each skill in skills/<name>/SKILL.md');
   } catch (e) {
     return refuse(400, (e as Error).message);
   }
+  // The store's own part: an error here is Lamproom's (a database that won't open), thrown for a 500, with the clone deleted.
+  try {
+    const row = rowOf(dataDir, name);
+    if (row && !sameUrl(row.url, url)) return refuse(409, otherRepo(name, row));
+    const dir = row && commitDir(dataDir, row);
+    const installed = row && { commit: row.commit, skills: isDir(dir!) ? skillsIn(dir!).map((s) => s.slug) : [] };
+    // `was`: the commit installed now, so a confirm after another install of this plugin is refused, not a roll back.
+    writeJsonFile(join(at, 'preview.json'), { url, name, commit, was: row?.commit ?? null });
+    return { ok: true, value: { id, url, name, commit, ...found, ...(installed && { installed }) } };
+  } catch (e) {
+    rmSync(at, { recursive: true, force: true });
+    throw e;
+  }
 }
 
-/** Installs the preview `id`, or updates the plugin it names to its commit. The preview is used up either way. */
-export function installPreview(dataDir: string, flowsDir: string, id: string): Result<PluginView> {
+/**
+ * Installs the preview `id`, or updates the plugin it names to its commit. The preview is used up either way. Refused
+ * when the plugin changed since the preview was fetched (another install, an update or a remove). The checks and the
+ * write are one immediate transaction, so the app and a terminal can't both install one name. After an update, the
+ * plugin's older commit folders that no unfinished run in `runsDir` names are deleted.
+ */
+export function installPreview(dataDir: string, flowsDir: string, id: string, runsDir?: string): Result<PluginView> {
   if (!/^[0-9a-f-]{36}$/.test(id)) return fail(404, GONE);
   sweep(dataDir); // an hour-old preview is gone here too, not only when the next one is fetched
   const at = join(stagingDir(dataDir), id);
   try {
-    let p: { url: string; name: string; commit: string };
+    let p: { url: string; name: string; commit: string; was?: string | null };
     try {
       p = JSON.parse(readFileSync(join(at, 'preview.json'), 'utf8'));
     } catch {
@@ -236,30 +268,38 @@ export function installPreview(dataDir: string, flowsDir: string, id: string): R
     // Both become a path under the store.
     if (!isRecord(p) || typeof p.url !== 'string' || !FLOW_NAME.test(p.name) || !/^[0-9a-f]{40,64}$/.test(p.commit)) return fail(404, GONE);
     const checkout = join(at, 'plugin');
-    const row = rowOf(dataDir, p.name);
-    if (row && row.url !== p.url) return fail(409, otherRepo(p.name, row));
-    if (row) {
-      const old = commitDir(dataDir, row);
-      const now = new Set(stepNames(checkout));
-      const dropped = isDir(old) ? stepNames(old).filter((s) => !now.has(s)) : [];
-      const uses = usedBy(flowsDir, p.name).filter((u) => dropped.includes(u.skill));
-      if (uses.length) {
-        const skills = [...new Set(uses.map((u) => u.skill))].join(', ');
-        return fail(409, `the new commit drops ${skills}, used by ${uses.map((u) => `${u.flow} · ${u.step}`).join(', ')}; take it out of those steps first`);
-      }
-    }
-    const dest = commitDir(dataDir, p);
-    // An existing folder is the same commit; runs may have it mounted, so it stays as it is.
-    if (!existsSync(dest)) {
-      mkdirSync(dirname(dest), { recursive: true });
-      renameSync(checkout, dest);
-    }
-    const installedAt = new Date().toISOString();
-    db(dataDir)
-      .insert(P)
-      .values({ name: p.name, url: p.url, commit: p.commit, installedAt })
-      .onConflictDoUpdate({ target: P.name, set: { url: p.url, commit: p.commit, latest: p.commit, installedAt } })
-      .run();
+    const done = db(dataDir).transaction(
+      (tx) => {
+        const row = tx.select().from(P).where(eq(P.name, p.name)).get();
+        if (row && !sameUrl(row.url, p.url)) return fail(409, otherRepo(p.name, row));
+        if ((row?.commit ?? null) !== p.was) return fail(409, `${p.name} ${row ? `is at ${row.commit.slice(0, 7)}` : 'was removed'} since this preview was fetched; fetch it again`);
+        if (row) {
+          const old = commitDir(dataDir, row);
+          const now = new Set(stepNames(checkout));
+          const dropped = isDir(old) ? stepNames(old).filter((s) => !now.has(s)) : [];
+          const uses = usedBy(flowsDir, p.name).filter((u) => dropped.includes(u.skill));
+          if (uses.length) {
+            const skills = [...new Set(uses.map((u) => u.skill))].join(', ');
+            return fail(409, `the new commit drops ${skills}, used by ${uses.map((u) => `${u.flow} · ${u.step}`).join(', ')}; take it out of those steps first`);
+          }
+        }
+        const dest = commitDir(dataDir, p);
+        // An existing folder is the same commit; runs may have it mounted, so it stays as it is.
+        if (!existsSync(dest)) {
+          mkdirSync(dirname(dest), { recursive: true });
+          renameSync(checkout, dest);
+        }
+        const installedAt = new Date().toISOString();
+        tx.insert(P)
+          .values({ name: p.name, url: p.url, commit: p.commit, installedAt })
+          .onConflictDoUpdate({ target: P.name, set: { url: p.url, commit: p.commit, latest: p.commit, installedAt } })
+          .run();
+        return undefined;
+      },
+      { behavior: 'immediate' },
+    );
+    if (done) return done;
+    if (runsDir !== undefined) pruneCommits(dataDir, runsDir, p.name, p.commit);
     return { ok: true, value: viewOf(dataDir, flowsDir, rowOf(dataDir, p.name)!) };
   } finally {
     rmSync(at, { recursive: true, force: true });
@@ -281,19 +321,8 @@ export function removePlugin(dataDir: string, flowsDir: string, runsDir: string,
   if (!FLOW_NAME.test(name) || !rowOf(dataDir, name)) return fail(404, `no plugin ${name} in the library`);
   const uses = usedBy(flowsDir, name);
   if (uses.length) return fail(409, `used by ${uses.map((u) => `${u.flow} · ${u.step}`).join(', ')}; take it out of those steps first`);
-  // The plugin's folder as a run's flow.json holds it: resolved through links (config.ts pins the real path), JSON-escaped for a Windows path's backslashes, and any commit matches.
-  const folder = join(storeDir(dataDir), name);
-  const mounted = JSON.stringify((existsSync(folder) ? realpathSync(folder) : folder) + sep).slice(1, -1);
-  // ponytail: this sees only the app's runs folder; runs `lr-run-flow` started elsewhere aren't checked
-  const pin = (run: string) => {
-    try {
-      return readFileSync(join(runsDir, run, 'flow.json'), 'utf8');
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return ''; // deleted since it was listed: it mounts nothing
-      throw e;
-    }
-  };
-  const run = listRuns(runsDir).find((r) => r.status !== 'done' && r.status !== 'failed' && pin(r.name).includes(mounted));
+  // Any commit of the plugin matches: its folder and a separator.
+  const run = mountingRun(runsDir, join(storeDir(dataDir), name), sep);
   if (run) {
     // A stopped or crashed run is paused, and a resume mounts these files again: stopping it frees nothing, ending it does.
     const free = run.status === 'paused' ? `resume it to the end, or delete ${join(runsDir, run.name)} if you won't` : 'let it end first';
@@ -303,6 +332,40 @@ export function removePlugin(dataDir: string, flowsDir: string, runsDir: string,
   rmSync(join(storeDir(dataDir), name), { recursive: true, force: true });
   db(dataDir).delete(P).where(eq(P.name, name)).run();
   return { ok: true, value: { removed: name } };
+}
+
+/**
+ * The first unfinished run in `runsDir` whose flow.json names `folder` followed by `after`: the folder resolved through
+ * links (config.ts pins the real path) and JSON-escaped for a Windows path's backslashes.
+ */
+// ponytail: this sees only the app's runs folder; runs `lr-run-flow` started elsewhere aren't checked
+function mountingRun(runsDir: string, folder: string, after = '') {
+  const mounted = JSON.stringify((existsSync(folder) ? realpathSync(folder) : folder) + after).slice(1, -1);
+  const pin = (run: string) => {
+    try {
+      return readFileSync(join(runsDir, run, 'flow.json'), 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return ''; // deleted since it was listed: it mounts nothing
+      throw e;
+    }
+  };
+  return listRuns(runsDir).find((r) => r.status !== 'done' && r.status !== 'failed' && pin(r.name).includes(mounted));
+}
+
+/**
+ * Deletes plugin `name`'s commit folders other than `keep` that no unfinished run names: a run that mounted one may
+ * still resume onto it. One that is still named stays for the next update to try again; so does one that won't delete.
+ */
+function pruneCommits(dataDir: string, runsDir: string, name: string, keep: string) {
+  const dir = join(storeDir(dataDir), name);
+  try {
+    for (const c of readdirSync(dir)) {
+      // A commit folder is named by its full hash, so its path followed by nothing more can't start another's.
+      if (c !== keep && !mountingRun(runsDir, join(dir, c))) rmSync(join(dir, c), { recursive: true, force: true });
+    }
+  } catch {
+    // ponytail: the install stands; a folder left now is tried again at the plugin's next update
+  }
 }
 
 /** Asks every plugin's remote for its HEAD and records it; an unreachable remote is reported by name, not thrown. */

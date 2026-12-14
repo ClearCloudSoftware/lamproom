@@ -324,3 +324,78 @@ test('the rules every check uses find the library plugins, and nothing else', as
   assert.equal(rules.libraryPlugin?.('ghost'), undefined);
   assert.equal(rules.libraryPlugin?.('../../etc'), undefined);
 });
+
+test('an update deletes the old commit folders no unfinished run names, and keeps one a run may resume onto', async () => {
+  const s = setup();
+  const runs = join(s.base, 'runs');
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id, runs));
+  const second = s.commit(r.dir, { 'skills/b/SKILL.md': skill('b') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id, runs));
+  assert.deepEqual(readdirSync(join(s.data, 'skills', 'audit')), [second], 'no run named the first commit');
+  // A paused run mounts the second commit: it stays through the next update, and goes at the one after it ends.
+  const run = join(runs, '2026-12-14T10-00-00-x');
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'x', mount: installedDir(s.data, 'audit') } }));
+  writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  const third = s.commit(r.dir, { 'skills/c/SKILL.md': skill('c') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id, runs));
+  assert.deepEqual(readdirSync(join(s.data, 'skills', 'audit')).sort(), [second, third].sort());
+  writeFileSync(join(run, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
+  const fourth = s.commit(r.dir, { 'skills/d/SKILL.md': skill('d') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id, runs));
+  assert.deepEqual(readdirSync(join(s.data, 'skills', 'audit')), [fourth]);
+});
+
+test('a URL with a trailing slash names the same plugin as one without', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, `${r.url}/`)).id));
+  assert.equal(listPlugins(s.data, s.flows)[0].url, r.url);
+  const next = s.commit(r.dir, { 'skills/b/SKILL.md': skill('b') });
+  const up = ok(await previewPlugin(s.data, `${r.url}//`));
+  assert.equal(up.installed?.commit, r.head);
+  assert.equal(ok(installPreview(s.data, s.flows, up.id)).commit, next);
+});
+
+test('a preview confirmed after another install of the plugin is refused, not rolled back; so is one of a name installed since', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  const first = ok(await previewPlugin(s.data, r.url));
+  const twin = ok(await previewPlugin(s.data, r.url)); // another process's preview, made at the same time
+  ok(installPreview(s.data, s.flows, first.id));
+  const late = installPreview(s.data, s.flows, twin.id);
+  assert.ok(!late.ok && late.status === 409 && late.error === `audit is at ${r.head.slice(0, 7)} since this preview was fetched; fetch it again`, JSON.stringify(late));
+  const stale = ok(await previewPlugin(s.data, r.url)); // shows the installed commit
+  const next = s.commit(r.dir, { 'skills/b/SKILL.md': skill('b') });
+  ok(installPreview(s.data, s.flows, ok(await previewPlugin(s.data, r.url)).id));
+  const back = installPreview(s.data, s.flows, stale.id);
+  assert.ok(!back.ok && back.status === 409, JSON.stringify(back));
+  assert.equal(listPlugins(s.data, s.flows)[0].commit, next);
+  assert.deepEqual(s.staging(), []);
+});
+
+test('hooks in a skill’s or an agent’s front matter, and LSP servers, count as hooks', async () => {
+  const s = setup();
+  const cases: Record<string, string>[] = [
+    { 'skills/a/SKILL.md': skill('a', 'hooks:\n  PreToolUse: []\n') },
+    { 'skills/a/SKILL.md': skill('a'), 'agents/rev.md': '---\nname: rev\nhooks:\n  Stop: []\n---\nReview.\n' },
+    { 'skills/a/SKILL.md': skill('a'), '.lsp.json': '{}' },
+    { 'skills/a/SKILL.md': skill('a'), '.claude-plugin/plugin.json': '{"name":"x","lspServers":{}}' },
+    { 'skills/a/SKILL.md': skill('a'), 'agents/rev.md': '---\nname: rev\n---\nReview.\n' },
+  ];
+  const marks = [];
+  for (const [i, files] of cases.entries()) marks.push(ok(await previewPlugin(s.data, s.repo(`p${i}`, files).url)).hooks);
+  assert.deepEqual(marks, [true, true, true, true, false]);
+});
+
+test('a database that will not open after the clone is thrown for a 500, and leaves nothing in staging', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { 'skills/a/SKILL.md': skill('a') });
+  mkdirSync(join(s.data, 'lamproom.db'), { recursive: true }); // a folder where the database file goes
+  await assert.rejects(previewPlugin(s.data, r.url));
+  assert.deepEqual(s.staging(), []);
+  // what the repository holds is still a 400
+  const none = await previewPlugin(s.data, s.repo('empty', { 'README.md': 'x' }).url);
+  assert.ok(!none.ok && none.status === 400, JSON.stringify(none));
+});
