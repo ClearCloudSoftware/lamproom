@@ -26,6 +26,8 @@ export function lineOf(l: Record<string, unknown>): Line | null {
       return { at, type: 'start', text: [l.adapter ?? (l.command ? 'shell' : ''), l.attempt && `attempt ${l.attempt}`, typeof l.command === 'string' && l.command].filter(Boolean).join(' · '), tone: 'quiet' };
     case 'pid':
       return null;
+    case 'output': // a shell step's output, a chunk as it arrived
+      return { at, type: 'output', text: short(l.text, 400) };
     case 'result': {
       const r = (l.result ?? {}) as LogResult;
       const failed = l.error || r.error || (typeof l.exitCode === 'number' && l.exitCode !== 0) || r.outcome === 'fail';

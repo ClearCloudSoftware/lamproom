@@ -258,6 +258,18 @@ test('an aborted listing stops the server that holds it, though garbage is colle
   assert.equal(existsSync(envLine().XDG_CONFIG_HOME!), false);
 });
 
+test('a stop while the event stream connects is not lost, though garbage is collected meanwhile', { timeout: 10_000 }, async () => {
+  const { spec, provider, requests } = setup([idle], { FAKE_HOLD_EVENT: '1' });
+  const run = provider().launch(spec);
+  while (!requests().some((r) => r.path === '/event')) await new Promise((r) => setTimeout(r, 20));
+  // A collection while the server held the request once lost the stop, and the run waited five minutes.
+  setFlagsFromString('--expose-gc');
+  runInNewContext('gc')();
+  run.stop();
+  const res = await run.result;
+  assert.equal(res.error, 'stopped');
+});
+
 test('two concurrent runs get separate servers', async () => {
   const a = setup([text, idle]);
   const b = setup([text, idle]);

@@ -3,6 +3,7 @@
 // FAKE_OPENCODE_SCRIPT: JSON array of events streamed after prompt_async ("$SESSION" is replaced;
 //   a permission.asked waits for its reply; { "hold": true } waits for an abort).
 // FAKE_HOLD_PROVIDERS: GET /config/providers never answers.
+// FAKE_HOLD_EVENT: GET /event never answers.
 // FAKE_OPENCODE_LOG: JSONL of the startup env and every request.
 // FAKE_START_DELAY_MS: wait this long before listening, so the ready line comes late.
 // FAKE_BACKGROUND_PID: start a `sleep 30` in the background, as an agent's shell command can, and write its pid there.
@@ -78,6 +79,7 @@ const server = createServer(async (req, res) => {
 
   let m;
   if (req.method === 'GET' && path === '/event') {
+    if (env.FAKE_HOLD_EVENT) return;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ type: 'server.connected', properties: {} })}\n\n`);
     clients.add(res);

@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
-import { DOCKER_HOST_NAME, killTree, posixShell } from '@lamproom/adapters';
+import { DOCKER_HOST_NAME, endWithProcess, killTree, posixShell } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, AnswerValue, Answers, ApprovalCall, ExecHost, Outcome, Parked, PromptParts, Question, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
@@ -202,6 +202,9 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
     ? exec.spawn(sh, ['-c', command], { cwd: folder, env })
     : spawn(sh, ['-c', command], { cwd: folder, env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdin?.end();
+  // What the check leaves running in its group ends with it: SIGTERM at its shell's exit, SIGKILL after a grace, or at
+  // once if this host exits first.
+  if (!exec && process.platform !== 'win32') endWithProcess(child);
   try {
     // The group to stop, should this host die with the check still running; `started` tells it from a later one.
     // ponytail: a sandboxed check is not logged: its docker client is no group, and --rm ends the container when the client goes
@@ -209,17 +212,25 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   } catch {
     // best effort, like the result line
   }
-  let tail = '';
-  for (const s of [child.stdout, child.stderr]) {
-    s.setEncoding('utf8');
-    s.on('data', (d: string) => (tail = (tail + d).slice(-OUTPUT_TAIL)));
-  }
-
   let stopReason: string | undefined;
   let killer: NodeJS.Timeout | undefined;
   let settle!: (end: RunEnd) => void;
   const ended = new Promise<RunEnd>((resolve) => (settle = resolve));
   let done = false;
+  let tail = '';
+  for (const s of [child.stdout, child.stderr]) {
+    s.setEncoding('utf8');
+    s.on('data', (d: string) => {
+      tail = (tail + d).slice(-OUTPUT_TAIL);
+      // The live log, a line per chunk as it arrives; the result line still keeps the tail.
+      // ponytail: the whole output is kept, as an agent's events are; cap it if a chatty check's log grows too big to read
+      try {
+        if (!done) log('output', { text: d });
+      } catch {
+        // best effort, like the result line
+      }
+    });
+  }
   const finish = (end: RunEnd, exitCode: number | null) => {
     if (done) return;
     done = true;
@@ -237,8 +248,6 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   /** The shell has exited: stop what it left running, save its output and report its verdict. */
   const over = (code: number | null, sig: NodeJS.Signals | null) => {
     if (done) return;
-    // Whatever is left in the group was started in the background and outlived its shell: it ends with the check.
-    if (signal('SIGTERM')) setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS).unref();
     let unsaved: string | undefined;
     if (produces[0]) {
       try {

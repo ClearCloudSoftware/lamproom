@@ -368,6 +368,14 @@ test('the fourth transient failure in a row opens a run_failed gate that says so
   assert.deepEqual(commands.flatMap((c) => (c.type === 'run' ? [[c.attempt, c.retry]] : [])), [[1, undefined], [1, 1], [1, 2], [1, 3]]);
 });
 
+test('a resume restarts the retry count: the run it starts is a first try, with all its retries ahead', () => {
+  const { state, log, commands } = play(flow(['a'], []), [busy, busy, { type: 'resume' }, busy, busy, busy, busy]);
+  // retry 2 was cut off by the stop; the resume's run has no retry number, and three more retries follow it
+  assert.deepEqual(commands.flatMap((c) => (c.type === 'run' ? [c.retry ?? 0] : [])), [0, 1, 2, 0, 1, 2, 3]);
+  assert.equal(log.at(-1), 'gate:a:run_failed');
+  assert.equal(state.steps.a.gate?.reason, 'run failed: API Error: 529 Overloaded; retried 3 times');
+});
+
 test('a failure that is not transient opens the run_failed gate at once', () => {
   const { state } = play(flow(['a'], []), [{ end: 'a', error: 'timed out after 5 minutes' }]);
   assert.equal(state.steps.a.gate?.reason, 'run failed: timed out after 5 minutes');

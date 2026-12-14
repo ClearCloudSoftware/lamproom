@@ -209,5 +209,19 @@ test("`from` is passed to lr-run-flow as --from: a new workspace starts at the o
 test('a refusal is shown as the first line that says why, past lr-run-flow\'s own progress lines', () => {
   assert.equal(refusalLine("-- checking Docker\nCLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. more\nsecond"), "CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. more");
   assert.equal(refusalLine('the folder has uncommitted changes'), 'the folder has uncommitted changes');
-  assert.equal(refusalLine('-- checking Docker\n-- run folder x'), '-- checking Docker');
+  assert.equal(refusalLine('the folder has uncommitted changes\r\nsecond\r\n'), 'the folder has uncommitted changes');
+  // only progress lines: the reason is the last line, which lr-run-flow writes as it refuses, even one that starts with `-- `
+  assert.equal(refusalLine('-- checking Docker\n-- the reason\n'), '-- the reason');
+  assert.equal(refusalLine(''), 'lr-run-flow gave no reason');
+  assert.equal(refusalLine(' \r\n\n'), 'lr-run-flow gave no reason');
+});
+
+test("a spawn that throws closes the start's log", { skip: !existsSync('/dev/fd') && 'needs /dev/fd' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-start-'));
+  const open = () => readdirSync('/dev/fd').length;
+  const before = open();
+  // a NUL in an argument makes spawn() throw instead of emitting 'error'
+  await assert.rejects(launch(['bad\0arg'], dir, undefined, join(dir, 'x.log'), /never/, 1000));
+  assert.equal(open(), before);
+  rmSync(dir, { recursive: true, force: true });
 });

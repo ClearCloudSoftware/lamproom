@@ -141,6 +141,23 @@ test('a background command that redirected its output is stopped too', async () 
   await waitFor(() => !alive(pid), 'the background sleep is still running');
 });
 
+test('what a check left running that ignores SIGTERM ends with a host that exits at once', { skip: process.platform === 'win32' && 'needs sh, trap and process groups', timeout: 15_000 }, async () => {
+  const folder = tmp('folder');
+  const src = resolve(import.meta.dirname, '../src/flow-exec.ts');
+  // A host of its own: it runs the check and exits the moment the check ends, inside the grace before a SIGKILL.
+  const host = `
+    import { execShell } from ${JSON.stringify(src)};
+    const ctx = { artifactsDir: ${JSON.stringify(tmp('art'))}, logDir: ${JSON.stringify(tmp('log'))}, show() {}, now: () => new Date(), makeProvider() {}, answer: async () => {}, onInterrupt() {} };
+    const r = execShell("(trap '' TERM; exec sleep 30) & echo $! > bg.pid", ${JSON.stringify(folder)}, { type: 'run', run: 1, step: 'check', attempt: 1, inputs: [] }, [], ctx);
+    await r.ended;
+    process.exit(0);
+  `;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const pid = Number(readFileSync(join(folder, 'bg.pid'), 'utf8'));
+  await waitFor(() => !alive(pid), 'the leftover that ignores SIGTERM is still running');
+});
+
 test('a shell that cannot run its command, or dies by a signal, is a setup failure, not a fail', async () => {
   assert.deepEqual(await check('no-such-command-here').run.ended, { costUsd: 0, error: 'exit code 127: command not found' });
   assert.deepEqual(await check('kill -9 $$').run.ended, { costUsd: 0, error: 'killed by SIGKILL' });
@@ -241,6 +258,16 @@ test('each shell run logs a start line, its process group and a result line', as
   const lines = readFileSync(join(s.ctx.logDir, '007-check.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((l) => l.kind), ['start', 'pid', 'result']);
   assert.deepEqual([lines[0].command, typeof lines[1].pid, lines[2].exitCode, lines[2].outcome], ['exit 3', 'number', 3, 'fail']);
+});
+
+test("a check's output reaches its run log as it arrives, before the check ends", { timeout: 10_000 }, async () => {
+  const s = stepSetup();
+  const run = execShell('echo one; sleep 1; echo two >&2', s.folder, RUN, [], s.ctx);
+  const file = join(s.ctx.logDir, '007-check.jsonl');
+  const outputs = () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.kind === 'output').map((l) => l.text);
+  await waitFor(() => outputs().includes('one\n'), 'the first line is not in the log while the check runs');
+  await run.ended;
+  assert.deepEqual(outputs(), ['one\n', 'two\n']);
 });
 
 // --- agent steps
