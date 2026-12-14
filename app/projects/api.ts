@@ -187,6 +187,21 @@ export const removeClaudeToken = () => call<KeyView>('/api/claude/token', { meth
 /** Whether a Jira credential is configured (used to decide if the "Import from Jira" button is enabled). */
 export const jiraStatusQuery = queryOptions({ queryKey: ['jira', 'auth-status'], queryFn: () => call<JiraStatus>('/api/jira/auth/status'), refetchInterval: 30_000 });
 
+/** The connected Jira site's projects; pass `enabled: <Jira is connected>`, as the route answers 400 otherwise. */
+export const jiraProjectsQuery = queryOptions({ queryKey: ['jira', 'projects'], queryFn: () => call<{ projects: { key: string; name: string }[] }>('/api/jira/projects') });
+/** How many issues a JQL query matches; a query Jira can't read is a 400 whose `error` says why. */
+export const jiraCountQuery = (jql: string) => queryOptions({ queryKey: ['jira', 'count', jql], queryFn: () => call<{ count: number }>(`/api/jira/count?jql=${encodeURIComponent(jql)}`), retry: false });
+
+/** A repo's Markdown files on a branch, read through GitHub before any clone. */
+export const repoMarkdownFilesQuery = (repo: string, branch: string) =>
+  queryOptions({
+    queryKey: ['github', 'files', repo, branch],
+    queryFn: () => call<{ files: { path: string; sizeKb: number }[] }>(`/api/github/files?${new URLSearchParams({ repo, branch }).toString()}`),
+    staleTime: 60_000,
+  });
+/** How many tasks a backlog holds, and the first titles: from its text, or a file on GitHub (404 when it is not there). */
+export const previewBacklog = (body: { content: string } | { repo: string; branch: string; path: string }) => call<{ tasks: number; titles: string[] }>('/api/backlog/preview', { method: 'POST', body: JSON.stringify(body) });
+
 /** Kick off a Jira import for a project; returns the id so the UI can poll `importQuery`. */
 export const startJiraImport = (projectId: string, jql?: string) => {
   const params = new URLSearchParams({ project: projectId });
