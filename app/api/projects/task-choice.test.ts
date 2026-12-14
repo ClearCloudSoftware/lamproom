@@ -85,3 +85,11 @@ test('later: a saved source is cleared, nothing imported, nothing said', async (
   assert.equal(readTaskSource(db, project.id), undefined);
   assert.deepEqual([calls.markdown, calls.jira, lines], [[], [], []]);
 });
+
+test('a database write that throws is said, never thrown', async () => {
+  const { db, deps, lines, say } = setup();
+  (db as unknown as { $client: { close(): void } }).$client.close();
+  assert.deepEqual(await applyTaskChoice(project, { kind: 'markdown', path: 'a.md' }, say, deps), {});
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^-- import not started: .+/);
+});

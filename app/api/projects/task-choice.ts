@@ -13,9 +13,18 @@ export interface TaskChoiceDeps {
 
 /**
  * Saves `c` as the project's task source and starts the import it calls for, saying what happened; only the start is
- * awaited, not the import's end. Never throws: a start that fails is said, and the source stays saved.
+ * awaited, not the import's end. Never throws: a save or start that fails is said, so the analysis that follows still runs.
  */
 export async function applyTaskChoice(p: Project, c: TaskChoice, say: (line: string) => void, deps: TaskChoiceDeps, now = new Date()): Promise<{ importId?: string }> {
+  try {
+    return await apply(p, c, say, deps, now);
+  } catch (e) {
+    say(`-- import not started: ${e instanceof Error ? e.message : String(e)}`);
+    return {};
+  }
+}
+
+async function apply(p: Project, c: TaskChoice, say: (line: string) => void, deps: TaskChoiceDeps, now: Date): Promise<{ importId?: string }> {
   const { db } = deps;
   if (c.kind === 'later') {
     clearTaskSource(db, p.id);
@@ -35,12 +44,7 @@ export async function applyTaskChoice(p: Project, c: TaskChoice, say: (line: str
     markSynced(db, p.id, now);
     start = () => deps.jira(p.id, c.jql);
   }
-  try {
-    const r = await start();
-    say(r.ok ? `-- import started: ${what} (import ${r.importId})` : `-- import not started: ${r.error}`);
-    return r.ok ? { importId: r.importId } : {};
-  } catch (e) {
-    say(`-- import not started: ${e instanceof Error ? e.message : String(e)}`);
-    return {};
-  }
+  const r = await start();
+  say(r.ok ? `-- import started: ${what} (import ${r.importId})` : `-- import not started: ${r.error}`);
+  return r.ok ? { importId: r.importId } : {};
 }
