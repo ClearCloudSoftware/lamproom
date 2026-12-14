@@ -87,8 +87,8 @@ export function Library() {
       {check.isError && <div className="notice">Couldn&apos;t check for updates: {check.error.message}</div>}
 
       <div className="body">
-        {/* `rn-list`: the runs screen's two-column body (rail, then detail); the rows are the flow library's. */}
-        <aside className="pane rn-list">
+        {/* Two columns, as the runs screen (rail, then detail); the rows are the flow library's. */}
+        <aside className="pane lib-list">
           <div className="ph">
             <span className="lbl">plugins</span>
             <span className="sp" />
