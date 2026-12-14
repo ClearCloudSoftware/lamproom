@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { previewBacklog, textOf } from '../../../../packages/cli/src/backlog-import.ts';
 import { ghFileText } from '../../../../packages/cli/src/github.ts';
 import { readProjects } from '../../../../packages/cli/src/projects.ts';
-import { MAX_BACKLOG_BYTES } from '../../../../packages/cli/src/task-source-rules.ts';
+import { MAX_BACKLOG_BYTES, MD_PATH } from '../../../../packages/cli/src/task-source-rules.ts';
 import { dataDir, refused } from '../../flows/local.ts';
 
 const Body = z.union([z.object({ content: z.string() }), z.object({ repo: z.string(), branch: z.string(), path: z.string() }), z.object({ projectId: z.string(), path: z.string() })]);
@@ -21,6 +21,7 @@ export async function POST(request: Request) {
     text = body.data.content;
   } else if ('projectId' in body.data) {
     const { projectId, path } = body.data;
+    if (!MD_PATH.test(path)) return Response.json({ error: `not a Markdown file path: ${path}` }, { status: 400 });
     const project = readProjects(dataDir()).find((p) => p.id === projectId);
     if (!project) return Response.json({ error: `no project ${projectId}` }, { status: 404 });
     const r = textOf(project, { path });

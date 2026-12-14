@@ -210,6 +210,14 @@ function sourceText(s: ProjectView['taskSource']) {
   return `Jira · ${s.label} · ${s.jql} · ${s.sync === 'auto' ? `synced ${EVERY[s.everyMin]}` : 'synced by hand'} · last synced ${s.lastSyncAt ? ago(s.lastSyncAt) : 'never'}`;
 }
 
+/** The newest import as one line. */
+function lastImportText(last: NonNullable<ProjectView['lastImport']>) {
+  if (last.state === 'running') return 'last import running…';
+  if (last.state === 'cancelled') return 'last import cancelled';
+  if (last.state === 'failed') return last.error ? `last import failed: ${last.error}` : 'last import failed';
+  return `last import ${ago(last.startedAt)}: ${last.created} new, ${last.updated} updated`;
+}
+
 function TaskSource({ p }: { p: ProjectView }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(() => taskDraftOf(p.taskSource));
@@ -243,7 +251,7 @@ function TaskSource({ p }: { p: ProjectView }) {
         <p className="m-0">{sourceText(s)}</p>
         {last && (
           <p className={`m-0 text-xs ${last.state === 'failed' ? 'text-fail' : 'text-muted-foreground'}`}>
-            {last.state === 'failed' ? `last import failed: ${last.error}` : `last import ${ago(last.startedAt)}: ${last.created} new, ${last.updated} updated`}
+            {lastImportText(last)}
           </p>
         )}
       </div>
