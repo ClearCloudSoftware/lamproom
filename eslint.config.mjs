@@ -14,6 +14,10 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Notes, mockups and the old reference code, not the app.
     "docs/**",
+    // Lamproom's data and runs folders (installed skills bring their own code), and worktrees with their own builds.
+    "data/**",
+    "runs/**",
+    ".claude/**",
   ]),
   // A parameter a port's signature needs but an implementation ignores starts with an underscore.
   { rules: { "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_" }] } },
