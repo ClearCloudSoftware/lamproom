@@ -122,7 +122,7 @@ Monorepo under the repo root with pnpm workspaces:
 │   │   └── tasks/page.tsx               kanban board
 │   ├── projects/
 │   │   ├── api.ts                       TanStack query options
-│   │   ├── import-jira.tsx              button + JQL dialog + progress toast
+│   │   ├── project-settings.tsx         Settings → Task source (Jira or Markdown, sync, import)
 │   │   ├── project.tsx                  project overview component
 │   │   └── tasks-board.tsx              kanban + detail sheet
 │   └── settings/connections/tasks/jira/

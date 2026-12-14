@@ -505,6 +505,17 @@ Built on `feature/wizard-task-provider` (2026-12-14): a Tasks step in the new pr
 13. **`/api/import/markdown` and `/api/import/jira` have no UI caller any more;** kept as API entry points.
 14. **A backlog import that gives up holds the folder.** The importer's run is not stopped when it passes its 10 minutes or waits at a gate, so after a clone the knowledge build and the analysis waiting for it are refused (`startBacklogImport`, `packages/cli/src/backlog-import.ts`).
 
+### Task source rulings to review
+
+What Claude decided on Alex's behalf while building and reviewing `feature/wizard-task-provider`, in the order made: what was decided, why, and what it costs if wrong. Remove an item once it is reviewed.
+
+1. **Browser code imports values only from Node-free modules.** The shared task-source values (`EVERY`, `MD_PATH`, `MAX_BACKLOG_BYTES`, `TaskChoiceSchema`, `describeChoice`) moved into a new `packages/cli/src/task-source-rules.ts`, which `task-sources.ts` re-exports, because the plan had the wizard import them from modules that open the database. If wrong: one extra small file.
+2. **The unseen Jira-connected screens count as a check Alex owes, not a code gap** (item 4 above). The reviewer checked their copy word for word against the plan, and connecting Jira needs Alex's own account. If wrong: a layout fix later.
+3. **Settings → Task source drops the wizard's "after the clone" wording.** The sync note there says "The first sync runs when you save.", and the "import right after the clone" checkbox is hidden, because *Save and sync now* and *Sync now* cover it. If wrong: two copy edits.
+4. **The settings page's Markdown preview adds "imported when you press Import"**, for the same reason as ruling 3. If wrong: one copy edit.
+5. **Saving a task source still resets "last synced"**, as the plan says (`setTaskSource`). If wrong: re-saving an unchanged by-hand Jira source shows "never".
+6. **A backlog import that gives up holding the folder was recorded, not fixed** (item 14 above). The final review's one fix wave made the build wait for the import and for the lock, which covers every import that finishes; the cheap fix for the rest is to stop the importer's run when it passes its 10 minutes or waits at a gate. If wrong: now and then a new project gets no analysis.
+
 ## Desktop app on Windows
 
 What stops Lamproom working on Windows, found while making the Electron app (`feature/electron-app`, 2026-11-15). Items marked "Fixed in 9.x, unconfirmed on Windows" are fixed in code; the rest are not. Nothing has been run on a Windows machine either: every item comes from reading the code, so each fix needs a run on Windows to confirm it.
