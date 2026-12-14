@@ -71,6 +71,8 @@ pnpm build               # also typechecks the app
 
 `pnpm test:live` runs real agents and costs money.
 
+`pnpm test:app` and `pnpm test:packages` load `scripts/test-temp.mjs` into each test file's process: it points `TMPDIR` (and `TMP` and `TEMP`, which Windows reads) at a temp folder of that process's own and removes it when the process exits. So the temp folders a test makes, and those of the programs it starts, go with it; a test needs no clean-up of its own. A file run alone with `node --test <file>` doesn't load it: add `--import ./scripts/test-temp.mjs` to clean up after it.
+
 ### Testing a route
 
 Route tests sit beside the route (`app/api/doctor/route.test.ts`) and run under `pnpm test:app`, not `node --test <file>` over a `[run]`-style folder, which Node reads as a glob. Three things to know:
