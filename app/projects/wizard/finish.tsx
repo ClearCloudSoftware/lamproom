@@ -6,10 +6,11 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FOLDER, FOLDER_RE, type ProjectType } from '../../../packages/cli/src/settings.ts';
-import { type AppView, cloneJobQuery, cloneLost, startClone, targetQuery } from '../api.ts';
+import { type AppView, cloneJobQuery, cloneLost, projectsQuery, startClone, targetQuery } from '../api.ts';
 import { type Ctx, type Draft, fromLabel, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
 import { NotCommitted, Warn } from '../settings-pages.tsx';
 import { Analysis } from '../analysis.tsx';
+import { ProjectNotices } from '../notices.tsx';
 import { describeChoice } from '../../../packages/cli/src/task-source-rules.ts';
 import { toChoice } from './tasks-model.ts';
 import { CLONE, Frame, SETTINGS, TASKS, type WizardState } from './wizard.tsx';
@@ -50,6 +51,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
     onSuccess: (job) => onStarted(job.id),
   });
   const job = useQuery({ ...cloneJobQuery(st.job ?? ''), enabled: !!st.job });
+  const projects = useQuery(projectsQuery);
   const phase = job.data?.phase;
   useEffect(() => {
     if (phase !== 'done') return;
@@ -86,6 +88,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
     const j = job.data;
     const lost = cloneLost(job.error);
     const done = j?.phase === 'done' ? j.project : undefined;
+    const registered = projects.data?.find((x) => x.id === j?.project?.id); // its notices, as the backlog import adds them
     const failed = lost ? 'Lamproom restarted during the clone, so it stopped; the folder may hold a partial clone.' : j?.phase === 'failed' ? j.error : undefined;
     const body = (
       <>
@@ -103,6 +106,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
           </div>
         )}
         {done && <NotCommitted reason={j?.notCommitted} />}
+        {registered && <div className="mb-2.5"><ProjectNotices project={registered} where="wizard" /></div>}
         {done && <div className="mb-2.5"><Analysis projectId={done.id} mode="wizard" /></div>}
         {failed && <Warn>{failed}</Warn>}
         {!done && !failed && (

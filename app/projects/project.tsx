@@ -32,6 +32,7 @@ import { ImportFromJira } from './import-jira.tsx';
 import { ImportMarkdown } from './import-markdown.tsx';
 import { Knowledge } from './knowledge.tsx';
 import { Memory } from './memory.tsx';
+import { ProjectNotices } from './notices.tsx';
 import { Figures } from './list.tsx';
 import { Topbar } from './topbar.tsx';
 import { Loader } from '@/components/loader';
@@ -211,6 +212,7 @@ export function ProjectPage() {
                 )}
               </span>
             </div>
+            <ProjectNotices project={p} where="project" />
             <Problems p={p} />
             <section className="flex min-w-0 flex-col gap-3" aria-labelledby="runs-h">
               <Figures runs={p.runs} />

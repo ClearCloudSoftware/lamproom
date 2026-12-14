@@ -26,6 +26,7 @@ import { Topbar } from './topbar.tsx';
 import { projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
 import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, taskId, type BoardIndex, type Filters } from './board-model.ts';
 import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
+import { ProjectNotices } from './notices.tsx';
 import { shownKey, sourceBadge, statusName, TaskSheet } from './task-sheet.tsx';
 
 const ALL_EPICS = 'all'; // a Select item can't have an empty value
@@ -119,6 +120,7 @@ export function TasksBoard() {
                 Back to overview
               </Link>
             </header>
+            <ProjectNotices project={p} where="project" />
 
             {tasks.isPending && <Loader />}
             {tasks.isError && (

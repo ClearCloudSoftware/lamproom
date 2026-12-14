@@ -115,6 +115,8 @@ export const startKnowledgeBuild = (id: string) => call<{ run: string }>(`/api/p
 export const memoryQuery = (id: string) => queryOptions({ queryKey: ['memory', id], queryFn: () => call<Memory[]>(`/api/projects/${id}/memory`), refetchInterval: 10_000 });
 export const forgetMemory = (id: string, memoryId: string) => call<{ ok: true }>(`/api/projects/${id}/memory/${encodeURIComponent(memoryId)}`, { method: 'DELETE', body: '{}' });
 export const forgetAllMemory = (id: string) => call<{ ok: true }>(`/api/projects/${id}/memory`, { method: 'DELETE', body: '{}' });
+/** Dismisses one of the project's notices (`ProjectView.notices`). */
+export const dismissNotice = (projectId: string, id: string) => call<{ ok: true }>(`/api/projects/${projectId}/notices/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' });
 /** `purge` deletes its runs and knowledge assets too. */
 export const removeProject = (id: string, purge: boolean) => call<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE', body: JSON.stringify({ purge }) });
 
