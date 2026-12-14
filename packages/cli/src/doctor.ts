@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { hostCommand, OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
 import { defaultDataDir, defaultFlowsDir } from './app-settings.ts';
-import { doctorNeeds, type FlowNeed, type Need, readSetup } from './doctor-needs.ts';
+import { doctorNeeds, type FlowNeed, type Need, NO_SANDBOXES, readSetup } from './doctor-needs.ts';
 import { type GhStatus, ghStatusAsync } from './github.ts';
 import { type HarnessStatus, harnessStatus } from './harnesses.ts';
 import { boxImage } from './isolation.ts';
@@ -169,8 +169,8 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
   const platform = o.platform ?? process.platform;
   const timeoutMs = o.timeoutMs ?? 30_000;
   const p: Probes = { ...realProbes, ...o.probes };
-  const setup = readSetup(dataDir, flowsDir);
-  const needs = doctorNeeds(setup);
+  const setup = readSetup(dataDir, flowsDir, platform);
+  const needs = doctorNeeds(setup, undefined, platform);
   const notNeeded = (id: string) => skip(`not needed: ${needs.why[id]}`);
 
   /** A probe's outcome, or broken when it throws or takes longer than the timeout. */
@@ -191,6 +191,11 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
   };
 
   const dockerRun = timed(async () => {
+    // As `isolationFor` refuses them there: a Normal or Untrusted project can run as Trusted; a flow with `sandbox:` only inside WSL2.
+    if (platform === 'win32') {
+      if (needs.container === 'no') return notNeeded('docker');
+      return broken(NO_SANDBOXES, setup.projects.some((x) => x.trust !== 'trusted') ? 'set the Normal and Untrusted projects to Trusted, or run Lamproom inside WSL2' : 'run Lamproom inside WSL2');
+    }
     const v = await p.version('docker');
     if (!v.ok) return broken(v.missing ? 'not installed' : v.error, 'install Docker Desktop (Docker Engine on Linux)');
     const d = await p.docker();

@@ -113,7 +113,10 @@ const label = (t: Trust) => TRUST[t].label;
 const names = (ps: { name: string }[]) => ps.map((p) => p.name).join(', ');
 const are = (ps: { name: string }[], what: string) => `${names(ps)} ${ps.length === 1 ? 'is' : 'are'} ${what}`;
 
-export function doctorNeeds(s: Setup, image = boxImage()): Needs {
+/** Why the doctor asks for no box on Windows: `isolationFor` refuses every sandboxed run there (sandboxes need Linux paths). */
+export const NO_SANDBOXES = "sandboxes aren't available on Windows";
+
+export function doctorNeeds(s: Setup, image = boxImage(), platform: NodeJS.Platform = process.platform): Needs {
   const newT = s.newProject.trust;
   const forNew = `needed for new projects (${label(newT)})`;
   const trusted = s.projects.filter((p) => p.trust === 'trusted');
@@ -169,5 +172,10 @@ export function doctorNeeds(s: Setup, image = boxImage()): Needs {
   why.opensandbox = osbFlows.length ? `flows ${names(osbFlows)} use runtime: opensandbox` : 'no flow uses runtime: opensandbox';
   const opensandboxImages = [...new Set(osbFlows.map((f) => f.sandbox!.image))];
 
-  return { container, gvisor, tokenClaude, claude, opencode, uv, openrouter, ollama, opensandbox, images, opensandboxImages, openrouterInBox: inBox('openrouter'), why };
+  const needs: Needs = { container, gvisor, tokenClaude, claude, opencode, uv, openrouter, ollama, opensandbox, images, opensandboxImages, openrouterInBox: inBox('openrouter'), why };
+  if (platform !== 'win32') return needs;
+  // No box starts on Windows: `container` stays, so Docker's row names what wants one and says why it can't run; the rest is never needed.
+  if (container === 'no') why.docker = NO_SANDBOXES;
+  for (const id of ['docker.gvisor', 'token.claude', 'opensandbox']) why[id] = NO_SANDBOXES;
+  return { ...needs, gvisor: 'no', tokenClaude: 'no', opensandbox: 'no', images: [], opensandboxImages: [], openrouterInBox: false };
 }

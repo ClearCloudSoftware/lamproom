@@ -60,6 +60,17 @@ test('doctorNeeds: a flow docker sandbox makes Docker needed and adds its image'
   assert.match(n.why.docker, /flow b runs in my:img/);
 });
 
+test("doctorNeeds on Windows: no box starts there, so it asks for no token, gVisor, image or OpenSandbox", () => {
+  const osb: Sandbox = { runtime: 'opensandbox', image: 'lamproom:sandbox', egress: [], credentials: [] };
+  const n = doctorNeeds(setup({ projects: [proj('api', 'normal'), proj('x', 'untrusted')], flows: [flow('a', ['claude', 'openrouter']), flow('z', [], osb)] }), 'lamproom:cli', 'win32');
+  assert.equal(n.container, 'yes'); // Docker's row says why those projects can't run there
+  assert.match(n.why.docker, /api, x/);
+  for (const k of ['gvisor', 'tokenClaude', 'opensandbox'] as const) assert.equal(n[k], 'no', k);
+  assert.deepEqual([n.images, n.opensandboxImages, n.openrouterInBox], [[], [], false]);
+  for (const id of ['docker.gvisor', 'token.claude', 'opensandbox']) assert.match(n.why[id], /sandboxes aren't available on Windows/, id);
+  assert.equal(doctorNeeds(setup({ projects: [proj('api', 'normal')], flows: [flow('a', ['claude'])] }), 'lamproom:cli', 'darwin').tokenClaude, 'yes');
+});
+
 test('doctorNeeds: opencode follows openrouter/ollama flows; ollama also by an approved local model', () => {
   const n = doctorNeeds(setup({ projects: [proj('s', 'trusted')], flows: [flow('o', ['openrouter'])], localModelApproved: true }));
   assert.equal(n.opencode, 'yes');
@@ -298,6 +309,31 @@ test('runDoctor: docker down skips the image and gVisor checks that depend on it
   assert.equal(byId(r, 'docker.image').status, 'skip');
   assert.match(byId(r, 'docker.image').detail, /Docker is not running/);
   assert.equal(byId(r, 'docker.gvisor').status, 'skip');
+});
+
+test("runDoctor on Windows: Docker's row says sandboxes aren't available there, nothing probes Docker, and the rows that need a box skip", async () => {
+  const probed: string[] = [];
+  const probes = fakeProbes({
+    version: async (b) => (b === 'docker' && probed.push(b), { ok: true, version: '2.47.1' }),
+    docker: async () => (probed.push('docker up'), { up: true }),
+    image: async (i) => (probed.push(i), null),
+    gvisor: async () => (probed.push('gvisor'), false),
+  });
+  const r = await runDoctor({ runner: 'terminal', platform: 'win32', dataDir: data([pj('api', 'normal'), pj('x', 'untrusted')]), flowsDir: flows(['claude']), env: {}, probes });
+  assert.equal(byId(r, 'docker').status, 'fail');
+  assert.match(byId(r, 'docker').detail, /sandboxes aren't available on Windows/);
+  assert.match(byId(r, 'docker').fix!, /Trusted.*WSL2/);
+  for (const id of ['docker.image', 'docker.gvisor', 'token.claude', 'opensandbox']) {
+    assert.equal(byId(r, id).status, 'skip', id);
+    assert.match(byId(r, id).detail, /sandboxes aren't available on Windows/, id);
+  }
+  assert.deepEqual(probed, []);
+  // With only Trusted projects, as new ones are on Windows, Docker is not needed at all.
+  const t = await runDoctor({ runner: 'terminal', platform: 'win32', dataDir: data([pj('s', 'trusted')]), flowsDir: flows(['claude']), env: {}, probes });
+  assert.equal(byId(t, 'docker').status, 'skip');
+  assert.match(byId(t, 'docker').detail, /sandboxes aren't available on Windows/);
+  assert.equal(t.summary.ready, true);
+  assert.deepEqual(probed, []);
 });
 
 test('runDoctor: docker not installed says install it', async () => {
