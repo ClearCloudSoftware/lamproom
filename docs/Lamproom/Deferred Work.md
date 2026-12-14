@@ -44,6 +44,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Test suite]]
 - [[#Deferred fixes review]]
 - [[#Deferred answers review]]
+- [[#Batch 2 review]]
 
 ## Questions for Alex
 
@@ -563,7 +564,6 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
 24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
 25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
-26. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
 27. **Not checked on Windows:** the pid check, the stop and pause files, and the quit path in item 7. The test of two processes claiming the last slot at once (`cli/test/run-queue.test.ts`) has run on macOS only.
 28. **A Stop and a Pause in the same 400 ms poll turn a stopped manual step into an interrupted one.** `watchStop` (`cli/src/ask/page.ts`) handles `stops/<id>` then `pause` in one tick; the pause loop still finds the stopped manual run live and records it interrupted, so `--resume` asks it again instead of opening the *run failed* gate. Skip runs that have already ended in the pause loop.
 29. **`host.json` is now written by rename** (`publish` in `cli/src/pin.ts`). On Windows a rename refused by a handle opened without share-delete (an antivirus scan) throws inside `watchStop`'s unguarded interval and crashes the host; `save()` has the same exposure for `state.json`. Catch and retry the write, or guard the interval (see item 16).
@@ -586,6 +586,7 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 - **Slack escalation has never run against a real workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
 - **The two Slack tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive. A real workspace is needed to confirm which field names the bot's app; then the check is code.
 - **The importer agent hasn't run with a real `claude`.** It is the main import path, but it is tested only with a stand-in `startRun` and run output (`packages/cli/src/backlog-import.ts`, `internal/backlog-importer/SKILL.md`). Import a real backlog once and check the tasks it makes.
+- **OpenRouter's `usage.cost` has been read only from answers shaped like its docs.** The proxy now books what an OpenRouter answer says it billed (Batch 2). Run one OpenCode step on an OpenRouter model in a Docker box and compare the step's `spend` line in `egress.jsonl` with the call's cost on OpenRouter's activity page; with a BYOK provider key, check that the line adds the provider's charge (`cost_details.upstream_inference_cost`) to OpenRouter's fee.
 - **The importer's credentials depend on the project's tier.** A Trusted project runs the importer on this machine with the `claude` login. A Normal or Untrusted project runs it in a container, which needs `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) set where Lamproom runs; without it the run never starts and the parser reads every backlog, and the note says so. Draft mode or an OpenCode importer in a container needs the OpenRouter key instead (on a Trusted project OpenCode's own login works on the host). Check each once.
 
 ## Inbox
@@ -617,28 +618,21 @@ Known limits, and the final review's minor findings, not fixed:
 From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 
 - **OpenCode's cold start is refused every step.** A box starts with an empty cache, so each OpenCode step asks `models.opencode.ai` for its model list and `registry.npmjs.org` for a package, and each run prints three `-- sandbox: refused` lines for them. OpenCode works without both (live run, 2026-12-08), but the lines hide the refusals that matter. Try `OPENCODE_DISABLE_MODELS_FETCH=1` in the box env (`run-proxy.ts`), and find what it fetches from npm ([[Docker Egress Proxy Spike]]).
-- **An allowed tunnel leaves no line in `egress.jsonl`.** Route calls and refusals are logged; a CONNECT the list allows is not, so the log can't show that a box reached `example.com`. Log the host and the bytes each way when a tunnel closes. The inbound server's answers leave none either: a request from this machine into a box with a wrong token or box, a name that doesn't resolve, or a box that doesn't answer. A wrong token would be worth a line.
-- **The proxy has no timeouts.** No idle or connect timeout on a tunnel or a route call. A stalled model answer holds one of a run's 16 metered-call slots until the box closes it, so one box can starve the run's other steps; Node's 300 s `requestTimeout` cuts a stalled upload, and nothing cuts a stalled answer. And `run-proxy.ts` doesn't guard the caller's `onEvent`: a throw there ends `lr-run-flow` (`flow-run.ts` guards its own).
-- **A metered call can be priced below what OpenRouter bills.** OpenRouter's `provider` field can send an approved model to a pricier provider than the price saved at approval, so the meter reads low. Reading OpenRouter's own `usage.cost` from the answer would fix this and the fallback-model guess (a call is priced at the dearest model the body named when the answer's model has no price).
 - **A huge non-streaming answer books $0.** The meter reads at most 2 Mi characters of a non-streaming answer and books nothing for a larger one, so a box could aim for one, for example with many `web_search` results. The CLI's own report stays the floor.
 - **Large integers in a model call's body.** A model route that meters sends the body on as the proxy parsed it, so a repeated key cannot show the proxy one value and the API another. The cost is that an integer above 2^53 in the body, such as a `seed`, loses its last digits. Fix it only if an agent is found to send one.
 - **The real keys show in `docker inspect`.** The proxy container gets them by name (`-e NAME`), so its `Config.Env` holds the values. A box can't run `docker inspect`, but anyone with Docker access on this machine can.
 - **The Ollama forward goes around `egress: []`.** It is raw TCP to this machine's Ollama, so a box in a run with a local-model step can make Ollama `pull`, `push` or `create` against any registry. Fix: an HTTP route with no credential and an allow-list of the Ollama calls OpenCode makes, once they are recorded (the spike covered OpenRouter only) (`run-proxy.ts`, `flow-run.ts` `proxyFor`).
-- **A late `allow` is still carried out.** `lr-run-flow` waits 5 s at most for each answer from the proxy (`send` in `run-proxy.ts`). When it gives up on an `allow` (a host allowed at a gate), it prints `-- sandbox: could not allow <host>: …` and doesn't pin the host, but the proxy adds the host when it reads the line, so the run's boxes can reach it until the run ends. A `forward` given up on is closed by an `unforward` sent after it; an allow would need a `disallow` line to do the same.
-- **Spend that comes after a step's flush was given up on is not counted.** A step's cost is booked once its `flush` is answered or given up on (`feed` in `flow-run.ts` drops the run's meter entry). A spend line that comes later starts a new entry, which `meteredNow` skips because the run is no longer live: it is in `egress.jsonl`, but not in the step's cost, the flow's budget or the project's cap. The give-up line says the step's cost may be short. Fix: add a late line to the run's recorded cost, through an event the engine folds.
+- **A late spend line that reaches `lr-run-flow` after it has finished counts nowhere but `egress.jsonl`.** A line that comes after a step's flush was given up on is added to the step run's recorded cost while the run goes on (`onLate` in `flow-run.ts`), but `lr-run-flow` closes the proxy once its loop ends, and a line still on its way then is lost to the run's cost, the flow's budget and the project's cap. The flush gives up after 5 s, so it needs a proxy silent for that long at the very end of a run.
 - **A stop ends its agent runs one at a time.** `stopAll` in `flow-run.ts` sends each run's `end` in turn, and each waits 5 s at most, so a stop of n agent runs on a silent proxy takes up to n × 5 s longer. Send the ends together if that bites.
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Paths are under `packages/adapters/src/exec/`:
 
-- **The meter takes the model name an answer gives after a length check only** (`meter.ts`), so an escape sequence passes into `egress.jsonl`. Anything that prints it must clean it, or the meter could accept only names made of `[\w.:/@+-]`.
 - **Pricing:** `priceOf` takes the first family that matches, and prices aren't checked, since they come from settings. A fallback in OpenRouter's `models` list that is approved but has no price is skipped, not refused; that can't happen while `run-proxy.ts` builds both lists from one table.
-- **The fallback `models` list is neither capped nor deduplicated.** A box can send about 2 million repeats within 32 MiB, and the approval scan is O(n·m). It slows only that box's own call.
-- **A box that leaves while backpressure holds back an answer's end** gets its line booked before Anthropic's final output count (`cut`). Book uncut on the tap's `end`, cut on `close`.
 - **A lone `\r` is not a line break** to the meter. No provider sends one.
 - **When an agent parks, the other boxes' tags end only after the park grace.** Those boxes stop at once, so only a call already in flight, or a slow container stop, can use the gap.
 - **For one loop pass, a superseded run is counted by neither budget condition;** the next pass counts it.
-- **`sandboxFor` takes a proxy without `envFor` or `routesFor`** and then hands out the untagged routes, which fail closed (`packages/cli/src/flow-run.ts`). Make both required. A comment in `egress-proxy.ts` still says a call's run comes "from the tagged key", and its `run === undefined` branch never runs.
-- **Test gaps:** in the meter, `data:` with no space, a CRLF split one character at a time, and a `message_delta` that repeats input and cache fields; that a handler that throws frees its slot, each route's prices, and the unpriced re-forward branch, which nothing uses; the timing in the max test's `dear` half, a late line after the fold, a post after a flush, and `mayStill` with a parallel run live. One test changes `process.env` and puts it back, which is safe only while `node:test` runs a file's tests one at a time.
+- **One test changes `process.env` and puts it back** (`run-proxy.test.ts`, the `routesFor(run)` test), which is safe only while `node:test` runs a file's tests one at a time.
+- **Untested from Batch 2:** a route call's connect timeout (the tunnel's has a test), and booking an answer cut by backpressure as `cut` (the race needs the box's socket to fill while the answer's end is already read).
 
 ## Cost page
 
@@ -1002,3 +996,23 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 - **Commit trailers name the model that wrote each commit,** Opus 5.5 or Sonnet 5.5.
 - **A slip in the browser pass:** a script cloned a scratch repo into `~/Lamproom/projects/demo-wiz-a`, with the analysis ticked. The analyst was refused before it started, nothing else was touched, and both were removed ([[Deferred Answers Handoff#How it was checked]]).
 - **The build's working folder** (its ledger, briefs and reports) is deleted after the final review. The rulings above are the complete list from that ledger, process rulings aside.
+
+## Batch 2 review
+
+Built on `fix/deferred-b2-egress-proxy` (2026-12-14): the Docker egress proxy and its meter. What changed is in [[Batch 2 Docker Egress Proxy Handoff]].
+
+### Calls to review
+
+1. **Timeouts: 10 s to connect, 10 minutes idle** on a tunnel and on a model call. Ten minutes outlasts a slow non-streaming answer (Anthropic's own SDK waits that long). If wrong: a stalled call holds one of the run's 16 metered slots for up to 10 minutes, or a model that thinks silently for longer is cut and the step fails or retries.
+2. **A BYOK call books OpenRouter's fee plus the provider's charge** (`cost` + `cost_details.upstream_inference_cost` when `is_byok` is true). OpenRouter's docs say `cost` is what your OpenRouter account is charged, and its BYOK page says that is 5% of the usual price, so the rest is billed to your own provider key. If wrong: a BYOK run's budget counts money that never left your OpenRouter account.
+3. **The answer's `usage.cost` replaces the table's price whenever it is there,** lower or higher, on the OpenRouter route only. If wrong: a run whose OpenRouter answers carry a wrong `cost` is counted wrong; the CLI's own report stays the floor.
+4. **At most 64 fallback models** in OpenRouter's `models`; a body with more is refused (403). If wrong: an agent that sends a longer list fails its call.
+5. **A late spend line adds only what moves the step's booked cost,** which is the larger of the CLI's report and the proxy's total; it also moves the run's `costAt` to the late line's time. If wrong: a late line in a new month moves that run's whole cost into the new month.
+6. **The `inbound` line is written for a wrong or missing token only,** not for a name that is not a box of this run or a box that doesn't answer. The entry asked for the token; the others are this machine's own mistakes.
+
+### Checks no one has run
+
+1. **OpenCode's cold start (`OPENCODE_DISABLE_MODELS_FETCH=1`)** was not tried: it needs a real OpenCode step on OpenRouter with Alex's key. Its entry in [[#Docker egress proxy leftovers]] is unchanged.
+2. **A real OpenRouter answer's `usage.cost`** ([[#Real runs]]).
+3. **The timeouts in a real Docker box:** tested on this machine only, with a short idle time.
+
