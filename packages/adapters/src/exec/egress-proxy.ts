@@ -36,16 +36,28 @@ export type ProxyEvent =
   | { kind: 'ready' }
   | { kind: 'denied'; host: string; port?: number; method?: string; path?: string; reason: string }
   | { kind: 'call'; host: string; method: string; path: string; status: number; 'gen_ai.request.model'?: string }
-  /** One model call's usage, priced; `cut`: the box left before the answer ended, so only what was seen is counted. `run` is the step run, from the tagged key. */
-  | { kind: 'spend'; run?: number; host: string; path: string; 'gen_ai.request.model': string; 'gen_ai.usage.input_tokens': number; 'gen_ai.usage.output_tokens': number; cacheRead: number; cacheWrite: number; usd: number; cut?: true };
+  /** An allowed tunnel closed: the bytes the box sent `host` and those it got back. */
+  | { kind: 'tunnel'; host: string; sent: number; received: number }
+  /** A request from this machine into a box that inbound refused for its token. */
+  | { kind: 'inbound'; reason: string }
+  /**
+   * One model call's usage, priced; `cut`: the box left, or the call was cut, before the answer ended, so only what was seen
+   * is counted. `run` is the step run, from the tag in the call's path. On OpenRouter, `usd` is what its answer says it billed, when it says.
+   */
+  | { kind: 'spend'; run: number; host: string; path: string; 'gen_ai.request.model': string; 'gen_ai.usage.input_tokens': number; 'gen_ai.usage.output_tokens': number; cacheRead: number; cacheWrite: number; usd: number; cut?: true };
 export interface ProxyDeps {
   /** One address for the host; the tunnel dials that address, so a second lookup can't move it. */
   lookup: (host: string) => Promise<string>;
   connect: (ip: string, port: number) => Socket;
   request: typeof import('node:https').request;
+  /** How long a dial out may take to connect (CONNECT_MS); and how long a tunnel or a route call may move no byte either way (IDLE_MS). */
+  connectMs: number;
+  idleMs: number;
 }
 export interface Proxy {
   allow(hosts: string[]): void;
+  /** Takes back an `allow` of these hosts: one entry each, the last one added. A tunnel already open stays open. */
+  disallow(hosts: string[]): void;
   forward(port: number, at?: number): Promise<void>;
   unforward(port: number): Promise<void>;
   /** The key the tags on priced routes are made with (`tagOf`), set once; until then every priced call is refused. It stays in this process's memory. */
@@ -140,6 +152,15 @@ export function sniOf(hello: Buffer): string | undefined | null {
 /** The most of a ClientHello the proxy reads before giving up on finding its name: one whole TLS record, header and 16 KiB. */
 const HELLO_MAX = 5 + 16 * 1024;
 
+/** A dial out that has not connected in this long is given up. */
+const CONNECT_MS = 10_000;
+/**
+ * A tunnel or a route call that moves no byte either way for this long is closed.
+ * ponytail: 10 min outlasts a slow model answer (a non-streaming one sends nothing until it is done; Anthropic's own SDK waits
+ * 10 min) while a stalled call still frees its metered slot. Lower it if stalled calls starve a run's 16 slots.
+ */
+const IDLE_MS = 10 * 60_000;
+
 function refuse(socket: Socket, reason: string) {
   const body = `lamproom: ${reason}`;
   socket.end(`HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
@@ -177,6 +198,8 @@ function routeAllows(allow: string[], method: string, path: string): boolean {
 const BODY_MAX = 32 * 1024 * 1024;
 /** How many metered calls a proxy holds at once; the next gets 429, which the agent CLIs retry. Each holds a body and a usage buffer. */
 const METERED_MAX = 16;
+/** The most fallback models a body may list (OpenRouter's `models`); each is checked against the approved list. */
+const FALLBACKS_MAX = 64;
 /** A model name comes from the box (or upstream): keep what is logged or sent back short. */
 const shown = (name: string) => (name.length > 200 ? `${name.slice(0, 200)}...` : name);
 
@@ -230,6 +253,8 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     lookup: async (host) => (await dnsLookup(host)).address,
     connect: (ip, port) => net.connect(port, ip),
     request: https.request,
+    connectMs: CONNECT_MS,
+    idleMs: IDLE_MS,
     ...deps,
   };
   const egress = [...config.egress];
@@ -245,6 +270,8 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     open.add(socket);
     socket.on('close', () => open.delete(socket));
     socket.on('error', () => socket.destroy());
+    // From the CONNECT on: a box that never sends its hello, and a tunnel gone quiet both ways, are closed.
+    socket.setTimeout(d.idleMs, () => socket.destroy());
     const target = req.url ?? '';
     const colon = target.lastIndexOf(':');
     const host = colon > 0 ? target.slice(0, colon) : target;
@@ -278,6 +305,11 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
       if (name === undefined) return deny('the TLS hello names no host'), socket.destroy();
       if (norm(name) !== norm(host)) return deny(`the TLS name is ${name}`), socket.destroy();
       const up = d.connect(ip, 443);
+      if (up.connecting) {
+        up.setTimeout(d.connectMs, () => up.destroy());
+        up.once('connect', () => up.setTimeout(0));
+      }
+      up.once('close', () => emit({ kind: 'tunnel', host, sent: up.bytesWritten, received: up.bytesRead }));
       open.add(up);
       up.on('close', () => (open.delete(up), socket.destroy()));
       up.on('error', () => up.destroy());
@@ -367,9 +399,10 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
         const fallbacks = fields.models;
         if (fallbacks !== undefined) {
           if (!Array.isArray(fallbacks) || !fallbacks.every((m) => typeof m === 'string')) return deny('the body\'s models is not a list of names');
+          if (fallbacks.length > FALLBACKS_MAX) return deny(`the body's models lists more than ${FALLBACKS_MAX} names`);
           const off = fallbacks.find((m: string) => !approved.includes(m));
           if (off !== undefined) return deny(`model ${shown(off)} is not approved`);
-          fallbackNames = fallbacks;
+          fallbackNames = [...new Set(fallbacks)];
         }
       }
       if (route.forbid) {
@@ -405,6 +438,11 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
     if (body) headers['content-length'] = body.length;
     if (prices) headers['accept-encoding'] = 'identity'; // the tap reads plain bytes
     const out = d.request({ hostname: upstream.hostname, port: Number(upstream.port) || 443, method, path: target, headers });
+    // A dial that does not connect, and an answer that stalls, end the call: a stalled one would hold its metered slot for good.
+    out.setTimeout(d.idleMs, () => out.destroy());
+    const dial = setTimeout(() => out.destroy(), d.connectMs);
+    out.once('socket', (s) => (s.connecting ? s.once('connect', () => clearTimeout(dial)) : clearTimeout(dial)));
+    out.once('close', () => clearTimeout(dial));
     relay(
       out,
       res,
@@ -416,7 +454,9 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
           const reader = usageOf();
           const sent = priced;
           let booked = false;
-          const book = () => {
+          // Uncut once the answer's end has passed through the reader; cut when the call closes first (the box left, or
+          // backpressure still held the end back), so a short count is never booked as whole.
+          const book = (cut: boolean) => {
             if (booked) return;
             booked = true;
             const u = reader.result();
@@ -425,17 +465,19 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
             const own = u?.model ? priceOf(prices, u.model) : undefined;
             const named = [sent, ...fallbackNames].flatMap((m) => priceOf(prices, m) ?? []);
             const price = own ?? (u ? named.sort((a, b) => usdOf(u, b) - usdOf(u, a))[0] : undefined);
+            // OpenRouter's own charge when its answer says: the table holds the price at approval, and the provider OpenRouter picked may cost more.
+            const charged = route.models ? u?.cost : undefined;
             emit({
-              kind: 'spend', ...(run === undefined ? {} : { run }), host, path, 'gen_ai.request.model': model!,
+              kind: 'spend', run: run!, host, path, 'gen_ai.request.model': model!,
               'gen_ai.usage.input_tokens': u?.input ?? 0, 'gen_ai.usage.output_tokens': u?.output ?? 0, cacheRead: u?.cacheRead ?? 0, cacheWrite: u?.cacheWrite ?? 0,
-              usd: u && price ? usdOf(u, price) : 0,
-              ...(up.complete ? {} : { cut: true as const }),
+              usd: charged ?? (u && price ? usdOf(u, price) : 0),
+              ...(cut && { cut: true as const }),
             });
           };
           up.on('data', (c: Buffer) => reader.push(c));
-          up.on('end', book);
-          up.on('close', book);
-          res.on('close', book);
+          up.on('end', () => book(false));
+          up.on('close', () => book(true));
+          res.on('close', () => book(true));
         }
       },
       () => (answer(res, 502, `${host} did not answer`), called(502)),
@@ -454,7 +496,10 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
   // Inbound: this machine reaches a server in a box of this run, by the box's name and port.
   async function onInbound(req: http.IncomingMessage, res: http.ServerResponse) {
     const token = env.LAMPROOM_PROXY_TOKEN;
-    if (!token || !sameSecret(req.headers['x-lamproom-token'], token)) return answer(res, 403, 'the inbound token is wrong');
+    if (!token || !sameSecret(req.headers['x-lamproom-token'], token)) {
+      emit({ kind: 'inbound', reason: 'the inbound token is wrong' });
+      return answer(res, 403, 'the inbound token is wrong');
+    }
     // A box's name has no dot: the proxy, joined to bridge, would resolve an outside name too.
     const box = /^([\w-]+):(\d{1,5})$/.exec(String(req.headers['x-lamproom-box'] ?? ''));
     const port = Number(box?.[2]);
@@ -513,6 +558,12 @@ export async function startProxy(config: ProxyConfig, env: NodeJS.ProcessEnv, em
 
   const proxy: Proxy = {
     allow: (hosts) => void egress.push(...hosts),
+    disallow: (hosts) => {
+      for (const h of hosts) {
+        const i = egress.lastIndexOf(h);
+        if (i >= 0) egress.splice(i, 1);
+      }
+    },
     key: (key) => {
       if (tagKey) throw new Error('the tag key is already set');
       tagKey = key;

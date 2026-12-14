@@ -6,7 +6,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { gzipSync } from 'node:zlib';
 import { hostAllowed, isInternalAddress, sniOf, startProxy, tagOf } from '../src/exec/egress-proxy.ts';
-import type { Proxy, ProxyEvent } from '../src/exec/egress-proxy.ts';
+import type { Proxy, ProxyDeps, ProxyEvent } from '../src/exec/egress-proxy.ts';
 
 const listen = (s: net.Server) => new Promise<number>((r) => s.listen(0, '127.0.0.1', () => r((s.address() as net.AddressInfo).port)));
 async function freePort(): Promise<number> {
@@ -104,7 +104,7 @@ type Seen = { method: string; url: string; headers: http.IncomingHttpHeaders; bo
 const seen: Seen[] = [];
 let upstream: http.Server;
 let upstreamPort: number;
-const routePorts = { anthropic: 0, openrouter: 0, unset: 0, checked: 0, claude: 0 };
+const routePorts = { anthropic: 0, openrouter: 0, unset: 0, checked: 0, claude: 0, forbidOnly: 0 };
 /** The answers /hold has begun and not ended; a test ends them. */
 const held: http.ServerResponse[] = [];
 let inboundPort: number;
@@ -137,6 +137,12 @@ before(async () => {
     } else if (req.url === '/openai') {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.end(`data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: ${JSON.stringify({ model: 'x/other-model', choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500 } })}\n\ndata: [DONE]\n\n`);
+    } else if (req.url === '/openai-cost') {
+      // OpenRouter's usage accounting: its own charge rides in usage.cost
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(`data: ${JSON.stringify({ model: 'x/approved', choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500, cost: 0.0123, cost_details: { upstream_inference_cost: null } } })}\n\ndata: [DONE]\n\n`);
+    } else if (req.url === '/anthropic-cost') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ model: 'claude-sonnet-x', usage: { input_tokens: 100, output_tokens: 50, cost: 99 } }));
     } else if (req.url!.startsWith('/stream/')) {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write('data: 1\n\n');
@@ -159,12 +165,14 @@ before(async () => {
       egress: ['allowed.test', 'inside.test'],
       routes: [
         { port: routePorts.anthropic, upstream: 'https://api.anthropic.com', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens', 'GET /stream/*'] },
-        { port: routePorts.openrouter, upstream: 'https://openrouter.ai', credential: 'OPENROUTER_API_KEY', allow: ['POST /api/v1/chat/completions', 'POST /openai'], models: ['x/approved', 'x/cheap', 'x/dear'], prices: { ids: { 'x/approved': { in: 1, out: 2 }, 'x/cheap': { in: 0, out: 0 }, 'x/dear': { in: 10, out: 20 } } } },
+        { port: routePorts.openrouter, upstream: 'https://openrouter.ai', credential: 'OPENROUTER_API_KEY', allow: ['POST /api/v1/chat/completions', 'POST /openai', 'POST /openai-cost'], models: ['x/approved', 'x/cheap', 'x/dear'], prices: { ids: { 'x/approved': { in: 1, out: 2 }, 'x/cheap': { in: 0, out: 0 }, 'x/dear': { in: 10, out: 20 } } } },
         { port: routePorts.unset, upstream: 'https://unset.test', credential: 'NOT_SET_HERE', allow: ['POST /v1/messages'] },
         // As run-proxy.ts's Anthropic route.
         { port: routePorts.checked, upstream: 'https://checked.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] }, prices: { ids: { m: { in: 1, out: 2 } } } },
         // As run-proxy.ts's Anthropic route (CLAUDE_PRICES), here priced by family only.
-        { port: routePorts.claude, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold', 'POST /drop', 'POST /fail'], prices: { families: [['claude-sonnet', { in: 3, out: 15 }], ['claude-hold', { in: 1, out: 1 }]] } },
+        { port: routePorts.claude, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold', 'POST /drop', 'POST /fail', 'POST /anthropic-cost'], prices: { families: [['claude-sonnet', { in: 3, out: 15 }], ['claude-hold', { in: 1, out: 1 }]] } },
+        // A route that checks bodies but does not meter: nothing in run-proxy.ts makes one, so its body goes on as the box sent it.
+        { port: routePorts.forbidOnly, upstream: 'https://forbid.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages'], forbid: { keys: ['mcp_servers'], tools: [] } },
       ],
       forwardHost: '127.0.0.1',
       forwards: [startForwardPort],
@@ -233,6 +241,21 @@ test('CONNECT to an allowed host on 443 tunnels once the SNI matches', NET, asyn
   assert.deepEqual(await read(s, bytes.length), bytes);
   assert.deepEqual(dials.at(-1), ['93.184.215.14', 443]);
   s.destroy();
+});
+
+test('a tunnel that closes logs its host and the bytes it carried each way; a refused one logs no tunnel', NET, async () => {
+  // the bytes tell this tunnel from an earlier test's, which may close meanwhile
+  const bytes = Buffer.concat([hello('allowed.test'), Buffer.from('more')]);
+  const mine = () => events.filter((e) => e.kind === 'tunnel' && e.sent === bytes.length);
+  const { s } = await open('allowed.test:443');
+  s.write(bytes);
+  await read(s, bytes.length); // the echo sends each byte back
+  s.destroy();
+  await until(() => mine().length === 1);
+  assert.deepEqual(mine()[0], { kind: 'tunnel', host: 'allowed.test', sent: bytes.length, received: bytes.length });
+  const refused = await open('evil.test:443');
+  refused.s.destroy();
+  assert.ok(!events.some((e) => e.kind === 'tunnel' && e.host === 'evil.test'));
 });
 
 test('CONNECT is refused for a host off the list, a port other than 443, and a name that resolves inside', NET, async () => {
@@ -473,6 +496,36 @@ test('a priced route prices an answer from an unpriced model at the dearest mode
   assert.equal(spends('x/cheap')[had + 1].usd, 0);
 });
 
+test("an OpenRouter answer that says what it billed (usage.cost) books that, not the table's price; an Anthropic answer is priced by the table", NET, async () => {
+  const had = spends('x/approved').length;
+  assert.equal((await pcall(routePorts.openrouter, 'POST', '/openai-cost', JSON_HEADERS, JSON.stringify({ model: 'x/approved', stream: true }))).status, 200);
+  await until(() => spends('x/approved').length === had + 1);
+  // the table would say (1000 * 1 + 500 * 2) / 1e6 = 0.002
+  assert.partialDeepStrictEqual(spends('x/approved')[had], { usd: 0.0123, 'gen_ai.usage.input_tokens': 1000, 'gen_ai.usage.output_tokens': 500 });
+  const before = spends('claude-sonnet-x').length;
+  assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic-cost', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 200);
+  await until(() => spends('claude-sonnet-x').length === before + 1);
+  near(spends('claude-sonnet-x')[before].usd, (100 * 3 + 50 * 15) / 1e6);
+});
+
+test("OpenRouter's fallback models: more than 64 names are refused and call nothing; repeats within the cap are priced once each", NET, async () => {
+  const before = seen.length;
+  const many = await pcall(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, JSON.stringify({ model: 'x/cheap', models: Array(65).fill('x/approved'), stream: true }));
+  assert.deepEqual([many.status, many.body], [403, refusal("the body's models lists more than 64 names")]);
+  assert.equal(seen.length, before);
+  const had = spends('x/cheap').length;
+  assert.equal((await pcall(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, JSON.stringify({ model: 'x/cheap', models: [...Array(63).fill('x/approved'), 'x/dear'], stream: true }))).status, 200);
+  await until(() => spends('x/cheap').length === had + 1);
+  near(spends('x/cheap')[had].usd, (1000 * 10 + 500 * 20) / 1e6);
+});
+
+test('a route that checks bodies but does not meter sends the body on byte for byte', NET, async () => {
+  const body = '{ "model" : "m",\n "messages": [] }';
+  assert.equal((await call(routePorts.forbidOnly, 'POST', '/v1/messages', JSON_HEADERS, body)).status, 200);
+  assert.equal(seen.at(-1)!.body.toString(), body);
+  assert.equal((await call(routePorts.forbidOnly, 'POST', '/v1/messages', JSON_HEADERS, '{"mcp_servers":[]}')).status, 403);
+});
+
 test('a route that reads the body refuses a compressed one with 415, gzip or br, and calls nothing; identity is a plain body', NET, async () => {
   const before = seen.length;
   const json = '{"model":"claude-sonnet-x"}';
@@ -591,15 +644,16 @@ test('an unpriced route ignores tags: a tagged path is just a path that is not o
 });
 
 /** A proxy with one priced route to the test's upstream, on its own ports, so a test may spend or leave it keyless. */
-async function ownProxy(events: ProxyEvent[]) {
+async function ownProxy(events: ProxyEvent[], deps: Partial<ProxyDeps> = {}, egress: string[] = []) {
   const port = await freePort();
+  const connectPort = await freePort();
   const p = await startProxy(
-    { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-s-', egress: [], routes: [{ port, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold'], prices: { families: [['claude-sonnet', { in: 3, out: 15 }], ['claude-hold', { in: 1, out: 1 }]] } }], forwardHost: '127.0.0.1', forwards: [] },
+    { connectPort, inboundPort: await freePort(), boxPrefix: 'lr-box-s-', egress, routes: [{ port, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold'], prices: { families: [['claude-sonnet', { in: 3, out: 15 }], ['claude-hold', { in: 1, out: 1 }]] } }], forwardHost: '127.0.0.1', forwards: [] },
     ENV,
     (e) => events.push(e),
-    { request: ((o: http.RequestOptions, cb?: (res: http.IncomingMessage) => void) => http.request({ ...o, hostname: '127.0.0.1', port: upstreamPort }, cb)) as unknown as typeof https.request },
+    { request: ((o: http.RequestOptions, cb?: (res: http.IncomingMessage) => void) => http.request({ ...o, hostname: '127.0.0.1', port: upstreamPort }, cb)) as unknown as typeof https.request, ...deps },
   );
-  return { port, p };
+  return { port, connectPort, p };
 }
 
 test('after spent(), a priced call gets 402 with x-should-retry false, its body unread, and upstream never called', NET, async () => {
@@ -714,6 +768,83 @@ function hold(port = routePorts.claude, run = 1): Promise<http.ClientRequest> {
   });
 }
 
+test('a model answer that stalls past the idle timeout is cut: the box sees it end, and what was seen is booked as cut', NET, async () => {
+  const mine: ProxyEvent[] = [];
+  const { port, p } = await ownProxy(mine, { idleMs: 300 });
+  try {
+    p.key(KEY);
+    const started = Date.now();
+    const req = await hold(port, 2); // the answer's first event, then nothing
+    await new Promise((r) => req.once('close', r));
+    assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+    await until(() => mine.some((e) => e.kind === 'spend' && e.cut));
+  } finally {
+    await p.close();
+    for (const h of held.splice(0)) h.destroy();
+  }
+});
+
+test('a tunnel that goes quiet both ways past the idle timeout is closed and logged; so is a CONNECT that never sends its hello', NET, async () => {
+  const mine: ProxyEvent[] = [];
+  const quiet = net.createServer((s) => s.on('error', () => {})); // takes the hello and never answers
+  const quietPort = await listen(quiet);
+  const { connectPort, p } = await ownProxy(mine, { idleMs: 300, lookup: async () => '93.184.215.14', connect: () => net.connect(quietPort, '127.0.0.1') }, ['allowed.test']);
+  const closed = (s: net.Socket) => new Promise((r) => (s.on('error', () => {}), s.resume(), s.once('close', r)));
+  const connect = () => {
+    const s = net.connect(connectPort, '127.0.0.1');
+    s.write('CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n');
+    return s;
+  };
+  try {
+    const tunnel = connect();
+    tunnel.write(hello('allowed.test'));
+    await closed(tunnel);
+    await until(() => mine.some((e) => e.kind === 'tunnel'));
+    assert.deepEqual(mine.find((e) => e.kind === 'tunnel'), { kind: 'tunnel', host: 'allowed.test', sent: hello('allowed.test').length, received: 0 });
+    await closed(connect()); // no hello
+  } finally {
+    await p.close();
+    quiet.close();
+  }
+});
+
+test('a dial out that does not connect in time is given up: the tunnel closes', NET, async () => {
+  const mine: ProxyEvent[] = [];
+  // A socket that stays connecting: it is never told to connect.
+  const stuck = () => Object.defineProperty(new net.Socket(), 'connecting', { value: true });
+  const { connectPort, p } = await ownProxy(mine, { connectMs: 200, lookup: async () => '93.184.215.14', connect: stuck }, ['allowed.test']);
+  try {
+    const s = net.connect(connectPort, '127.0.0.1');
+    s.on('error', () => {});
+    s.write(`CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n`);
+    s.write(hello('allowed.test'));
+    s.resume();
+    await new Promise((r) => s.once('close', r));
+    assert.deepEqual(mine.filter((e) => e.kind === 'tunnel').map((e) => e.kind === 'tunnel' && e.received), [0]);
+  } finally {
+    await p.close();
+  }
+});
+
+test('a route handler that throws gives its metered slot back', NET, async () => {
+  let boom = true;
+  const mine: ProxyEvent[] = [];
+  const { port, p } = await ownProxy(mine, {
+    request: ((o: http.RequestOptions, cb?: (res: http.IncomingMessage) => void) => {
+      if (boom) throw new Error('boom');
+      return http.request({ ...o, hostname: '127.0.0.1', port: upstreamPort }, cb);
+    }) as unknown as typeof https.request,
+  });
+  try {
+    p.key(KEY);
+    for (let i = 0; i < 20; i++) await assert.rejects(call(port, 'POST', `${tagged(2)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}'), `call ${i}`);
+    boom = false;
+    assert.equal((await call(port, 'POST', `${tagged(2)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 200);
+  } finally {
+    await p.close();
+  }
+});
+
 test('a priced route meters 16 calls at once; the 17th gets 429 with retry-after and calls nothing', NET, async () => {
   const cutBefore = spends('claude-hold').filter((e) => e.cut).length; // earlier tests may have left some
   const reqs = await Promise.all(Array.from({ length: 16 }, () => hold()));
@@ -825,6 +956,8 @@ test('inbound needs the token and a box of this run, and passes Authorization th
     { 'x-lamproom-token': 'tok' },
   ])
     assert.equal((await call(inboundPort, 'GET', '/session', headers)).status, 403, JSON.stringify(headers));
+  // a wrong or missing token is logged; a wrong box with the right token is not
+  assert.deepEqual(events.filter((e) => e.kind === 'inbound'), [{ kind: 'inbound', reason: 'the inbound token is wrong' }, { kind: 'inbound', reason: 'the inbound token is wrong' }]);
 });
 
 test('listenHost binds CONNECT, the routes and the forwards to that address only; inbound listens on all', NET, async (t) => {

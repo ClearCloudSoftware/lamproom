@@ -28,9 +28,9 @@ test('an Anthropic stream split mid-line gives the right tokens and dollars', ()
 });
 
 test('a multibyte character split across chunks does not break the line', () => {
-  const body = Buffer.from(`data: ${JSON.stringify({ model: 'é-€', usage: { prompt_tokens: 5, completion_tokens: 6 } })}\n\n`);
+  const body = Buffer.from(`data: ${JSON.stringify({ model: 'm-1', id: 'é-€', usage: { prompt_tokens: 5, completion_tokens: 6 } })}\n\n`);
   const at = body.indexOf(0xe2) + 1; // inside the euro sign
-  assert.deepEqual(readAll([body.subarray(0, at), body.subarray(at)]), { model: 'é-€', input: 5, output: 6, cacheRead: 0, cacheWrite: 0 });
+  assert.deepEqual(readAll([body.subarray(0, at), body.subarray(at)]), { model: 'm-1', input: 5, output: 6, cacheRead: 0, cacheWrite: 0 });
 });
 
 test('an OpenAI style final usage chunk is read', () => {
@@ -83,6 +83,25 @@ test('a model name that is not a plain short string is ignored; the tokens still
   const body = JSON.stringify({ model: 'm'.repeat(5000), usage: { prompt_tokens: 1, completion_tokens: 1 } });
   assert.deepEqual(readAll([body]), { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 });
   assert.deepEqual(readAll([JSON.stringify({ model: { a: 1 }, usage: { prompt_tokens: 1, completion_tokens: 1 } })]), { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 });
+  // only [\w.:/@+-]: an escape sequence, a space or a non-ASCII letter never reaches egress.jsonl
+  for (const model of ['m\u001b[31m', 'a b', 'é', 'x\ny', ''])
+    assert.deepEqual(readAll([JSON.stringify({ model, usage: { prompt_tokens: 1, completion_tokens: 1 } })]), { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, JSON.stringify(model));
+  const plain = 'openrouter/x-ai/grok-4.1:free@v2+b_c';
+  assert.equal(readAll([JSON.stringify({ model: plain, usage: { prompt_tokens: 1, completion_tokens: 1 } })])?.model, plain);
+});
+
+test("OpenRouter's own usage.cost is read, and a BYOK call adds the upstream's charge to OpenRouter's fee", () => {
+  // the shape of OpenRouter's usage accounting docs (chat completions)
+  const usage = { prompt_tokens: 194, completion_tokens: 2, total_tokens: 196, cost: 0.95, cost_details: { upstream_inference_cost: 19 }, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 100 } };
+  const want = { model: 'x/y', input: 194, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.95 };
+  assert.deepEqual(readAll([`data: ${JSON.stringify({ object: 'chat.completion.chunk', model: 'x/y', choices: [], usage })}\n\ndata: [DONE]\n\n`]), want);
+  assert.deepEqual(readAll([JSON.stringify({ model: 'x/y', usage })]), want, 'a JSON body too');
+  assert.equal(readAll([JSON.stringify({ usage: { ...usage, is_byok: true } })])?.cost, 0.95 + 19);
+  assert.equal(readAll([JSON.stringify({ usage: { ...usage, is_byok: true, cost_details: {} } })])?.cost, 0.95);
+  // a cost of 0 is a cost (a free model); one that is not a finite number of dollars, none
+  assert.equal(readAll([JSON.stringify({ usage: { prompt_tokens: 1, cost: 0 } })])?.cost, 0);
+  for (const cost of [-1, '0.5', null, 1e400, Infinity])
+    assert.equal(readAll([`{"usage":{"prompt_tokens":1,"cost":${typeof cost === 'string' ? JSON.stringify(cost) : String(cost)}}}`])?.cost, undefined, String(cost));
 });
 
 test('a line with no newline does not grow without limit, and the stream recovers after it', () => {
@@ -189,4 +208,18 @@ test("usdOf: a model's own cache-read share, and a long prompt's dearer rate for
   // one token more prices every token of the call at the high rate
   const over = { ...at, input: 60_001 };
   assert.equal(usdOf(over, haiku), ((60_001 + 30_000 * 0.1 + 10_000 * 1.25) * 0.5 + 1_000 * 2.5) / 1e6);
+});
+
+test('a data line with no space after the colon is read, and a CRLF stream fed one character at a time is read whole', () => {
+  assert.deepEqual(readAll([`data:${JSON.stringify({ usage: { prompt_tokens: 3, completion_tokens: 4 } })}\n\n`]), { input: 3, output: 4, cacheRead: 0, cacheWrite: 0 });
+  const crlf = anthropic.replaceAll('\n', '\r\n');
+  assert.deepEqual(readAll(split(crlf, 1)), { model: 'claude-sonnet-4-6', input: 1000, output: 300, cacheRead: 2000, cacheWrite: 400 });
+});
+
+test("a message_delta that repeats the input and cache counts does not add them twice: each field keeps its largest value", () => {
+  const body = sse(
+    ['message_start', { type: 'message_start', message: { model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 400, output_tokens: 1 } } }],
+    ['message_delta', { type: 'message_delta', usage: { input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 400, output_tokens: 300 } }],
+  );
+  assert.deepEqual(readAll([body]), { model: 'claude-sonnet-4-6', input: 1000, output: 300, cacheRead: 2000, cacheWrite: 400 });
 });
