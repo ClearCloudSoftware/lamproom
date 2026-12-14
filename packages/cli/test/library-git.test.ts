@@ -42,6 +42,29 @@ test('cloneAt checks out the default branch one commit deep, returns its commit,
   assert.ok(!existsSync(join(dest, '.git')));
 });
 
+test('adding a plugin runs the real git, and no program the plugin repo ships, with `.` first on PATH', { skip: process.platform === 'win32' && 'PATH is left as it is on Windows' }, async (t) => {
+  const r = repo();
+  const ran = (name: string) => join(r.base, `ran-${name}`);
+  const plant = (name: string, then: string) => writeFileSync(join(r.dir, name), `#!/bin/sh\ntouch '${ran(name)}'\n${then}\n`, { mode: 0o755 });
+  plant('git', 'echo 0000000000000000000000000000000000000000'); // what `rev-parse HEAD` in the fresh clone would print
+  plant('lr-filter', 'cat'); // git starts a filter from the clone's work tree as it checks a file out, as it does git-lfs
+  writeFileSync(join(r.dir, '.gitattributes'), 'two.txt filter=planted\n');
+  git(r.dir, 'add', '.');
+  git(r.dir, 'commit', '-qm', 'plant');
+  const head = git(r.dir, 'rev-parse', 'HEAD'); // before PATH changes: the planted git is in r.dir
+  const config = join(r.base, 'gitconfig');
+  writeFileSync(config, '[filter "planted"]\n\tsmudge = lr-filter\n'); // the person's own config names the program, as `git lfs install` does
+  const saved = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  });
+  Object.assign(process.env, { PATH: `.:${saved.PATH}`, GIT_CONFIG_GLOBAL: config });
+  const got = await cloneAt(`file://${r.dir}`, join(r.base, 'out'));
+  assert.deepEqual(['git', 'lr-filter'].filter((n) => existsSync(ran(n))), [], 'a program the plugin repo ships ran');
+  assert.equal(got, head);
+});
+
 test('remoteHead reads the remote HEAD without cloning, and sees a new commit', async () => {
   const r = repo();
   assert.equal(await remoteHead(`file://${r.dir}`), r.head);

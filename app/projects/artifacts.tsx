@@ -134,7 +134,7 @@ export function ArtifactsPage() {
             )}
             {gone > 0 && (
               <p className="p-3 text-xs text-muted-foreground">
-                {gone} {gone === 1 ? 'run' : 'runs'} in this repo lost {gone === 1 ? 'its' : 'their'} artifacts: cleaning up a workspace deletes its runs&apos; artifacts.
+                {gone} {gone === 1 ? 'run' : 'runs'} in this repo lost {gone === 1 ? 'its' : 'their'} artifacts: they ended before Lamproom kept a copy.
               </p>
             )}
           </nav>

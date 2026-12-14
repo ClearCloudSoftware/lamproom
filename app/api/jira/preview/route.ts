@@ -15,14 +15,14 @@ import {
   McpClient,
   redactJiraTokens,
 } from '../../../../packages/adapters/src/index.ts';
-import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, makeRefreshOAuthFn, readJiraSettings, staticResolver } from '../_lib.ts';
-import { refused } from '../../flows/local.ts';
+import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, makeRefreshOAuthFn, readJiraSettings, staticResolver } from '../../../../packages/cli/src/jira-import.ts';
+import { dataDir, refused } from '../../flows/local.ts';
 
 export async function GET(request: Request) {
   const no = refused(request);
   if (no) return no;
 
-  const settings = readJiraSettings();
+  const settings = readJiraSettings(dataDir());
   if (settings.credential === undefined) {
     return Response.json({ error: 'no credentials configured' }, { status: 400 });
   }
@@ -42,7 +42,7 @@ export async function GET(request: Request) {
   let cred: typeof settings.credential;
   let currentSettings = settings;
   try {
-    const r = await ensureFreshCredential(settings);
+    const r = await ensureFreshCredential(dataDir(), settings);
     cred = r.cred;
     currentSettings = r.settings;
   } catch (err) {
@@ -52,14 +52,20 @@ export async function GET(request: Request) {
   if (cred === undefined) {
     return Response.json({ error: 'no credentials configured' }, { status: 400 });
   }
-  const mcpClient = new McpClient(buildJiraTransport(cred));
-
+  // A saved address or site id the transport refuses is the request's problem, as on the import route: 400, nothing sent.
+  let transport: ReturnType<typeof buildJiraTransport>;
   try {
+    transport = buildJiraTransport(cred);
+  } catch (err) {
+    return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
+  try {
+    const mcpClient = new McpClient(transport);
     const src = new JiraTaskSource({
       resolver: staticResolver(cred),
       defaultJql,
       mcpClient,
-      refreshOAuthFn: makeRefreshOAuthFn(currentSettings),
+      refreshOAuthFn: makeRefreshOAuthFn(dataDir(), currentSettings),
     });
     const result = await src.fetch({ pageSize });
     return Response.json({ tasks: result.tasks, nextCursor: result.nextCursor, usage: result.usage });

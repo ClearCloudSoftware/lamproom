@@ -2,6 +2,7 @@
  * What a step run costs from its log: the cost the agent reports, else an estimate from its tokens. No Node imports:
  * the run viewer and the Cost page's server code share it.
  */
+import { priceOf, usdOf, type Prices } from '../../adapters/src/exec/meter.ts';
 
 /** A step log's token and cost counts, as an agent reported them; any may be missing. */
 export interface LogUsage { input?: number; output?: number; numTurns?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }
@@ -31,22 +32,61 @@ export function totalsOf(lines: Record<string, unknown>[]) {
   };
 }
 
-/**
- * USD per million tokens, input and output, by model family: Claude reports cost only on its result, so the
- * footer estimates it from tokens until then. Cache reads cost a tenth of input, cache writes a quarter more.
- * ponytail: list prices by family name; a model outside these gets no estimate.
- */
-const PRICES: [RegExp, number, number][] = [
-  [/haiku/, 1, 5],
-  [/sonnet/, 3, 15],
-  [/opus/, 5, 25],
-];
+const FABLE_5_2 = { in: 8, out: 40, cacheRead: 0.025 }; // and Mythos 5.2, the same model
+const FABLE_5_1 = { in: 10, out: 50, cacheRead: 0.025 };
+const FABLE_5 = { in: 10, out: 50 };
+const OPUS_5_5 = { in: 4, out: 20, cacheRead: 0.05 };
+const OPUS_5 = { in: 5, out: 25 }; // and Opus 4.5 to 4.8
+const SONNET_5_5 = { in: 2, out: 10, cacheRead: 0.05 };
+const HAIKU_5_5 = { in: 0.1, out: 0.5, over: { prompt: 100_000, in: 0.5, out: 2.5 } };
+const HAIKU_4_5 = { in: 1, out: 5 };
 
+/**
+ * Anthropic's list prices of November 2026, in USD per million tokens, for each model it serves, by its whole id.
+ * Any other id that names a family gets the family's newest price: the CLI's alias (`opus`) runs the newest model,
+ * and a model newer than this list more likely costs what the newest does than what an older generation did.
+ * Claude reports cost only on its result, so the run page and the Cost page's burn rate estimate it from tokens
+ * until then, and the Docker proxy prices every Claude call from this same table (`flow-run.ts`).
+ * ponytail: a hand-kept list; a new model or a price change needs an entry here. The Pricing Service is the upgrade.
+ */
+export const CLAUDE_PRICES: Prices = {
+  ids: {
+    'claude-fable-5-2': FABLE_5_2,
+    'claude-mythos-5-2': FABLE_5_2,
+    'claude-fable-5-1': FABLE_5_1,
+    'claude-mythos-5-1': FABLE_5_1,
+    'claude-fable-5': FABLE_5,
+    'claude-mythos-5': FABLE_5,
+    'claude-opus-5-5': OPUS_5_5,
+    'claude-opus-5': OPUS_5,
+    'claude-opus-4-8': OPUS_5,
+    'claude-opus-4-7': OPUS_5,
+    'claude-opus-4-6': OPUS_5,
+    'claude-opus-4-5': OPUS_5,
+    'claude-opus-4-5-20251101': OPUS_5,
+    'claude-sonnet-5-5': SONNET_5_5,
+    'claude-sonnet-5': { in: 2, out: 10 },
+    'claude-sonnet-4-6': { in: 3, out: 15 },
+    'claude-haiku-5-5': HAIKU_5_5,
+    'claude-haiku-4-5': HAIKU_4_5,
+    'claude-haiku-4-5-20251001': HAIKU_4_5,
+  },
+  families: [
+    ['fable', FABLE_5_2],
+    ['mythos', FABLE_5_2],
+    ['opus', OPUS_5_5],
+    ['sonnet', SONNET_5_5],
+    ['haiku', HAIKU_5_5],
+  ],
+};
+
+/**
+ * A step's running totals at its model's list price. A long prompt's dearer rate (`over`) is a single call's, and
+ * these are the sums of many calls, so it is left out here: such a call counts low until the CLI reports its cost.
+ */
 export function estimateUsd(model: string | undefined, u: { input: number; output: number; cacheRead?: number; cacheWrite?: number }): number | undefined {
-  const price = PRICES.find(([re]) => re.test(model ?? ''));
-  if (!price) return undefined;
-  const [, inp, out] = price;
-  return ((u.input + (u.cacheRead ?? 0) * 0.1 + (u.cacheWrite ?? 0) * 1.25) * inp + u.output * out) / 1e6;
+  const price = priceOf(CLAUDE_PRICES, model ?? '');
+  return price && usdOf({ input: u.input, output: u.output, cacheRead: u.cacheRead ?? 0, cacheWrite: u.cacheWrite ?? 0 }, { ...price, over: undefined });
 }
 
 /**

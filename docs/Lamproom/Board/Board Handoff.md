@@ -25,10 +25,10 @@ This note is the state of branch `feature/board-task-types` on 2026-11-27: cut f
   - The backlog-importer agent: `type` and `parent` in its JSON, checked the same way as the parser's.
 - **The board.** One column per status, with the count, who manages it and what it means. Agent statuses are hidden until you turn on *Show agent statuses*. Epic and story groups are folded at first. An epic picker and a type filter sit in the top bar. Epics and stories are tinted boxes with a progress bar.
 - **Moving a card.** The card's sheet has a *Move to* row. A move goes to `PATCH /api/projects/<id>/tasks/<source>/<key>` with `{ "status": ... }`. The server checks the same rules as the board (`canMove`) and answers 409 with the reason when one is broken. A move is stored in Lamproom only.
-
+- **Starting a run.** A task or bug in `backlog`, `ready-for-agent` or `ready-for-human` has a **Start** button on its sheet. It opens **New run** filled in with the project's default flow and folder, a workspace named after the card, and the card's text. A started run moves the card to `in progress`; when the run ends it goes to `ready-for-human`, and landing the workspace makes it `done`. The card shows its run in one line. See [[Starting A Task#Start from a task's sheet]].
 The code is `packages/core/src/board.ts` (statuses, `columnOf`, `canMove`), `packages/cli/src/storage.ts` (`upsertTask`, `moveTask`, `columnFor`), the three `normalize.ts` files under `packages/adapters/src/ticket/`, `app/projects/board-model.ts` (grouping and filters), and `tasks-board.tsx`, `board-group.tsx` and `task-sheet.tsx` beside it.
 
-What it left out, each its own plan: writing moves back to the provider and the sync queue; the triage agent and the `ready-for-agent` check; starting runs from the board; `story-breakdown`, `story-land` and story branches; the task types settings page; custom statuses (still an open question in [[Task Types And Statuses]]); drag and drop and keyboard navigation; `## status` sections in `BACKLOG.md`.
+What it left out, each its own plan: writing moves back to the provider and the sync queue; the triage agent and the `ready-for-agent` check; `story-breakdown`, `story-land` and story branches; the task types settings page and the `task_types` table; promote and demote; custom statuses (still an open question in [[Task Types And Statuses]]); drag and drop and keyboard navigation; `## status` sections in `BACKLOG.md`.
 
 ## Decisions open to your review
 

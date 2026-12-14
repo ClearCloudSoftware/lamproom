@@ -38,6 +38,9 @@ Only the flow designer shows draft mode's effect: *"draft mode — every step fo
 
 The monitor and task-detail status bars do show a sandbox posture, *"sandbox **container**, egress **default-deny**"*, but always the same one. No source says what they show when the Docker probe falls back to `host` ([[Sandboxing Open Questions]] #35).
 
+> [!note] From a terminal
+> `pnpm lr-settings show` and `pnpm lr-settings set '<json>'` read and change the app settings from a terminal, under the Settings page's rules. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Settings Catalogue]]

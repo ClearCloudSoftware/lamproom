@@ -55,7 +55,7 @@ The branch and its worktree are removed. The build log, with every ruling and ev
 
 ## Before you use it
 
-A **Normal** project, which is the default for a new Software project, now runs every step in a Docker box. Until the steps below are done, its runs are refused, with a message that names what is missing.
+A **Normal** project, which is the default for a new Software project (on Windows a new project starts Trusted, because Windows has no sandbox yet), now runs every step in a Docker box. Until the steps below are done, its runs are refused, with a message that names what is missing.
 
 1. **Docker running.** Otherwise the run is refused with `Docker is not running`.
 2. **A current `lamproom-cli` image.** Build it from the repo root:
@@ -75,8 +75,6 @@ A **Normal** project, which is the default for a new Software project, now runs 
 
 A **Trusted** project needs none of this: its runs work on your machine with your `claude` login. Start them from the runs page or a terminal, so there is someone to answer the agents' questions. An **Untrusted** project needs a Linux host with gVisor (`runsc`); on a Mac it is always refused.
 
-The sample **Scratch** project is seeded as Trusted on a fresh install. An existing install keeps its Scratch project as it is.
-
 ## Fixed: the .git escape
 
 **A boxed agent could get Lamproom's own git calls on your machine to run its git config. That is fixed. Your own git, run in the same folders, is not covered: see [[#What it does not cover]].**
@@ -94,19 +92,21 @@ Lamproom's next git call **on your machine** (the dirty check, the Workspaces pa
 
 ### How it is fixed
 
-Every git call Lamproom makes in a project's repo goes through `hostGit` (`packages/adapters/src/workspace/host-git.ts`):
+Every git call Lamproom makes in a registered project's repo goes through `hostGit` (`packages/adapters/src/workspace/host-git.ts`):
 
 - **The repo is the project's.** Its top folder comes from the registered project, never from git run in the folder.
 - **The git dir is found without running git.** Walking up from the folder, the first `.git` must be the repo's own (`<repo>/.git`, read-only in a box) or a worktree's `.git` file pointing into `<repo>/.git/worktrees/<name>`, whose own `gitdir` file, written by git, points back to it. Anything else is refused: *"`<path>/.git` was not made by git for `<repo>`; a sandboxed step may have written it. Remove it and check the repo."*
-- **Git is told which.** It runs with `GIT_DIR` and `GIT_WORK_TREE` set, so it never discovers a `.git`, with `core.fsmonitor` off. `git status` and `git diff` get `--ignore-submodules=all` on the command line, which a `.gitmodules` the box wrote cannot override. The OpenSandbox `git archive` at run start goes through it too.
+- **Git is told which.** It runs with `GIT_DIR` and `GIT_WORK_TREE` set, so it never discovers a `.git`, with `core.fsmonitor` off. `git status` and `git diff` get `--ignore-submodules=all` on the command line, which a `.gitmodules` the box wrote cannot override. The OpenSandbox `git archive` at run start goes through it too. Lamproom's own git commands (landing, updating from base, adding a worktree, committing `.lamproom.yaml`) run no hooks (decided 2026-12-09).
 - **Other refusals.** A symlinked `<repo>/.git` (the link sits in the folder a box writes), a folder inside the git dir, and registering a repo inside another project's repo (its `.git` may be one a run made), or a folder whose `.git` names a work tree that does not hold it or a git dir other than `<top>/.git`.
 - **No failing commit.** A squash land whose changes cancel out stops before `git commit` (*"nothing to land: the task's changes cancel out"*): a commit with nothing staged prints a full status, which goes into submodules whatever the command line says.
+
+Registering a repo, and the clones for a new project (`gh repo clone`) and for a skills-library plugin, run git without `hostGit`, and need none of it. Registering runs `git rev-parse --show-toplevel --absolute-git-dir` in the folder you name (`repoRoot`, `packages/cli/src/projects.ts`), which starts no hook and reads no index, so no `core.fsmonitor` runs; the checks under *Other refusals* follow it. A clone makes a new git dir and brings no hooks or config from the remote (a `post-checkout` hook you set up globally still runs), and never recurses into submodules unless asked (`submodule.recurse` doesn't apply to `clone`). Off Windows, all three find git, and what git starts, in `PATH`'s absolute entries only.
 
 A run whose folder holds a planted `.git` is refused before anything runs, `--allow-dirty` or not. A workspace whose `.git` was rewritten shows as broken on the Workspaces page, with `git -C <repo> worktree repair <path>` as the fix. The run page shows the refusal instead of a diff.
 
 A `-c` blocklist was not enough: a git dir the box controls controls all of git's config.
 
-**What it costs.** A repo whose `<repo>/.git` is a file or a link (a separate git dir, or a worktree registered as a project) is refused. So is a run in a nested repo below a project's root, and registering one as its own project. Branch diffs on the Workspaces page no longer show submodule pointer changes.
+**What it costs.** A repo whose `<repo>/.git` is a file or a link (a separate git dir, or a worktree registered as a project) is refused. So is a run in a nested repo below a project's root, and registering one as its own project. Branch diffs on the Workspaces page no longer show submodule pointer changes. A repo's own hooks (pre-commit formatting, commit-msg checks) do not run when Lamproom lands a task or saves `.lamproom.yaml`; the flow's own checks have run by then.
 
 ### What it does not cover
 
@@ -177,7 +177,7 @@ The isolation is pinned in `flow.json`.
 
 These apply when the run works on your machine.
 
-- **What asks.** File edits and shell commands ask. On Claude these are `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash` and `Monitor`; on OpenCode, the `edit` and `bash` permissions. Anything else passes without asking.
+- **What asks.** File edits and shell commands ask. On Claude these are `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash` and `Monitor`; on OpenCode, the `edit` and `bash` permissions. Anything else passes without asking, a plugin's tool included: when a flow's `permissions.allow` names a plugin's tool, the flow's author said yes on purpose, and that tool runs without asking even if it writes files (decided 2026-12-09).
 - **What never asks.** Writes to the run's own output folder never ask, and neither do shell steps (the flow's or the project's check command).
 - **The question.** It reaches the terminal or the runs page like an agent's question, and the step's timeout clock stops while it waits. The prompt is `Edit <path>?` or `Run <command>?`, with three answers:
   - **Allow**
@@ -192,6 +192,7 @@ These apply when the run works on your machine.
   - `git` or a package manager followed by a flag;
   - git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool`; a rule saved earlier for one matches nothing.
 - **Saved rules.** A rule covers its prefix with plain words after it; a command with an option, or a word holding a quote, brace, glob or `~`, is asked each time. They live on the project record in `data/projects.json`, never in the repo. They are read fresh at every question and listed on the project's Sandbox settings page under **Allowed from now on**, each with a remove button.
+- **"Allow from now on" for every file edit, next to a saved command, is a back door, by decision (2026-12-09).** With both, an agent can edit `package.json`, a `Makefile` or `.husky/`, then run the saved command, so it can run anything the project's scripts run. Lamproom does not ask first for those files: Trusted means trusted. Only grant "every file edit" to a project you would let the agent run commands in anyway. A project's check command has the same reach with the edit rule alone, because shell steps never ask.
 - **When asking fails, the call is denied.** This covers a stopped step, an unreadable `projects.json`, and no one able to answer. The run log shows `-- <step>: denied <what>: no one could be asked`.
 - **An approval never grants more than the flow's own tool policy.** On Claude, a command the policy refuses may still be asked, then refused anyway.
 
@@ -237,7 +238,7 @@ These are the decisions taken while building, in the order they were made. They 
 | 18 | Writes to the run's own output folder don't ask | They are Lamproom's files; asking nudged you toward "every file edit" | None |
 | 19 | A Trusted run with agent steps and no one to answer is refused; a failed question logs "no one could be asked" | Otherwise every edit was denied silently while the run spent budget | Trusted runs in CI need `--page` |
 | 20 | A Resume refused from the page shows lr-run-flow's reason | It returned ok and nothing happened | None |
-| 21 | The sample Scratch project is seeded as Trusted, for new installs only | Lamproom writes that repo itself, and a fresh install's first run would need Docker, the image and a token | A fresh install's sample runs ask before edits instead of running boxed |
+| 21 | Removed 2026-12-09: Lamproom no longer makes a Scratch project | Q9: Alex removed the Scratch project | None |
 | 22 | Small fixes before merge: `git` or a package manager followed by a flag saves no rule; the package-manager check ignores case; the flow designer no longer says "the flow has no sandbox" | A bare `git` or `npm` rule allowed `git -c core.fsmonitor=…` or `npm install` | None |
 | 23 | A test-only hook `RunDeps.canAsk`; the no-one-to-answer refusal applies only to flows with agent steps; Ctrl+C at a question isn't logged as "no one could be asked" | Shell steps never ask, and Ctrl+C is your own choice | None |
 | 24 | The `.git` escape is fixed by never letting Lamproom's git use a git dir outside the repo's real one, found without running git, instead of a `-c` blocklist | A git dir the box controls controls all of git's config | A repo whose `<repo>/.git` is a file or a link is refused |

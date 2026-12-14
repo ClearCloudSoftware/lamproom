@@ -61,6 +61,9 @@ Guide: *"Removes the branch and the folder."* `07` `destroy` runs only `git work
 `destroy` takes `force`. Git refuses to remove a worktree with uncommitted or untracked files *(git behaviour)*. No source says whether Lamproom forces, warns, or refuses. → [[Cleaning Up A Workspace]]
 
 ### 14. Artifacts after cleanup
+
+**Decided 2026-12-09:** the run keeps a copy in its run folder when it ends. The question below is the earlier one.
+
 Artifacts live in the worktree; `artifacts.path` dangles afterwards. → [[Task Detail Open Questions]] #14, [[Task Storage On Disk]]
 
 ### 15. No record of cleanup
@@ -84,7 +87,7 @@ Workspaces are kept until you clean up, and no source caps or reports how many a
 *"committed alongside the code"* (drawio), *"committed on its own branch"* (mockup, guide), *"git tracks the files"* (PRD §6). Nobody says who runs `git commit`, or when. → [[Git Inside A Workspace]], [[Task Detail Tabs]], [[Task Detail Open Questions]] #21
 
 ### 21. How does the work get back?
-No merge or PR mechanism. The feature map appendix and flow-designer mockup imagine a *"Merge and integrate"* step. Hooks deny `git push` and checkout of the base branch, and the git remote is off the allowlist, so such a step would need to run on the host *(inferred)*. → [[Git Inside A Workspace]], [[Projects Open Questions]] #15
+Answered (2026-12-10): you do it from the Land page, on the host. **Land** merges the branch into your checkout, or **Pull request** pushes it to GitHub and opens a draft pull request (see [[Workspaces In The UI]]). It is not a flow step: the feature map appendix and flow-designer mockup imagined a *"Merge and integrate"* step, but hooks deny `git push` and checkout of the base branch, and the git remote is off the allowlist, so it runs on the host. → [[Git Inside A Workspace]], [[Projects Open Questions]] #15
 
 ## Runs and isolation
 

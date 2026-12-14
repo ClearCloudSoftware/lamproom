@@ -8,8 +8,8 @@
 
 import { z } from 'zod';
 import { startJiraIntake } from '../../jira/intake.ts';
-import { readJiraSettings } from '../../jira/_lib.ts';
-import { refused } from '../../flows/local.ts';
+import { readJiraSettings } from '../../../../packages/cli/src/jira-import.ts';
+import { dataDir, refused } from '../../flows/local.ts';
 
 const Query = z.object({ project: z.string().min(1), jql: z.string().optional() });
 
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     return Response.json({ error: 'missing ?project=<id>' }, { status: 400 });
   }
 
-  const jql = parsed.data.jql?.trim() || readJiraSettings().defaultJql || '';
+  const jql = parsed.data.jql?.trim() || readJiraSettings(dataDir()).defaultJql || '';
   const r = await startJiraIntake(parsed.data.project, jql);
   if (!r.ok) return Response.json({ error: r.error }, { status: r.status });
   return Response.json({ importId: r.importId, reused: r.reused });

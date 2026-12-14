@@ -68,6 +68,9 @@ The sample counts Build's egress-denied run as attempt 1 (`↺2`, *retries 1*). 
 
 ### 14. What does task detail show after cleanup?
 
+**Decided 2026-12-09:** the run keeps a copy of its artifacts in its run folder when it ends, and task detail reads that copy. The question below is the earlier one.
+
+
 Artifacts live inside the worktree. After cleanup, `artifacts.path` points at nothing, and plan vs built and the artifact viewer have no files. Keep a copy, read from the branch, or show *"cleaned up"*? Same as [[Workspaces Open Questions]] #14. See [[Task Storage On Disk]].
 
 ## Money

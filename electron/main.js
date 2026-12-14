@@ -1,12 +1,13 @@
 // Lamproom's desktop shell: starts the Next server with the system `node` and opens a window onto it.
 // The server keeps the system node so `flow-start`'s `spawn(process.execPath, …)` still runs lr-run-flow with it.
-import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, powerMonitor, session, shell } from 'electron';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fullPath } from './path.js';
+import { describeRuns, liveRuns } from './quit.js';
 
 // Before anything spawns: the server, and every run it starts, inherit this PATH.
 process.env.PATH = fullPath();
@@ -27,7 +28,10 @@ const listenOn = (port) =>
         s.close(() => resolve(got));
       });
   });
-const pickPort = async () => (await listenOn(Number(process.env.LAMPROOM_PORT ?? 3210))) ?? (await listenOn(0));
+const PORT = String(process.env.LAMPROOM_PORT ?? 5267);
+// `listen` throws on a value that is not a port, which would leave the app with no window and no word: checked before it starts.
+const badPort = !/^\d+$/.test(PORT) || Number(PORT) < 1 || Number(PORT) > 65535;
+const pickPort = async () => (await listenOn(Number(PORT))) ?? (await listenOn(0));
 
 const fail = (message) => {
   dialog.showErrorBox('Lamproom could not start', message);
@@ -69,17 +73,52 @@ const handOver = (to) => {
   } catch {} // not a URL: dropped
 };
 
+let mainWin; // the window `open` made; the dialog hangs off it
 function open(url) {
-  const win = new BrowserWindow({
+  const win = (mainWin = new BrowserWindow({
     width: 1440,
     height: 900,
     title: 'Lamproom',
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false }, // no preload script, so the sandbox costs nothing
-  });
+  }));
   win.once('ready-to-show', () => win.show());
+  win.on('session-end', () => (quitOk = true)); // Windows log-off or shut-down must never wait on the dialog
+  // Closing the main window is a quit like Cmd+Q: it asks first, and Cancel leaves the window as it was. Popups close freely.
+  win.on('close', (e) => {
+    if (quitOk) return;
+    e.preventDefault();
+    app.quit();
+  });
   win.loadURL(url);
 }
+
+// Quitting stops the runs the app started (`will-quit`, below), so with any of them going it asks first. Runs started
+// from a terminal or by another server don't watch this app and keep going: the dialog only counts them.
+let quitOk = false; // the person agreed, or none of the app's runs was going: let the quit through
+let asking = false; // a dialog is open: a second Cmd+Q does not stack another
+async function askBeforeQuit() {
+  const runs = await liveRuns(appUrl);
+  try {
+    const words = describeRuns(runs, process.pid); // undefined when no run would stop: nothing to ask
+    if (words) {
+      // A sheet needs a window that is on screen; a hidden or minimized parent could keep it from ever showing.
+      const win = mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !mainWin.isMinimized() ? mainWin : undefined;
+      const options = { type: 'warning', title: 'Lamproom', ...words, buttons: ['Stop them and quit', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
+      const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+      if (response !== 0) return;
+    }
+  } catch {} // a dialog that fails (its window went away), or a list that can't be described, must not leave Cmd+Q dead: quit, as when the list can't be read
+  quitOk = true;
+  app.quit();
+}
+app.on('before-quit', (e) => {
+  if (quitOk || !appUrl) return; // before the window opens there is nothing to ask about
+  e.preventDefault();
+  if (asking) return;
+  asking = true;
+  askBeforeQuit().finally(() => (asking = false));
+});
 
 // Guards every web contents, not just the first window. Links to other sites open in the default browser, never inside the app.
 app.on('web-contents-created', (_e, contents) => {
@@ -130,6 +169,8 @@ else {
   });
   app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+    powerMonitor.on('shutdown', () => (quitOk = true)); // a system shutdown must never wait on the dialog
+    if (badPort) return fail(`LAMPROOM_PORT is ${JSON.stringify(PORT)}, which is not a port. Set it to a whole number from 1 to 65535, or remove it to use Lamproom's usual port.`);
     const url = await serve(await pickPort());
     if (url && (await handKey(url))) {
       appUrl = url;

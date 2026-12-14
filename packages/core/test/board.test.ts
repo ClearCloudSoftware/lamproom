@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canMove, columnOf, STATUSES } from '../src/board.ts';
+import { canMove, canStart, columnOf, STATUSES, TASK_TYPES } from '../src/board.ts';
 
 test('STATUSES: the ten columns in board order, owners as the note says', () => {
   assert.deepEqual(STATUSES.map((s) => s.id), ['backlog', 'needs-triage', 'needs-info', 'needs-context', 'ready-for-agent', 'ready-for-human', 'in tasks', 'in progress', 'done', 'wontfix']);
@@ -20,10 +20,19 @@ test('canMove: free between your statuses; agents, runs and children own the res
   assert.equal(canMove('task', 'needs-info', 'backlog'), '');
   assert.equal(canMove('task', 'backlog', 'backlog'), 'same');
   assert.match(canMove('task', 'backlog', 'needs-info'), /^Agents set needs-info/);
-  assert.match(canMove('task', 'backlog', 'in progress'), /^Only a run/);
+  assert.equal(canMove('task', 'backlog', 'in progress'), 'Only a run puts a card in progress: press Start.');
   assert.match(canMove('task', 'in progress', 'done'), /^A run owns this card/);
   assert.match(canMove('story', 'in tasks', 'done'), /moves with its children/);
   assert.match(canMove('task', 'backlog', 'in tasks'), /^Only an epic or story/);
   assert.match(canMove('epic', 'backlog', 'ready-for-agent'), /^An epic runs no flow/);
   assert.equal(canMove('epic', 'backlog', 'wontfix'), '');
+});
+
+test('canStart: a task or bug in backlog, ready-for-agent or ready-for-human; no story or epic, nothing in another column', () => {
+  const startable = new Set(['backlog', 'ready-for-agent', 'ready-for-human']);
+  for (const type of TASK_TYPES) {
+    for (const { id } of STATUSES) {
+      assert.equal(canStart(type, id), (type === 'task' || type === 'bug') && startable.has(id), `${type} in ${id}`);
+    }
+  }
 });

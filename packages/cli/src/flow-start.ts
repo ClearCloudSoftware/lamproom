@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { expandHome } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 
-/** `overProjectBudget`: `--over-project-budget`, a start past an *ask me first* project's monthly cap. */
-export interface StartInput { flow: string; folder: string; task: string; budgetUsd?: number; allowDirty?: boolean; workspace?: string; overProjectBudget?: boolean }
+/** `from`: with `workspace`, another task's id; a new workspace starts at that task's branch. `overProjectBudget`: `--over-project-budget`, a start past an *ask me first* project's monthly cap. */
+export interface StartInput { flow: string; folder: string; task: string; budgetUsd?: number; allowDirty?: boolean; workspace?: string; from?: string; overProjectBudget?: boolean }
 /** `askOver`: lr-run-flow refused for the project's cap (exit 4) and takes `--over-project-budget`, so the page may offer it. */
 export type Refused = { ok: false; error: string; askOver?: true };
 export type Started = { ok: true; name: string } | Refused;
@@ -25,6 +25,15 @@ const FLOW_MAIN = resolve(dirname(fileURLToPath(import.meta.url)), 'flow-main.ts
 // A start's setup comes first: the OpenRouter catalogue fetch (15 s when stale), Docker probes and `git worktree add`.
 // lr-run-flow prints a line before each, so a start is given up only after this long with no new output.
 const WAIT_MS = 60_000;
+
+/**
+ * The one line that says why a start was refused: lr-run-flow's first line that is not one of its own `-- ` progress
+ * lines (`-- checking Docker` comes before the reason), else the first line. For a log that shows a refusal on one line.
+ */
+export const refusalLine = (error: string): string => {
+  const lines = error.split('\n').map((l) => l.trim());
+  return lines.find((l) => l && !l.startsWith('-- ')) ?? lines[0];
+};
 
 export async function startRun(runsDir: string, flowsDir: string, input: StartInput, dataDir?: string, waitMs = WAIT_MS): Promise<Started> {
   if (!FLOW_NAME.test(input.flow)) return { ok: false, error: `"${input.flow}": not a flow name` };
@@ -42,9 +51,10 @@ export async function startRun(runsDir: string, flowsDir: string, input: StartIn
   if (input.budgetUsd !== undefined) args.push('--budget-usd', String(input.budgetUsd));
   if (input.allowDirty) args.push('--allow-dirty');
   if (input.workspace) args.push('--workspace', input.workspace);
+  if (input.from !== undefined) args.push('--from', input.from);
   if (input.overProjectBudget) args.push(OVER);
   args.push(join(flowsDir, `${input.flow}.yaml`));
-  const r = await launch(args, dirname(runsDir), dataDir, log, /^-- run folder (.+)$/m, waitMs, true);
+  const r = await launch(args, dirname(runsDir), dataDir, log, /^-- run folder (.+)$/m, waitMs, true, FLOW_MAIN, runsDir);
   // a start always ends named, refused, or given up on (`said` then says so)
   return 'said' in r ? refusedWith(r) : { ok: true, name: r.ready![1].trim().split(/[\\/]/).at(-1)! };
 }
@@ -68,13 +78,13 @@ export async function resumeRun(runDir: string, dataDir: string | undefined, bud
  * wait's end reads the log once more and takes a run folder named by then as started; else it stops lr-run-flow, and
  * `said` says so. A folder named as it stops is a stopped run, still returned as `ready` so its name is kept.
  */
-export async function launch(args: string[], cwd: string, dataDir: string | undefined, log: string, ready: RegExp, waitMs = WAIT_MS, stopOnTimeout = false, script = FLOW_MAIN): Promise<{ ready?: RegExpExecArray } | { said: string; code: number | null }> {
+export async function launch(args: string[], cwd: string, dataDir: string | undefined, log: string, ready: RegExp, waitMs = WAIT_MS, stopOnTimeout = false, script = FLOW_MAIN, runsDir?: string): Promise<{ ready?: RegExpExecArray } | { said: string; code: number | null }> {
   const out = openSync(log, 'a');
   const from = fstatSync(out).size; // an appended log holds earlier attempts' lines
-  // lr-run-flow makes its run folder in LAMPROOM_RUNS_DIR, which it inherits, else in runs/ where it starts. flow-main
-  // takes INIT_CWD over its cwd, and pnpm's (from `pnpm dev`) would be inherited: it is set to match. Its data folder
-  // is the app's, given whole, as it does not start where the app does.
-  const env = { ...process.env, INIT_CWD: cwd, ...(dataDir && { LAMPROOM_DATA_DIR: dataDir }) };
+  // lr-run-flow makes its run folder in LAMPROOM_RUNS_DIR, else in Lamproom's own runs/, wherever it starts. A start is
+  // given the folder the page reads, and passes it whole, so the run lands there. flow-main takes INIT_CWD over its cwd,
+  // and pnpm's (from `pnpm dev`) would be inherited: it is set to match. Its data folder is the app's, given whole too.
+  const env = { ...process.env, INIT_CWD: cwd, ...(dataDir && { LAMPROOM_DATA_DIR: dataDir }), ...(runsDir && { LAMPROOM_RUNS_DIR: runsDir }) };
   const child = spawn(process.execPath, [script, ...args], { cwd, env, detached: true, windowsHide: true, stdio: ['ignore', out, out] });
   closeSync(out);
   child.unref();

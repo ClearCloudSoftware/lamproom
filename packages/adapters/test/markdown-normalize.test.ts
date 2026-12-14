@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseMarkdown } from '../src/ticket/markdown/normalize.ts';
+import { parseMarkdown, tickBox, tickBoxOrWhy, tickedKeys } from '../src/ticket/markdown/normalize.ts';
 
 const here = import.meta.dirname;
 
@@ -204,4 +204,52 @@ test('a block with an unknown type or token stays in the title, untyped', () => 
 test('a block with two types stays in the title', () => {
   const [a] = parseMarkdown('## A {#a .bug .task}\n', 'markdown');
   assert.equal(a!.title, 'A {#a .bug .task}');
+});
+
+const BOXES = ['## MVP', '', '- [ ] **Add a todo.** Type it.', '- [ ] **Delete a todo:** A button.', '- [x] **Edit a todo** — inline', '- **No box** — plain', '', '## Heading task', '', 'Text', ''].join('\r\n');
+
+test('tickBox ticks only that bullet\'s box and changes no other byte', () => {
+  const out = tickBox(BOXES, 'delete-a-todo', 'Delete a todo')!;
+  assert.equal(out, BOXES.replace('- [ ] **Delete', '- [x] **Delete'));
+  assert.equal(out.length, BOXES.length);
+  // the other unticked box is untouched, and the CRLFs stay
+  assert.ok(out.includes('- [ ] **Add a todo.**'));
+  assert.equal(out.split('\r\n').length, BOXES.split('\r\n').length);
+});
+
+test('tickBox finds a task by its title when the key is unknown, unless two tasks share the title', () => {
+  assert.equal(tickBox(BOXES, 'agent-made-key', 'Add a todo'), BOXES.replace('- [ ] **Add', '- [x] **Add'));
+  const twice = '## A\n\n- [ ] **Same** one\n- [ ] **Same** two\n';
+  assert.equal(tickBox(twice, 'nope', 'Same'), undefined);
+  assert.match((tickBoxOrWhy(twice, 'nope', 'Same') as { why: string }).why, /2 tasks/);
+  assert.equal(tickBox(twice, 'same-2', 'whatever'), twice.replace('- [ ] **Same** two', '- [x] **Same** two'));
+});
+
+test('tickBox returns undefined for a box already ticked, a task with no box, a heading-shape task and an unknown key', () => {
+  assert.equal(tickBox(BOXES, 'edit-a-todo', 'Edit a todo'), undefined);
+  assert.equal(tickBox(BOXES, 'no-box', 'No box'), undefined);
+  assert.equal(tickBox(BOXES, 'heading-task', 'Heading task'), undefined);
+  assert.equal(tickBox(BOXES, 'ghost', 'Ghost'), undefined);
+  assert.deepEqual(
+    ['the box is already ticked', 'the task has no box to tick', 'the task has no box to tick', 'no task with that key or title is in the file'],
+    [
+      (tickBoxOrWhy(BOXES, 'edit-a-todo', '') as { why: string }).why,
+      (tickBoxOrWhy(BOXES, 'no-box', '') as { why: string }).why,
+      (tickBoxOrWhy(BOXES, 'heading-task', '') as { why: string }).why,
+      (tickBoxOrWhy(BOXES, 'ghost', 'Ghost') as { why: string }).why,
+    ],
+  );
+});
+
+test('tickBox works on an explicit id, a BOM and non-ASCII text before the box', () => {
+  const content = '\uFEFF## Ünïcode\n\n- [ ] **Ship it {#ship-1}** — now\n';
+  assert.equal(tickBox(content, 'ship-1', 'Ship it'), content.replace('[ ]', '[x]'));
+});
+
+test('a ticked box imports as done; an unticked one carries no status', () => {
+  const [a, b, c] = parseMarkdown(BOXES, 'markdown');
+  assert.equal(a!.extras?.statusCategory, undefined);
+  assert.equal(b!.extras?.statusCategory, undefined);
+  assert.equal(c!.extras?.statusCategory, 'done');
+  assert.deepEqual([...tickedKeys(BOXES)], ['edit-a-todo']);
 });

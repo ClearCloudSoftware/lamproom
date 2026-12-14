@@ -66,6 +66,9 @@ POST   /api/import/backlog  { projectId, path | content }           -- OQ #25
 
 **Proposal:** errors return JSON, because backlog Story 1.3 logs a BUG for *"non‑JSON error bodies"*. The error shape is open app-wide: [[Settings And Plumbing Open Questions]] #18.
 
+> [!note] From a terminal
+> `pnpm lr-project` calls the same functions as these routes from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Projects Runtime]]

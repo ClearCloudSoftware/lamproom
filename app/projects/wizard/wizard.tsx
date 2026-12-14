@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { PROJECT_TYPES, type ProjectTypeId, resolveSettings } from '../../../packages/cli/src/settings.ts';
 import { projectSlug } from '../../../packages/cli/src/slug.ts';
 import { appSettingsQuery, type GhRepo, githubQuery, previewBacklog, projectsQuery, repoMarkdownFilesQuery } from '../api.ts';
-import { type Ctx, type Draft, draftFrom, note, problems, SETTING_PAGES } from '../settings-model.ts';
+import { type Ctx, type Draft, newProjectDraft, note, problems, SETTING_PAGES } from '../settings-model.ts';
 import { MARK, pageState, SettingPage } from '../settings-pages.tsx';
 import { Finish } from './finish.tsx';
 import { ConnectBox, RepoStep } from './repo-step.tsx';
@@ -47,9 +47,11 @@ export interface WizardState {
   dest: 'default' | 'custom';
   custom: string;
   makeDefault: boolean;
+  /** Analyse the repo once it is cloned; ticked unless the user skips it. */
+  analyse: boolean;
   job?: string;
 }
-const FRESH: WizardState = { step: 0, reached: 0, sub: 0, tasks: freshTaskDraft(), dest: 'default', custom: '', makeDefault: false };
+const FRESH: WizardState = { step: 0, reached: 0, sub: 0, tasks: freshTaskDraft(), dest: 'default', custom: '', makeDefault: false, analyse: true };
 // ponytail: the wizard's state outlives the dialog in this module, so a clone in flight is there when it reopens; a reload forgets it
 let kept: WizardState | undefined;
 
@@ -75,7 +77,7 @@ export function Wizard({ onClose }: { onClose: () => void }) {
     app.data && type
       ? { base: resolveSettings(app.data.app, type.id, {}), os: app.data.machine.os, typeName: type.name, flows: type.flows, repo: st.repo && { name: st.repo.name, branch: st.repo.defaultBranch } }
       : undefined;
-  const draft = st.draft ?? (ctx ? draftFrom(ctx.base, {}) : undefined);
+  const draft = st.draft ?? (ctx && type && app.data ? newProjectDraft(app.data.app, type.id, app.data.machine.os) : undefined); // a new project's own start on this OS (Windows: Trusted); ctx.base stays the inherited value
   const pr = draft && ctx ? problems(draft, ctx) : undefined;
   const slug = st.repo ? projectSlug(projects.data ?? [], st.repo.name, st.repo.owner) : '';
   const parent = st.dest === 'default' ? (app.data?.app.projectsFolder ?? app.data?.defaultFolder ?? '') : st.custom.trim().replace(/\/+$/, '');

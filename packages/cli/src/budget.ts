@@ -1,7 +1,8 @@
 /**
  * A project's monthly cap against what its runs spent (`Budget` in `settings.ts`). The month is the calendar month
- * in local time, as `'2026-11'`; a run's whole cost counts in the month it started. No Node imports: the pages use
- * this too; `projectSpendUsd` in `projects.ts` adds up the runs.
+ * in local time, as `'2026-11'`; a step run's cost counts in the month and on the local day it was spent (its record's
+ * `costAt`), and a record with none counts on its run's start day. No Node imports: the pages use this too;
+ * `projectSpendUsd` in `projects.ts` adds up the runs.
  */
 import type { Budget } from './settings.ts';
 
@@ -22,6 +23,18 @@ export const dayOf = (ms: number) => {
   if (Number.isNaN(ms)) return '';
   const d = new Date(ms);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+/** A run folder's name starts with its local start time, `2026-11-12T13-32-04`; NaN when it does not. */
+export const startOf = (run: string) => {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)-(\d\d)/.exec(run);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : NaN;
+};
+
+/** When a step run's cost was spent: its `costAt` when that is a string that parses to a time, else `start` (its run's start). Takes any shape: a box can write `state.json`. */
+export const costTime = (costAt: unknown, start: number): number => {
+  const t = typeof costAt === 'string' ? Date.parse(costAt) : NaN;
+  return Number.isFinite(t) ? t : start;
 };
 
 /** The last `days` local days, oldest first, ending on the day of `now`. Built by date, not by 24 h steps: a DST day has 23 or 25 hours. */

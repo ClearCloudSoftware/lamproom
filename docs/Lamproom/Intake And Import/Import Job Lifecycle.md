@@ -71,6 +71,24 @@ No source gives the rest of the payload. **Proposal:** `{ projectId, path, clean
 - Agent path fails → *"fall back to the parser on any failure and **report which path ran**"* (backlog 7.3).
 - The job itself fails → not specified. Whether the temp file is deleted before a retry, so the retry has nothing to read, is not stated ([[Intake And Import Open Questions]] #11).
 
+## One import at a time (built)
+
+This is how the code works today. The guard is per project and per source: a Jira import and a markdown import of one project can run together, whatever the sections above say about a job queue.
+
+- A project has at most one running import per source (`jira`, `markdown`). The guard is the `imports` table in `lamproom.db`, not the server's memory, so the app and a terminal command (two processes on one database file) see the same state.
+- Starting an import claims it (`claimImport`, one immediate SQLite transaction, so two starts cannot both see "nothing running"):
+  - A `running` row whose owner is alive is returned as it is, and nothing is inserted. The Jira route and the markdown route answer `{ importId, reused: true }`. The Jira route answers it before it refreshes the Jira token, so a failing refresh does not hide the running import.
+  - Every `running` row of that project and source whose owner is gone is marked `failed` with the error `its process is gone`. If no live row is left, a new `running` row is inserted with the starting process's pid in `imports.pid`. (Old databases can hold several `running` rows for one source; the claim cleans them all up.)
+- The owner is gone when any of these holds: the row has no pid (written before the `pid` column existed); `process.kill(pid, 0)` finds no such process (this works on Windows too); the row started more than one hour ago (`IMPORT_MAX_AGE_MS`), whatever its pid says. The claim, the app's start-up sweep and a waiting start all use this one test.
+- A start that reused a running import waits for that row to leave `running`. The Jira start (`startIntake`) then reports its counts and error; the markdown start (`startBacklogImport`) just finishes, and the caller reads the row. If the owner dies meanwhile, the waiting start fails the row with `its process is gone` (only if it is still `running`, so an owner that finished a moment ago keeps its `done`) and finishes; it does not wait for ever.
+- When the app server starts, it fails the `running` rows whose owner is gone (`failRunningImports`, with `Lamproom restarted during the import; import again`). A row whose owner is alive, such as a terminal import running when the app starts, is left alone.
+- A pid that another process took after a crash looks alive. Such a dead import holds its project's source for up to one hour, then counts as gone. Storing the process start time next to the pid would remove the wait; nothing does yet.
+- The app and the terminal must run on the same machine for the pid check to mean anything.
+- In the app, a second start that reused a running import is said where it was started: on Settings → Task source, that an import of this project was already running and yours was not started; in the wizard, as a `-- import not started: …` line in the clone's log.
+
+> [!note] From a terminal
+> `pnpm lr-import markdown` and `pnpm lr-import jira` start the same import from a terminal, under the same one-at-a-time rule. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Intake And Import Index]]

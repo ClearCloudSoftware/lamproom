@@ -27,7 +27,7 @@ module: Workspaces
 | **Workspace manager** | The drawio's name for the worker part that does *"git worktree add / remove per task"* | drawio *Harness* |
 | **`/work`** | The worktree's mount point inside a run container | drawio *Mounts* |
 | **`.git/info/exclude`** | The repo-local ignore file Lamproom appends `.vibe-worktrees/` to | backlog 2.1 |
-| **Scratch repo** | The *"auto‑`git init`ed"* repo the seed project points at, the first repo worktrees are cut from | PRD §14 M1, backlog 1.2 |
+| **Scratch repo** | The *"auto‑`git init`ed"* repo the seed project pointed at (removed 2026-12-09), the first repo worktrees are cut from | PRD §14 M1, backlog 1.2 |
 
 ## Actions
 

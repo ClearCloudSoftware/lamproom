@@ -266,6 +266,11 @@ export function installPreview(dataDir: string, flowsDir: string, id: string): R
   }
 }
 
+/** Deletes preview `id`'s fetched files now (a terminal that was told no), instead of leaving them for the hour's sweep. */
+export function discardPreview(dataDir: string, id: string): void {
+  if (/^[0-9a-f-]{36}$/.test(id)) rmSync(join(stagingDir(dataDir), id), { recursive: true, force: true });
+}
+
 /** Every installed plugin, by name. */
 export function listPlugins(dataDir: string, flowsDir: string): PluginView[] {
   return db(dataDir).select().from(P).orderBy(asc(P.name)).all().map((row) => viewOf(dataDir, flowsDir, row));

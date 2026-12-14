@@ -7,6 +7,9 @@ module: Intake And Import
 
 Moving a task from **Backlog** to **Todo**. It is the last step of intake and the first of execution. The drawio *Functional components* Intake card: *"Promote Backlog → Todo / the only drag that means anything"*.
 
+> [!warning] Promote and demote are not built
+> A person starts a task with **Start** on its sheet ([[Starting A Task#Start from a task's sheet]]). Start makes the task's worktree, so nothing is left for promote to do, and moving a card back to the backlog keeps its workspace, so demote has nothing to do either. What follows is the design from before, kept for reference.
+
 This note covers promote from the intake side. What happens after, including Start, is in [[Starting A Task]].
 
 ## What promote does

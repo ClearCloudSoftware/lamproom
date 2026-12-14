@@ -19,6 +19,7 @@ import { pendingStates, sweepStates } from '../../local.ts';
 
 const SCOPES = [
   'read:jira-work',
+  'write:jira-work',
   'read:jira-user',
   'read:jira:agent-interface',
   'search:jira:agent-interface',
@@ -33,7 +34,9 @@ export async function GET(request: Request) {
   const state = url.searchParams.get('state');
 
   if (state === null || code === null) {
-    return redirectWith(url.origin, 'missing');
+    // Atlassian's own refusal (invalid_scope, access_denied): the settings page names it. Only a short lowercase code goes through.
+    const refusal = /^[a-z_]{1,40}$/.exec(url.searchParams.get('error') ?? '')?.[0];
+    return code === null && refusal !== undefined ? redirectWith(url.origin, 'missing', refusal) : redirectWith(url.origin, 'missing');
   }
 
   const pending = pendingStates.get(state);
@@ -88,8 +91,9 @@ export async function GET(request: Request) {
   }
 }
 
-function redirectWith(origin: string, status: string): Response {
+function redirectWith(origin: string, status: string, refusal?: string): Response {
   const target = new URL(SETTINGS_URL, origin);
   target.searchParams.set('auth', status);
+  if (refusal !== undefined) target.searchParams.set('auth_error', refusal);
   return Response.redirect(target.toString(), 302);
 }

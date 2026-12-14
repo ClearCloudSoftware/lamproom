@@ -32,6 +32,9 @@ Every screen that shows a project or a repo, apart from the [[Projects List Page
 
 The monitor and task-detail mockups label work by repo and never by project; only the flow-designer guide says *"your project"*. See [[Projects Open Questions]] #1 and #2.
 
+> [!note] From a terminal
+> `pnpm lr-project set <project> …` changes a project's settings from a terminal: trust, budget, memory, draft mode, escalation, code maps, sandbox limits, network hosts and saved approvals. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Projects List Page]]

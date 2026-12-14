@@ -4,10 +4,12 @@
  * (core.fsmonitor, hooks, filters, diff.external…). So the git dir is found here without running git, only the
  * repo's own (mounted read-only in a box) or a worktree git made in it is accepted, and git is told which.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { absolutePath } from '../exec/host.ts';
 
 export type GitDirs = { gitDir: string; workTree: string } | { error: string; noRepo?: true };
 
@@ -46,7 +48,13 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   if (!kind.isDirectory()) return { error: `${top} is a file; Lamproom needs the repo's git dir at ${top}` };
   const common = top; // root is a real path and top no link, so this is the git dir's real path
   if (here === common || here.startsWith(common + sep)) return { error: `${cwd} is inside the repo's git dir` };
-  if (w === root) return { gitDir: common, workTree: root };
+  if (w === root) {
+    // A task worktree's own .git is a file in its top folder, which a box can delete: the walk then ends at the repo, whose
+    // git dir and work tree are the person's own. A folder under .lamproom/worktrees resolves to its worktree or is refused.
+    const worktrees = join(root, '.lamproom', 'worktrees');
+    if (here.startsWith(worktrees + sep)) return { error: `${cwd} is not a git worktree: it has no .git of its own (a sandboxed step may have deleted it), and Lamproom will not use ${root}'s instead; remove the folder and run the task again` };
+    return { gitDir: common, workTree: root };
+  }
   // A linked worktree's gitfile names its git dir in <common>/worktrees/, whose `gitdir` file, git's, names it back.
   try {
     const to = /^gitdir: (.+?)\s*$/.exec(readFileSync(join(w, '.git'), 'utf8'))?.[1];
@@ -61,28 +69,72 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   }
 }
 
+/** Where git looks for hooks: nowhere. `-c` outranks the repo's own `core.hooksPath`. */
+// ponytail: a folder never created, so no hook file is there; a same-user process could create it. Plain /dev/null on win32 would rely on how Git for Windows reads it.
+const NO_HOOKS = process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hooks') : '/dev/null';
+
 /**
- * `git <args>` in `cwd`, in the repo at `repoRoot`, with the git dir `repoGitDirs` found, never one git discovers;
- * `refused` without running git when there is none it may use. Submodules are left alone: a box can replace theirs.
- * The repo's own hooks still run, from its read-only git dir. `args` start with the subcommand; `buffer`: stdout as bytes.
- * `commit` with nothing staged prints a full status, which goes into submodules whatever the command line says (a
- * committed `.gitmodules` `ignore = none` wins, `--no-status` does not stop it): check something is staged first.
+ * The command `hostGit` and `hostGitAsync` both run, one copy so the two keep every protection: the pinned git dir and
+ * work tree, no hooks, no fsmonitor, the submodule options; or `refused` when there is no git dir Lamproom may use.
  */
-// ponytail: GIT_WORK_TREE is a path; a box swapping a folder for a link while git runs makes git read files elsewhere, never run config from there.
-export function hostGit(repoRoot: string, cwd: string, args: string[], opts?: { maxBuffer?: number }): SpawnSyncReturns<string> | { refused: string };
-export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; buffer: true }): SpawnSyncReturns<Buffer> | { refused: string };
-export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; buffer?: true } = {}): SpawnSyncReturns<string | Buffer> | { refused: string } {
+export function hostGitCommand(repoRoot: string, cwd: string, args: string[], env?: Record<string, string>): { argv: string[]; env: NodeJS.ProcessEnv } | { refused: string } {
   if (args[0]?.startsWith('-')) throw new Error(`hostGit: start with the subcommand, not ${args[0]}`); // so the submodule option lands after it
   const dirs = repoGitDirs(repoRoot, cwd);
   if ('error' in dirs) return { refused: dirs.error };
   // The config only sets a default, which a .gitmodules the box wrote overrides (`ignore = none`); the option does not.
   const [sub, ...rest] = args;
   const subArgs = sub === 'status' || sub === 'diff' ? [sub, '--ignore-submodules=all', ...rest] : args;
-  return spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', ...subArgs], {
+  return {
+    argv: ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'diff.ignoreSubmodules=all', '-c', 'status.submoduleSummary=false', '-c', 'submodule.recurse=false', '-c', 'push.recurseSubmodules=no', ...subArgs],
+    // The pinned dirs win over a caller's env. PATH keeps its absolute entries only, so neither git nor a program git starts
+    // by name is found where a box planted it in the folder.
+    // ponytail: F1 takes "resolve from PATH's absolute entries only", through the env: Node finds a bare `git` in the env's PATH,
+    // and the programs git itself starts (a filter a box's .gitattributes asks for, a credential helper, ssh, gpg) inherit it.
+    // An absolute git alone, or `-C <folder>`, would still let git find those in the folder, its cwd either way.
+    env: absolutePath({ ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }),
+  };
+}
+
+/**
+ * `git <args>` in `cwd`, in the repo at `repoRoot`, with the git dir `repoGitDirs` found, never one git discovers;
+ * `refused` without running git when there is none it may use. Submodules are left alone: a box can replace theirs.
+ * Hooks never run: `core.hooksPath` points at an empty path, because a repo that keeps its hooks in its work tree
+ * (husky's `.husky/_`) keeps them where a box can write (see Deferred Work, "Lamproom's own git calls run no hooks").
+ * `args` start with the subcommand; `buffer`: stdout as bytes; `env`: more variables for this call only (`GIT_INDEX_FILE`).
+ * `commit` with nothing staged prints a full status, which goes into submodules whatever the command line says (a
+ * committed `.gitmodules` `ignore = none` wins, `--no-status` does not stop it): check something is staged first.
+ */
+// ponytail: GIT_WORK_TREE is a path; a box swapping a folder for a link while git runs makes git read files elsewhere, never run config from there.
+export function hostGit(repoRoot: string, cwd: string, args: string[], opts?: { maxBuffer?: number; env?: Record<string, string> }): SpawnSyncReturns<string> | { refused: string };
+export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; env?: Record<string, string>; buffer: true }): SpawnSyncReturns<Buffer> | { refused: string };
+export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; env?: Record<string, string>; buffer?: true } = {}): SpawnSyncReturns<string | Buffer> | { refused: string } {
+  const c = hostGitCommand(repoRoot, cwd, args, opts.env);
+  if ('refused' in c) return c;
+  return spawnSync('git', c.argv, {
     cwd,
-    env: { ...process.env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree },
+    env: c.env,
     encoding: opts.buffer ? 'buffer' : 'utf8',
     windowsHide: true,
     ...(opts.maxBuffer && { maxBuffer: opts.maxBuffer }),
   });
+}
+
+/**
+ * `hostGit` without blocking the server, for a call that waits on the network (a push). `timeoutMs` ends the wait: `error`
+ * then says so. Only git is signalled: a transport it started (ssh, git-remote-http) can outlive the call, so the caller
+ * bounds those itself (ssh `ConnectTimeout`, `ServerAliveInterval`; `http.lowSpeedTime`). A non-zero exit is a `status`, not an `error`; `error` is only for git not running or not finishing.
+ */
+export function hostGitAsync(repoRoot: string, cwd: string, args: string[], opts: { timeoutMs: number; env?: Record<string, string>; maxBuffer?: number }): Promise<{ status: number | null; stdout: string; stderr: string; error?: Error } | { refused: string }> {
+  const c = hostGitCommand(repoRoot, cwd, args, opts.env);
+  if ('refused' in c) return Promise.resolve(c);
+  return new Promise((done) =>
+    execFile('git', c.argv, { cwd, env: c.env, encoding: 'utf8', timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
+      if (!e) return done({ status: 0, stdout, stderr });
+      if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${opts.timeoutMs / 1000} s`) });
+      if (typeof e.code === 'number') return done({ status: e.code, stdout, stderr });
+      if (e.signal) return done({ status: null, stdout, stderr }); // a death by a signal is a null status, as in spawnSync
+      done({ status: null, stdout, stderr, error: e });
+    }),
+  );
 }

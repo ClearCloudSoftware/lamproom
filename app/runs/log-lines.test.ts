@@ -37,6 +37,6 @@ test('the footer takes the result, else the last running totals', () => {
 });
 
 test('a Claude step is priced from its tokens until its result says; an unknown model is not', () => {
-  assert.equal(estimateUsd('sonnet', { input: 1_000_000, output: 100_000, cacheRead: 1_000_000 })?.toFixed(2), '4.80');
+  assert.equal(estimateUsd('sonnet', { input: 1_000_000, output: 100_000, cacheRead: 1_000_000 })?.toFixed(2), '3.10');
   assert.equal(estimateUsd('deepseek/deepseek-v4.1-flash', { input: 1, output: 1 }), undefined);
 });

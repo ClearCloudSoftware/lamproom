@@ -1,13 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { monthOf } from '../src/budget.ts';
-import { launch, resumeRun, startRun } from '../src/flow-start.ts';
+import { runStatus } from '../src/flow-logs.ts';
+import { launch, refusalLine, resumeRun, startRun } from '../src/flow-start.ts';
 import { alive } from '../src/lock.ts';
 import { registerProject } from './fixtures/flow.ts';
+
+// the stand-ins and the lr-run-flow these tests start read no machine git config
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+process.env.GIT_CONFIG_NOSYSTEM = '1';
 
 const project = () => {
   const base = mkdtempSync(join(tmpdir(), 'lr-start-'));
@@ -185,4 +190,24 @@ test('ask me first: a start lr-run-flow refuses for the cap says the page may as
   // a refusal for anything else does not ask
   const other = await startRun(p.runs, p.flows, { flow: 'quick', folder: join(p.base, 'nope'), task: 'do it' }, p.data);
   assert.equal((other as { askOver?: true }).askOver, undefined);
+});
+
+test("`from` is passed to lr-run-flow as --from: a new workspace starts at the other task's branch, and a missing branch is refused", { timeout: 60_000 }, async () => {
+  const p = project();
+  const gitIn = (...a: string[]) => execFileSync('git', a, { cwd: p.folder, encoding: 'utf8' }).trim();
+  const lost = await startRun(p.runs, p.flows, { flow: 'quick', folder: p.folder, task: 'do it', workspace: 'b', from: 'a' }, p.data);
+  assert.equal(lost.ok, false);
+  assert.match((lost as { error: string }).error, /--workspace: task a has no branch lr\/task-a to build on/);
+  gitIn('branch', 'lr/task-a');
+  const r = await startRun(p.runs, p.flows, { flow: 'quick', folder: p.folder, task: 'do it', workspace: 'b', from: 'a' }, p.data);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(gitIn('rev-parse', '--abbrev-ref', 'lr/task-b@{upstream}'), 'lr/task-a');
+  for (let i = 0; i < 200 && runStatus(p.runs, r.name) !== 'done'; i++) await new Promise((done) => setTimeout(done, 100)); // the run ends before its folders go
+  rmSync(p.base, { recursive: true, force: true });
+});
+
+test('a refusal is shown as the first line that says why, past lr-run-flow\'s own progress lines', () => {
+  assert.equal(refusalLine("-- checking Docker\nCLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. more\nsecond"), "CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. more");
+  assert.equal(refusalLine('the folder has uncommitted changes'), 'the folder has uncommitted changes');
+  assert.equal(refusalLine('-- checking Docker\n-- run folder x'), '-- checking Docker');
 });

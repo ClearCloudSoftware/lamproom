@@ -41,13 +41,17 @@ export function columnOf(type: TaskType, status: StatusId, childColumns: StatusI
   return 'in tasks';
 }
 
+/** Whether Start may run a card: a task or bug waiting in backlog, ready-for-agent or ready-for-human. */
+export const canStart = (type: TaskType, column: StatusId): boolean =>
+  (type === 'task' || type === 'bug') && (column === 'backlog' || column === 'ready-for-agent' || column === 'ready-for-human');
+
 /** Why a card can't move from `column` to `to`. Empty means it can; 'same' means there is no move. */
 export function canMove(type: TaskType, column: StatusId, to: StatusId): string {
   if (column === to) return 'same';
   if (column === 'in tasks') return "An epic or story moves with its children. It's done when the last of them is.";
   if (to === 'in tasks') return 'Only an epic or story with children goes in tasks, and it goes there by itself.';
   if (column === 'in progress') return 'A run owns this card. It moves on when the run does.';
-  if (to === 'in progress') return "Only a run puts a card in progress, and the board can't start runs yet.";
+  if (to === 'in progress') return "Only a run puts a card in progress: press Start.";
   if (type === 'epic' && to === 'ready-for-agent') return 'An epic runs no flow: open one of its stories and run that.';
   if (STATUSES.find((d) => d.id === to)?.owner === 'agent') return `Agents set ${to}. You can't move a card there.`;
   return '';

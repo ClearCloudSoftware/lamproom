@@ -3,16 +3,24 @@
  * the base branch, a task branch's commits and diffs, landing it, and removing it. Agents never run git here;
  * every command is one a person could type, and the pages show it.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
-import { hostGit, repoGitDirs, TASK_ID, worktreeWorkspace } from '@lamproom/adapters';
+import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { hostGit, hostGitAsync, repoGitDirs, TASK_ID, worktreeWorkspace } from '@lamproom/adapters';
+import { printableLine } from './ask/terminal.ts';
+import { tickBacklog, workspaceCards } from './backlog-tick.ts';
+import { readAppSettings } from './app-settings.ts';
+import { CUT, shown } from './page-shared.ts';
 import { expandHome } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import type { RunStatus } from './flow-logs.ts';
+import { ghPrCreate, ghPrFind, ghStatusAsync, slugOk } from './github.ts';
 import { findProject } from './isolation.ts';
+import { landMessage } from './land-message.ts';
 import { heldBy } from './lock.ts';
-import { owns } from './projects.ts';
+import { commitRepoFile, owns } from './projects.ts';
+import { resolveSettings } from './settings.ts';
 
+export { landMessage };
 export const ID_RULE = 'use letters, digits, - and _, starting with a letter or digit';
 
 type Git = { ok: boolean; code: number | null; out: string; err: string; refused?: true };
@@ -54,7 +62,7 @@ export function openRepo(input: string, dataDir: string): Repo | { error: string
 }
 
 const wtPath = (repo: Repo, id: string) => join(repo.root, '.lamproom', 'worktrees', `task-${id}`);
-const branchOf = (id: string) => `lr/task-${id}`;
+export const branchOf = (id: string) => `lr/task-${id}`;
 const hasBranch = (repo: Repo, branch: string) => git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).ok;
 
 /**
@@ -73,6 +81,11 @@ export interface WorkspaceRow {
   ahead: number;
   behind: number;
   uncommitted: string[];
+  /** The task branch this one builds on (its upstream, when that is `lr/task-*`), and whether that branch no longer exists. */
+  on?: string;
+  onGone?: true;
+  /** The branch's work is already in the base (a squash keeps the branch, so `ahead` stays above 0); set by `listWorkspaces` only when asked (`landed: true`), for a branch with commits. */
+  landed?: true;
   pid?: number;
   /** What is wrong with a broken one, and the command that fixes it. */
   problem?: string;
@@ -82,14 +95,16 @@ export interface WorkspaceRow {
 }
 
 /** Every task workspace in the repo: a folder under .lamproom/worktrees/, a branch lr/task-*, or both. */
-export function listWorkspaces(repo: Repo, runsDir: string): WorkspaceRow[] {
+export function listWorkspaces(repo: Repo, runsDir: string, opts: { landed?: boolean } = {}): WorkspaceRow[] {
   const dir = join(repo.root, '.lamproom', 'worktrees');
   const ids = new Set<string>();
   if (existsSync(dir)) for (const n of readdirSync(dir)) if (n.startsWith('task-')) ids.add(n.slice(5));
   for (const b of lines(git(repo.root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/lr/').out)) if (b.startsWith('lr/task-')) ids.add(b.slice(8));
   const runs = runFolders(runsDir);
   const registered = worktrees(repo);
-  return [...ids].filter((id) => TASK_ID.test(id)).sort().map((id) => inspect(repo, id, registered, runs));
+  const rows = [...ids].filter((id) => TASK_ID.test(id)).sort().map((id) => inspect(repo, id, registered, runs));
+  // `landed` costs several synchronous git calls a row, so only when asked (New run's "Builds on" skips what has landed), never on the Workspaces page's poll.
+  return opts.landed ? rows.map((row) => (row.ahead && landedIn(repo, row.branch) ? { ...row, landed: true as const } : row)) : rows;
 }
 
 /** One task's workspace, whether or not it exists yet; undefined state fields mean "no such workspace". */
@@ -130,15 +145,16 @@ function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: 
     const on = registered.get(realpathSync(path));
     if (on === undefined) {
       row.problem = `${path} exists but is not a git worktree`;
-      row.fix = `mv ${path} ${path}.old`;
+      row.fix = `mv ${shown(path)} ${shown(`${path}.old`)}`;
     } else if (on !== branch) {
       row.problem = `the worktree is on ${on || 'no branch'}, not ${branch}`;
-      row.fix = `git -C ${path} switch ${branch}`;
+      row.fix = `git -C ${shown(path)} switch ${branch}`;
     } else {
-      const st = gitIn(repo.root, path, 'status', '--porcelain');
+      // Untracked files are asked for by name, so a `status.showUntrackedFiles=no` in the person's config cannot hide them.
+      const st = gitIn(repo.root, path, 'status', '--porcelain', '--untracked-files=normal');
       if (st.refused) {
         row.problem = st.err;
-        row.fix = `git -C ${repo.root} worktree repair ${path}`;
+        row.fix = `git -C ${shown(repo.root)} worktree repair ${shown(path)}`;
       } else {
         row.uncommitted = lines(st.out).map((l) => l.slice(3));
         row.pid = heldBy(join(path, '.lamproom', 'lock'));
@@ -151,6 +167,12 @@ function inspect(repo: Repo, id: string, registered: Map<string, string>, runs: 
     row.behind = behind || 0;
     const [sha, subject, when] = git(repo.root, 'log', '-1', '--format=%h%x1f%s%x1f%cr', branch).out.trim().split('\x1f');
     if (sha) row.lastCommit = { sha, subject, when };
+    // The upstream's full name: a tag called like the parent makes git shorten its branch to heads/lr/task-<id>.
+    const [up, track] = git(repo.root, 'for-each-ref', '--format=%(upstream)%00%(upstream:track)', `refs/heads/${branch}`).out.trim().split('\0');
+    if (up?.startsWith('refs/heads/lr/task-')) {
+      row.on = up.slice('refs/heads/'.length);
+      if (track === '[gone]') row.onGone = true; // git keeps naming a deleted upstream
+    }
   }
   const last = runs.find((r) => owns({ repoPath: path }, r.folder));
   if (last) row.lastRun = { name: last.name, flow: last.flow, status: last.status };
@@ -257,25 +279,57 @@ export function diffOf(input: string, id: string, dataDir: string, commit?: stri
   return stat.map(([a, d, path], k) => {
     const patch = patches[k] ?? '';
     const at = patch.indexOf('\n@@');
-    // ponytail: a huge file's patch is cut at 3000 lines; the page says so and names the command for the rest
-    const body = at < 0 ? '' : patch.slice(at + 1).split('\n').slice(0, 3000).join('\n');
+    // ponytail: a huge file's patch is cut at CUT lines; the page says so and names the command for the rest
+    const body = at < 0 ? '' : patch.slice(at + 1).split('\n').slice(0, CUT).join('\n');
     return { path: path.replace(/^.*\{(.*) => (.*)\}(.*)$/, (_m, _o, n, rest) => n + rest), a: Number(a) || 0, d: Number(d) || 0, binary: a === '-', patch: body };
   });
 }
 
-/** What must hold before landing; each says how to make it hold. */
-export function preflight(repo: Repo, row: WorkspaceRow): Array<{ ok: boolean; text: string }> {
-  const changed = lines(git(repo.root, 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).lamproom').out).length;
+/**
+ * Whether `branch`'s work is in the base: a land Lamproom made (recorded in git config with the branch's tip then;
+ * trusted while the base still has that land and the branch is still at that tip, so a branch that moved on after
+ * landing must land again), or else a merge of the two that leaves the base's tree as it is, which also sees a land made elsewhere
+ * (a pull request merged on GitHub and pulled). The merge check alone says "not landed" once the base edits the same lines.
+ */
+function landedIn(repo: Repo, branch: string): boolean {
+  const [sha, tip] = git(repo.root, 'config', '--get', `branch.${branch}.lamproomLanded`).out.trim().split(' ');
+  const hex = /^[0-9a-f]{40,64}$/;
+  if (hex.test(sha) && hex.test(tip) && tip === git(repo.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).out.trim() && git(repo.root, 'merge-base', '--is-ancestor', sha, repo.base).ok) return true;
+  return addsNothing(repo, git(repo.root, 'merge-tree', '--write-tree', repo.base, `refs/heads/${branch}`));
+}
+
+/** Whether a `merge-tree --write-tree` of the base and a branch left the base's tree as it is: the branch adds nothing to it. */
+const addsNothing = (repo: Repo, merged: Git) => merged.ok && merged.out.split('\n')[0].trim() === git(repo.root, 'rev-parse', `${repo.base}^{tree}`).out.trim();
+
+/** A stacked task's parent: `open` (there, not landed), `landed`, or `gone` (its branch was deleted); undefined for a task that builds on nothing. */
+function stackOf(repo: Repo, row: WorkspaceRow): 'open' | 'landed' | 'gone' | undefined {
+  return !row.on ? undefined : row.onGone ? 'gone' : landedIn(repo, row.on) ? 'landed' : 'open';
+}
+
+/** What must hold before landing; each says how to make it hold. `checkout: false` leaves out the repo's own checkout, which a pull request does not touch. */
+export function preflight(repo: Repo, row: WorkspaceRow, checkout = true): Array<{ ok: boolean; text: string }> {
+  const stack = stackOf(repo, row);
+  const stale = stack && { gone: `${row.on} is gone; update this branch first`, landed: `${row.on} landed; update this branch first`, open: `builds on ${row.on}, which hasn't landed; land it first` }[stack];
+  const changed = checkout ? lines(git(repo.root, 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).lamproom').out).length : 0;
   return [
-    { ok: changed === 0, text: changed ? `${repo.root} has ${changed} uncommitted change(s) on ${repo.base}; commit or stash them first` : `${repo.root} is on ${repo.base}, nothing uncommitted` },
+    ...(checkout ? [{ ok: changed === 0, text: changed ? `${repo.root} has ${changed} uncommitted change(s) on ${repo.base}; commit or stash them first` : `${repo.root} is on ${repo.base}, nothing uncommitted` }] : []),
+    { ok: row.state !== 'broken', text: row.state === 'broken' ? `${row.problem}; fix it with: ${row.fix}` : 'the workspace is a healthy worktree' },
     { ok: row.state !== 'running', text: row.state === 'running' ? 'a run is working in the workspace; let it finish first' : 'no lr-run-flow holds the workspace' },
     { ok: row.state !== 'dirty', text: row.state === 'dirty' ? `${row.uncommitted.length} uncommitted file(s) in the workspace would not land; commit them in the workspace first` : 'nothing uncommitted in the workspace' },
     { ok: row.ahead > 0, text: row.ahead ? `${row.ahead} commit(s) to land` : `nothing to land: ${row.branch} has no commits ${repo.base} lacks` },
+    // A stacked task lands after its parent, and after an Update that moves it onto the base (which clears `on`). A pull request has no wait for an unlanded parent (it can target the parent's branch), but a stale child would carry the parent's landed commits again.
+    ...(stale && (checkout || stack !== 'open') ? [{ ok: false, text: stale }] : []),
   ];
 }
 
 export type Strategy = 'merge' | 'squash' | 'ff';
 type Act = { ok: true; head?: string; note?: string } | { ok: false; error: string; conflicts?: string[] };
+
+/** What land refuses for the strategy itself, before it merges; `message` undefined: the caller makes one. */
+const strategyRefusal = (row: WorkspaceRow, strategy: Strategy, message?: string) =>
+  strategy !== 'ff' && message !== undefined && !message.trim() ? 'the commit message is empty'
+  : strategy === 'ff' && row.state === 'branch-only' ? 'rebase needs the workspace folder; run the task again to bring it back, or pick another strategy'
+  : undefined;
 
 function ready(input: string, id: string, runsDir: string, dataDir: string): { repo: Repo; row: WorkspaceRow } | { error: string } {
   const repo = openRepo(input, dataDir);
@@ -286,12 +340,15 @@ function ready(input: string, id: string, runsDir: string, dataDir: string): { r
   return { repo, row };
 }
 
-/** Merges in memory, touching no checkout: whether landing would conflict, and where. */
-export function dryRun(input: string, id: string, runsDir: string, dataDir: string): (Act & { checks?: ReturnType<typeof preflight> }) {
+/** Merges in memory, touching no checkout: whether landing would conflict, and where. `as`: the strategy's own refusals are checks too. */
+export function dryRun(input: string, id: string, runsDir: string, dataDir: string, as?: { strategy: Strategy; message?: string }): (Act & { checks?: ReturnType<typeof preflight> }) {
   const r = ready(input, id, runsDir, dataDir);
   if ('error' in r) return { ok: false, error: r.error };
   const checks = preflight(r.repo, r.row);
   const m = git(r.repo.root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', r.repo.base, r.row.branch);
+  // Land finds a squash that cancels out after `merge --squash`; here the merged tree is the base's own. A branch with nothing to land already failed its check.
+  const no = as && (strategyRefusal(r.row, as.strategy, as.message) ?? (as.strategy === 'squash' && r.row.ahead > 0 && addsNothing(r.repo, m) ? "nothing to land: the task's changes cancel out" : undefined));
+  if (no) checks.push({ ok: false, text: no });
   if (m.code === 0) return { ok: true, checks };
   if (m.code === 1) return { ok: false, error: 'landing would conflict', conflicts: lines(m.out).slice(1), checks };
   return { ok: false, error: `git merge-tree: ${m.err}`, checks };
@@ -304,7 +361,8 @@ export function land(input: string, id: string, strategy: Strategy, message: str
   const { repo, row } = r;
   const failed = preflight(repo, row).filter((c) => !c.ok);
   if (failed.length) return { ok: false, error: failed.map((c) => c.text).join('; ') };
-  if (strategy !== 'ff' && !message.trim()) return { ok: false, error: 'the commit message is empty' };
+  const no = strategyRefusal(row, strategy, message);
+  if (no) return { ok: false, error: no };
   const conflicts = (cwd: string) => lines(gitIn(repo.root, cwd, 'diff', '--name-only', '--diff-filter=U').out);
   if (strategy === 'merge') {
     const m = git(repo.root, 'merge', '--no-ff', '-m', message, row.branch);
@@ -331,26 +389,57 @@ export function land(input: string, id: string, strategy: Strategy, message: str
       return { ok: false, error: `git commit: ${c.err || c.out.trim()}` };
     }
   } else {
-    if (row.state === 'branch-only') return { ok: false, error: 'rebase needs the workspace folder; run the task again to bring it back, or pick another strategy' };
     const u = rebase(repo, row);
     if (!u.ok) return u;
     const f = git(repo.root, 'merge', '--ff-only', row.branch);
     if (!f.ok) return { ok: false, error: `git merge --ff-only: ${f.err}` };
   }
+  // The land is recorded, which the merge check cannot see once the base edits the same lines; a stack left on the branch is cleared, so clean-up's `-d` checks against the base.
+  // A record git refuses (a locked config) doesn't undo the land: the note says so, and `landedIn` falls back to its merge check.
+  const recorded = git(repo.root, 'config', `branch.${row.branch}.lamproomLanded`, `${git(repo.root, 'rev-parse', 'HEAD').out.trim()} ${git(repo.root, 'rev-parse', `refs/heads/${row.branch}`).out.trim()}`);
+  if (git(repo.root, 'config', '--get', `branch.${row.branch}.merge`).ok) git(repo.root, 'branch', '--unset-upstream', row.branch);
   const head = git(repo.root, 'rev-parse', '--short', 'HEAD').out.trim();
-  return { ok: true, head, ...(strategy === 'squash' && { note: `git cannot tell a squashed branch was merged, so clean up keeps ${row.branch}` }) };
+  const notes = [
+    ...(strategy === 'squash' ? [`git cannot tell a squashed branch was merged, so clean up keeps ${row.branch}`] : []),
+    ...(recorded.ok ? [] : [`warning: the land was not recorded (git config: ${printableLine(recorded.err || `exit ${recorded.code}`)}), so Lamproom falls back to git merge-tree to tell that ${row.branch} landed, which misses it once ${repo.base} changes the same lines`]),
+  ];
+  return { ok: true, head, ...(notes.length > 0 && { note: notes.join('; ') }) };
 }
 
-function rebase(repo: Repo, row: WorkspaceRow): Act {
-  const b = gitIn(repo.root, row.path, 'rebase', repo.base);
+/** `git rebase <args>` in the workspace (the base by default); a conflict is undone in full and named, `onto` being where it was replaying. */
+function rebase(repo: Repo, row: WorkspaceRow, args: string[] = [repo.base], onto = repo.base): Act {
+  const b = gitIn(repo.root, row.path, 'rebase', ...args);
   if (b.ok) return { ok: true };
   if (b.refused) return { ok: false, error: b.err };
   const c = lines(gitIn(repo.root, row.path, 'diff', '--name-only', '--diff-filter=U').out);
   gitIn(repo.root, row.path, 'rebase', '--abort');
-  return { ok: false, error: `the branch does not replay cleanly on ${repo.base}; nothing was changed`, conflicts: c };
+  return { ok: false, error: `the branch does not replay cleanly on ${onto}; nothing was changed`, conflicts: c };
 }
 
-/** Replays the task branch on the base's tip, in the workspace; a conflict is undone in full and named. */
+/**
+ * The commit above which the task's own commits start, when its parent `row.on` may have been rewritten since the
+ * task was cut from it: git's fork point (the parent's old tips in its reflog), else the parent's tip when that is
+ * already in the task (not rewritten). Otherwise there is nothing to go on, and guessing would replay the parent's
+ * old commits as the task's own, so the person is told the command to run by hand.
+ */
+function ownStart(repo: Repo, row: WorkspaceRow, target: string): { sha: string } | { error: string } {
+  const at = (...args: string[]) => gitIn(repo.root, row.path, ...args);
+  const on = `refs/heads/${row.on}`; // a tag with the parent's name would win over the bare one
+  const fork = at('merge-base', '--fork-point', on, 'HEAD');
+  if (fork.ok) return { sha: fork.out.trim() };
+  if (at('merge-base', '--is-ancestor', on, 'HEAD').ok) return { sha: at('merge-base', on, 'HEAD').out.trim() };
+  const p = shown(row.path);
+  // Onto the base, the task also leaves its landed parent's stack by hand: Update would refuse the same way before it got there.
+  const off = target === repo.base ? ` && git -C ${p} branch --unset-upstream ${row.branch}` : '';
+  return { error: `${row.on} was rewritten after ${row.branch} was cut from it, and git no longer remembers its old commits, so Lamproom can't tell which commits are this task's own; nothing was changed. Find the newest of ${row.on}'s old commits in the log (git -C ${p} log --oneline), then run: git -C ${p} rebase --onto ${target} <that commit>${off}` };
+}
+
+/**
+ * Replays the task branch on the base's tip, in the workspace; a conflict is undone in full and named. A stacked
+ * task (`on`) follows its stack: onto the parent while it has not landed (and still on it, its upstream); once it
+ * has landed, onto the base with only the task's own commits, and off the stack; with the parent's branch gone,
+ * onto the base with everything the branch has, and off the stack.
+ */
 export function updateFromBase(input: string, id: string, runsDir: string, dataDir: string): Act {
   const r = ready(input, id, runsDir, dataDir);
   if ('error' in r) return { ok: false, error: r.error };
@@ -358,24 +447,288 @@ export function updateFromBase(input: string, id: string, runsDir: string, dataD
   if (row.state === 'running' || row.state === 'dirty' || row.state === 'broken' || row.state === 'branch-only') {
     return { ok: false, error: `the workspace is ${row.state === 'dirty' ? 'holding uncommitted work' : row.state}; it can be updated only when it is idle and clean` };
   }
-  const u = rebase(repo, row);
-  return u.ok ? { ok: true, head: gitIn(repo.root, row.path, 'rev-parse', '--short', 'HEAD').out.trim() } : u;
+  const parent = stackOf(repo, row);
+  let u: Act;
+  if (parent === 'open' || parent === 'landed') {
+    // Where the task's own commits start above its parent. Not a bare `git rebase`: whether that follows a rewritten parent depends on the person's `rebase.forkPoint`.
+    const target = parent === 'open' ? row.on! : repo.base;
+    const from = ownStart(repo, row, target);
+    u = 'error' in from ? { ok: false, error: from.error } : rebase(repo, row, ['--onto', parent === 'open' ? `refs/heads/${row.on}` : repo.base, from.sha], target);
+  } else u = rebase(repo, row);
+  if (!u.ok) return u;
+  if (parent === 'landed' || parent === 'gone') {
+    const off = gitIn(repo.root, row.path, 'branch', '--unset-upstream', row.branch);
+    if (!off.ok) return { ok: false, error: `${row.branch} was replayed onto ${repo.base}, but git branch --unset-upstream failed: ${off.err}; run it yourself (git -C ${shown(row.path)} branch --unset-upstream ${row.branch}), then Update again` };
+  }
+  return { ok: true, head: gitIn(repo.root, row.path, 'rev-parse', '--short', 'HEAD').out.trim() };
+}
+
+/** An error from git or gh, or a name in one, for a page or a log: no userinfo in a URL (a token can sit there), printable, one line. */
+const scrub = (text: string) => printableLine(text.replace(/(\w+:\/\/)[^\s/]*@/g, '$1'));
+/** The end of what a command printed: where it says why it stopped. */
+const tail = (text: string) => scrub(text.trim().split('\n').filter(Boolean).slice(-6).join('\n'));
+
+/**
+ * `owner/repo` of a github.com remote, over https or ssh (`git@github.com:o/r`, `ssh://git@github.com[:22]/o/r`,
+ * `git+ssh://…`); undefined for any other host however it is spelled (`github.com.evil.example`, `evil.example/github.com/o/r`).
+ */
+export function githubSlug(url: string): string | undefined {
+  let path = /^[\w.-]+@github\.com:([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(url)?.[1]; // git@github.com:o/r.git
+  if (path === undefined) {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      return undefined;
+    }
+    const ssh = u.protocol === 'ssh:' || u.protocol === 'git+ssh:' || u.protocol === 'ssh+git:';
+    if ((u.protocol !== 'https:' && !ssh) || u.hostname.toLowerCase() !== 'github.com' || (u.port && !(ssh && u.port === '22'))) return undefined;
+    path = u.pathname.replace(/^\/+/, '').replace(/\/$/, '').replace(/\.git$/, '');
+  }
+  return slugOk(path) ? path : undefined;
 }
 
 /**
- * Removes a task's worktree, and its branch when that is merged. Refuses while a run holds it, and uncommitted
- * work unless `force`. `lockSub`: where the run's folder sits in the repo, for the lock of a run in a subfolder.
+ * The ssh command a push uses: the person's own (`GIT_SSH_COMMAND`, else the repo's `core.sshCommand`) or `ssh`, with
+ * options that stop it asking for a password and bound a connection that goes quiet (the push's own limit only ends
+ * git, not the ssh it started). Appended after theirs, so an option they set wins. undefined, leaving the setting as it
+ * is, for `GIT_SSH` (a program whose options cannot be added to) and for an ssh that is not OpenSSH (plink takes no `-o`).
  */
-// ponytail: only the lock of a run in `lockSub` is seen, and a run starting after this check still loses its folder.
-export async function removeWorkspace(root: string, lockSub: string, id: string, force: boolean): Promise<{ ok: true; branchKept?: string } | { ok: false; error: string; code: 1 | 2 }> {
-  if (!TASK_ID.test(id)) return { ok: false, code: 2, error: `task id ${JSON.stringify(id)}: ${ID_RULE}` };
+function sshCommand(root: string): string | undefined {
+  let own = process.env.GIT_SSH_COMMAND ?? '';
+  if (!own) {
+    const c = hostGit(root, root, ['config', '--get', 'core.sshCommand']);
+    own = 'refused' in c || c.status !== 0 ? '' : c.stdout.trim();
+  }
+  if (!own) return process.env.GIT_SSH ? undefined : `ssh ${SSH_OPTIONS}`;
+  const program = /^(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(own);
+  const name = (program?.[1] ?? program?.[2] ?? program?.[3] ?? '').split(/[\\/]/).pop()?.toLowerCase();
+  return name === 'ssh' || name === 'ssh.exe' ? `${own} ${SSH_OPTIONS}` : undefined;
+}
+const SSH_OPTIONS = '-o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15';
+
+/** `base`: the branch a new pull request was opened into (not given for one already open, which keeps the base it has). `githubFiles`: with the refusal for a branch that changes `.github/`, those files (cleaned, at most 20), so a page can ask for the person's say-so. */
+type Opened = { ok: true; url: string; updated: boolean; base?: string; notes?: string[] } | { ok: false; error: string; githubFiles?: string[] };
+
+/**
+ * Pushes the task branch to the repo's GitHub origin and opens a pull request for it with gh, on the person's own git
+ * and gh logins: draft unless `draft` is false. An open pull request from the branch is returned with `updated`, after
+ * the push brought it up to date. Refused for an Untrusted project, and for a branch that changes files under `.github/`
+ * (GitHub runs workflows from the pushed branch, with the repo's secrets) unless `allowGithubChanges`. The step commits
+ * on the branch are unsigned. Never throws; every error is clean text with no URL userinfo.
+ */
+export async function openPullRequest(input: string, id: string, opts: { title: string; body: string; draft?: boolean; allowGithubChanges?: boolean }, runsDir: string, dataDir: string, gh = 'gh'): Promise<Opened> {
+  try {
+    return await openPr(input, id, opts, runsDir, dataDir, gh);
+  } catch (e) {
+    return { ok: false, error: scrub((e as Error).message) };
+  }
+}
+
+async function openPr(input: string, id: string, opts: { title: string; body: string; draft?: boolean; allowGithubChanges?: boolean }, runsDir: string, dataDir: string, gh: string): Promise<Opened> {
+  const fail = (error: string) => ({ ok: false as const, error: scrub(error) });
+  const r = ready(input, id, runsDir, dataDir);
+  if ('error' in r) return fail(r.error);
+  const { repo, row } = r;
+  const project = findProject(dataDir, repo.root);
+  if (!project) return fail(`${repo.root} is not in a Lamproom project`);
+  if (resolveSettings(readAppSettings(dataDir), project.type, project.overrides).trust.value === 'untrusted') return fail("pull requests aren't offered for Untrusted projects yet");
+  const failed = preflight(repo, row, false).filter((c) => !c.ok);
+  if (failed.length) return fail(failed.map((c) => c.text).join('; '));
+  const title = printableLine(opts.title).trim();
+  if (!title) return fail('the pull request title is empty');
+
+  const origin = git(repo.root, 'config', '--get', 'remote.origin.url').out.trim();
+  const slug = project.source.kind === 'github' ? project.source.repo : githubSlug(origin);
+  if (!slug) return fail('Open PR needs a GitHub origin');
+  if (!slugOk(slug)) return fail(`${slug} is not a GitHub repository name`); // before anything is pushed
+  // The branch must not go to one repo while the pull request opens on another: not by origin's url, and not by a
+  // pushurl or a pushInsteadOf, which send the push elsewhere. A non-GitHub address (a mirror) is left alone.
+  const originSlug = githubSlug(origin);
+  if (originSlug && originSlug.toLowerCase() !== slug.toLowerCase()) return fail(`origin is ${originSlug}, but this project is ${slug}`);
+  const pushUrls = lines(git(repo.root, 'remote', 'get-url', '--push', '--all', 'origin').out);
+  for (const url of pushUrls) {
+    const there = githubSlug(url);
+    if (there && there.toLowerCase() !== slug.toLowerCase()) return fail(`origin pushes to ${there}, but this project is ${slug}`);
+  }
+
+  const branch = row.branch;
+  if (!opts.allowGithubChanges) {
+    // Plumbing over the trees, so a submodule (gitlink) under .github/ is listed, not skipped; no rename detection, so a
+    // move out of .github/ lists its old path too.
+    const mb = git(repo.root, 'merge-base', repo.base, branch);
+    if (!mb.ok) return fail(`git merge-base: ${tail(mb.err)}`);
+    const d = git(repo.root, 'diff-tree', '-r', '--name-only', '-z', '--no-renames', mb.out.trim(), branch);
+    if (!d.ok) return fail(`git diff-tree: ${tail(d.err)}`);
+    const files = d.out.split('\0').filter((f) => f === '.github' || f.startsWith('.github/'));
+    if (files.length) {
+      const shown = files.slice(0, 20).map(scrub);
+      return { ...fail(`${branch} changes ${files.length} file(s) under .github/, and GitHub runs workflows from the pushed branch's own files, with the repo's secrets; review them, then allow it: ${shown.join(', ')}${files.length > 20 ? `, and ${files.length - 20} more` : ''}`), githubFiles: shown };
+    }
+  }
+
+  // gh must be there and signed in before anything is pushed: a push starts CI, and the pull request comes after it.
+  const login = await ghStatusAsync(gh);
+  if (login.state === 'missing') return fail('the GitHub CLI (gh) is not installed; install it, then open the pull request');
+  if (login.state === 'signed-out') return fail('gh is not signed in to github.com; run: gh auth login');
+  if (login.state === 'rejected') return fail(`GitHub refused gh's login (${login.message}); run: gh auth login`);
+  if (login.state === 'error') return fail(login.message);
+
+  // A stacked task's pull request goes into its parent's branch while the parent's own pull request is open, so it shows only this task's commits. Asked before the push, which would leave a branch with no pull request if the lookup failed. The parent is there and has not landed: preflight refused otherwise.
+  let base = repo.base;
+  if (row.on) {
+    const parent = await ghPrFind(slug, row.on, gh);
+    if (!parent.ok) return fail(parent.error);
+    if (parent.url) base = row.on;
+  }
+
+  // The backlog box is ticked on the branch, before the push, so the pull request carries the tick. Every check passed.
+  const notes = tickOnBranch(dataDir, input, id, repo, opts.allowGithubChanges);
+
+  const ssh = sshCommand(repo.root);
+  const ref = `refs/heads/${branch}`;
+  // The lease stops a push over commits someone else pushed since this machine last looked; `--force-if-includes` also
+  // stops it when a fetch (an editor's) brought them in, unless the branch includes them (a rebase does). The branch only,
+  // never submodules (hostGitCommand's config says so for every host git call too). No prompt of any kind: an empty
+  // GIT_ASKPASS outranks core.askPass and SSH_ASKPASS in git, and GCM_INTERACTIVE keeps Git Credential Manager's window
+  // shut. A transfer that stalls is cut by git itself (low speed), as an ssh that goes quiet is by its options.
+  const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  const push = await hostGitAsync(repo.root, repo.root, ['push', '--no-verify', '--no-recurse-submodules', '--force-with-lease', '--force-if-includes', 'origin', `${ref}:${ref}`], {
+    env: {
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_ASKPASS: '',
+      GCM_INTERACTIVE: 'never',
+      ...(ssh && { GIT_SSH_COMMAND: ssh }),
+      GIT_CONFIG_COUNT: String(n + 2),
+      [`GIT_CONFIG_KEY_${n}`]: 'http.lowSpeedLimit',
+      [`GIT_CONFIG_VALUE_${n}`]: '1000',
+      [`GIT_CONFIG_KEY_${n + 1}`]: 'http.lowSpeedTime',
+      [`GIT_CONFIG_VALUE_${n + 1}`]: '30',
+    },
+    timeoutMs: 120_000,
+  });
+  if ('refused' in push) return fail(push.refused);
+  if (push.error) return fail(`git push ${push.error.message.startsWith('timed out') ? '' : 'failed: '}${push.error.message}`);
+  if (push.status !== 0) {
+    const text = push.stderr || push.stdout;
+    const noLogin = /terminal prompts disabled|could not read (Username|Password)|Authentication failed/i.test(text) && [origin, ...pushUrls].some((u) => /^https:/i.test(u));
+    return fail(`git push: ${tail(text) || `exited ${push.status}`}${noLogin ? '; git has no login for this https remote, or GitHub refused the one it has; run: gh auth setup-git' : ''}`);
+  }
+
+  const found = await ghPrFind(slug, branch, gh);
+  if (!found.ok) return fail(found.error);
+  const done = notes.length ? { notes } : {};
+  if (found.url) return { ok: true, url: found.url, updated: true, ...done };
+  const made = await ghPrCreate({ slug, base, head: branch, title, body: opts.body, draft: opts.draft ?? true }, gh);
+  return made.ok ? { ok: true, url: made.url, updated: false, base, ...done } : fail(made.error);
+}
+
+/**
+ * Ticks the markdown cards' boxes in the task worktree and commits each, that one file alone and unsigned like the
+ * step commits, with the worktree's HEAD required to be the task branch; a box already ticked (a re-push) changes
+ * nothing. A file under `.github/` is left alone unless `allowGithubChanges`: the check for it ran before the tick.
+ * Notes for the ticks skipped.
+ */
+function tickOnBranch(dataDir: string, folder: string, id: string, repo: Repo, allowGithubChanges?: boolean): string[] {
+  try {
+    const found = workspaceCards(dataDir, folder, id);
+    if (!found) return [];
+    const wt = wtPath(repo, id);
+    const blocked = allowGithubChanges ? undefined : (rel: string) => (/^\.github(\/|$)/i.test(rel.split(sep).join('/')) ? `${rel} is under .github/, which a pull request needs your say-so to change` : undefined);
+    return tickBacklog(found.cards, repo.root, wt, (file, message) => commitRepoFile(repo.root, branchOf(id), file, message, { cwd: wt, unsigned: true }), blocked);
+  } catch (e) {
+    return [printableLine(`the backlog boxes were not ticked: ${(e as Error).message}`)];
+  }
+}
+
+/**
+ * Removes a task's worktree, and its branch when that is merged. Refuses while a run holds it (its lock, or a live
+ * run in `runsDir` whose folder is in the worktree, as `list` counts it), and uncommitted work unless `force`.
+ * `lockSub`: where the run's folder sits in the repo, for the lock of a run in a subfolder.
+ */
+// ponytail: a run starting after this check still loses its folder.
+export async function removeWorkspace(root: string, lockSub: string, id: string, force: boolean, runsDir: string): Promise<{ ok: true; branchKept?: string } | { ok: false; error: string }> {
+  if (!TASK_ID.test(id)) return { ok: false, error: `task id ${JSON.stringify(id)}: ${ID_RULE}` };
   const path = join(root, '.lamproom', 'worktrees', `task-${id}`);
   const pid = heldBy(join(path, lockSub, '.lamproom', 'lock')) ?? heldBy(join(path, '.lamproom', 'lock'));
-  if (pid !== undefined) return { ok: false, code: 2, error: `a lr-run-flow (pid ${pid}) is working in ${path}; let it finish or stop it first` };
+  if (pid !== undefined) return { ok: false, error: `a lr-run-flow (pid ${pid}) is working in ${path}; let it finish or stop it first` };
+  const live = runFolders(runsDir).find((r) => LIVE.has(r.status) && owns({ repoPath: path }, r.folder));
+  if (live) return { ok: false, error: `a run (${live.name}) is working in ${path}; let it finish or stop it first` };
   try {
     const { branchKept } = await worktreeWorkspace(root).destroy({ id }, { force });
     return { ok: true, ...(branchKept && { branchKept }) };
   } catch (e) {
-    return { ok: false, code: 1, error: (e as Error).message };
+    return { ok: false, error: (e as Error).message };
   }
+}
+
+/**
+ * Commits what an agent step left in the task worktree `wsPath` of the repo at `root`, on the host, whatever the
+ * step's sandbox could write: everything but `.lamproom`, the run's own files. `message`: the subject, then the
+ * trailer after a blank line. Nothing staged, nothing committed. Hooks never run (`hostGit`). `error`: git's words
+ * (no name set, signing, an `index.lock`); the caller carries on.
+ */
+export function commitStep(root: string, wsPath: string, message: string): { committed: boolean } | { error: string } {
+  try {
+    return commitIn(root, wsPath, message);
+  } catch (e) {
+    return { error: (e as Error).message }; // a spawn that throws (a NUL in the message): a commit never fails the step or the run
+  }
+}
+
+function commitIn(root: string, wsPath: string, message: string): { committed: boolean } | { error: string } {
+  const fail = (g: Git) => ({ error: g.err || g.out.trim() || `git exited with ${g.code}` });
+  // The glob form: a plain `:(exclude).lamproom` makes git refuse when `.lamproom` is in info/exclude, as it is. It also covers a run in a subfolder.
+  const add = gitIn(root, wsPath, 'add', '-A', '--', '.', ':(exclude,glob)**/.lamproom/**');
+  if (!add.ok) return fail(add);
+  // `diff --cached --quiet`: 0 nothing staged, 1 something staged. A commit with nothing staged prints a full status (host-git.ts).
+  const staged = gitIn(root, wsPath, 'diff', '--cached', '--quiet');
+  if (staged.ok) return { committed: false };
+  if (staged.code !== 1) return fail(staged);
+  // Unsigned: a signer that waits for a person (pinentry, an SSH agent prompt) would freeze the host's loop, and nothing bounds it.
+  const commit = gitIn(root, wsPath, 'commit', '--no-gpg-sign', '-q', '-m', message);
+  return commit.ok ? { committed: true } : fail(commit);
+}
+
+/**
+ * The files in `folder` as a git tree, for getting back what a step broke: `git restore --source=<tree> -- <file>`.
+ * Tracked and untracked files go in; ignored ones, `.lamproom` and `exclude` (paths below `folder`) do not. It
+ * works in its own index file, `index` (copied from the real one the first time, so tracked files are not hashed again),
+ * and writes a tree and its blobs, no commit and no ref: the real index, the stash and the refs stay as they were,
+ * and git's gc prunes the unreferenced objects after `gc.pruneExpire` (two weeks by default). Hooks never run
+ * (`hostGit`). `undefined`: `folder` is in no git repo.
+ */
+// ponytail: spawnSync blocks the host while git walks the tree; use an async spawn if launches stall. The first snapshot
+// with a given index file hashes every untracked, un-ignored file (measured: 6.4 s for 20,000 files); later ones with
+// the same file only the changed ones (0.38 s). A stale `<index>.lock` from a crash makes every later snapshot with
+// that index fail with `{ error }` until the lock is removed. When `folder` is a subfolder of the repo, the tree also
+// holds the rest of the repo as the real index has it.
+export function snapshot(repoPath: string, folder: string, index: string, exclude: string[]): { tree: string } | { error: string } | undefined {
+  const dirs = repoGitDirs(repoPath, folder);
+  if ('error' in dirs) return dirs.noRepo ? undefined : { error: dirs.error };
+  const env = { GIT_INDEX_FILE: resolve(index) }; // absolute: git runs in `folder`, not where the caller is
+  const run = (args: string[], opts: { env?: Record<string, string> } = { env }): { error: string } | { out: string } => {
+    const r = hostGit(repoPath, folder, args, { maxBuffer: 64 * 1024 * 1024, ...opts });
+    if ('refused' in r) return { error: r.refused };
+    return r.error || r.status !== 0 ? { error: (r.stderr || r.error?.message || `git ${args[0]} failed`).trim() } : { out: r.stdout };
+  };
+  if (!existsSync(env.GIT_INDEX_FILE)) {
+    const real = run(['rev-parse', '--git-path', 'index'], {}); // the real index: no GIT_INDEX_FILE for this call
+    if ('error' in real) return real;
+    try {
+      copyFileSync(resolve(folder, real.out.trim()), env.GIT_INDEX_FILE);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return { error: (e as Error).message }; // no index yet: start empty
+    }
+  }
+  // Pathspecs use / on every OS. A path git already ignores (Lamproom adds `.lamproom` to info/exclude) is left out of
+  // the list: `add` skips it anyway, and an excluded pathspec that is wholly ignored makes `add` exit 1.
+  const skip = ['.lamproom', ...exclude]
+    .map((p) => p.split(sep).join('/'))
+    .filter((p) => 'error' in run(['check-ignore', '-q', '--', p], {}))
+    .map((p) => `:(exclude,literal)${p}`); // literal: a * or [ in a path is no glob
+  const added = run(['add', '-A', '--', '.', ...skip]);
+  if ('error' in added) return added;
+  const tree = run(['write-tree']);
+  return 'error' in tree ? tree : { tree: tree.out.trim() };
 }

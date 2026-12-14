@@ -39,7 +39,7 @@ pnpm install            # pnpm 10.23 (pinned via packageManager)
 ```powershell
 # Dev loop
 cd code\lamproom
-pnpm dev                # Next.js on http://localhost:3000
+pnpm dev                # Next.js on http://127.0.0.1:5267
 pnpm typecheck:packages # type-check the workspace packages
 pnpm test:packages      # Node's test runner, no live network
 pnpm lint
@@ -70,9 +70,12 @@ the TLS module.
 
 1. **Register an OAuth 2.0 app** at
    [developer.atlassian.com/console/myapps](https://developer.atlassian.com/console/myapps).
-   Grant these scopes: `read:jira-work`, `read:jira-user`,
+   Grant these scopes: `read:jira-work`, `write:jira-work`, `read:jira-user`,
    `read:jira:agent-interface`, `search:jira:agent-interface`, `offline_access`.
-   Set the callback URL to `http://localhost:3000/api/jira/auth/callback`.
+   `write:jira-work` is what lets Lamproom comment on an issue (see
+   [[#Jira comments when a task lands or opens a pull request]]). Add `write:jira-work` to the app before you use this
+   version: until then, **Sign in with Atlassian** can fail.
+   Set the callback URL to `http://127.0.0.1:5267/api/jira/auth/callback`. Register this exact string: Atlassian compares it whole, port and host included, so `localhost` needs its own entry.
    Copy the **Client ID** and **Client Secret**.
 
 2. **Pin the Client ID** — currently hard-coded as `ATLASSIAN_CLIENT_ID` in
@@ -80,7 +83,7 @@ the TLS module.
    not UI-settable yet.
 
 3. **Start the dev server** — `pnpm dev`. Open
-   `http://localhost:3000/settings/connections/tasks/jira`.
+   `http://127.0.0.1:5267/settings/connections/tasks/jira`.
 
 4. **Paste the Client Secret** into the "OAuth client secret" field and save.
    It writes to `data/jira.json` (mode 0600) and is never returned to the UI
@@ -111,7 +114,6 @@ Monorepo under the repo root with pnpm workspaces:
 │   │   ├── import/jira/                 POST: kick off an import
 │   │   ├── imports/[id]/                GET:  one import row (polled)
 │   │   ├── jira/                        OAuth flow + credentials + preview
-│   │   │   ├── _lib.ts                  shared helpers (transport, secret, refresh)
 │   │   │   ├── auth/{start,callback,status}/
 │   │   │   ├── credentials/             POST: save API-token credential
 │   │   │   ├── oauth-secret/            PUT/DELETE: client secret storage
@@ -179,6 +181,26 @@ pnpm test:packages                                       # verifies openDb runs 
 
 Commit the generated SQL alongside the schema change. Migrations run
 automatically on first `openDb(path)` for a given DB file.
+
+### Jira comments when a task lands or opens a pull request
+
+When a task imported from Jira lands, or a new pull request opens for it, Lamproom adds one comment to the task's Jira issue:
+
+- On a land: `Lamproom landed lr/task-<id> in <base> at <sha>`. The sha is the commit the land made (the merge or squash commit, or the branch's tip for a fast-forward), not the later `backlog: tick` commit.
+- On a pull request: `Lamproom opened <url>`, with the address as a link. Pushing more commits to a pull request that is already open adds no comment.
+
+This is the same whether you land from the Land page or with `pnpm lr-workspace land`. A task from a markdown backlog gets no Jira comment.
+
+A comment that can't be made never stops the land or the pull request. The Land page shows it as a note, and `lr-workspace land` prints it as a `--` line (or in `notes` with `--json`): Jira is not connected, Jira did not answer in 10 seconds, or Jira refused the comment.
+
+To allow comments:
+
+- **OAuth connection:** add `write:jira-work` to Lamproom's Atlassian app in the developer console (under the app's permissions) before you use this version. Until you do, **Sign in with Atlassian** can fail, and the Jira settings page says "Atlassian refused the sign-in: <code>. Lamproom's Atlassian app may not allow write:jira-work yet." Then connect Jira again, because a connection made before this update was granted read access only. A comment on such a connection is refused with a 401 or 403, and the note says to connect again.
+- **API-token connection:** nothing to change, but the Jira user must be allowed to comment on the issue. A 401 note means the token is wrong or revoked: save it again.
+
+A comment goes only to the Jira site the task was imported from. Each task imported from now on records its site (the OAuth site, or the API token's address). If you connect Jira to a different site and land such a task, its note says `Jira <key> was not commented on: it was imported from another Jira site`, because the same key on another site is another issue. A task imported before this update recorded no site: it is commented on as before, on whatever site Jira is connected to. Import it again to record its site.
+
+If the Jira sign-in has expired and can't be refreshed, the note says so in fixed words (`the Jira sign-in could not be refreshed (status 403); connect Jira again`) and never quotes what Atlassian answered. A comment that may have reached Jira before a timeout says `may not have been commented on`.
 
 ### Rotate the Atlassian OAuth client secret
 
@@ -257,6 +279,6 @@ Short list; the full deferred work lives in
 - **Rovo MCP is blocked for third-party OAuth apps.** `rest-transport.ts`
   hits Jira REST directly and masquerades as the Rovo envelope the adapter
   expects. When Rovo opens to third parties, swap `restTransport` for
-  `httpTransport` in `app/api/jira/_lib.ts` — nothing else changes.
+  `httpTransport` in `buildJiraTransport` (`packages/cli/src/jira-import.ts`, shared with `lr-import jira`) — nothing else changes.
 - **The kanban board is read-only.** No drag-and-drop, no column config, no
   filter by source. Plan 3 covers the next iteration.

@@ -39,16 +39,23 @@ function checkLines(ch: Check, paint: (code: string, s: string) => string): stri
   return ch.fix && ch.status !== 'ok' ? [head, `${' '.repeat(4 + LABEL)}→ ${ch.fix}`] : [head];
 }
 
+// The kit's commands' form. lr-doctor is not on the kit: its `out` prints a control character as ?, which would spoil the table's colours.
+const USAGE = 'usage: pnpm lr-doctor [--json]';
+
 export async function doctorCli(
   args: string[],
   io: { out: (s: string) => void; err: (s: string) => void; tty: boolean; env: NodeJS.ProcessEnv },
   opts: Partial<DoctorOptions> = {},
 ): Promise<number> {
+  if (args.some((a) => a === '--help' || a === '-h')) {
+    io.out(USAGE); // --help or -h anywhere wins, as in the other lr- commands
+    return 0;
+  }
   let json: boolean;
   try {
     json = !!parseArgs({ args, options: { json: { type: 'boolean' } }, strict: true }).values.json;
   } catch (e) {
-    io.err(`${(e as Error).message}\nusage: lr-doctor [--json]`);
+    io.err(`${(e as Error).message}\n${USAGE}`);
     return 2;
   }
   try {

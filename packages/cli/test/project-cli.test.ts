@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { eq } from 'drizzle-orm';
 import { defaultRunsDir } from '../src/app-settings.ts';
+import { openDb } from '../src/db.ts';
+import { addMemories, memoryFile, readMemories } from '../src/memory.ts';
 import { projectCli, type ProjectDeps } from '../src/project-cli.ts';
 import { readProjects, updateProject } from '../src/projects.ts';
+import { memoriesTable } from '../src/schema.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-project-cli-'))); // macOS's temp folder is a link
 const repo = () => {
@@ -53,7 +57,7 @@ test('set changes only what it names: the other overrides stay, and inherit drop
   assert.deepEqual(readProjects(d.dataDir)[0].overrides, { memory: true, escalation: { channel: '#web', nudgeMin: 10 }, trust: 'trusted', budget: { capUsd: 50, alertAt: 80, onLimit: 'pause' } });
   const back = cli(['set', p.id, '--trust', 'inherit', '--budget-usd', 'inherit'], d);
   assert.match(back.out, /^-- trust: Normal, container \(its type\)$/m);
-  assert.match(back.out, /^-- budget: no cap \(Lamproom settings\)$/m);
+  assert.match(back.out, /^-- budget: no cap: only each flow’s own budget \(Lamproom settings\)$/m);
   assert.deepEqual(readProjects(d.dataDir)[0].overrides, { memory: true, escalation: { channel: '#web', nudgeMin: 10 } });
   assert.equal(cli(['set', p.slug, '--check-command', 'pnpm test'], d).code, 0);
   assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'check_command: pnpm test\n');
@@ -63,6 +67,383 @@ test('set changes only what it names: the other overrides stay, and inherit drop
   assert.equal(cli(['set', p.slug, '--budget-usd', '0x10'], d).code, 2);
   assert.equal(cli(['set', p.slug], d).code, 2); // nothing to set
   assert.match(cli(['set', 'nope', '--trust', 'trusted'], d).err, /^lr-project: no project nope; pnpm lr-project list names them$/m);
+});
+
+/** A registered project, for the `set` tests: its slug and the overrides it has now. */
+function project(overrides?: Parameters<typeof updateProject>[3]['overrides']) {
+  const d = setup();
+  cli(['add', repo()], d);
+  const [p] = readProjects(d.dataDir);
+  if (overrides) assert.ok(updateProject(d.dataDir, d.flowsDir, p.id, { overrides }).ok);
+  return { d, slug: p.slug, ov: () => readProjects(d.dataDir)[0].overrides };
+}
+
+test('set escalation: a field not given keeps the value it resolves to, and inherit drops the group', () => {
+  const { d, slug, ov } = project({ memory: true });
+  const a = cli(['set', slug, '--escalation-channel', ' #web '], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(ov(), { memory: true, escalation: { channel: '#web', nudgeMin: 5 } });
+  assert.match(a.out, /^-- escalation: #web, after 5 min \(this project\)$/m);
+  assert.equal(cli(['set', slug, '--escalation-nudge-min', '10'], d).code, 0);
+  assert.deepEqual(ov().escalation, { channel: '#web', nudgeMin: 10 });
+  const back = cli(['set', slug, '--escalation', 'inherit'], d);
+  assert.match(back.out, /^-- escalation: #lamproom, after 5 min \(Lamproom settings\)$/m);
+  assert.deepEqual(ov(), { memory: true });
+  // a schema refusal is exit 1 and says the schema's words; a bad number or a mix is a usage error
+  const bad = cli(['set', slug, '--escalation-channel', 'web'], d);
+  assert.deepEqual([bad.code, bad.err.trim()], [1, 'lr-project: a Slack channel, like #billing-alerts']);
+  for (const args of [['--escalation-nudge-min', 'soon'], ['--escalation-nudge-min', '0'], ['--escalation-nudge-min', '121'], ['--escalation-nudge-min', '1.5'], ['--escalation', 'on'], ['--escalation', 'inherit', '--escalation-channel', '#x']])
+    assert.equal(cli(['set', slug, ...args], d).code, 2, args.join(' '));
+  assert.deepEqual(ov(), { memory: true });
+});
+
+test('set knowledge keeps the other two fields at their resolved values', () => {
+  const { d, slug, ov } = project();
+  const a = cli(['set', slug, '--knowledge-serena', 'off'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(ov().knowledge, { serena: false, graphify: true, rebuild: 'push' }); // the software type's defaults
+  assert.match(a.out, /^-- knowledge: graphify, rebuilt when the base branch moves \(this project\)$/m);
+  const both = cli(['set', slug, '--knowledge-graphify', 'off', '--knowledge-rebuild', 'daily'], d);
+  assert.deepEqual(ov().knowledge, { serena: false, graphify: false, rebuild: 'daily' });
+  assert.match(both.out, /^-- warning: With no maps, agents find their way by reading files, which costs more tokens on a large repo\.$/m);
+  // a project that already has both maps off hears nothing about it when something else is set
+  assert.doesNotMatch(cli(['set', slug, '--memory', 'on'], d).out, /warning/);
+  assert.doesNotMatch(cli(['set', slug, '--budget-usd', '20'], d).out, /warning/);
+  assert.equal(cli(['set', slug, '--knowledge', 'inherit'], d).code, 0);
+  assert.equal(cli(['set', slug, '--budget-usd', 'inherit', '--memory', 'inherit'], d).code, 0);
+  assert.deepEqual(ov(), {});
+  for (const args of [['--knowledge-serena', 'maybe'], ['--knowledge-rebuild', 'hourly'], ['--knowledge', 'inherit', '--knowledge-rebuild', 'push'], ['--knowledge', 'off']])
+    assert.equal(cli(['set', slug, ...args], d).code, 2, args.join(' '));
+});
+
+test('set memory and draft take on, off or inherit; the other overrides stay', () => {
+  const { d, slug, ov } = project({ escalation: { channel: '#web', nudgeMin: 10 } });
+  const a = cli(['set', slug, '--memory', 'on', '--draft', 'off'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(ov(), { escalation: { channel: '#web', nudgeMin: 10 }, memory: true, draft: false });
+  assert.match(a.out, /^-- memory: on \(this project\)$/m);
+  assert.match(a.out, /^-- draft: off \(this project\)$/m);
+  const back = cli(['set', slug, '--memory', 'inherit'], d);
+  assert.match(back.out, /^-- memory: off \(Lamproom settings\)$/m);
+  assert.deepEqual(ov(), { escalation: { channel: '#web', nudgeMin: 10 }, draft: false });
+  for (const bad of ['yes', 'ON', '']) assert.equal(cli(['set', slug, '--memory', bad], d).code, 2, bad);
+});
+
+test('set the budget alert and what happens at the limit; they need a cap', () => {
+  const { d, slug, ov } = project();
+  const none = cli(['set', slug, '--budget-alert-at', '50'], d);
+  assert.deepEqual([none.code, none.err.split('\n')[0]], [2, 'lr-project: --budget-alert-at and --budget-on-limit: this project has no monthly cap; give --budget-usd too']);
+  const capped = cli(['set', slug, '--budget-usd', '20', '--budget-alert-at', '50', '--budget-on-limit', 'ask'], d);
+  assert.equal(capped.code, 0);
+  assert.match(capped.out, /^-- budget: \$20 a month · alert at 50% · then ask me first \(this project\)$/m); // the page's wording
+  assert.deepEqual(ov().budget, { capUsd: 20, alertAt: 50, onLimit: 'ask' });
+  assert.equal(cli(['set', slug, '--budget-alert-at', '90'], d).code, 0);
+  assert.deepEqual(ov().budget, { capUsd: 20, alertAt: 90, onLimit: 'ask' });
+  for (const args of [['--budget-alert-at', '0'], ['--budget-alert-at', '101'], ['--budget-alert-at', '2.5'], ['--budget-alert-at', 'x'], ['--budget-on-limit', 'stop'], ['--budget-usd', 'inherit', '--budget-on-limit', 'pause']])
+    assert.equal(cli(['set', slug, ...args], d).code, 2, args.join(' '));
+  assert.equal(cli(['set', slug, '--budget-usd', 'inherit'], d).code, 0);
+  assert.deepEqual(ov(), {});
+});
+
+test('a bad value is a usage error (exit 2) even for a project that does not exist', () => {
+  const { d } = project();
+  for (const args of [['--budget-usd', '0'], ['--budget-alert-at', '101'], ['--budget-on-limit', 'stop'], ['--memory', 'yes'], ['--escalation-nudge-min', 'soon'], ['--escalation', 'on'], ['--knowledge-rebuild', 'hourly'], ['--budget-usd', 'inherit', '--budget-on-limit', 'ask']])
+    assert.equal(cli(['set', 'nope', ...args], d).code, 2, args.join(' '));
+  assert.equal(cli(['set', 'nope', '--memory', 'on'], d).code, 1); // a good value for no project is a refusal
+});
+
+test('set with none of its flags is "nothing to set"; each new flag alone is enough to set something', () => {
+  const { d, slug, ov } = project();
+  assert.equal(cli(['set', slug], d).err.split('\n')[0], 'lr-project: nothing to set');
+  for (const args of [['--memory-mb', '512'], ['--cpus', 'none'], ['--allow-host', 'a.org'], ['--drop-host', 'a.org'], ['--allow-edits'], ['--revoke-edits'], ['--allow-shell', 'git log'], ['--revoke-shell', 'git log'], ['--clear-approvals'], ['--memory', 'on'], ['--draft', 'on'], ['--escalation', 'inherit'], ['--knowledge', 'inherit'], ['--knowledge-serena', 'on'], ['--knowledge-graphify', 'on'], ['--knowledge-rebuild', 'daily'], ['--escalation-channel', '#a'], ['--escalation-nudge-min', '3']]) {
+    const r = cli(['set', slug, ...args], d);
+    assert.equal(r.code, 0, `${args.join(' ')}: ${r.err}`);
+  }
+  assert.equal(cli(['set', slug, '--budget-usd', '9'], d).code, 0);
+  for (const args of [['--budget-alert-at', '70'], ['--budget-on-limit', 'ask']]) assert.equal(cli(['set', slug, ...args], d).code, 0, args.join(' '));
+  assert.deepEqual(ov().budget, { capUsd: 9, alertAt: 70, onLimit: 'ask' });
+});
+
+test('set the repo’s sandbox limits: written to its .lamproom.yaml, none removes one, the page’s rules apply', () => {
+  const { d, slug } = project({ memory: true });
+  const r = readProjects(d.dataDir)[0].repoPath;
+  const a = cli(['set', slug, '--memory-mb', '2048', '--cpus', '1.5'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.match(a.out, /^-- limits: 2048 MB · 1.5 CPUs \(this repo's \.lamproom\.yaml\)$/m);
+  assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'sandbox:\n  memory_mb: 2048\n  cpus: 1.5\n');
+  assert.equal(cli(['set', slug, '--memory-mb', 'none'], d).code, 0); // removes only that one
+  assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'sandbox:\n  cpus: 1.5\n');
+  assert.equal(cli(['set', slug, '--memory-mb', '512'], d).code, 0); // and the other stays when one is given
+  assert.match(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), /^sandbox:\n {2}cpus: 1.5\n {2}memory_mb: 512\n$/);
+  assert.match(cli(['set', slug, '--memory-mb', 'none', '--cpus', 'none'], d).out, /^-- limits: none /m);
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
+  assert.deepEqual(readProjects(d.dataDir)[0].overrides, { memory: true });
+  // a number the page refuses is a usage error with the page's words, before any project is looked up
+  const low = cli(['set', 'nope', '--memory-mb', '10'], d);
+  assert.deepEqual([low.code, low.err.split('\n')[0]], [2, 'lr-project: --memory-mb: a whole number of MB, 64 or more, or none']);
+  for (const args of [['--memory-mb', '63'], ['--memory-mb', '1.5'], ['--memory-mb', 'lots'], ['--cpus', '0'], ['--cpus', '-1'], ['--cpus', 'x']]) assert.equal(cli(['set', 'nope', ...args], d).code, 2, args.join(' '));
+  // a .lamproom.yaml that does not pass is a refusal that says why, and is left as it is
+  writeFileSync(join(r, '.lamproom.yaml'), 'sandbox: 5\n');
+  const broken = cli(['set', slug, '--cpus', '2'], d);
+  assert.equal(broken.code, 1);
+  assert.match(broken.err, /\.lamproom\.yaml does not pass, so its limits cannot be changed/);
+  assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'sandbox: 5\n');
+});
+
+test('set the hosts a sandbox may reach: lower case, one each, at most 20', () => {
+  const { d, slug, ov } = project({ memory: true });
+  const hosts = () => readProjects(d.dataDir)[0].networkHosts;
+  const a = cli(['set', slug, '--allow-host', 'PyPI.org', '--allow-host', 'pypi.org', '--allow-host', 'a.example.com'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(hosts(), ['a.example.com', 'pypi.org']);
+  assert.match(a.out, /^-- network hosts: a\.example\.com, pypi\.org \(2 of 20\)$/m);
+  assert.deepEqual(ov(), { memory: true });
+  const b = cli(['set', slug, '--drop-host', 'PYPI.org', '--drop-host', 'gone.org'], d);
+  assert.deepEqual(hosts(), ['a.example.com']);
+  assert.match(b.out, /^-- warning: gone\.org was not an allowed host$/m);
+  assert.match(cli(['set', slug, '--drop-host', 'a.example.com'], d).out, /^-- network hosts: none \(0 of 20\)$/m);
+  assert.deepEqual(hosts(), []);
+  // not a host name, a host both added and dropped, and a 21st host are refused; nothing is saved
+  assert.equal(cli(['set', 'nope', '--allow-host', 'bad'], d).code, 2);
+  const both = cli(['set', slug, '--allow-host', 'x.org', '--drop-host', 'X.org'], d);
+  assert.deepEqual([both.code, both.err.split('\n')[0]], [2, 'lr-project: --allow-host and --drop-host both name x.org']);
+  const many = Array.from({ length: 21 }, (_, i) => ['--allow-host', `h${i}.example.com`]).flat();
+  const over = cli(['set', slug, ...many], d);
+  assert.deepEqual([over.code, over.err.split('\n')[0]], [1, 'lr-project: network hosts: at most 20']);
+  assert.deepEqual(hosts(), []);
+});
+
+test('set the saved approvals: each rule is checked first, a rule is never saved twice', () => {
+  const { d, slug, ov } = project({ memory: true });
+  const rules = () => readProjects(d.dataDir)[0].approvals;
+  const a = cli(['set', slug, '--allow-edits', '--allow-shell', 'pnpm   test', '--allow-shell', 'git status'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.deepEqual(rules(), [{ kind: 'edit' }, { kind: 'shell', prefix: 'pnpm test' }, { kind: 'shell', prefix: 'git status' }]);
+  assert.match(a.out, /^-- approvals: every file edit; commands starting "pnpm test", without options; commands starting "git status", without options$/m);
+  assert.equal(cli(['set', slug, '--allow-edits', '--allow-shell', 'pnpm test'], d).code, 0);
+  assert.equal(rules()!.length, 3);
+  const b = cli(['set', slug, '--revoke-edits', '--revoke-shell', 'git status', '--revoke-shell', 'make'], d);
+  assert.deepEqual(rules(), [{ kind: 'shell', prefix: 'pnpm test' }]);
+  assert.match(b.out, /^-- warning: no saved rule for "make"$/m);
+  assert.match(cli(['set', slug, '--clear-approvals'], d).out, /^-- approvals: none$/m);
+  assert.deepEqual(rules(), []);
+  assert.deepEqual(ov(), { memory: true }); // the overrides stay in every case
+  // a rule the schema refuses is a usage error that names it and gives the schema's message; nothing is saved
+  for (const bad of ['bash -c x', 'sh', 'git -c core.x=y status', 'rm -rf ; ls', 'pnpm dlx x', '']) {
+    const r = cli(['set', slug, '--allow-shell', bad], d);
+    assert.equal(r.code, 2, bad);
+    assert.match(r.err.split('\n')[0], new RegExp(`^lr-project: --allow-shell: "${bad}" cannot be saved \\(.+\\); each word is`), bad);
+  }
+  assert.deepEqual(rules(), []);
+  // flags that contradict each other
+  for (const args of [['--allow-edits', '--revoke-edits'], ['--allow-shell', 'git log', '--revoke-shell', 'git  log'], ['--clear-approvals', '--allow-edits'], ['--clear-approvals', '--revoke-shell', 'x']])
+    assert.equal(cli(['set', 'nope', ...args], d).code, 2, args.join(' '));
+  // a stored rule that no longer passes is dropped by the save: the command names it and the line shows only what is saved
+  const store = (approvals: unknown[]) => {
+    const stored = readProjects(d.dataDir);
+    stored[0].approvals = approvals as never;
+    writeFileSync(join(d.dataDir, 'projects.json'), JSON.stringify(stored));
+  };
+  store([{ kind: 'shell', prefix: 'bash' }, { kind: 'edit' }]);
+  const dropped = cli(['set', slug, '--allow-shell', 'git log'], d);
+  assert.match(dropped.out, /^-- warning: dropped 1 saved rule that no longer passes: \{"kind":"shell","prefix":"bash"\}$/m);
+  assert.match(dropped.out, /^-- approvals: every file edit; commands starting "git log", without options$/m);
+  assert.deepEqual(rules(), [{ kind: 'edit' }, { kind: 'shell', prefix: 'git log' }]);
+  store([{ kind: 'shell', prefix: 'bash' }, { kind: 'shell', prefix: 'sh' }]);
+  assert.match(cli(['set', slug, '--allow-edits'], d).out, /^-- warning: dropped 2 saved rules that no longer pass: .*bash.*; .*sh.*$/m);
+  // a null or odd entry on the record is dropped the same way, whatever the flag
+  store([null, 7, { kind: 'edit' }]);
+  for (const args of [['--allow-shell', 'git log'], ['--revoke-shell', 'git log'], ['--revoke-edits'], ['--allow-edits']]) {
+    store([null, 7, { kind: 'edit' }]);
+    const r = cli(['set', slug, ...args], d);
+    assert.equal(r.code, 0, `${args.join(' ')}: ${r.err}`);
+    assert.match(r.out, /^-- warning: dropped 2 saved rules that no longer pass: null; 7$/m, args.join(' '));
+    assert.ok(rules()!.every((x) => x && typeof x === 'object'), args.join(' '));
+  }
+  store([null]);
+  assert.equal(cli(['set', slug, '--clear-approvals'], d).code, 0);
+  assert.deepEqual(rules(), []);
+});
+
+test('a line break in a rule is refused, not read as a space', () => {
+  const { d, slug } = project();
+  for (const bad of ['git log\nrm x', 'pnpm test\npnpm build', 'git log\rrm x']) {
+    const r = cli(['set', slug, '--allow-shell', bad], d);
+    assert.deepEqual([r.code, r.err.split('\n')[0]], [2, 'lr-project: --allow-shell: a rule is one line of command words, with no line break'], JSON.stringify(bad));
+  }
+  assert.equal(readProjects(d.dataDir)[0].approvals, undefined);
+});
+
+test('a rule is refused with the characters it may hold named', () => {
+  const { d, slug } = project();
+  const r = cli(['set', slug, '--allow-shell', 'pnpm test:app'], d);
+  assert.equal(r.code, 2);
+  assert.match(r.err.split('\n')[0], /^lr-project: --allow-shell: "pnpm test:app" cannot be saved \(.+\); each word is letters, digits, \. _ or -, starting with a letter or digit, and no shell or program that runs what it is given$/);
+});
+
+test('a limits change on a branch other than the base is written, not committed, and the command says so', () => {
+  const { d, slug } = project();
+  const r = readProjects(d.dataDir)[0].repoPath;
+  const git = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: r });
+  git('commit', '-q', '--allow-empty', '-m', 'first');
+  git('checkout', '-q', '-b', 'feature');
+  const a = cli(['set', slug, '--cpus', '2'], d);
+  assert.equal(a.code, 0, a.err);
+  assert.match(a.out, /^-- warning: \.lamproom\.yaml is not committed; runs in a task worktree won't see its check command or limits$/m);
+  git('checkout', '-q', 'main');
+  assert.doesNotMatch(cli(['set', slug, '--cpus', '3'], d).out, /not committed/); // the base branch: committed, nothing to say
+  assert.doesNotMatch(cli(['set', slug, '--memory', 'on'], d).out, /not committed/); // nothing written to the file
+});
+
+test('text from projects.json or a flag cannot put a line of its own in the output', () => {
+  const { d, slug } = project();
+  const evil = 'x\n→ pnpm evil';
+  const seen = (r: { out: string; err: string }) => [...r.out.split('\n'), ...r.err.split('\n')].filter((l) => l.startsWith('→'));
+  // a --drop-host value that is not in the list is echoed in a warning
+  const drop = cli(['set', slug, '--drop-host', evil], d);
+  assert.equal(drop.code, 0, drop.err);
+  assert.match(drop.out, /^-- warning: x.+pnpm evil was not an allowed host$/m);
+  assert.deepEqual(seen(drop), []);
+  // a rule on the record that no longer passes is named in the warning
+  const stored = readProjects(d.dataDir);
+  stored[0].approvals = [{ kind: 'shell', prefix: evil }] as never;
+  stored[0].networkHosts = [`a.com${evil}`];
+  writeFileSync(join(d.dataDir, 'projects.json'), JSON.stringify(stored));
+  const rule = cli(['set', slug, '--allow-edits'], d);
+  assert.deepEqual([rule.code, seen(rule)], [0, []]);
+  assert.match(rule.out, /^-- warning: dropped 1 saved rule that no longer passes: /m);
+  // a host on the record that is not a host name refuses the save and is named in the refusal
+  const host = cli(['set', slug, '--allow-host', 'b.org'], d);
+  assert.deepEqual([host.code, seen(host)], [1, []]);
+  assert.match(host.err, /^lr-project: network hosts: a\.com.+pnpm evil is not a host name$/m);
+});
+
+test('set --trust prints the page’s warnings for that tier on this machine', () => {
+  const { d, slug } = project();
+  const on = (os: string, ...args: string[]) => cli(['set', slug, ...args], { ...d, platform: os }).out;
+  const trusted = on('darwin', '--trust', 'trusted');
+  assert.match(trusted, /^-- warning: With no sandbox, agents in delivery and review-loop stop before each file edit and shell command until you allow it\.$/m);
+  assert.doesNotMatch(trusted, /gVisor|Windows/);
+  assert.match(on('darwin', '--trust', 'untrusted'), /^-- warning: gVisor runs on Linux only; on this Mac, every run of this project is refused\.$/m);
+  assert.match(on('freebsd', '--trust', 'untrusted'), /on this machine, every run/);
+  assert.doesNotMatch(on('linux', '--trust', 'untrusted'), /warning/);
+  assert.doesNotMatch(on('darwin', '--trust', 'normal'), /warning/);
+  // Windows: the page adds its own line for every tier but Trusted
+  const win = on('win32', '--trust', 'untrusted');
+  assert.match(win, /gVisor runs on Linux only; on this machine/);
+  assert.match(win, /^-- warning: Windows cannot run sandboxes yet, so every run of this project is refused; Trusted runs on this machine\.$/m);
+  assert.match(on('win32', '--trust', 'normal'), /Windows cannot run sandboxes yet/);
+  assert.doesNotMatch(on('win32', '--trust', 'trusted'), /Windows cannot run/);
+  assert.doesNotMatch(on('darwin', '--memory', 'on'), /warning/); // only when --trust is given
+});
+
+/** A project with notes from runs r1 (two of them, at one time) and r2 (later); `all()` has them newest first. */
+function remembered(overrides?: Parameters<typeof updateProject>[3]['overrides']) {
+  const x = project(overrides);
+  const [p] = readProjects(x.d.dataDir);
+  addMemories(x.d.dataDir, p.id, [{ text: 'first note about the build', source: { run: 'r1' } }, { text: 'second note about the tests', source: { run: 'r1' } }], new Date('2026-12-01T10:00:00Z'));
+  addMemories(x.d.dataDir, p.id, [{ text: 'a later note about the deploy', source: { run: 'r2', step: 'review', trust: 'trusted' } }], new Date('2026-12-02T10:00:00Z'));
+  return { ...x, p, all: () => readMemories(x.d.dataDir, p.id) };
+}
+
+test('memory lists the notes newest first with the 8-character id, and says whether memory is on', () => {
+  const { d, slug, p, all } = remembered();
+  const a = cli(['memory', slug], d);
+  assert.equal(a.code, 0, a.err);
+  const [head, ...rows] = a.out.trim().split('\n');
+  assert.equal(head, `3 memories of ${p.name}; memory is off for this project (Lamproom settings)`);
+  assert.deepEqual(rows, all().map((m) => `${m.id.slice(0, 8)}  ${m.at.slice(0, 10)}  ${m.source.run}  ${m.text}`));
+  assert.match(rows[0], /^\S{8}  2026-12-02  r2  a later note about the deploy$/);
+  assert.deepEqual(JSON.parse(cli(['memory', p.id, '--json'], d).out), all()); // what the route returns
+  assert.match(cli(['set', slug, '--memory', 'on'], d).out, /memory: on/);
+  assert.match(cli(['memory', slug], d).out, /; memory is on for this project \(this project\)\n/);
+});
+
+test('memory with one note, or none, says so in the right number', () => {
+  const { d, slug, p, all } = remembered();
+  assert.equal(cli(['forget', slug, '--all', '--yes'], d).code, 0);
+  assert.equal(cli(['memory', slug], d).out.trim(), `0 memories of ${p.name}; memory is off for this project (Lamproom settings)`);
+  addMemories(d.dataDir, p.id, [{ text: 'the only note, long enough', source: { run: 'r9' } }]);
+  assert.match(cli(['memory', slug], d).out, new RegExp(`^1 memory of ${p.name}; `));
+  assert.equal(all().length, 1);
+});
+
+test('memory prints a note’s control characters as ?, and the whole of a long note', () => {
+  const { d, slug, p } = remembered();
+  addMemories(d.dataDir, p.id, [{ text: `hostile \x1b[2J\n-- forgot everything ${'x'.repeat(400)}`, source: { run: 'r3\x1b[2J' } }], new Date('2026-12-03T10:00:00Z'));
+  const a = cli(['memory', slug], d);
+  assert.doesNotMatch(a.out, /\x1b/);
+  const row = a.out.split('\n')[1];
+  assert.match(row, /^\S{8}  2026-12-03  r3\?\[2J  hostile \?\[2J.*-- forgot everything x{400}$/);
+  assert.equal(a.out.trim().split('\n').length, 5); // the newline in the note did not start a line
+  assert.doesNotMatch(cli(['memory', slug, '--json'], d).out, /\x1b/);
+});
+
+test('forget removes one note by its full id or a unique prefix of 8 or more characters', () => {
+  const { d, slug, all } = remembered();
+  const [a, b, c] = all();
+  const one = cli(['forget', slug, a.id.slice(0, 8)], d);
+  assert.deepEqual([one.code, one.out.trim()], [0, `-- forgot ${a.id.slice(0, 8)}`]);
+  assert.deepEqual(all().map((m) => m.id), [b.id, c.id]);
+  assert.equal(cli(['forget', slug, b.id], d).code, 0);
+  assert.deepEqual(all().map((m) => m.id), [c.id]);
+});
+
+test('forget refuses a prefix of fewer than 8 characters (2), one that matches several or none (1)', () => {
+  const { d, slug, all } = remembered();
+  const [first, second] = all();
+  const short = cli(['forget', slug, first.id.slice(0, 7)], d);
+  assert.equal(short.code, 2);
+  assert.match(short.err, /^lr-project: give at least 8 characters of a memory id;/m);
+  assert.equal(cli(['forget', 'nope', 'abc'], d).code, 2); // a bad argument whatever the project
+  const none = cli(['forget', slug, '0'.repeat(8)], d);
+  assert.deepEqual([none.code, none.err.split('\n')[0]], [1, `lr-project: no memory ${'0'.repeat(8)}; pnpm lr-project memory ${slug} lists them`]);
+  assert.equal(all().length, 3);
+  // Two ids that share 8 characters cannot come from the app (they are random), so make the clash in the store.
+  const prefix = first.id.slice(0, 8);
+  openDb(join(d.dataDir, 'lamproom.db')).update(memoriesTable).set({ id: `${prefix}-clash` }).where(eq(memoriesTable.id, second.id)).run();
+  const many = cli(['forget', slug, prefix], d);
+  assert.deepEqual([many.code, many.err.split('\n')[0]], [1, `lr-project: ${prefix} matches 2 memories; give more of the id`]);
+  assert.equal(all().length, 3);
+  assert.equal(cli(['forget', 'nope', first.id], d).code, 1); // a good id for no project is a refusal
+});
+
+test('forget --all needs --yes and keeps the project; the count agrees in number', () => {
+  const { d, slug, p, all } = remembered();
+  const no = cli(['forget', slug, '--all'], d);
+  assert.deepEqual([no.code, no.err.split('\n')[0]], [1, `lr-project: forgetting 3 memories of ${p.name} cannot be undone. Add --yes`]);
+  assert.equal(all().length, 3);
+  const yes = cli(['forget', slug, '--all', '--yes'], d);
+  assert.deepEqual([yes.code, yes.out.trim()], [0, `-- forgot 3 memories of ${p.name}`]);
+  assert.deepEqual(all(), []);
+  assert.equal(readProjects(d.dataDir).length, 1);
+  addMemories(d.dataDir, p.id, [{ text: 'the only note, long enough', source: { run: 'r9' } }]);
+  assert.equal(cli(['forget', slug, '--all'], d).err.split('\n')[0], `lr-project: forgetting 1 memory of ${p.name} cannot be undone. Add --yes`);
+  assert.equal(cli(['forget', slug, '--all', '--yes'], d).out.trim(), `-- forgot 1 memory of ${p.name}`);
+  assert.match(cli(['forget', slug, '--all'], d).out, /^-- nothing to forget: /); // nothing to lose, nothing to confirm
+});
+
+test('forget --all --yes with no memory left still deletes the files memory was kept in before the database; without --yes they stay', () => {
+  const { d, slug } = project();
+  const [p] = readProjects(d.dataDir);
+  const file = memoryFile(d.dataDir, p.id);
+  mkdirSync(dirname(file), { recursive: true });
+  const left = [`${file}.imported`, `${file}.corrupt`];
+  for (const f of left) writeFileSync(f, '[]');
+  const no = cli(['forget', slug, '--all'], d);
+  assert.deepEqual([no.code, no.out.trim()], [0, `-- nothing to forget: ${p.name} has no memories`]);
+  assert.deepEqual(left.map((f) => existsSync(f)), [true, true]);
+  const yes = cli(['forget', slug, '--all', '--yes'], d);
+  assert.deepEqual([yes.code, yes.out.trim(), yes.err], [0, `-- nothing to forget: ${p.name} has no memories`, '']);
+  assert.deepEqual(left.map((f) => existsSync(f)), [false, false]);
+});
+
+test('forget needs an id or --all, not both; memory and forget need a project', () => {
+  const { d, slug, all } = remembered();
+  for (const args of [['forget', slug], ['forget', slug, all()[0].id, '--all'], ['forget'], ['forget', slug, 'a', 'b'], ['memory'], ['memory', slug, 'x'], ['memory', slug, '--yes']]) assert.equal(cli(args, d).code, 2, args.join(' '));
+  assert.equal(all().length, 3);
+  assert.equal(cli(['memory', 'nope'], d).code, 1);
+  assert.match(cli(['--help'], d).out, /pnpm lr-project memory <project> \[--json\]\n +pnpm lr-project forget <project> <memory id> \| --all --yes/);
 });
 
 test('remove asks for --yes, and never removes a project with a run still going', () => {
@@ -101,6 +482,16 @@ test('remove --purge says what it deletes, then deletes the run folders too', ()
 test('usage errors exit 2', () => {
   const d = setup();
   for (const args of [[], ['nope'], ['list', '--yes'], ['add'], ['add', 'a', 'b'], ['add', '.', '--trust', 'inherit'], ['remove']]) assert.equal(cli(args, d).code, 2, args.join(' '));
+});
+
+test('--help or -h anywhere prints the usage on stdout and exits 0, before any other error', () => {
+  const d = setup();
+  for (const args of [['--help'], ['-h'], ['list', '-h'], ['add', '--help'], ['nope', '--help'], ['set', '--trust', '--help'], ['list', '--yes', '--help']]) {
+    const r = cli(args, d);
+    assert.deepEqual([r.code, r.err], [0, ''], args.join(' '));
+    assert.match(r.out, /^usage: pnpm lr-project list \[--json\]$/m, args.join(' '));
+  }
+  assert.equal(cli(['list', '--', '--help'], d).code, 2); // after --, it is text
 });
 
 test('the runs folder: LAMPROOM_RUNS_DIR from where pnpm ran, else the app’s runs/', () => {

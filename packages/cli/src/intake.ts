@@ -21,8 +21,9 @@
 import type { SourceInput, SourceResult, TaskSource } from '@lamproom/core';
 import type { LamproomDb } from './db.ts';
 import {
+  claimImport,
   finishImport,
-  recordImport,
+  importEnded,
   updateImportProgress,
   upsertTasks,
 } from './storage.ts';
@@ -64,7 +65,7 @@ export async function runIntake(db: LamproomDb, opts: RunIntakeOptions): Promise
 }
 
 /**
- * Same loop as `runIntake`, but returns the recorded importId synchronously
+ * Same loop as `runIntake`, but returns the recorded importId synchronously (`reused`: an import of this project and source was already running, and this is it)
  * (before the first page is fetched) plus a promise for the eventual
  * RunIntakeResult. API routes use this to return the id immediately so the
  * UI can start polling.
@@ -72,7 +73,7 @@ export async function runIntake(db: LamproomDb, opts: RunIntakeOptions): Promise
 export function startIntake(
   db: LamproomDb,
   opts: RunIntakeOptions,
-): { importId: string; finished: Promise<RunIntakeResult> } {
+): { importId: string; finished: Promise<RunIntakeResult>; reused: boolean } {
   const budget = opts.budget ?? DEFAULT_BUDGET;
   const nowFn = opts.nowFn ?? (() => new Date());
   const redactFn = opts.redactFn ?? ((m) => m);
@@ -82,9 +83,22 @@ export function startIntake(
   }
 
   const startedAt = nowFn();
-  const importRow = recordImport(db, opts.projectId, opts.sourceId, startedAt);
+  const { row: importRow, reused } = claimImport(db, opts.projectId, opts.sourceId, startedAt);
+  if (reused) {
+    // Another process is importing: wait for its row to end, and report that row.
+    const finished = importEnded(db, importRow.id).then((row): RunIntakeResult => ({
+      importId: importRow.id,
+      state: row?.state === 'done' ? 'done' : 'failed',
+      created: row?.created ?? 0,
+      updated: row?.updated ?? 0,
+      skipped: row?.skipped ?? 0,
+      pages: row?.pages ?? 0,
+      ...(row?.error ? { error: row.error } : {}),
+    }));
+    return { importId: importRow.id, finished, reused: true };
+  }
   const finished = driveLoop(db, opts, importRow.id, startedAt, budget, nowFn, redactFn);
-  return { importId: importRow.id, finished };
+  return { importId: importRow.id, finished, reused: false };
 }
 
 async function driveLoop(

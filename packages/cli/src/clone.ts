@@ -6,8 +6,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { endWithProcess, killTree } from '@lamproom/adapters';
+import { absolutePath, endWithProcess, killTree } from '@lamproom/adapters';
 import { readAppSettings, updateAppSettings } from './app-settings.ts';
+import { printableLine } from './ask/terminal.ts';
+import { refusalLine } from './flow-start.ts';
 import { isDir, isFile, toAbs } from './config.ts';
 import { type Limits, limitsError, PROJECT_FILE, projectLimits } from './project.ts';
 import { createProject, ownerOf, type Project, readProjects, type Result } from './projects.ts';
@@ -45,8 +47,8 @@ export function recentParents(projects: Pick<Project, 'repoPath' | 'createdAt' |
 
 /** `parent`: the folder the clone goes inside, absolute or from `~/`; `makeDefault`: save it as the projects folder. */
 export interface CloneInput { repo: string; type: ProjectTypeId; parent: string; makeDefault: boolean; overrides: Overrides; limits: Limits; tasks: TaskChoice }
-/** `lines`: git's output, a progress line replaced as it moves, then Lamproom's own `-- …` lines. */
-export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; notCommitted?: string; error?: string; projectFile?: 'new' | 'changed'; finishedAt?: number }
+/** `lines`: git's output, a progress line replaced as it moves, then Lamproom's own `-- …` lines. `followUp`: set at done when an analysis follows; it always ends with a `-- analysis …` line, which the wizard waits for. */
+export interface CloneJob { id: string; repo: string; folder: string; phase: 'cloning' | 'setting up' | 'done' | 'failed'; pct: number; lines: string[]; project?: Project; notCommitted?: string; error?: string; projectFile?: 'new' | 'changed'; finishedAt?: number; followUp?: true }
 
 // ponytail: jobs live in this process; a restart mid-clone loses the job (the wizard says so) and may leave a partial folder
 const jobs: Map<string, CloneJob> = ((globalThis as { __lrClones?: Map<string, CloneJob> }).__lrClones ??= new Map());
@@ -60,16 +62,18 @@ const fail = (status: 400 | 409, error: string) => ({ ok: false as const, status
 
 /**
  * What starts the repo analyst on a new project (`buildThenAnalyse`, which builds the knowledge assets first); `say`
- * adds a line to the clone's log. Its refusal is logged, never the clone's failure.
+ * adds a line to the clone's log. It runs after the job is done, so it can take minutes; its result line is added when
+ * it settles. Its refusal is logged, never the clone's failure.
  */
 export type Analyse = (project: Project, say: (line: string) => void) => Promise<{ ok: true; run: string } | { ok: false; error: string }>;
 
 /**
  * Checks everything a clone needs before it starts, then starts it; the job is returned at once and fills as git goes.
  * `quietMs`: how long git may say nothing before the clone is stopped and failed (a stalled network, a prompt).
- * `analyse`: run once the project is registered, before the job is done; none starts no analysis.
+ * `analyse`: started, not awaited, once the project is registered and the job is done; none starts no analysis. Its
+ * lines also go to `log` (the server log), because the wizard stops reading the job at done.
  */
-export function startClone(dataDir: string, flowsDir: string, input: CloneInput, gh = 'gh', quietMs = 5 * 60_000, analyse?: Analyse): Result<CloneJob> {
+export function startClone(dataDir: string, flowsDir: string, input: CloneInput, gh = 'gh', quietMs = 5 * 60_000, analyse?: Analyse, log: (line: string) => void = console.log): Result<CloneJob> {
   for (const [id, j] of jobs) if (j.finishedAt && Date.now() - j.finishedAt > KEEP_MS) jobs.delete(id);
   if (!REPO.test(input.repo)) return fail(400, `not a GitHub repository: ${input.repo}`);
   const type = PROJECT_TYPES[input.type];
@@ -94,12 +98,13 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
   jobs.set(job.id, job);
 
   // Its own process group, so stopping it stops the git that gh runs too; on Windows the tree kill reaches git, and gh
-  // left attached dies with the server. No prompts: ssh asks on the terminal otherwise.
+  // left attached dies with the server. No prompts: ssh asks on the terminal otherwise. PATH's absolute entries only: the
+  // git gh runs starts a filter (git-lfs) from the new work tree, where a relative entry would find one the repo ships.
   const detached = process.platform !== 'win32';
   const child = spawn(gh, ['repo', 'clone', input.repo, folder, '--', '--progress'], {
     detached,
     windowsHide: true,
-    env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' },
+    env: absolutePath({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
   });
   if (detached) endWithProcess(child); // the server's end ends the clone's group too
   const end = (patch: Partial<CloneJob>) => Object.assign(job, patch, { finishedAt: Date.now() });
@@ -161,14 +166,14 @@ export function startClone(dataDir: string, flowsDir: string, input: CloneInput,
       ...(notCommitted ? [`-- .lamproom.yaml is not committed: ${notCommitted}`] : []),
       ...(!limits ? [] : wrote ? [`-- wrote .lamproom.yaml: sandbox limits ${limits}`] : ['-- .lamproom.yaml in the repo does not pass, so the limits were not written; the project page says why']),
     );
-    if (!analyse) return end({ phase: 'done', project: p });
-    const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${r.error.split('\n')[0]}`);
-    void analyse(p, (line) => job.lines.push(line))
+    end({ phase: 'done', project: p, ...(analyse && { followUp: true as const }) }); // the wizard stops here; the build and the analysis go on without it
+    if (!analyse) return;
+    const said = (r: Awaited<ReturnType<Analyse>>) => (r.ok ? `-- analysis started: run ${r.run}` : `-- analysis not started: ${refusalLine(r.error)}`);
+    // detached; the async wrapper turns a synchronous throw into a rejection, and the catch keeps any rejection from reaching the server
+    const note = (line: string) => (job.lines.push(line), log(`-- clone ${input.repo}: ${printableLine(line).replace(/^-- /, '')}`));
+    void (async () => analyse(p, note))()
       .catch((e: Error) => ({ ok: false as const, error: e.message }))
-      .then((r) => {
-        job.lines.push(said(r));
-        end({ phase: 'done', project: p });
-      });
+      .then((r) => note(said(r)));
   });
   return { ok: true, value: job };
 }

@@ -2,16 +2,18 @@
  * The flow designer's view of lr-run-flow's run folders: `runs/<stamp>-<flow>/`, each with its pinned `flow.json`,
  * its `state.json`, and one `<NNN>-<step>.jsonl` log per step run, a line per event as the adapter emitted it.
  */
-import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, lutimesSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowState, Gate, RunRecord } from '../../core/src/flow/engine.ts';
 import type { Question } from '../../core/src/hitl/question.ts';
 import { hostGit } from '@lamproom/adapters';
 import { z } from 'zod';
 import { type PageAsk, QuestionsSchema } from './ask/page.ts';
+import { costTime, dayOf, startOf } from './budget.ts';
 import { isDir, isFile, readPlain } from './config.ts';
 import type { FlowConfig } from './flow-config.ts';
 import { findProject } from './isolation.ts';
+import { linkRefusal } from './lock.ts';
 
 /**
  * `running`: its host is alive. `queued`: alive, with every run waiting for a free slot on this machine (Runs at once).
@@ -21,8 +23,8 @@ import { findProject } from './isolation.ts';
 export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** The recipe version a run started on: its file's path and the version number (flow-versions.ts); absent when none was recorded. */
 export interface RunRecipe { path: string; version: number }
-/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `inbox`: the cards the run puts in the inbox (`inboxOf`). */
-export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; inbox: number; recipe?: RunRecipe }
+/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `spentByDay`: the same by the local day each cost was spent on (`'2026-12-06'`), positive sums only (`costTime`, `budget.ts`); `inbox`: the cards the run puts in the inbox (`inboxOf`); `appPid`: in `liveRuns` only, the desktop app whose quit stops the run, absent when no app started it. */
+export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; spentByDay: Record<string, number>; inbox: number; recipe?: RunRecipe; appPid?: number }
 
 /** `recipe` of a run's pin, read for the pages; undefined for a run from before versions, or one whose database failed. */
 function recipeOf(pin: { config?: { yamlPath?: string }; recipe?: { version?: unknown } } | undefined): RunRecipe | undefined {
@@ -56,13 +58,21 @@ export function listRuns(runsDir: string): RunSummary[] {
     .reverse()
     .map((name) => {
       const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string; yamlPath?: string }; recipe?: { version?: unknown } } | undefined;
-      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown }[] } | undefined;
-      const spentUsd = (Array.isArray(state?.runs) ? state.runs : []).reduce((n, r) => n + countedCost(r?.costUsd), 0); // a box can write state.json: any shape
+      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown; costAt?: unknown }[] } | undefined;
+      const start = startOf(name);
+      let spentUsd = 0;
+      const spentByDay: Record<string, number> = {};
+      for (const r of Array.isArray(state?.runs) ? state.runs : []) { // a box can write state.json: any shape
+        const cost = countedCost(r?.costUsd);
+        const day = cost > 0 ? dayOf(costTime(r?.costAt, start)) : '';
+        spentUsd += cost;
+        if (day) spentByDay[day] = (spentByDay[day] ?? 0) + cost; // no day (a folder name with no time, no costAt) stays out of every day, as it stays out of every month
+      }
       const status = statusOf(join(runsDir, name));
       // A dismissed paused run counts 0 either way: it is not read again on every poll.
       const waiting = status === 'waiting' || (status === 'paused' && !isDismissed(join(runsDir, name))) ? inboxOf(runsDir, name) : undefined;
       const inbox = waiting ? waiting.asks.length + waiting.steps.length : 0;
-      return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, inbox, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
+      return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, spentByDay, inbox, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
     });
 }
 
@@ -73,8 +83,36 @@ export const isDismissed = (dir: string): boolean => mtime(join(dir, 'dismissed'
 export function dismissRun(runsDir: string, name: string): boolean {
   const dir = join(runsDir, name);
   if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json')) || statusOf(dir) !== 'paused') return false;
-  writeFileSync(join(dir, 'dismissed'), '');
+  writeFresh(join(dir, 'dismissed'), ''); // a new file each time, so a second dismissal is newer too
   return true;
+}
+
+/**
+ * Writes `data` as a new file at `path`, in a folder a run's agents may have written: what is there goes first (a link
+ * itself, never what it points to; rmSync leaves a dangling link in place and refuses one to a folder), and `wx` refuses a
+ * link planted in between.
+ */
+function writeFresh(path: string, data: string | Buffer) {
+  try {
+    unlinkSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  writeFileSync(path, data, { flag: 'wx' });
+}
+
+/**
+ * A run's status as a task card reads it: `statusOf`'s, `'dismissed'` while the run stays dismissed from the inbox (its status
+ * stays `paused`; `isDismissed` is what ends it for a card, and a resume that writes state.json again makes it live), undefined
+ * when there is no such run folder.
+ */
+export function runStatus(runsDir: string, name: string): RunStatus | 'dismissed' | undefined {
+  const dir = join(runsDir, name);
+  if (!RUN.test(name) || name.startsWith('.') || !isFile(join(dir, 'flow.json'))) return undefined;
+  if (isDismissed(dir)) return 'dismissed';
+  // No state and no live host: it died before its first state.json, and `--resume` refuses it. Ended, for a card; the runs page still reads it as paused.
+  if (!isFile(join(dir, 'state.json')) && !alive(hostOf(dir)?.pid)) return 'failed';
+  return statusOf(dir);
 }
 
 /** Every step log of the run `name`, in run order; undefined when there is no such run. */
@@ -130,7 +168,7 @@ const asksOf = (dir: string): PageAsk[] =>
           return a.success ? [a.data] : [];
         })
     : [];
-const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean; pausing?: boolean; queued?: boolean } | undefined;
+const hostOf = (dir: string) => json(join(dir, 'host.json')) as { pid?: number; page?: boolean; pausing?: boolean; queued?: boolean; appPid?: unknown } | undefined;
 
 function statusOf(dir: string): RunStatus {
   const state = json(join(dir, 'state.json')) as { status?: string } | undefined;
@@ -151,6 +189,8 @@ export interface StepView {
   class?: string;
   profile?: string;
   command?: string;
+  /** A shell step that is the project's app check: the flow said `app: true`, which loads as a shell step. The run page calls it `app`. */
+  app?: true;
   /** A manual step: what the person does. */
   instructions?: string;
   state: string;
@@ -232,7 +272,19 @@ export const jsonl = (path: string): Record<string, unknown>[] =>
     : [];
 
 const PATCH_MAX = 300_000;
-const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
+export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'queued', 'waiting']);
+
+/**
+ * The runs with a host going right now, each with `appPid` when the desktop app started it: quitting that app stops it.
+ * A run started from a terminal or by another server has none, and keeps going.
+ */
+export const liveRuns = (runsDir: string): RunSummary[] =>
+  listRuns(runsDir)
+    .filter((r) => LIVE.has(r.status))
+    .map((r) => {
+      const appPid = hostOf(join(runsDir, r.name))?.appPid; // an agent can write host.json: only a pid counts
+      return typeof appPid === 'number' && Number.isSafeInteger(appPid) && appPid > 0 ? { ...r, appPid } : r;
+    });
 
 type Pin = { config: FlowConfig; artifactsDir: string; recipe?: { version?: unknown } };
 
@@ -246,25 +298,84 @@ function pinOf(runsDir: string, name: string): Pin | undefined {
   return ok ? pin : undefined;
 }
 
-/** A run's artifacts in step order (those no step makes last, then by type); undefined when its folder is gone. */
-function artifactsOf(pin: Pin): ArtifactView[] | undefined {
-  let files: string[];
+/** The top-level regular `*.md` files of `dir`, never a link (the page would show its target); undefined when `dir` is missing. */
+function artifactFiles(dir: string): { name: string; file: string; at: Stats }[] | undefined {
+  let names: string[];
   try {
-    files = readdirSync(pin.artifactsDir);
+    names = readdirSync(dir);
   } catch {
     return undefined; // missing, or deleted while we read
   }
+  return names
+    .filter((f) => f.endsWith('.md'))
+    .flatMap((name) => {
+      const file = join(dir, name);
+      const at = lstatSync(file, { throwIfNoEntry: false });
+      return at?.isFile() ? [{ name, file, at }] : [];
+    });
+}
+
+/**
+ * Copies a run's artifacts into `<runDir>/artifacts/`, overwriting, so cleaning up its workspace doesn't delete the only
+ * copy. The same files the page lists: an agent wrote them, so a link is skipped, never followed. Nothing is written through
+ * a link either: a linked `<runDir>/artifacts` is refused (a throw), and a link in it is replaced.
+ */
+export function keepArtifacts(artifactsDir: string, runDir: string, stamp: typeof lutimesSync = lutimesSync): void {
+  const files = artifactFiles(artifactsDir);
+  if (!files?.length) return;
+  const kept = join(runDir, 'artifacts');
+  const link = linkRefusal(kept);
+  if (link) throw new Error(link);
+  mkdirSync(kept, { recursive: true });
+  // ponytail: no size limit, so a big artifacts folder is copied whole; cap it here if one ever is.
+  // ponytail: `kept` is checked once, so a link swapped in for it during the copies is followed; no box sees the run folder,
+  // so only a process on this machine could. Write through a folder fd if one ever does.
+  for (const f of files) {
+    let fd: number;
+    try {
+      // As listed, never through a link: an agent may have swapped one in since.
+      fd = openSync(f.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch {
+      continue; // gone, or now a link
+    }
+    try {
+      const at = fstatSync(fd);
+      if (!at.isFile()) continue; // now a FIFO or a folder
+      const copy = join(kept, f.name);
+      writeFresh(copy, readFileSync(fd));
+      try {
+        stamp(copy, at.atime, at.mtime); // the Artifacts page sorts on the time it was changed, not on when it was kept
+      } catch {
+        /* a time is cosmetic: a filesystem that refuses it (EPERM, ENOSYS) never stops the copies */
+      }
+    } finally {
+      closeSync(fd);
+    }
+  }
+  // A file the agent deleted since an earlier keep is not kept either: the page would show it back once the worktree is gone.
+  const now = new Set(files.map((f) => f.name));
+  for (const name of readdirSync(kept)) {
+    if (!name.endsWith('.md') || now.has(name)) continue;
+    try {
+      unlinkSync(join(kept, name)); // a link is removed, never followed
+    } catch {
+      /* gone already, or not ours to remove: the copy is only a convenience */
+    }
+  }
+}
+
+/** A run's artifacts in step order (those no step makes last, then by type): its live folder, else the copy in its run folder; undefined when both are gone. */
+function artifactsOf(pin: Pin, runDir: string): ArtifactView[] | undefined {
+  const live = artifactFiles(pin.artifactsDir);
+  const files = live?.length ? live : (artifactFiles(join(runDir, 'artifacts')) ?? live); // a live folder with nothing in it (a cleaned worktree) is not the answer
+  if (!files) return undefined;
   const { flow, steps } = pin.config;
   const order = (a: ArtifactView) => (a.by ? flow.steps.findIndex((s) => s.id === a.by) : flow.steps.length);
   return files
-    .filter((f) => f.endsWith('.md'))
-    .flatMap((f) => {
-      const file = join(pin.artifactsDir, f);
-      const at = lstatSync(file, { throwIfNoEntry: false });
-      if (!at?.isFile()) return []; // never a link: the page would show its target
-      const type = f.slice(0, -3);
+    .map(({ name, file, at }): ArtifactView => {
+      const type = name.slice(0, -3);
       const by = flow.steps.find((s) => s.produces?.includes(type))?.id;
-      return [{ type, file, bytes: at.size, by, kind: by ? steps[by]?.kind : undefined, modifiedAt: at.mtimeMs }];
+      return { type, file, bytes: at.size, by, kind: by ? steps[by]?.kind : undefined, modifiedAt: at.mtimeMs };
     })
     .sort((a, b) => order(a) - order(b) || a.type.localeCompare(b.type));
 }
@@ -289,7 +400,7 @@ function headOf(runsDir: string, name: string): { dir: string; pin: Pin; state: 
     return {
       name: def.id,
       kind: step.kind,
-      ...(step.kind === 'ai' ? { adapter: step.run.adapter, model: step.run.spec.model, ...(step.run.spec.effort && { effort: step.run.spec.effort }), ...step.resolved } : step.kind === 'manual' ? { instructions: step.instructions } : { command: step.command }),
+      ...(step.kind === 'ai' ? { adapter: step.run.adapter, model: step.run.spec.model, ...(step.run.spec.effort && { effort: step.run.spec.effort }), ...step.resolved } : step.kind === 'manual' ? { instructions: step.instructions } : { command: step.command, ...(step.app && { app: true as const }) }),
       state: at?.state ?? 'pending',
       attempts: at?.attempts ?? 0,
       maxAttempts: def.maxAttempts,
@@ -364,7 +475,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
     runs,
     spentUsd: cost(runs),
     wastedUsd: cost(runs.filter((r) => r.wasted)),
-    artifacts: artifactsOf(pin) ?? [],
+    artifacts: artifactsOf(pin, dir) ?? [],
     ...(patch && { patch }),
     waitingMs: waitingOf(jsonl(join(dir, 'flow.jsonl')) as FlowLine[]),
   };
@@ -373,7 +484,7 @@ export function readRun(runsDir: string, name: string): RunDetail | undefined {
 /** The artifact `type` of run `name`, read for the page, `cut` when the file is over `ARTIFACT_MAX_BYTES`; undefined unless the run pinned an artifact of that type. */
 export function readArtifact(runsDir: string, name: string, type: string): { text: string; cut: boolean } | undefined {
   const pin = pinOf(runsDir, name);
-  const a = pin && artifactsOf(pin)?.find((x) => x.type === type);
+  const a = pin && artifactsOf(pin, join(runsDir, name))?.find((x) => x.type === type);
   if (!a) return undefined;
   const text = readPlain(a.file, ARTIFACT_MAX_BYTES);
   // The size on disk, not the text's: a byte that isn't UTF-8 reads as a 3-byte U+FFFD.
@@ -391,7 +502,7 @@ export function listArtifacts(runsDir: string, owned: (folder: string) => boolea
     if (!owned(r.folder)) continue;
     const pin = pinOf(runsDir, r.name);
     if (!pin) continue; // not a pin the page can read: skipped, not "gone"
-    const found = artifactsOf(pin);
+    const found = artifactsOf(pin, join(runsDir, r.name));
     if (!found) {
       if (!LIVE.has(r.status)) gone++; // a live run's folder can be missing for a moment (not made yet, or reset): not lost
     }

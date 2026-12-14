@@ -186,6 +186,15 @@ export const answerText = (q: Question, v: AnswerValue | undefined) => {
   return q.kind === 'single_select' ? label(String(v)) : String(v);
 };
 
+/** The answer as the repaint shows it: an answer file an agent wrote can hold an object whose toString throws, and a repaint that throws is tried again every pass. */
+const shownAnswer = (q: Question, v: AnswerValue | undefined) => {
+  try {
+    return answerText(q, v);
+  } catch {
+    return 'an answer that cannot be shown';
+  }
+};
+
 /** The message once its question is answered (`by`) or no longer waits (`by: null`): what, where, and no buttons. */
 export function closedMessage(a: { project: string; run: string; ask: PageAsk; by: Where | null; answers?: Answers; slackUser?: string }): Blocks {
   const head = a.by === null ? 'No longer waiting: the run ended' : a.by === 'Slack' && a.slackUser ? `Answered in Slack by ${a.slackUser}` : `Answered in ${a.by}`;
@@ -197,7 +206,7 @@ export function closedMessage(a: { project: string; run: string; ask: PageAsk; b
       { type: 'header', text: pt(head, 150) },
       { type: 'context', elements: [where(a.project, a.run, a.ask)] },
       // A typed answer is never repainted, even from an old entry that holds one.
-      ...(hide ? [] : a.ask.questions.slice(0, MAX_SECTIONS).map((q) => ({ type: 'section', text: pt(answers && CHOICES.has(q.kind) ? `${q.prompt}: ${answerText(q, answers[q.id])}` : q.prompt) }))),
+      ...(hide ? [] : a.ask.questions.slice(0, MAX_SECTIONS).map((q) => ({ type: 'section', text: pt(answers && CHOICES.has(q.kind) ? `${q.prompt}: ${shownAnswer(q, answers[q.id])}` : q.prompt) }))),
     ],
   };
 }

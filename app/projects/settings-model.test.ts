@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { describe, draftFrom, problems, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, SETTING_PAGES, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -71,4 +71,73 @@ test('summaries: what each setting comes to, overridden or inherited', () => {
 test('the draft mode summary says what it does: every AI step on the free router', () => {
   assert.equal(describe('draft', true), 'on: every AI step on OpenRouter’s free router');
   assert.equal(describe('draft', false), 'off: steps use their own models');
+});
+
+test('warnings: on Windows a project that is not Trusted is refused, so it says so', () => {
+  const win = ctx({ os: 'win32' });
+  const text = 'Windows cannot run sandboxes yet, so every run of this project is refused; Trusted runs on this machine.';
+  const texts = (d: ReturnType<typeof fresh>, c: Ctx) => problems(d, c).warns.map((w) => w.text);
+  assert.ok(texts(fresh(), win).includes(text)); // Normal, inherited
+  const trusted = toggle(fresh(), 'trust', true, base);
+  trusted.v.trust = 'trusted';
+  assert.ok(!texts(trusted, win).includes(text));
+  assert.ok(!texts(fresh(), ctx()).includes(text)); // a Mac is not told
+});
+
+test('warnings on the app-wide page speak of the projects that inherit it, not of this project', () => {
+  const warns = (os: Ctx['os'], trust: 'normal' | 'untrusted') => {
+    const d = toggle(fresh(), 'trust', true, base);
+    d.v.trust = trust;
+    return problems(d, ctx({ os }), 'app').warns.map((w) => w.text);
+  };
+  assert.deepEqual(warns('win32', 'normal'), ['Windows cannot run sandboxes yet, so every run of a project that inherits this is refused; Trusted runs on this machine.']);
+  assert.ok(warns('darwin', 'untrusted').every((t) => /every run of a project that inherits this is refused/.test(t)));
+});
+
+test('the wizard’s first draft: a new project starts Trusted on Windows, and it is sent as an override', () => {
+  assert.deepEqual(toOverrides(newProjectDraft(APP_DEFAULTS, 'software', 'win32')), { trust: 'trusted' });
+  assert.deepEqual(toOverrides(newProjectDraft(APP_DEFAULTS, 'software', 'darwin')), {});
+  assert.equal(newProjectDraft(APP_DEFAULTS, 'software', 'win32').v.trust, 'trusted');
+});
+
+test('the analysis price: free on the router in draft mode, free on an approved model, else the budget with a hint to approve one', () => {
+  const model = (id: string, free: boolean, local?: true) => ({ id, free, price: { in: 0, out: 0 }, approvedAt: '2026-12-09', ...(local && { local }) });
+  const app = (opencodeModels: ReturnType<typeof model>[], over: Partial<(typeof APP_DEFAULTS)['internal']['repo-analyst']> = {}) => ({ ...APP_DEFAULTS, opencodeModels, internal: { ...APP_DEFAULTS.internal, 'repo-analyst': { ...APP_DEFAULTS.internal['repo-analyst'], ...over } } });
+  assert.deepEqual(analysisPrice(app([]), true), { text: 'free, runs on the free router (draft mode)', free: true });
+  assert.deepEqual(analysisPrice(app([model('openrouter/a:free', true), model('ollama/q:8b', true, true)]), false), { text: 'free, runs on ollama/q:8b on this machine', free: true });
+  assert.deepEqual(analysisPrice(app([model('openrouter/a:free', true)]), false), { text: 'free, runs on openrouter/a:free (the provider may keep the code)', free: true });
+  assert.deepEqual(analysisPrice(app([model('openrouter/paid', false)]), false), { text: 'up to $0.50 on Claude Code (standard)', free: false, hint: 'approve' });
+  assert.deepEqual(analysisPrice(app([], { adapter: 'opencode', budgetUsd: 1 }), false), { text: 'up to $1.00 on OpenCode (standard)', free: false });
+  // set to OpenCode, the server ignores approved models (startAnalysis), so a free one must not make the price free
+  assert.deepEqual(analysisPrice(app([model('ollama/q:8b', true, true), model('openrouter/a:free', true)], { adapter: 'opencode' }), false), { text: 'up to $0.50 on OpenCode (standard)', free: false });
+});
+
+test('the done card follows the wizard\'s analysis choice, and the Analyse button waits until the build is recorded', () => {
+  assert.match(nextAfterClone(true), /accept the proposals below/);
+  const off = nextAfterClone(false);
+  assert.match(off, /^No analysis runs\./);
+  assert.doesNotMatch(off, /proposals|starts on its own/);
+  assert.match(off, /Analyse/);
+  assert.equal(analysisSettled(['-- cloned', '-- project x registered at /p/x']), false);
+  assert.equal(analysisSettled(['-- project x registered', '-- knowledge build started: run r1']), true);
+  assert.equal(analysisSettled(['-- knowledge build not started: no uvx']), true);
+  assert.equal(analysisSettled(['-- analysis not started: unticked in the wizard']), true);
+});
+
+test('the wizard keeps reading a done clone until its follow-up has said something, and never for one that has none', () => {
+  const job = (phase: string, lines: string[], followUp?: true) => ({ phase, lines, ...(followUp && { followUp }) });
+  const quiet = job('done', ['-- project x registered'], true);
+  const said = job('done', ['-- project x registered', '-- knowledge build started: run r'], true);
+  assert.deepEqual([clonePollMs(quiet, false), clonePollMs(said, false)], [500, false]); // done without the line: keep polling; with it: stop
+  assert.equal(clonePollMs(job('done', ['-- project x registered']), false), false); // nothing follows a clone with no analyser: no hold, no polling
+  assert.equal(clonePollMs(job('failed', [], true), false), false);
+  assert.equal(clonePollMs(quiet, true), false); // the server forgot the job
+  assert.deepEqual([clonePollMs(job('cloning', []), false), clonePollMs(undefined, false)], [500, 500]);
+  assert.deepEqual([awaitingFollowUp(quiet), awaitingFollowUp(said), awaitingFollowUp(job('done', [])), awaitingFollowUp(job('cloning', [], true))], [true, false, false, false]);
+});
+
+test('the app-wide settings pages never talk about "this repo": there is no repo there', () => {
+  const sandbox = SETTING_PAGES.find((x) => x.id === 'sandbox')!;
+  assert.match(sandbox.intro, /this repo/); // a project's own page keeps its wording
+  assert.doesNotMatch(sandbox.appIntro ?? sandbox.intro, /this repo/);
 });

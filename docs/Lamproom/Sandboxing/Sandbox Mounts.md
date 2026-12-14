@@ -14,6 +14,7 @@ module: Sandboxing
 | Task worktree | read-write, *"the only writable bind-mount"* | `/work` (the `cwd`) | `08`; PRD §11.1; drawio *Mounts* (*"rw: task worktree → /work"*) |
 | Declared artifact dir | not stated | not stated | `08` (*"and the declared artifact dir"*) |
 | Plugin dirs the step names | read-only | not stated | `08`; PRD §11.1 (*"the only other mounts are the step's plugin dirs, read-only (§7)"*) |
+| The base repo's `.lamproom/knowledge` | read-only, at the same path; only for a task worktree's run in a Docker box, so the agent can read graphify's report | the same path as on the host | [[Knowledge Assets Handoff]] |
 | `ask.sock` | socket | `/run/lr/ask.sock` | PRD §9; drawio (*"socket: ask.sock"*) |
 | `tmpfs` scratch | read-write, in memory | `/tmp` | `08`; drawio (*"read-only root + tmpfs /tmp"*) |
 

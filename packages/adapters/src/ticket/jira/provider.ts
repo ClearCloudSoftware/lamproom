@@ -152,7 +152,13 @@ export class JiraTaskSource implements TaskSource {
       }, this.retryPolicy);
 
       const seen = new Set<string>();
-      const tasks = payload.issues.map((issue) => normalizeJiraIssue(issue, this.id, seen));
+      // Each card records the site it came from (the OAuth cloud id, or the API token's address), so a later comment
+      // on its issue never goes to the same key on another site.
+      const site = cred.kind === 'atlassian_oauth' ? cred.cloudId : cred.baseUrl;
+      const tasks = payload.issues.map((issue) => {
+        const task = normalizeJiraIssue(issue, this.id, seen);
+        return { ...task, extras: { ...task.extras, site } };
+      });
       const info = extractPageInfo(payload);
       return info.nextCursor !== undefined
         ? { tasks, nextCursor: info.nextCursor, usage: info.usage }

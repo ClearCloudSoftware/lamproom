@@ -2,10 +2,10 @@ import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostCommand, hostExecHost, posixShell } from '../src/exec/host.ts';
+import { absolutePath, hostCommand, hostExecHost, posixShell } from '../src/exec/host.ts';
 import { endChildren, terminate } from '../src/exec/terminate.ts';
 
 const NPM = 'C:\\Users\\a\\AppData\\Roaming\\npm';
@@ -118,8 +118,22 @@ describe('hostCommand', () => {
     assert.deepEqual(hostCommand('nope', ['a'], 'win32', env, isFile), { command: 'nope', args: ['a'] });
   });
 
-  test('off Windows the command comes back unchanged', () => {
-    assert.deepEqual(hostCommand('claude', args, 'darwin', env, isFile), { command: 'claude', args });
+  test("off Windows a bare name comes back as its path in PATH's first absolute entry that holds it; a relative entry (the cwd's) is never searched", () => {
+    const has = (...files: string[]) => (p: string) => files.includes(p);
+    const planted = has('claude', 'node_modules/.bin/claude', '/opt/bin/claude', '/usr/bin/claude');
+    assert.deepEqual(hostCommand('claude', args, 'darwin', { PATH: '.:node_modules/.bin::/opt/bin:/usr/bin' }, planted), { command: '/opt/bin/claude', args });
+    // found in no absolute entry: unchanged, so ENOENT stays ENOENT
+    assert.deepEqual(hostCommand('claude', ['a'], 'linux', { PATH: '.:node_modules/.bin:/usr/bin' }, has('claude', 'node_modules/.bin/claude')), { command: 'claude', args: ['a'] });
+    // a path is no name to look up
+    assert.deepEqual(hostCommand('./bin/claude', ['a'], 'darwin', { PATH: '/usr/bin' }, () => true), { command: './bin/claude', args: ['a'] });
+  });
+
+  test("absolutePath keeps PATH's absolute entries only; with none left there is no PATH, never an empty one (the cwd); Windows is unchanged", () => {
+    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin::/usr/bin:bin:/bin', HOME: '/h' }, 'darwin'), { PATH: '/usr/bin:/bin', HOME: '/h' });
+    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin', HOME: '/h' }, 'linux'), { HOME: '/h' });
+    assert.deepEqual(absolutePath({ HOME: '/h' }, 'linux'), { HOME: '/h' });
+    const win = { Path: '.;C:\\Windows' };
+    assert.equal(absolutePath(win, 'win32'), win);
   });
 
   test('a line break in an argument is refused, since cmd would cut the line there', () => {
@@ -185,6 +199,23 @@ describe('hostExecHost', { skip: process.platform === 'win32' && 'needs sh, slee
     await within2s(() => existsSync(file) && (bg = Number(readFileSync(file, 'utf8'))) > 0, 'the CLI never started its background command');
     return { child, bg };
   }
+
+  test('a program a box planted where a relative PATH entry finds it is never what the host tier starts', (t) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lr-host-')));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
+    for (const f of [join(dir, 'git'), join(dir, 'node_modules', '.bin', 'git')]) writeFileSync(f, `#!/bin/sh\ntouch '${join(dir, 'PWNED')}'\n`, { mode: 0o755 });
+    const child = hostExecHost.spawn('git', ['version'], { cwd: dir, env: { ...process.env, PATH: `node_modules/.bin:.:${process.env.PATH}` } });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    return new Promise<void>((resolve) =>
+      child.on('close', () => {
+        assert.match(out, /^git version/);
+        assert.equal(existsSync(join(dir, 'PWNED')), false);
+        resolve();
+      }),
+    );
+  });
 
   test("a host CLI's background command ends when the CLI is stopped", async (t) => {
     // The CLI ignores SIGTERM, so it doesn't exit, and its SIGKILL comes only after 5 s: within 2 s, only the stop's

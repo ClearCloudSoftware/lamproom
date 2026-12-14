@@ -180,6 +180,22 @@ test('a manual step keeps manual: and drops agent and shell keys', () => {
   assert.equal(toValues('a', { manual: 'Sign it off' }).kind, 'manual');
 });
 
+test('an app step round-trips as app: true, drops agent, shell and manual keys, and the other kinds drop app:', () => {
+  const s = { prompt: 'p.md', model: 'opus', shell: 'true', manual: 'x', write_roots: ['src'], gate: 'approval' as const, timeout_minutes: 5, produces: ['app_output'], requires: ['notes'] };
+  assert.equal(toValues('a', { app: true, produces: ['app_output'] }).kind, 'app');
+  const asApp = fromValues({ ...toValues('a', s), kind: 'app' }, s);
+  assert.deepEqual(asApp, { app: true, gate: 'approval', timeout_minutes: 5, produces: ['app_output'], requires: ['notes'] });
+  assert.deepEqual(fromValues(toValues('a', asApp), asApp), asApp);
+  // an app step takes the checks' timeout and gate, as a shell step does
+  assert.deepEqual(fromValues({ ...toValues('a', asApp), timeout: '10', gate: false }, asApp), { app: true, timeout_minutes: 10, produces: ['app_output'], requires: ['notes'] });
+  // another kind drops app: so the loader never sees two kinds
+  assert.deepEqual(fromValues({ ...toValues('a', asApp), kind: 'shell', shell: 'pnpm test' }, asApp), { shell: 'pnpm test', gate: 'approval', timeout_minutes: 5, produces: ['app_output'], requires: ['notes'] });
+  assert.deepEqual(fromValues({ ...toValues('a', asApp), kind: 'manual', manual: 'Look' }, asApp), { manual: 'Look', produces: ['app_output'], requires: ['notes'] });
+  assert.deepEqual(fromValues({ ...toValues('a', asApp), kind: 'agent', prompt: 'p.md' }, asApp), { prompt: 'p.md', gate: 'approval', timeout_minutes: 5, produces: ['app_output'], requires: ['notes'] });
+  // a step the form knows nothing about keeps its other keys
+  assert.deepEqual(fromValues(toValues('a', { app: true, extra: 1 }), { app: true, extra: 1 }), { app: true, extra: 1 });
+});
+
 test("the defaults form keeps the flow's class when a model is typed and cleared; a step's class drops the defaults' effort", () => {
   const d: Draft = { defaults: { adapter: 'claude-code', class: 'deep', effort: 'high' }, steps: { a: { prompt: 'a.md' } } };
   const v = toFlowValues(d);

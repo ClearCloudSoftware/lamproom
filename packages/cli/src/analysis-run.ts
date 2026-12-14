@@ -11,6 +11,7 @@ import { ARTIFACT_MAX_BYTES, readRun, type RunSummary } from './flow-logs.ts';
 import { startRun } from './flow-start.ts';
 import { internalFlowText } from './internal-steps.ts';
 import { type Project, setAnalysisRun } from './projects.ts';
+import { freeAnalystModel } from './settings.ts';
 
 /** A proposal larger than this is not one the skill writes. */
 const MAX_BYTES = 64 * 1024;
@@ -46,7 +47,11 @@ export const ANALYST_TASK = 'Analyse this repository: propose its stack, its che
 export async function startAnalysis(dataDir: string, runsDir: string, project: Project, start = startRun): Promise<{ ok: true; run: string } | { ok: false; error: string }> {
   const dir = join(dataDir, 'internal');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'repo-analyst.yaml'), internalFlowText('repo-analyst', readAppSettings(dataDir).internal['repo-analyst']));
+  const app = readAppSettings(dataDir);
+  const cfg = app.internal['repo-analyst'];
+  // A free or local model only replaces the default Claude setting; a refused free run stays refused (never falls back to a paid model).
+  const free = cfg.adapter === 'claude-code' ? freeAnalystModel(app.opencodeModels) : null;
+  writeFileSync(join(dir, 'repo-analyst.yaml'), internalFlowText('repo-analyst', cfg, free?.id));
   const r = await start(runsDir, dir, { flow: 'repo-analyst', folder: project.repoPath, task: ANALYST_TASK, allowDirty: true }, dataDir);
   if (!r.ok) return { ok: false, error: r.error };
   setAnalysisRun(dataDir, project.id, r.name);

@@ -7,9 +7,10 @@
 
 import { join } from 'node:path';
 import { isStatus } from '../../../../../../../packages/core/src/board.ts';
-import { moveTask, openDb } from '../../../../../../../packages/cli/src/storage.ts';
+import { runStatus } from '../../../../../../../packages/cli/src/flow-logs.ts';
+import { moveTask, openDb, settleTaskRuns } from '../../../../../../../packages/cli/src/storage.ts';
 import { readProjects } from '../../../../../../../packages/cli/src/projects.ts';
-import { dataDir, refused } from '../../../../../flows/local.ts';
+import { dataDir, refused, runsDir } from '../../../../../flows/local.ts';
 
 type Params = { params: Promise<{ id: string; source: string; key: string }> };
 
@@ -29,6 +30,7 @@ export async function PATCH(request: Request, { params }: Params) {
   }
 
   const db = openDb(join(dataDir(), 'lamproom.db'));
+  settleTaskRuns(db, id, (run) => runStatus(runsDir(), run)); // a card whose run ended is back in ready-for-human before the move is judged
   const moved = moveTask(db, id, source, key, status);
   return moved.ok
     ? Response.json({ task: moved.task })

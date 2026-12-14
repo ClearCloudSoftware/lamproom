@@ -29,7 +29,7 @@ test('windowDays: one entry per local day across a DST change', () => {
   assert.equal(new Set(d).size, 30);
 });
 
-test("spendOf: a run's whole cost counts on the day it started, kept and wasted apart, every day listed", () => {
+test("spendOf: each step run's cost counts on the day it was spent (the run's start day without a costAt), kept and wasted apart, every day listed", () => {
   const runs = tmp();
   mkRun(runs, '2026-12-06T09-00-00-delivery', { runs: [kept(1, 'plan', 0.5), { ...kept(2, 'review', 0.25), wasted: true }, kept(3, 'check', null)] });
   mkRun(runs, '2026-12-04T23-30-00-delivery', { runs: [kept(1, 'plan', 1)] });
@@ -45,6 +45,21 @@ test("spendOf: a run's whole cost counts on the day it started, kept and wasted 
   ]);
   assert.equal(s.unpriced, 1);
   assert.equal(spendOf(runs, listRuns(runs), [], 7, now).days[0].day, '2026-11-30');
+});
+
+test('spendOf: a run that started before the window books an entry inside it on that entry\'s day', () => {
+  const runs = tmp();
+  const day = (d: number, h = 12) => new Date(2026, 10, d, h).toISOString(); // noon local
+  mkRun(runs, '2026-11-06T23-59-59-delivery', { runs: [
+    { ...kept(1, 'plan', 8), costAt: day(6) }, // before the window
+    { ...kept(2, 'build', 2), costAt: day(7) }, // the window's first day
+    { ...kept(3, 'check', 1), wasted: true, costAt: day(9) },
+    { ...kept(4, 'odd', 0.5), costAt: 'not a date' }, // the start day: before the window
+    { ...kept(5, 'odd', 0.25), costAt: 7 },
+  ] });
+  const s = spendOf(runs, listRuns(runs), [], 30, now);
+  assert.deepEqual(s.days.filter((d) => d.keptUsd || d.wastedUsd), [{ day: '2026-11-07', keptUsd: 2, wastedUsd: 0 }, { day: '2026-11-09', keptUsd: 0, wastedUsd: 1 }]);
+  assert.equal(s.wasted[0].startedAt, new Date(2026, 10, 6, 23, 59, 59).getTime()); // Started stays the run's start
 });
 
 test('spendOf: wasted step runs costliest first, with why; one that cost nothing is not listed', () => {
@@ -110,7 +125,7 @@ test('burnOf: what the running agents spent in the last 10 minutes, per hour', (
   mkRun(runs, '2026-12-06T11-58-00-e', { ...going, steps: { plan: claude('opus') }, runs: [{ ...live(1, 'plan'), live: false, costUsd: 2 }] }); // waiting at a gate
   mkRun(runs, '2026-12-06T11-59-00-f', { ...going, steps: { '../../../../x': claude('sonnet') }, runs: [live(1, '../../../../x')] });
   const b = burnOf(runs, listRuns(runs), now);
-  assert.equal(b.usdPerHour.toFixed(2), '3.90'); // (0.90 - 0.30) x 6 + 0.05 x 6
+  assert.equal(b.usdPerHour.toFixed(2), '2.70'); // (0.60 - 0.20) x 6 + 0.05 x 6, at Sonnet 5.5's $2/$10
   assert.deepEqual([b.running, b.unpriced], [3, 1]); // A's plan, B and C; not the shell step, D, E or F
 });
 

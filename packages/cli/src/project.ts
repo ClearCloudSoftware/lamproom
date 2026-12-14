@@ -5,7 +5,7 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Document, isMap, parseDocument } from 'yaml';
+import { type Document, isMap, isScalar, parseDocument, YAMLMap } from 'yaml';
 import { z } from 'zod';
 import { isFile, issueLines, readYaml } from './config.ts';
 
@@ -13,26 +13,45 @@ export const PROJECT_FILE = '.lamproom.yaml';
 
 /** What every container of a run may use: memory in MB, CPUs as a count (1.5 is a CPU and a half). */
 export interface Limits { memoryMb?: number; cpus?: number }
-/** `checkCommand`: what a shell step with an empty `shell:` runs, such as `pnpm lint && pnpm test`. */
-export interface ProjectSettings { limits: Limits; checkCommand?: string }
+/** What `app-check.ts` starts: `command` serves on `$PORT`, and `paths` are fetched once it answers. */
+export interface AppSettings { command: string; paths: string[] }
+/** `checkCommand`: what a shell step with an empty `shell:` runs, such as `pnpm lint && pnpm test`. `app`: what the app check runs. */
+export interface ProjectSettings { limits: Limits; checkCommand?: string; app?: AppSettings }
+
+const PATH_ERROR = 'a path on the app: starts with / (not // or a backslash), no control characters, at most 200 characters';
+const AppSchema = z
+  .object({
+    // NUL only: a newline or tab is a fine part of a shell script, but a NUL makes the spawn throw
+    command: z.string().trim().min(1).max(2000).refine((c) => !c.includes('\0'), { error: 'a command with no NUL character' }),
+    paths: z
+      .array(z.string().max(200, { error: PATH_ERROR }).regex(/^\/(?![\/\\])[^\x00-\x1f\x7f\\]*$/, { error: PATH_ERROR }))
+      .min(1)
+      .max(20)
+      .default(['/']),
+  })
+  .strict();
 
 const Schema = z
   .object({
     check_command: z.string().trim().min(1).optional(),
+    app: AppSchema.optional(),
     sandbox: z.object({ memory_mb: z.number().int().min(64).optional(), cpus: z.number().positive().optional() }).strict().optional(),
   })
   .strict();
 
-/** The folder's settings; none when it has no `.lamproom.yaml`. */
+/** The folder's settings; none when it has no `.lamproom.yaml`, or one with nothing in it (empty, only comments, or only `---`, `null` or `~`). */
 export function projectSettings(folder: string): { ok: true; settings: ProjectSettings } | { ok: false; errors: string[] } {
   if (!isFile(join(folder, PROJECT_FILE))) return { ok: true, settings: { limits: {} } };
-  const read = readYaml(PROJECT_FILE, folder);
+  const text = readFileSync(join(folder, PROJECT_FILE), 'utf8');
+  const doc = parseDocument(text);
+  if (!doc.errors.length && (doc.contents === null || (isScalar(doc.contents) && doc.contents.value === null))) return { ok: true, settings: { limits: {} } }; // removing the only key leaves this
+  const read = readYaml(PROJECT_FILE, folder, text);
   if (!read.ok) return { ok: false, errors: read.errors.map((l) => `${join(folder, l)}`) };
   const r = Schema.safeParse(read.raw);
   if (!r.success) return { ok: false, errors: r.error.issues.flatMap((i) => issueLines(i, read.raw)).map((l) => `${read.abs}: ${l}`) };
   const sb = r.data.sandbox ?? {};
   const limits = { ...(sb.memory_mb !== undefined && { memoryMb: sb.memory_mb }), ...(sb.cpus !== undefined && { cpus: sb.cpus }) };
-  return { ok: true, settings: { limits, ...(r.data.check_command && { checkCommand: r.data.check_command }) } };
+  return { ok: true, settings: { limits, ...(r.data.check_command && { checkCommand: r.data.check_command }), ...(r.data.app && { app: r.data.app }) } };
 }
 
 /** The folder's limits; none when it has no `.lamproom.yaml`. */
@@ -50,7 +69,16 @@ function editProjectFile(folder: string, edit: (doc: Document) => void): { ok: t
   if (!now.ok) return now;
   const path = join(folder, PROJECT_FILE);
   const doc = parseDocument(isFile(path) ? readFileSync(path, 'utf8') : '');
+  // No file, an empty one, or `---`, `null` or `~` alone: an empty mapping to add to, with the comments the file held (the yaml
+  // library cannot set or delete in a document with no mapping). An edit that adds nothing leaves the file as it was.
+  const bare = doc.contents == null || (isScalar(doc.contents) && doc.contents.value === null);
+  if (bare) {
+    const note = isScalar(doc.contents) ? [doc.contents.commentBefore, doc.contents.comment].filter(Boolean).join('\n') : '';
+    doc.contents = doc.createNode({}) as YAMLMap.Parsed; // from the document, so a nested set (sandbox.memory_mb) knows its schema
+    if (note) doc.commentBefore = [doc.commentBefore, note].filter(Boolean).join('\n');
+  }
   edit(doc);
+  if (bare && isMap(doc.contents) && !doc.contents.items.length) return { ok: true };
   const text = String(doc);
   if (text.trim() !== '{}') writeFileSync(path, text);
   else if (isFile(path)) unlinkSync(path);

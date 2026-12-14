@@ -149,6 +149,7 @@ const PAGES: Record<Exclude<PageId, 'overview'>, (p: PageProps) => ReactNode> = 
         )}
       </Sets>
       <Warnings p={p} page="sandbox" />
+      {p.mode === 'project' && p.ctx.os === 'win32' && <p className={`${desc} mt-3`}>New projects start Trusted here because Windows has no sandbox yet.</p>}
     </>
   ),
   network: () => (
@@ -195,7 +196,7 @@ const PAGES: Record<Exclude<PageId, 'overview'>, (p: PageProps) => ReactNode> = 
   ),
   memory: (p) => (
     <Sets>
-      <Setting k="memory" title="Project memory" p={p} footnote="After a run of the project ends done, Lamproom keeps facts from its summary and review artifacts and the choices you made, and hands the matching ones to later runs as background. See and forget them on the project page.">
+      <Setting k="memory" title="Project memory" p={p} footnote="After a run of the project ends done, Lamproom keeps facts from its summary and review artifacts, the choices you made and the notes you wrote at manual steps, and hands the matching ones to later runs as background. See and forget them on the project page.">
         <Seg label="Project memory" value={String(p.draft.v.memory) as 'true' | 'false'} options={onOff} onPick={(v) => set(p, { memory: v === 'true' })} />
       </Setting>
     </Sets>
@@ -317,7 +318,7 @@ export function SettingsPanel({ page, onPage, ...p }: PageProps & { page: PageId
       <div className="grid min-w-0 content-start gap-2">
         <div>
           <h3 className="m-0 font-sans text-[15px] font-semibold">{def.title}</h3>
-          <p className="m-0 font-sans text-xs text-[var(--ink-2)]">{p.mode === 'app' && def.id === 'overview' ? 'What every project inherits until its type or the project itself sets otherwise.' : def.intro}</p>
+          <p className="m-0 font-sans text-xs text-[var(--ink-2)]">{p.mode === 'app' ? (def.appIntro ?? def.intro) : def.intro}</p>
         </div>
         <SettingPage page={page} onPage={onPage} {...p} />
       </div>

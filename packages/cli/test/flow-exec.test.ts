@@ -8,11 +8,14 @@ import { askBroker, SHIM_ENTRY } from '@lamproom/ask-user';
 import { startBroker } from '../src/ask/broker.ts';
 import { dockerExecHost, hostExecHost, openRunProxy } from '@lamproom/adapters';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
-import type { AgentProvider, AskReply, ExecHost, NormalizedEvent, RunCommand, RunResult, RunSpec } from '@lamproom/core';
+import type { AgentProvider, AskReply, ExecHost, NormalizedEvent, Question, RunCommand, RunResult, RunSpec } from '@lamproom/core';
+import type { Choice } from '../src/memory.ts';
 import { configFromObject } from '../src/config.ts';
 import type { RunConfig } from '../src/config.ts';
-import { artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
+import { appStepCommand, artifactPath, execAi, execManual, isTransient, execShell, LAMPROOM_CODE, OUTPUT_TAIL, processStart, resumePrompt, answersText, shellEnv } from '../src/flow-exec.ts';
 import type { ExecContext } from '../src/flow-exec.ts';
+import { APP_CHECK, loadFlow } from '../src/flow-config.ts';
+import { q } from '../src/knowledge.ts';
 import { sandboxFor } from '../src/flow-run.ts';
 import { opencodeConfigFor } from '../src/models.ts';
 import { DRAFT_MODEL } from '../src/settings.ts';
@@ -59,6 +62,46 @@ test('a check that exits 0 passes, with its output in its artifact', async () =>
   const { run, artifact } = check('echo all good');
   assert.deepEqual(await run.ended, { costUsd: 0, outcome: 'pass' });
   assert.equal(artifact('check_output'), 'all good\n');
+});
+
+test("a shell step's mounts reach its sandbox, and none are asked for when it has none", async () => {
+  const calls: (string[] | undefined)[] = [];
+  const s = stepSetup({ sandbox: (o) => (calls.push(o.mounts), hostExecHost) });
+  await execShell('true', s.folder, RUN, [], s.ctx).ended;
+  await execShell('true', s.folder, RUN, [], s.ctx, LAMPROOM_CODE).ended;
+  assert.deepEqual(calls, [[], LAMPROOM_CODE]);
+});
+
+test("an app step names app-check by its path in the box when one maps Lamproom's code, and by its host path when none does", () => {
+  const arg = Buffer.from('{"command":"x","paths":["/"]}').toString('base64url');
+  const app = { kind: 'shell' as const, command: `node ${q(APP_CHECK)} ${q(arg)}`, timeoutMinutes: 30, app: true as const, appArg: arg };
+  const inBox = (p: string) => `/lamproom${p.slice(APP_CHECK.indexOf('/packages'))}`;
+  assert.equal(appStepCommand(app, undefined), app.command);
+  assert.equal(appStepCommand(app, hostExecHost), app.command, 'a box with no mapPath mounts the code at its host path (docker)');
+  assert.equal(appStepCommand(app, { ...hostExecHost, mapPath: inBox }), `node ${q(inBox(APP_CHECK))} ${q(arg)}`);
+  // a run resumed from another checkout: the pinned command names the old runner, and the current one runs
+  const old = { ...app, command: `node ${q('/old/checkout/packages/cli/src/app-check.ts')} ${q(arg)}` };
+  assert.equal(appStepCommand(old, undefined), app.command);
+  assert.equal(appStepCommand(old, { ...hostExecHost, mapPath: inBox }), `node ${q(inBox(APP_CHECK))} ${q(arg)}`);
+  // a step that is not an app step, or the skip command, is never touched
+  const echo = { kind: 'shell' as const, command: "echo 'no app: in .lamproom.yaml; not run'", timeoutMinutes: 30 };
+  assert.equal(appStepCommand(echo, { ...hostExecHost, mapPath: inBox }), echo.command);
+});
+
+test('an app step runs app-check on this machine when no box runs it, and its report is the output', { skip: process.platform === 'win32' }, async () => {
+  const folder = tmp('app');
+  writeFileSync(join(folder, '.lamproom.yaml'), `app: { command: "node -e \\"require('http').createServer((q, r) => r.end('<title>ok</title>')).listen(process.env.PORT)\\"" }\n`);
+  const base = tmp('flow');
+  writeFileSync(join(base, 'flow.yaml'), 'budget_usd: 0\nsteps:\n  run_app: { app: true, produces: [app_output] }\n');
+  writeFileSync(join(base, 'task.md'), 'x');
+  const loaded = loadFlow('flow.yaml', base, { folder, task: 'task.md' });
+  assert.ok(loaded.ok, JSON.stringify(loaded));
+  const step = loaded.config.steps.run_app;
+  assert.ok(step.kind === 'shell' && step.app);
+  const s = stepSetup();
+  // as if resumed from another checkout: the pinned command names a runner that is gone, and this checkout's runs
+  assert.deepEqual(await execShell(appStepCommand({ ...step, command: `node ${q('/gone/checkout/app-check.ts')} ${q(step.appArg!)}` }, undefined), folder, { ...RUN, step: 'run_app' }, ['app_output'], s.ctx, step.app ? LAMPROOM_CODE : []).ended, { costUsd: 0, outcome: 'pass' });
+  assert.match(s.artifact('app_output'), /\| \/ \| 200 \| \d+ \| ok \|/);
 });
 
 test('a failing check fails with a fingerprint of its output', async () => {
@@ -323,6 +366,16 @@ test('an OpenCode model with no price is said aloud: budget_usd cannot stop it',
   assert.ok(shown.includes('-- plan: no price for sonnet: its cost shows as $0, and limits.budget_usd cannot stop it'), JSON.stringify(shown));
 });
 
+test('an OpenCode step behind the docker proxy gets no "no price" line: the proxy counts its calls', async () => {
+  const { provider } = agent({ write: ['plan'] });
+  const launch = provider.launch.bind(provider);
+  provider.launch = (spec) => ({ ...launch(spec), result: Promise.resolve({ usage: { ...ZERO_USAGE, input: 900, costUsd: 0 }, exitCode: 0 }) });
+  const shown: string[] = [];
+  const s = stepSetup({ makeProvider: () => provider, show: (l) => shown.push(l), sandbox: () => ({ ...hostExecHost, routes: {} }) });
+  await execAi({ ...aiConfig(s.folder), adapter: 'opencode' }, PLAN, ['plan'], s.ctx).ended;
+  assert.deepEqual(shown.filter((l) => l.includes('no price for')), []);
+});
+
 /** An OpenCode config of the plan step, on `model`. */
 const opencodeOn = (folder: string, model: string): RunConfig => {
   const c = aiConfig(folder);
@@ -573,7 +626,7 @@ const noImage = noDocker || (spawnSync('docker', ['image', 'inspect', 'lamproom:
 test("a shim in an agent box reaches the host broker over TCP, through its run's proxy and Lamproom code mounted at its host path", { skip: noImage }, async () => {
   const { events } = { events: { onQuestion() {}, onAnswer() {}, onWithdrawn() {}, onDone() {}, onInterrupt() {}, onParked() {}, onFailed() {} } };
   const broker = await startBroker({ token: 't0k' }, async () => ({ a: 'from the host' }), events);
-  const proxy = await openRunProxy({ image: 'lamproom:cli', packagesDir: LAMPROOM_CODE[0], egress: [], credentials: [], models: [], forwards: [], onEvent: () => {} });
+  const proxy = await openRunProxy({ image: 'lamproom:cli', packagesDir: LAMPROOM_CODE[0], egress: [], credentials: [], models: {}, claudePrices: {}, forwards: [], onEvent: () => {} });
   try {
     const root = resolve(SHIM_ENTRY, '../../../..');
     const client = join(root, 'packages/ask-user/src/broker-client.ts');
@@ -655,6 +708,64 @@ test('a question no one could answer leaves no park time running: a later questi
   assert.equal(end.parked, undefined);
 });
 
+test('execAi keeps the choices of each answered batch, and nothing of a withdrawn one', async () => {
+  const DB: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
+  const TYPED: Question = { id: 'name', prompt: 'Name it?', kind: 'text' };
+  const provider: AgentProvider = {
+    id: 'fake',
+    capabilities: new Set(),
+    resolveModel: (m) => m,
+    listModels: async () => [],
+    launch: (spec) => {
+      const socket = spec.tools?.find((x) => x.name === 'lamproom')?.env?.LAMPROOM_ASK_SOCKET ?? '';
+      const result = (async (): Promise<RunResult> => {
+        await askBroker(socket, { questions: [DB, TYPED] });
+        await askBroker(socket, { questions: [TYPED] });
+        askBroker(socket, { questions: [DB] }).catch(() => {}); // never waited for: the agent ends, and the batch is withdrawn
+        await new Promise((r) => setTimeout(r, 50));
+        return { usage: { ...ZERO_USAGE, costUsd: 0.1 }, exitCode: 0 };
+      })();
+      async function* events(): AsyncGenerator<NormalizedEvent> {
+        await result;
+      }
+      return { sessionId: Promise.resolve('s'), pid: Promise.resolve(-1), events: events(), result, stop: () => {} };
+    },
+  };
+  const kept: Choice[][] = [];
+  let calls = 0;
+  const s = stepSetup({
+    makeProvider: () => provider,
+    keep: (c) => kept.push(c),
+    // the third batch is on screen when the agent ends: its answer comes after the withdrawal
+    answer: (_qs, signal) => (++calls < 3 ? Promise.resolve({ db: 'pg', name: 'x' }) : new Promise((resolve) => signal.addEventListener('abort', () => resolve({ db: 'pg' })))),
+  });
+  await execAi(aiConfig(s.folder), PLAN, [], s.ctx).ended;
+  assert.equal(calls, 3, 'the third batch reached the answerer, so it was on screen when the agent ended');
+  assert.deepEqual(kept, [[{ step: 'plan', ask: 'db', text: 'Q: Which database? A: Postgres' }], []]); // a typed answer is no choice; a withdrawn batch is not kept
+});
+
+test('execManual keeps its note as a choice with ask note, and nothing for an empty note', async () => {
+  const kept: Choice[][] = [];
+  const noted = stepSetup({ keep: (c) => kept.push(c), answer: async () => ({ done: 'pass', note: '  The release checklist lives in docs/release.md  ' }) });
+  await execManual({ kind: 'manual', instructions: 'Sign it off' }, RUN, [], noted.ctx).ended;
+  assert.deepEqual(kept, [[{ step: 'check', ask: 'note', text: 'The release checklist lives in docs/release.md' }]]);
+  const empty = stepSetup({ keep: (c) => kept.push(c), answer: async () => ({ done: 'fail', note: ' ' }) });
+  await execManual({ kind: 'manual', instructions: 'Sign it off' }, RUN, [], empty.ctx).ended;
+  assert.equal(kept.length, 1);
+});
+
+test('a manual step marked Not done ends with one fingerprint whatever its note, and Done has none', async () => {
+  const end = async (answer: Record<string, string>) => {
+    const s = stepSetup({ answer: async () => answer });
+    return execManual({ kind: 'manual', instructions: 'Sign it off' }, RUN, [], s.ctx).ended;
+  };
+  const a = await end({ done: 'fail', note: 'the notes are thin' });
+  const b = await end({ done: 'fail', note: 'still wrong' });
+  assert.equal(a.fingerprint, fingerprint('not done'));
+  assert.equal(b.fingerprint, a.fingerprint);
+  assert.equal((await end({ done: 'pass', note: 'signed' })).fingerprint, undefined);
+});
+
 test('processStart reads a start time with PowerShell on Windows, and ps elsewhere', () => {
   const seen: unknown[][] = [];
   const fake = (status: number, stdout: string) => ((...call: unknown[]) => (seen.push(call), { status, stdout })) as unknown as typeof spawnSync;
@@ -689,6 +800,8 @@ test('resumePrompt: a forked session gets the answers and the outputs; a replay 
   const s = resumePrompt(prompt, p, { c: 'red' }, true);
   assert.equal(s.preamble, 'Your questions have been answered:\n- Colour?: red\nCarry on where you left off.');
   assert.deepEqual([s.template, s.invocation, s.outputs, s.closing], [undefined, undefined, prompt.outputs, 'CLOSE']);
+  assert.ok(resumePrompt(prompt, p, { c: 'red' }, true, 'use the cache').preamble.endsWith("\n\nA person's note for this attempt: use the cache"));
+  assert.equal(resumePrompt(prompt, p, { c: 'red' }, false, 'use the cache').preamble.includes('use the cache'), false, 'a replay has the note already, in its task');
   const r = resumePrompt(prompt, p, { c: 'red' }, false);
   assert.ok(r.preamble.startsWith('TASK\n\nYou started this step before and stopped to wait for answers. Read your notes in /a/.parked/001-a.md first.'));
   assert.equal(r.template, 'TEMPLATE');

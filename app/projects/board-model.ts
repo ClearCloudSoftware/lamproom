@@ -1,6 +1,69 @@
 /** The board's model: each task's column, cards grouped epic → story → task per column, and the filters. Pure. */
-import { columnOf, isContainer, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
+import { columnOf, isClosed, isContainer, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
 import type { TaskRow } from './api.ts';
+
+/**
+ * What a run starts with: the task as markdown. Source text is data, so it stays text: the New run box holds it as
+ * typed characters and the run passes it on as a prompt, never as HTML. A section with nothing in it is left out.
+ */
+export function taskText(t: TaskRow): string {
+  const list = (head: string, lines: string[]) => (lines.length > 0 ? [`## ${head}`, lines.map((l) => `- ${l}`).join('\n')] : []);
+  const parts = [`# ${t.title}`, ...(t.body?.trim() ? [t.body.trim()] : []), ...list('Acceptance criteria', t.acceptance), ...list('Non-goals', t.nonGoals)];
+  return `${parts.join('\n\n')}\n`;
+}
+
+/**
+ * A workspace id from the import key: letters, digits, `_` and `-` only, at most 40, starting with a letter or digit
+ * (the rule of `TASK_ID` in `packages/adapters`, which this client file cannot import, and short for Windows paths).
+ * A key that is already such an id is the id. Any other key is cleaned and cut, and a short code of the whole key
+ * goes on the end, so keys that clean or cut to the same text (`feat.login`, `feat-login`) don't share a workspace;
+ * a key with nothing usable gets `task-` and the code.
+ */
+export function workspaceIdOf(t: Pick<TaskRow, 'importKey'>): string {
+  const key = t.importKey;
+  if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(key)) return key;
+  let h = 5381;
+  for (const c of key) h = (Math.imul(h, 33) + c.codePointAt(0)!) >>> 0;
+  const code = h.toString(36); // djb2, at most 7 characters
+  const clean = key.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, 39 - code.length).replace(/[-_]+$/, '');
+  return `${clean || 'task'}-${code}`;
+}
+
+const RUN_WORDS: Record<NonNullable<TaskRow['runStatus']>, string> = {
+  starting: 'run starting',
+  running: 'run running',
+  queued: 'run queued',
+  waiting: 'run waiting on you',
+  paused: 'run paused',
+  done: 'run done: land it',
+  failed: 'run failed',
+  dismissed: 'run dismissed',
+};
+
+/**
+ * The one line a card and its sheet show for the task's run, and where it links: the run, or once the run is done
+ * the Land page for its workspace. Nothing for a closed card, or a card whose run folder is gone (no `runStatus`).
+ */
+export function runLine(t: TaskRow, repoPath: string): { text: string; href: string } | undefined {
+  if (t.run === null || t.runStatus === undefined || isClosed(t.status)) return undefined;
+  const text = RUN_WORDS[t.runStatus];
+  const href =
+    t.runStatus === 'done' && t.workspace !== null
+      ? `/workspaces/land?folder=${encodeURIComponent(repoPath)}&id=${encodeURIComponent(t.workspace)}`
+      : `/runs?run=${encodeURIComponent(t.run)}`;
+  return { text, href };
+}
+
+/** The pull request a card links to. It is stored data, so only an `https://` address is a link: an href never carries another scheme. */
+export function prUrl(t: Pick<TaskRow, 'pr'>): string | undefined {
+  if (!t.pr?.startsWith('https://')) return undefined;
+  try {
+    new URL(t.pr); // `URL.canParse` is missing from older browsers, and this runs on render
+    return t.pr;
+  } catch {
+    return undefined;
+  }
+}
 
 export const taskId = (t: TaskRow): string => `${t.sourceId}:${t.importKey}`;
 

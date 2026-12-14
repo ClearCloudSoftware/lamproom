@@ -13,6 +13,9 @@ import { loadFlow } from '../src/flow-config.ts';
 import { modelRules } from '../src/models.ts';
 import { internalFlowText } from '../src/internal-steps.ts';
 import { APP_DEFAULTS } from '../src/settings.ts';
+import { updateAppSettings } from '../src/app-settings.ts';
+import { parse } from 'yaml';
+import { readFileSync } from 'node:fs';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-analysis-')));
 
@@ -191,4 +194,30 @@ test('a check command with invisible or reordering characters, or only spaces, i
   assert.ok(ok.ok);
   assert.equal(ok.proposal.checkCommand, 'pnpm test');
   assert.equal(parseProposal(JSON.stringify({ ...EXAMPLE, stack: { value: ['Type‮Script'] } })).ok, false);
+});
+
+test('startAnalysis: runs on the first approved local or free model; keeps the class when none is approved or OpenCode is chosen', async () => {
+  const data = temp();
+  const runs = temp();
+  const repo = temp();
+  const lib = temp();
+  writeFileSync(join(lib, 'delivery.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+  spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo });
+  const made = createProject(data, lib, { name: 'p', repoPath: repo, type: 'software' });
+  assert.ok(made.ok);
+  const ok: typeof startRun = async () => ({ ok: true, name: 'r' });
+  const defaults = async () => (await startAnalysis(data, runs, made.value, ok), parse(readFileSync(join(data, 'internal', 'repo-analyst.yaml'), 'utf8')).defaults);
+  const model = (id: string, free: boolean, local?: true) => ({ id, free, price: { in: 0, out: 0 }, approvedAt: '2026-12-09T00:00:00.000Z', ...(local ? { local } : {}) });
+  assert.deepEqual(await defaults(), { adapter: 'claude-code', class: 'standard' });
+  assert.ok(updateAppSettings(data, { opencodeModels: [model('openrouter/a/paid', false)] }).ok);
+  assert.deepEqual(await defaults(), { adapter: 'claude-code', class: 'standard' });
+  assert.ok(updateAppSettings(data, { opencodeModels: [model('openrouter/a/free:free', true), model('ollama/q', true, true)] }).ok);
+  assert.deepEqual(await defaults(), { adapter: 'opencode', model: 'ollama/q' });
+  writeFileSync(join(repo, 'task.md'), ANALYST_TASK);
+  const loaded = loadFlow(join(data, 'internal', 'repo-analyst.yaml'), repo, { folder: repo, task: 'task.md' }, undefined, modelRules(data));
+  assert.ok(loaded.ok, loaded.ok ? '' : loaded.errors.join('\n'));
+  const cfg = APP_DEFAULTS.internal['repo-analyst'];
+  assert.ok(updateAppSettings(data, { internal: { ...APP_DEFAULTS.internal, 'repo-analyst': { ...cfg, adapter: 'opencode' } } }).ok);
+  assert.deepEqual(await defaults(), { adapter: 'opencode', class: cfg.class });
 });

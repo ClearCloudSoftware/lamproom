@@ -14,10 +14,12 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { canMove, columnOf } from '@lamproom/core';
 import type { ParsedTask, StatusId } from '@lamproom/core';
 import type { LamproomDb } from './db.ts';
+import type { RunStatus } from './flow-logs.ts';
+import { alive } from './lock.ts';
 import {
   importsTable,
   projectNoticesTable,
@@ -183,6 +185,63 @@ function columnFor(db: LamproomDb, t: TaskRow): StatusId {
   return columnOf(t.type, t.status, childColumns);
 }
 
+const taskIs = (projectId: string, sourceId: string, importKey: string) =>
+  and(eq(tasksTable.projectId, projectId), eq(tasksTable.sourceId, sourceId), eq(tasksTable.importKey, importKey));
+
+/** A run started from the card: the task remembers its workspace and run, and is in progress. Returns how many rows changed (0: no such task). */
+export function linkTaskRun(
+  db: LamproomDb,
+  projectId: string,
+  sourceId: string,
+  importKey: string,
+  link: { workspace: string; run: string },
+): number {
+  return db
+    .update(tasksTable)
+    .set({ workspace: link.workspace, run: link.run, status: 'in progress', updatedAt: new Date().toISOString() })
+    .where(taskIs(projectId, sourceId, importKey))
+    .run().changes;
+}
+
+/**
+ * Moves each `in progress` task whose run ended (done, failed, dismissed, or its folder gone) to `ready-for-human`.
+ * Each move is its own guarded UPDATE, so a card someone moved, or linked to a newer run, while the status was read is left alone.
+ * `runStatus` is `flow-logs.ts`'s, over the runs folder the run was started in.
+ */
+export function settleTaskRuns(
+  db: LamproomDb,
+  projectId: string,
+  runStatus: (run: string) => RunStatus | 'dismissed' | undefined,
+): void {
+  const rows = db
+    .select()
+    .from(tasksTable)
+    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.status, 'in progress'), isNotNull(tasksTable.run)))
+    .all();
+  for (const t of rows) {
+    const status = runStatus(t.run!);
+    if (status !== undefined && status !== 'done' && status !== 'failed' && status !== 'dismissed') continue;
+    db.update(tasksTable)
+      .set({ status: 'ready-for-human', updatedAt: new Date().toISOString() })
+      .where(and(taskIs(projectId, t.sourceId, t.importKey), eq(tasksTable.status, 'in progress'), eq(tasksTable.run, t.run!)))
+      .run();
+  }
+}
+
+/** The cards linked to a task workspace, whatever their status or source. */
+export function tasksOfWorkspace(db: LamproomDb, projectId: string, workspace: string): TaskRow[] {
+  return db.select().from(tasksTable).where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.workspace, workspace))).all();
+}
+
+/** A workspace landed or got its pull request: its task or tasks are done, with the pull request's address when given. Returns how many rows changed. It finishes every card linked to that workspace, whatever its status. */
+export function finishWorkspaceTask(db: LamproomDb, projectId: string, workspace: string, pr?: string): number {
+  return db
+    .update(tasksTable)
+    .set({ status: 'done', updatedAt: new Date().toISOString(), ...(pr !== undefined && { pr }) })
+    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.workspace, workspace)))
+    .run().changes;
+}
+
 export type MoveResult =
   | { ok: true; task: TaskRow }
   | { ok: false; code: 404 | 409; error: string };
@@ -238,6 +297,7 @@ export function recordImport(
   projectId: string,
   sourceId: string,
   startedAt: Date,
+  pid: number | null,
 ): ImportRow {
   const id = randomUUID();
   db.insert(importsTable)
@@ -254,11 +314,75 @@ export function recordImport(
       pages: 0,
       error: null,
       note: null,
+      pid,
     })
     .run();
   const row = getImport(db, id);
   if (row === undefined) throw new Error('recordImport: failed to read back the row just written');
   return row;
+}
+
+/** A `running` import older than this is gone, whatever its pid says: a loop gives up in 5 minutes (Jira) or 10 (markdown). */
+export const IMPORT_MAX_AGE_MS = 60 * 60 * 1000;
+
+/**
+ * Whether the import's owner is gone: no pid (a row from before the column), a pid no process has, or a row older than
+ * `IMPORT_MAX_AGE_MS`. The one test the claim, the start-up sweep and a waiting start all use.
+ *
+ * ponytail: a pid that another process took after a crash looks alive, so a dead import can hold its project's source
+ * for up to `IMPORT_MAX_AGE_MS`; store the process start time next to the pid if an hour is too long.
+ */
+const ownerGone = (row: ImportRow, now = Date.now()): boolean =>
+  row.pid === null || !alive(row.pid) || now - Date.parse(row.startedAt) > IMPORT_MAX_AGE_MS;
+
+/** Ends the running imports `ids` as failed. Only a row still `running` changes: an owner that finished a moment ago keeps its `done`. */
+export function failRunning(db: LamproomDb, ids: string[], error: string): number {
+  if (ids.length === 0) return 0;
+  return db
+    .update(importsTable)
+    .set({ state: 'failed', endedAt: new Date().toISOString(), error })
+    .where(and(eq(importsTable.state, 'running'), inArray(importsTable.id, ids)))
+    .run().changes;
+}
+
+/**
+ * Starts an import of `sourceId` into `projectId`, or says one is already running. One immediate transaction, so the
+ * app and a terminal command (two processes on one database file) cannot both see no running row: a running row whose
+ * owner is alive is returned as it is (`reused`); running rows whose owner is gone are failed (`its process is gone`),
+ * and unless one was reused a new row owned by `pid` is inserted.
+ */
+export function claimImport(
+  db: LamproomDb,
+  projectId: string,
+  sourceId: string,
+  startedAt: Date,
+  pid: number = process.pid,
+): { row: ImportRow; reused: boolean } {
+  return db.transaction(
+    (tx) => {
+      const running = findRunningImports(tx, projectId, sourceId);
+      failRunning(tx, running.filter((r) => ownerGone(r)).map((r) => r.id), 'its process is gone');
+      const live = running.find((r) => !ownerGone(r));
+      return live !== undefined ? { row: live, reused: true } : { row: recordImport(tx, projectId, sourceId, startedAt, pid), reused: false };
+    },
+    { behavior: 'immediate' },
+  );
+}
+
+/**
+ * Resolves with the import's row once it is no longer running (`undefined` if the row is gone). A running import whose
+ * owner has died is failed on the way (`its process is gone`), so a start that reused it does not wait for ever.
+ */
+export async function importEnded(db: LamproomDb, id: string, pollMs = 500): Promise<ImportRow | undefined> {
+  for (;;) {
+    let row = getImport(db, id);
+    if (row?.state === 'running' && ownerGone(row)) {
+      failRunning(db, [id], 'its process is gone');
+      row = getImport(db, id);
+    }
+    if (row?.state !== 'running') return row;
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
 }
 
 export interface ImportDelta {
@@ -293,28 +417,25 @@ export function finishImport(
       error: opts.error ?? null,
       note: opts.note ?? null,
     })
-    .where(eq(importsTable.id, id))
+    // A running import only: one failed for its owner meanwhile (a restart, or its process looked gone) stays failed.
+    .where(and(eq(importsTable.id, id), eq(importsTable.state, 'running')))
     .run();
 }
 
-/** At server start: a run the last server watched in memory is gone, so its `running` row ends as failed. */
+/**
+ * At server start: a `running` row whose owner is gone (see `ownerGone`) ends as failed. A live owner's import, such as a
+ * terminal command's, keeps running.
+ */
 export function failRunningImports(db: LamproomDb, why: string): number {
-  return db
-    .update(importsTable)
-    .set({ state: 'failed', endedAt: new Date().toISOString(), error: why })
-    .where(eq(importsTable.state, 'running'))
-    .run().changes;
+  const rows = db.select().from(importsTable).where(eq(importsTable.state, 'running')).all();
+  return failRunning(db, rows.filter((r) => ownerGone(r)).map((r) => r.id), why);
 }
 
 export function getImport(db: LamproomDb, id: string): ImportRow | undefined {
   return db.select().from(importsTable).where(eq(importsTable.id, id)).get();
 }
 
-export function findRunningImport(
-  db: LamproomDb,
-  projectId: string,
-  sourceId: string,
-): ImportRow | undefined {
+function findRunningImports(db: LamproomDb, projectId: string, sourceId: string): ImportRow[] {
   return db
     .select()
     .from(importsTable)
@@ -325,7 +446,21 @@ export function findRunningImport(
         eq(importsTable.state, 'running'),
       ),
     )
-    .get();
+    .orderBy(asc(importsTable.startedAt))
+    .all();
+}
+
+export function findRunningImport(
+  db: LamproomDb,
+  projectId: string,
+  sourceId: string,
+): ImportRow | undefined {
+  return findRunningImports(db, projectId, sourceId)[0];
+}
+
+/** The running import of `sourceId` in `projectId` whose owner is alive, if any: what a second start would reuse. */
+export function findLiveImport(db: LamproomDb, projectId: string, sourceId: string): ImportRow | undefined {
+  return findRunningImports(db, projectId, sourceId).find((r) => !ownerGone(r));
 }
 
 export function listImports(

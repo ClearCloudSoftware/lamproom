@@ -1,6 +1,6 @@
 # One task, from triage to a reviewed branch you land, after Oz's software factory: triage, a spec only when the task
-# needs one, implement, the project's check, then a review on another model with a security pass. You confirm
-# triage's call and review any spec; a failed check or review goes back to implement. Run it in a task workspace.
+# needs one, implement, the project's check, the project's app, then a review on another model with a security pass. You confirm
+# triage's call and review any spec; a failed check, app or review goes back to implement. Run it in a task workspace.
 # The prompts are adapted from warpdotdev-demos/oz-software-factory-template (MIT; see NOTICE).
 budget_usd: 5                      # the most one task may spend, every rework included; 0 for no ceiling
 defaults: { adapter: claude-code, class: standard, limits: { max_turns: 40 } }   # the profile in use picks the model
@@ -25,19 +25,22 @@ steps:
     produces: [notes]
     # pnpm only: a project on another package manager adds its own pattern. git push is refused whatever this says.
     permissions:
-      allow: ["Bash(pnpm:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"]
+      allow: ["Bash(pnpm:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"]
       deny: [WebFetch, WebSearch]
   check:
     shell:                         # empty: the project's check_command, from .lamproom.yaml
     produces: [check_output]
+  run_app:                         # starts the project's app and fetches its pages; passes at once with no app: in .lamproom.yaml
+    app: true
+    produces: [app_output]
   review:                          # reads the branch's diff, never the implementer's notes
     class: deep                    # another model than implement's
-    prompt: prompts/sdlc-review.md
-    requires: [triage, spec, check_output]
+    prompt: prompts/sdlc-review.md  # the prompt asks which branch this one tracks (rev-parse only reads)
+    requires: [triage, spec, check_output, app_output]
     produces: [review]
     write_roots: []
     permissions:
-      allow: [Read, Grep, Glob, Write, "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]
+      allow: [Read, Grep, Glob, Write, "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git rev-parse:*)"]
       deny: [WebFetch, WebSearch]
     limits: { max_turns: 30 }
 edges:
@@ -46,6 +49,8 @@ edges:
   - { from: spec, to: implement, condition: on_pass }
   - { from: spec, to: spec, condition: on_fail }          # rework: a Reject's note gets the spec written again
   - { from: implement, to: check }
-  - { from: check, to: review, condition: on_pass }
+  - { from: check, to: run_app, condition: on_pass }
   - { from: check, to: implement, condition: on_fail }    # rework: implement reads check_output
+  - { from: run_app, to: review, condition: on_pass }
+  - { from: run_app, to: implement, condition: on_fail }  # rework: implement reads app_output
   - { from: review, to: implement, condition: on_fail }   # rework: implement reads the review

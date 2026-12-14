@@ -85,6 +85,9 @@ Then it branches on the provider of the step you add it to:
 - The git remote is reached by `git clone` on the host (harness-architecture diagram), not from inside the sandbox.
 - Installs go to `<project>/.lamproom/skills/<plugin>/<commit>/` (D5); earlier PRD and Story 7.1 drafts said `./skills/<slug>`.
 
+> [!note] From a terminal
+> `pnpm lr-library add <git url>` installs from a terminal: it shows the plugin's skills, hooks and MCP servers and asks before it installs. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Capability Library Decisions]]

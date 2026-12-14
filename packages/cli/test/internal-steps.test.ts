@@ -71,3 +71,9 @@ test('internal settings: saved app-wide; a class that does not exist, or no budg
   assert.equal(bad({ adapter: 'opencode', class: 'huge', budgetUsd: 1 }).ok, false);
   assert.deepEqual(bad({ adapter: 'claude-code', class: 'fast', budgetUsd: 0 }), { ok: false, status: 400, error: 'a dollar amount above 0' });
 });
+
+test('internal steps: a model given runs the step on OpenCode with that model and no class', () => {
+  const cfg = { adapter: 'claude-code' as const, class: 'standard' as const, budgetUsd: 0.5 };
+  assert.deepEqual(parse(internalFlowText('repo-analyst', cfg, 'ollama/qwen3:8b')).defaults, { adapter: 'opencode', model: 'ollama/qwen3:8b' });
+  assert.deepEqual(parse(internalFlowText('repo-analyst', cfg)).defaults, { adapter: 'claude-code', class: 'standard' });
+});

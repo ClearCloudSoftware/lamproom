@@ -21,7 +21,7 @@ import { usePush } from '../runs/push.ts';
 import { DECISION, refusedHosts } from '../runs/run-view.tsx';
 import { inboxQuery } from './api.ts';
 import type { InboxCard, RunningStep } from './api.ts';
-import { gateAnswers, isAnswered, keyAction, nextOpen, pick, ready, toAnswers, vanished, waited } from './model.ts';
+import { bodyShowsSummary, gateAnswers, isAnswered, keyAction, nextOpen, pick, ready, toAnswers, vanished, waited } from './model.ts';
 
 type Values = Record<string, unknown>;
 const runHref = (run: string) => `/runs?run=${encodeURIComponent(run)}`;
@@ -295,7 +295,7 @@ export function Inbox() {
                     {c.kind === 'paused' && <span className="border border-input px-[5px] text-[10px] tracking-[0.06em] uppercase">paused</span>}
                     {w && <span>waited {w}</span>}
                   </span>
-                  <span className="col-start-2 col-end-4 mt-px truncate font-sans text-[13px] text-muted-foreground">{c.summary}</span>
+                  {!(isOpen && bodyShowsSummary(c.kind)) && <span className="col-start-2 col-end-4 mt-px truncate font-sans text-[13px] text-muted-foreground">{c.summary}</span>}
                 </button>
                 {isOpen && (
                   <div className={cn('border-t border-border px-[13px] pt-[2px] pb-[14px] sm:pl-[42px]', fail ? 'bg-[var(--fail-soft)]' : 'bg-[var(--wait-wash)]')}>

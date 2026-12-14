@@ -1,18 +1,26 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { agentTasks, previewBacklog, startBacklogImport, type RunLook } from '../src/backlog-import.ts';
+import { agentTasks, previewBacklog, startBacklogImport, type ImportInput, type RunLook } from '../src/backlog-import.ts';
 import { listNotices } from '../src/notices.ts';
 import type { Project } from '../src/projects.ts';
-import { getImport, listTasks, openDb } from '../src/storage.ts';
+import { eq } from 'drizzle-orm';
+import { importsTable } from '../src/schema.ts';
+import { getImport, linkTaskRun, listImports, listTasks, openDb, recordImport } from '../src/storage.ts';
 
 const BACKLOG = '## Backlog\n\n- **Filter list by status** — add a dropdown\n- **Export CSV**: from the table\n';
+
+/** Every folder a test made, removed when the file's tests end. */
+const made: string[] = [];
+after(() => Promise.all(made.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 async function setup() {
   // The real path: a project's repoPath is one, and a path in the repo is checked against it.
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'lr-backlog-')));
+  made.push(dir);
   const repo = join(dir, 'repo');
   await mkdir(repo);
   const project = { id: 'p1', repoPath: repo } as Project;
@@ -105,6 +113,83 @@ test('agentTasks keeps type and parent; parent only when the backlog has it, typ
     ['bic', 'story', 'intl'],
     ['minor-units', undefined, undefined],
   ]);
+});
+
+test('a second import of the same project while one runs is the first, not a new row', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const out = JSON.stringify([{ title: 'Log out everywhere' }]);
+  let release!: () => void;
+  const gate = new Promise<void>((ok) => (release = ok));
+  let polls = 0;
+  const look: RunLook = () => (++polls < 3 ? { status: 'running' } : { status: 'done', output: out });
+  const first = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG }, { start: started, look: (r) => (release(), look(r)), pollMs: 1 });
+  assert.ok(first.ok && first.reused === false);
+  await gate;
+  const second = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG }, { start: started, look: lookDone(out), pollMs: 1 });
+  assert.ok(second.ok);
+  assert.equal(second.reused, true);
+  assert.equal(second.importId, first.importId);
+  await second.finished; // settles when the first import ends
+  assert.equal(getImport(db, first.importId)?.state, 'done');
+  assert.equal(listImports(db, 'p1').length, 1);
+  await first.finished;
+});
+
+test('a reused import ends when the other import’s process dies, instead of waiting forever', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const other = recordImport(db, 'p1', 'markdown', new Date(), process.pid);
+  const r = await startBacklogImport(db, dataDir, runsDir, project, { content: BACKLOG }, { start: started, look: lookDone('[]'), pollMs: 1 });
+  assert.ok(r.ok && r.reused);
+  assert.equal(r.importId, other.id);
+  db.update(importsTable).set({ pid: 999999 }).where(eq(importsTable.id, other.id)).run(); // the owner dies
+  await r.finished;
+  assert.equal(getImport(db, other.id)?.state, 'failed');
+  assert.equal(getImport(db, other.id)?.error, 'its process is gone');
+});
+
+const TICKS = '## MVP\n\n- [x] **Filter list by status** — add a dropdown\n- [ ] **Export CSV**: from the table\n';
+
+test('a ticked box imports as done, by the parser and for the importer agent; an unticked one stays in the backlog', async () => {
+  const agent = lookDone(JSON.stringify([{ title: 'Filter list by status' }, { title: 'Export CSV' }]));
+  for (const look of [(() => ({ status: 'failed' })) as RunLook, agent]) {
+    const { db, dataDir, runsDir, project } = await setup();
+    const r = await startBacklogImport(db, dataDir, runsDir, project, { content: TICKS }, { start: started, look, pollMs: 1 });
+    assert.ok(r.ok);
+    await r.finished;
+    assert.deepEqual(listTasks(db, 'p1', {}).map((t) => [t.importKey, t.status]).sort(), [['export-csv', 'backlog'], ['filter-list-by-status', 'done']]);
+  }
+});
+
+test('a re-import never moves a card a person put somewhere else, whether its box is ticked or not', async () => {
+  const { db, dataDir, runsDir, project } = await setup();
+  const imp = async (content: string) => {
+    const r = await startBacklogImport(db, dataDir, runsDir, project, { content }, { start: started, look: () => ({ status: 'failed' }), pollMs: 1 });
+    assert.ok(r.ok);
+    await r.finished;
+  };
+  await imp(TICKS);
+  linkTaskRun(db, 'p1', 'markdown', 'filter-list-by-status', { workspace: 'w1', run: 'r1' }); // started again: in progress
+  await imp(TICKS);
+  await imp(TICKS.replace('[ ] **Export', '[x] **Export'));
+  assert.deepEqual(listTasks(db, 'p1', {}).map((t) => [t.importKey, t.status]).sort(), [['export-csv', 'backlog'], ['filter-list-by-status', 'in progress']]);
+});
+
+test('the file an import came from is stored on each task, relative to the repo when it is inside, absolute when it is not', async () => {
+  const { db, dataDir, runsDir, project: made, dir } = await setup();
+  const project = { ...made, repoPath: realpathSync.native(made.repoPath) }; // a project's repoPath is a real path
+  await writeFile(join(project.repoPath, 'BACKLOG.md'), BACKLOG);
+  await writeFile(join(dir, 'desktop.md'), BACKLOG);
+  const imp = async (input: ImportInput) => {
+    const r = await startBacklogImport(db, dataDir, runsDir, project, input, { start: started, look: () => ({ status: 'failed' }), pollMs: 1 });
+    assert.ok(r.ok);
+    await r.finished;
+    return listTasks(db, 'p1', {}).map((t) => t.extras.path);
+  };
+  assert.deepEqual(await imp({ path: 'BACKLOG.md' }), ['BACKLOG.md', 'BACKLOG.md']);
+  assert.deepEqual(await imp({ content: BACKLOG, from: join(project.repoPath, 'BACKLOG.md') }), ['BACKLOG.md', 'BACKLOG.md']);
+  const desktop = realpathSync.native(join(dir, 'desktop.md'));
+  assert.deepEqual(await imp({ content: BACKLOG, from: join(dir, 'desktop.md') }), [desktop, desktop]);
+  assert.deepEqual(await imp({ content: BACKLOG }), [undefined, undefined]); // pasted: ticking looks for BACKLOG.md
 });
 
 const noAgent = { start: async () => ({ ok: false as const, error: 'locked' }), pollMs: 1 };

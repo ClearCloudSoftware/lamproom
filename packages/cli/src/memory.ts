@@ -1,11 +1,13 @@
 /**
- * Project memory, the `local` adapter (Memory): a `memories` table in Lamproom's data folder's `lamproom.db`, which
- * agents cannot write; each write is one transaction, so runs ending together keep all their notes. lr-run-flow commits
- * after a run ends done, from the run's declared summary and review artifacts and the choices a person made (never typed answers), never from raw agent output; it recalls before each agent attempt, by keyword, into
- * the prompt's 7th part, labelled background. No AI anywhere: notes are a document's bullets and paragraphs.
- * Notes come from agents that read untrusted repos, so each must be text a person can see, and capped.
+ * Project memory, the `local` adapter (Memory): a `memories` table in Lamproom's data folder's `lamproom.db`; each write
+ * is one transaction, so runs ending together keep all their notes. A box cannot write that database; an agent on this
+ * machine (Trusted) can. lr-run-flow commits after a run ends done, from the run's declared summary and review artifacts
+ * and the choices and manual notes a person gave it (never typed answers to an agent), never from raw agent output or a
+ * step log: the choices are the ones lr-run-flow itself relayed, kept in the run's `state.json`. It recalls before each
+ * agent attempt, by keyword, into the prompt's 7th part, labelled background. No AI anywhere: notes are a document's
+ * bullets and paragraphs. Notes come from agents that read untrusted repos, so each must be text a person can see, and capped.
  */
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -34,7 +36,6 @@ export const MEMORY_MAX = 500;
 export const RUN_MAX = 50;
 const MIN_CHARS = 20;
 const ARTIFACT_MAX_BYTES = 64 * 1024;
-const LOG_MAX_BYTES = 4 * 1024 * 1024;
 export const RECALL_MAX_CHARS = 6000;
 /** One run's notes in a recall: a run that writes many long notes cannot fill the whole budget. */
 const RECALL_PER_RUN = 3;
@@ -168,49 +169,37 @@ export function notesOf(text: string): string[] {
   return chunks.map((c) => c.replace(/\s+/g, ' ').trim()).filter((c) => c.length >= MIN_CHARS).map(cut);
 }
 
-const LOG = /^(\d{3,})-([a-z0-9][a-z0-9_-]*)\.jsonl$/;
-/** A step's log lines; one that cannot be read, or is past 4 MB, has none (its tail is cut, so its last line may go). */
-const lines = (file: string): Record<string, unknown>[] =>
-  (readPlain(file, LOG_MAX_BYTES) ?? '')
-    .split('\n')
-    .flatMap((l) => {
-      try {
-        return l ? [JSON.parse(l)] : [];
-      } catch {
-        return [];
-      }
-    });
+/** What a person chose in a run, or the note they wrote at a manual step (`ask: 'note'`), as lr-run-flow relayed it. */
+export interface Choice { step: string; ask: string; text: string }
 
-/** The choices a person made in the run, from its step logs (the host deletes the asks files once answered). */
-function answered(o: { run: string; runDir: string; trust: Trust }): Note[] {
-  return readdirSync(o.runDir)
-    .map((f) => LOG.exec(f))
-    .filter((m) => m !== null)
-    .sort((a, b) => Number(a[1]) - Number(b[1]))
-    .flatMap((m) => {
-      const log = lines(join(o.runDir, m[0]));
-      return log
-        .filter((l) => l.kind === 'answer')
-        .flatMap((a) => {
-          // The run folder is Lamproom's, but a Trusted agent can write there: a batch is checked as the page checks an ask.
-          const parsed = QuestionsSchema.safeParse(log.find((l) => l.kind === 'question' && l.batch === a.batch)?.questions);
-          const qs: Question[] = parsed.success ? parsed.data : [];
-          const answers = (a.answers ?? {}) as Answers;
-          // Only choices: a typed answer can be anything an agent asked for (a token, a password) and would be sent to
-          // the AI service in every later run.
-          return qs.filter((q) => CHOICES.has(q.kind) && answers[q.id] != null).map((q) => ({ text: `Q: ${q.prompt} A: ${answerText(q, answers[q.id])}`, source: { run: o.run, step: m[2], ask: q.id, trust: o.trust } }));
-        });
-    });
+/**
+ * The choices in one answered batch of `questions`. The questions come from an agent, so they are checked as the page
+ * checks an ask. Only choices: a typed answer can be anything an agent asked for (a token, a password) and would be sent
+ * to the AI service in every later run.
+ */
+export function choicesOf(step: string, questions: Question[], answers: Answers): Choice[] {
+  const parsed = QuestionsSchema.safeParse(questions);
+  if (!parsed.success) return [];
+  // A question with id `note` is left out: that id marks a manual step's note, and an agent chooses its questions' ids.
+  // Never throws: it runs where the broker replies to an agent and where a parked answer is posted, and a Trusted agent writes answers.
+  try {
+    return parsed.data.filter((q) => q.id !== 'note' && CHOICES.has(q.kind) && answers[q.id] != null).map((q) => ({ step, ask: q.id, text: `Q: ${q.prompt} A: ${answerText(q, answers[q.id])}` }));
+  } catch {
+    return [];
+  }
 }
 
 /**
- * What a done run leaves in memory: the choices a person made (never typed answers), then each agent step's summary
- * and review artifacts, in flow order; the first 50 that a person can see. `refused`: how many were left out for
+ * What a done run leaves in memory: the choices and manual notes a person gave it (`choices`, never read from a step log),
+ * then each agent step's summary and review artifacts, in flow order; the first 50 that a person can see. `refused`: how many were left out for
  * characters a person cannot see (control, bidi, zero-width) or for looking like they hold a secret.
  */
-export function runNotes(o: { run: string; runDir: string; artifactsDir: string; trust: Trust; steps: { id: string; ai: boolean; produces: string[] }[] }): { notes: Note[]; refused: number } {
+export function runNotes(o: { run: string; artifactsDir: string; trust: Trust; choices: Choice[]; steps: { id: string; ai: boolean; produces: string[] }[] }): { notes: Note[]; refused: number } {
   const raw: Note[] = [
-    ...answered(o).map((n) => ({ ...n, text: cut(n.text.replace(/\s+/g, ' ').trim()) })),
+    ...o.choices.flatMap((c) => {
+      const source = { run: o.run, step: c.step, ask: c.ask, trust: o.trust };
+      return (c.ask === 'note' ? notesOf(c.text) : [cut(c.text.replace(/\s+/g, ' ').trim())]).map((text) => ({ text, source }));
+    }),
     ...o.steps
       .filter((s) => s.ai)
       .flatMap((s) =>

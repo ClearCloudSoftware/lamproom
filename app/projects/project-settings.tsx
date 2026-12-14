@@ -268,15 +268,18 @@ function TaskSource({ p }: { p: ProjectView }) {
         )}
         <span className="text-xs text-muted-foreground">
           {problem ||
-            (save.isPending ? 'saving…' : save.data?.importId ? <ImportProgress key={save.data.importId} id={save.data.importId} /> : <span className="text-fail">{save.data?.lines.map((l) => l.replace(/^-- /, '')).join(' ')}</span>)}
+            (save.isPending ? 'saving…' : save.data?.importId ? <ImportProgress key={save.data.importId} id={save.data.importId} reused={save.data.reused} /> : <span className="text-fail">{save.data?.lines.map((l) => l.replace(/^-- /, '')).join(' ')}</span>)}
         </span>
       </div>
     </>
   );
 }
 
-/** One import as it goes: polled until it is done or failed, then the project is read again for its last import and notices. */
-function ImportProgress({ id }: { id: string }) {
+/**
+ * One import as it goes: polled until it is done or failed, then the project is read again for its last import and
+ * notices. `reused`: the server answered with an import that was already running, so the person's own was not started.
+ */
+function ImportProgress({ id, reused = false }: { id: string; reused?: boolean }) {
   const queryClient = useQueryClient();
   const q = useQuery(importQuery(id));
   const ended = !!q.data && q.data.state !== 'running';
@@ -284,11 +287,12 @@ function ImportProgress({ id }: { id: string }) {
     if (ended) void queryClient.invalidateQueries({ queryKey: ['projects'] });
   }, [ended, queryClient]);
   if (q.error) return <span className="text-fail">{q.error.message}</span>;
+  if (reused) return <>An import of this project was already running{q.data?.pid != null ? ` (process ${q.data.pid})` : ''}; yours was not started. Import again when it ends.</>;
   if (!q.data || q.data.state === 'running') return <>importing…</>;
   if (q.data.state === 'failed') return <span className="text-fail">import failed: {q.data.error}</span>;
   return (
     <>
-      {q.data.created} new, {q.data.updated} updated
+      {q.data.created} new, {q.data.updated} updated{q.data.note && ` · ${q.data.note}`}
     </>
   );
 }

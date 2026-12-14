@@ -49,13 +49,13 @@ Paths from PRD §3 (`data/lamproom.db`), §6, §7, §9 and §11, the drawio *Har
 | Thing | Lives until | Source |
 |---|---|---|
 | Worktree and branch | you clean up (the branch too, by the guide's account) | PRD §11; guide |
-| Artifacts | the worktree goes (they are inside it) | PRD §6 |
+| Artifacts | the worktree goes (they are inside it). A copy of what the run ended with stays in the run's own folder (`<run folder>/artifacts/`), until that folder is deleted | PRD §6; see the note below |
 | Sandbox container | the end of the run | *"One container per run/attempt, destroyed on completion"* (`08`) |
 | DB rows | the task row is deleted (`ON DELETE CASCADE`) | PRD §5 |
 | Pinned capability commit dir | no non-terminal task pins it and it is not the installed commit | [[Capability Library Decisions]] D11 |
 
-> [!question] Cleanup loses the artifacts
-> Artifacts live inside the worktree, and **Clean up workspace** *"Removes the branch and the folder"* (guide). After cleanup, `artifacts.path` points at nothing and plan vs built cannot be shown. Unless the branch is merged first, the only record left is the DB. No source says what task detail shows for a cleaned-up task. See [[Task Detail Open Questions]].
+> [!check] Cleanup keeps a copy (decided 2026-12-09)
+> Artifacts live inside the worktree, and **Clean up workspace** removes the folder. When a run ends, Lamproom copies its artifacts into the run's own folder in `runs/` (`<run folder>/artifacts/`), and the run page and the Artifacts page read that copy once the worktree is gone (or its artifacts folder is empty). The copy keeps each file's modified time, and a file the agent deleted after an earlier copy is removed from it at the next one, but only while the live folder still holds files: a cleaned-up or empty folder leaves the copy whole. Two edges: a file the agent replaces with a link is not copied, so its kept copy goes at the next copy too; and if you create the task's workspace again by hand at the same path before resuming a run (a resume after a cleanup is otherwise refused with `folder not found`), the new artifacts folder holds only the files the resumed steps write, so the next copy drops the earlier steps' kept files. Runs that ended before the copy existed show as lost. See [[Task Detail Open Questions]].
 
 ## Related
 

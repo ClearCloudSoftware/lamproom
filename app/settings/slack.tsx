@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { ADDRESS, ADDRESS_RE } from '../../packages/cli/src/settings.ts';
+import { ADDRESS, ADDRESS_RE, APP_DEFAULTS } from '../../packages/cli/src/settings.ts';
 import { removeSlackTokens, saveSlackTokens, type SlackView, slackQuery, testSlackTokens, updateAppSettings } from '../projects/api.ts';
 import { ErrorLine, Head, icon, Row, Soon, ul } from './settings.tsx';
 import { Loader } from '@/components/loader';
@@ -105,7 +105,7 @@ function SlackHelp() {
           </li>
           <li>
             <p className={h}>Check the Lamproom address</p>
-            Each Slack message has an <b>Open in Lamproom</b> link. If you reach Lamproom on anything other than <code className={k}>http://localhost:3000</code>, set <b>Lamproom address</b> below so the link works.
+            Each Slack message has an <b>Open in Lamproom</b> link. If you reach Lamproom on anything other than <code className={k}>{APP_DEFAULTS.address}</code>, set <b>Lamproom address</b> below so the link works.
           </li>
         </ol>
         <div className="grid gap-1 border-t border-border pt-3 text-[13px] leading-relaxed">

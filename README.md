@@ -45,7 +45,7 @@ runs on your machine, over your repositories, for one developer.
 ### Prerequisites
 
 - [Node.js](https://nodejs.org) 24 and [pnpm](https://pnpm.io) 10
-- [git](https://git-scm.com), and the [GitHub CLI](https://cli.github.com) to clone projects
+- [git](https://git-scm.com) 2.38 or later, and the [GitHub CLI](https://cli.github.com) to clone projects
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code), signed in with `claude` (Lamproom uses your login, not
   an API key)
 - [Docker](https://www.docker.com), for Normal and Untrusted projects
@@ -59,7 +59,7 @@ pnpm install
 pnpm dev
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported. To use the desktop app instead, run `pnpm electron:dev`.
+Open [http://127.0.0.1:5267](http://127.0.0.1:5267). `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported. To use the desktop app instead, run `pnpm electron:dev`.
 
 > [!NOTE]
 > The flows API answers only on `localhost`, `127.0.0.1`, or `[::1]`. Lamproom is single-user and has no accounts.
@@ -73,8 +73,8 @@ pnpm lr-run-flow --check flows/review-loop.yaml
 pnpm lr-run-flow --folder <repo> --task <task.md> flows/review-loop.yaml
 ```
 
-The folder must be in a Lamproom project's repo, and a run outside every project is refused. Open the app once for
-the seeded *Scratch* project (`--folder data/scratch`), or add your repo with **New project**. A project's monthly cap
+The folder must be in a Lamproom project's repo, and a run outside every project is refused. Add your repo with
+**New project**, or `pnpm lr-project add <repo folder>`. A project's monthly cap
 stops a run once its runs have spent it; on an *ask me first* project, add `--over-project-budget` to run anyway.
 
 A valid flow prints `-- flow ok: 2 steps, starting at implement`. Each run writes its state, logs, and a pinned copy of

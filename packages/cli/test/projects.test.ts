@@ -4,13 +4,14 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { dayOf, startOf } from '../src/budget.ts';
 import { listRuns, type RunSummary } from '../src/flow-logs.ts';
 import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
 import { getImport, listTasks, openDb, recordImport, upsertTasks } from '../src/storage.ts';
-import { addApproval, createProject, ownerOf, type Project, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, seedOnce, slugify, updateProject, viewProjects } from '../src/projects.ts';
+import { addApproval, createProject, ownerOf, type Project, projectByRef, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
@@ -31,6 +32,9 @@ const flows = () => {
 const NOT_COMMITTED = ".lamproom.yaml is not committed; runs in a task worktree won't see its check command or limits";
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
 
+/** A run's spend as booked before costs carried a time: all on its start day. */
+const onStart = (name: string, usd: number) => (usd > 0 ? { [dayOf(startOf(name))]: usd } : {});
+
 test('a project is a git repo: its top folder is stored, and a path that is not one is refused with why', () => {
   const r = repo();
   mkdirSync(join(r, 'src'));
@@ -39,6 +43,17 @@ test('a project is a git repo: its top folder is stored, and a path that is not 
   assert.deepEqual(repoRoot(join(r, 'nope')), { ok: false, status: 400, error: `${join(r, 'nope')}: no such folder` });
   const plain = temp();
   assert.deepEqual(repoRoot(plain), { ok: false, status: 400, error: `${plain}: not in a git repository; run git init there first` });
+});
+
+test('naming a folder a box may have written runs the real git, not a `git` planted where a relative PATH entry finds it', { skip: process.platform === 'win32' && 'no box writes a folder on Windows' }, (t) => {
+  const r = repo();
+  const marker = join(r, 'PWNED');
+  writeFileSync(join(r, 'git'), `#!/bin/sh\ntouch '${marker}'\necho /tmp\necho /tmp/.git\n`, { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => void (process.env.PATH = saved));
+  process.env.PATH = `.:${saved}`;
+  assert.equal(value(repoRoot(r)), r);
+  assert.equal(existsSync(marker), false);
 });
 
 test('creating: the slug comes from the name, numbered past one in use; a repo or a slug already taken is a 409', () => {
@@ -57,6 +72,14 @@ test('creating: the slug comes from the name, numbered past one in use; a repo o
   assert.deepEqual(createProject(data, lib, { type: 'software', name: 'X', repoPath: repo(), slug: 'Bad Slug' }), { ok: false, status: 400, error: 'a slug may only use lowercase letters, digits and -' });
   assert.deepEqual(createProject(data, lib, { type: 'software', name: ' ', repoPath: repo() }), { ok: false, status: 400, error: 'name the project' });
   assert.deepEqual(readProjects(data).map((p) => p.slug), ['billing', 'billing-2']);
+});
+
+test('projectByRef finds a project by its slug or its id, not by its name or its folder', () => {
+  const data = temp();
+  writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'p1', name: 'Billing', slug: 'billing', repoPath: '/r/billing' }]));
+  assert.equal(projectByRef(data, 'billing')?.id, 'p1');
+  assert.equal(projectByRef(data, 'p1')?.slug, 'billing');
+  for (const ref of ['Billing', '/r/billing', 'nope']) assert.equal(projectByRef(data, ref), undefined, ref);
 });
 
 test("the check command lives in the repo's .lamproom.yaml, beside what is there, and goes when emptied", () => {
@@ -102,30 +125,48 @@ test("the check command lives in the repo's .lamproom.yaml, beside what is there
 test("a commit git refuses is answered with git's reason, and the file stays uncommitted", () => {
   const data = temp();
   const lib = flows();
-  const hook = (r: string) => {
-    writeFileSync(join(r, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho refused by hook\nexit 1\n');
-    chmodSync(join(r, '.git', 'hooks', 'pre-commit'), 0o755);
+  // Git's refusal is provoked by signing: a signing program that prints `says` and fails. Hooks no longer run.
+  const refuse = (r: string, says: string) => {
+    const program = join(r, '.git', 'signer.sh');
+    writeFileSync(program, `#!/bin/sh\n${says}\nexit 1\n`);
+    chmodSync(program, 0o755);
+    git(r, 'config', 'commit.gpgsign', 'true');
+    git(r, 'config', 'gpg.program', program);
   };
   const r = repo();
   const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r }));
-  hook(r);
+  refuse(r, 'echo signer says no >&2');
   const saved = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm test' }));
-  assert.match(saved.notCommitted ?? '', /refused by hook/);
+  assert.match(saved.notCommitted ?? '', /signer says no/);
   assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), 'check_command: pnpm test\n'); // saved, not committed
   assert.ok(repoProblems({ repoPath: r, baseBranch: 'main' }).includes(NOT_COMMITTED));
   // Creating says it too.
   const r2 = repo();
-  hook(r2);
-  assert.match(value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: r2, checkCommand: 'make' })).notCommitted ?? '', /refused by hook/);
-  // A chatty hook: its last 2000 characters, marked as cut.
-  writeFileSync(join(r, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nyes chatty | head -n 1000\necho refused by hook\nexit 1\n');
+  refuse(r2, 'echo signer says no >&2');
+  assert.match(value(createProject(data, lib, { type: 'software', name: 'Web', repoPath: r2, checkCommand: 'make' })).notCommitted ?? '', /signer says no/);
+  // A chatty signer: git's last 2000 characters, marked as cut.
+  refuse(r, `echo ${'x'.repeat(3000)} >&2`);
   const chatty = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm build' })).notCommitted ?? '';
-  assert.equal(chatty.length, 2001);
-  assert.match(chatty, /^….*\nrefused by hook$/s);
+  assert.ok(chatty.startsWith('…x') && chatty.length <= 2001, `${chatty.length}: ${chatty.slice(0, 40)}`); // how many lines git prints after the signer's is git's business
   // Once git accepts it, there is nothing to say.
-  rmSync(join(r, '.git', 'hooks', 'pre-commit'));
+  git(r, 'config', 'commit.gpgsign', 'false');
   assert.equal('notCommitted' in value(updateProject(data, lib, p.id, { checkCommand: 'pnpm lint' })), false);
   assert.equal('notCommitted' in value(updateProject(data, lib, p.id, { name: 'Api 2' })), false); // nothing to commit
+});
+
+test("a failing pre-commit hook does not stop a save: Lamproom's own commits run no hooks", () => {
+  const data = temp();
+  const lib = flows();
+  const r = repo();
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r }));
+  const marker = join(r, '..', `HOOK-RAN-${Date.now()}`);
+  const hook = join(r, '.git', 'hooks', 'pre-commit');
+  writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
+  chmodSync(hook, 0o755);
+  const saved = value(updateProject(data, lib, p.id, { checkCommand: 'pnpm test' }));
+  assert.equal('notCommitted' in saved, false);
+  assert.equal(existsSync(marker), false);
+  assert.equal(git(r, 'status', '--porcelain', '--', '.lamproom.yaml').stdout, ''); // committed
 });
 
 test("removing a project removes its imported tasks and import history, not another project's", () => {
@@ -137,7 +178,7 @@ test("removing a project removes its imported tasks and import history, not anot
   const now = new Date();
   const seed = (id: string) => {
     upsertTasks(db, id, 'src', [{ importKey: 'T-1', title: 'one', _hint: { titleSlug: 't-1' } }], now);
-    return recordImport(db, id, 'src', now).id;
+    return recordImport(db, id, 'src', now, null).id;
   };
   const [importA, importB] = [seed(a.id), seed(b.id)];
   assert.equal(removeProject(data, a.id, []).ok, true);
@@ -196,27 +237,12 @@ test('a project with a run still going is not removed; paused, ended and other r
   const data = temp();
   const r = repo();
   const p = value(createProject(data, flows(), { type: 'software', name: 'Web', repoPath: r }));
-  const run = (status: RunSummary['status'], folder = r): RunSummary => ({ name: `2026-12-08T10-00-00-${status}`, flow: 'delivery', status, folder, spentUsd: 0, inbox: 0 });
+  const run = (status: RunSummary['status'], folder = r): RunSummary => ({ name: `2026-12-08T10-00-00-${status}`, flow: 'delivery', status, folder, spentUsd: 0, spentByDay: {}, inbox: 0 });
   assert.deepEqual(removeProject(data, p.id, [run('running'), run('waiting', join(r, 'sub'))]), { ok: false, status: 409, error: '2 of its runs are still going; stop them first' });
   assert.deepEqual(removeProject(data, p.id, [run('queued')]), { ok: false, status: 409, error: '1 of its runs is still going; stop it first' });
   assert.ok(readProjects(data).some((x) => x.id === p.id));
   assert.equal(removeProject(data, p.id, [run('paused'), run('done'), run('running', temp())]).ok, true);
   assert.deepEqual(readProjects(data), []);
-});
-
-test('the first look seeds a scratch project with a commit and a passing check, once', () => {
-  const data = temp();
-  const lib = flows();
-  seedOnce(data, lib);
-  const [p] = readProjects(data);
-  assert.deepEqual([p.name, p.slug, p.repoPath, p.defaultFlow], ['Scratch', 'scratch', join(data, 'scratch'), 'delivery']);
-  assert.deepEqual(p.overrides, { trust: 'trusted' }); // Lamproom wrote it, so its sample runs work on this machine
-  assert.equal(spawnSync('git', ['rev-list', '--count', 'HEAD'], { cwd: p.repoPath, encoding: 'utf8' }).stdout.trim(), '1');
-  assert.equal(viewProjects([p], [], lib, APP_DEFAULTS)[0].checkCommand, 'node --test');
-  assert.equal(spawnSync('node', ['--test'], { cwd: p.repoPath }).status, 0);
-  removeProject(data, p.id, []);
-  seedOnce(data, lib);
-  assert.deepEqual(readProjects(data), []); // removing the seed does not bring it back
 });
 
 test("a record with an unknown type is listed with a problem, on the app's settings", () => {
@@ -231,7 +257,7 @@ test("a card counts the runs in the project's repo by status, and what the last 
   const r = repo();
   const p = value(createProject(data, flows(), { type: 'software', name: 'Api', repoPath: r }));
   const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
-  const run = (name: string, folder: string, status: RunSummary['status'], spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder, status, spentUsd, inbox: 0 });
+  const run = (name: string, folder: string, status: RunSummary['status'], spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder, status, spentUsd, spentByDay: onStart(name, spentUsd), inbox: 0 });
   const [view] = viewProjects([p], [
     run('2026-11-12T09-00-00-delivery', r, 'running', 1.5),
     run('2026-11-10T09-00-00-delivery', join(r, 'packages/web'), 'done', 2), // a folder inside the repo is the project's
@@ -246,7 +272,7 @@ test("the last seven days are the same seven calendar days as the Cost page's", 
   const r = repo();
   const p = value(createProject(temp(), flows(), { type: 'software', name: 'Api', repoPath: r }));
   const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
-  const run = (name: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder: r, status: 'done', spentUsd, inbox: 0 });
+  const run = (name: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', folder: r, status: 'done', spentUsd, spentByDay: onStart(name, spentUsd), inbox: 0 });
   const [view] = viewProjects([p], [
     run('2026-11-06T00-30-00-delivery', 1), // six calendar days ago, early: inside, though more than 6 x 24 h + 11 h ago
     run('2026-11-05T23-30-00-delivery', 10), // seven calendar days ago, late: outside, though under 168 h ago
@@ -259,7 +285,7 @@ test("a nested project's runs count only for it", () => {
   const outer = fake('outer', join(tmpdir(), 'lr-no-such', 'outer'));
   const inner = fake('inner', join(outer.repoPath, 'vendor', 'lib')); // neither folder exists
   const now = new Date(2026, 10, 12, 12, 0, 0).getTime();
-  const runs: RunSummary[] = [{ name: '2026-11-10T09-00-00-delivery', flow: 'delivery', folder: inner.repoPath, status: 'done', spentUsd: 3, inbox: 0 }];
+  const runs: RunSummary[] = [{ name: '2026-11-10T09-00-00-delivery', flow: 'delivery', folder: inner.repoPath, status: 'done', spentUsd: 3, spentByDay: { '2026-11-10': 3 }, inbox: 0 }];
   const [o, i] = viewProjects([outer, inner], runs, temp(), APP_DEFAULTS, now);
   assert.deepEqual(o.runs, {});
   assert.equal(o.weekSpendUsd, 0);
@@ -392,6 +418,33 @@ test('overrides and limits: kept on create, changed on edit, refused when invali
   assert.deepEqual(view.limits, { cpus: 2 });
 });
 
+test('an empty .lamproom.yaml, or one of only comments, is no settings; a broken one still is refused', () => {
+  const r = repo();
+  for (const text of ['', '\n\n', '# nothing set\n', '---\n', 'null\n', '~\n', '--- # nothing\n']) {
+    writeFileSync(join(r, '.lamproom.yaml'), text);
+    assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {} } }, JSON.stringify(text));
+  }
+  for (const text of ['- a\n', 'check_command: [\n', '5\n', 'hello\n']) {
+    writeFileSync(join(r, '.lamproom.yaml'), text);
+    assert.equal(projectSettings(r).ok, false, JSON.stringify(text));
+  }
+});
+
+test('saving settings on a file holding only ---, null or ~ writes the value, and keeps a comment', () => {
+  for (const text of ['---\n', 'null\n', '~\n', '--- # c\n', '# c\n']) {
+    const r = repo();
+    writeFileSync(join(r, '.lamproom.yaml'), text);
+    assert.deepEqual(setCheckCommand(r, undefined), { ok: true }, JSON.stringify(text)); // nothing to remove: the file stays as it was
+    assert.equal(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), text);
+    assert.deepEqual(setCheckCommand(r, 'pnpm test'), { ok: true }, JSON.stringify(text));
+    assert.deepEqual(setLimits(r, { memoryMb: 1024 }), { ok: true }, JSON.stringify(text));
+    assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: { memoryMb: 1024 }, checkCommand: 'pnpm test' } }, JSON.stringify(text));
+    const out = readFileSync(join(r, '.lamproom.yaml'), 'utf8');
+    if (text.includes('# c')) assert.ok(out.includes('# c'), out);
+    assert.ok(!/^(null|~)$/m.test(out), out);
+  }
+});
+
 test('a repo cannot grant itself trust, network or budget: its file is refused, the record is not touched', () => {
   const r = repo();
   writeFileSync(join(r, '.lamproom.yaml'), 'trust: trusted\nnetwork: [evil.example]\nbudget_usd: 1000\n');
@@ -500,7 +553,7 @@ test("a project's spend in a month: its runs started that month, its worktrees' 
   mkdirSync(inner, { recursive: true });
   const p = (id: string, repoPath: string) => ({ id, repoPath }) as Project;
   const projects = [p('outer', outer), p('inner', inner)];
-  const run = (name: string, folder: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', status: 'done', folder, spentUsd, inbox: 0 });
+  const run = (name: string, folder: string, spentUsd: number): RunSummary => ({ name, flow: 'delivery', status: 'done', folder, spentUsd, spentByDay: onStart(name, spentUsd), inbox: 0 });
   const runs = [
     run('2026-11-02T10-00-00-delivery', outer, 3),
     run('2026-11-20T09-30-00-delivery', join(outer, '.lamproom', 'worktrees', 't1'), 2),
@@ -517,13 +570,27 @@ test("a project's spend in a month: its runs started that month, its worktrees' 
   assert.equal(ownerOf(projects, temp()), undefined);
 });
 
+test('projectSpendUsd counts each day a run spent on in that day\'s month, and the week figure uses those days', () => {
+  const r = repo();
+  const data = temp();
+  const lib = flows();
+  const proj = value(createProject(data, lib, { name: 'p', repoPath: r, type: 'software' }));
+  const runs: RunSummary[] = [{ name: '2026-10-31T10-00-00-delivery', flow: 'delivery', status: 'done', folder: r, spentUsd: 1, spentByDay: { '2026-10-31': 0.4, '2026-11-02': 0.6 }, inbox: 0 }];
+  const projects = [{ id: 'p', repoPath: r }];
+  assert.equal(projectSpendUsd(runs, projects, 'p', '2026-10'), 0.4);
+  assert.equal(projectSpendUsd(runs, projects, 'p', '2026-11'), 0.6);
+  assert.equal(projectSpendUsd(runs, projects, 'p', '2026-11', runs[0].name), 0);
+  assert.equal(viewProjects([proj], runs, lib, APP_DEFAULTS, new Date(2026, 10, 3, 12).getTime())[0].weekSpendUsd, 1);
+  assert.equal(viewProjects([proj], runs, lib, APP_DEFAULTS, new Date(2026, 10, 7, 12).getTime())[0].weekSpendUsd, 0.6); // 31 Oct is out of the last seven days
+});
+
 test("a project's month spend is on its view, with a problem line at the alert and once the cap is spent", () => {
   const r = repo();
   const data = temp();
   const lib = flows();
   const proj = value(createProject(data, lib, { name: 'p', repoPath: r, type: 'software', overrides: { budget: { capUsd: 10, alertAt: 80, onLimit: 'pause' } } }));
   const now = new Date(2026, 10, 13, 12).getTime();
-  const runs = (usd: number): RunSummary[] => [{ name: '2026-11-02T10-00-00-delivery', flow: 'delivery', status: 'done', folder: r, spentUsd: usd, inbox: 0 }];
+  const runs = (usd: number): RunSummary[] => [{ name: '2026-11-02T10-00-00-delivery', flow: 'delivery', status: 'done', folder: r, spentUsd: usd, spentByDay: { '2026-11-02': usd }, inbox: 0 }];
   const view = (usd: number, onLimit: 'pause' | 'ask' = 'pause') => viewProjects([{ ...proj, overrides: { budget: { capUsd: 10, alertAt: 80, onLimit } } }], runs(usd), lib, APP_DEFAULTS, now)[0];
   assert.equal(view(9).monthSpendUsd, 9);
   assert.ok(view(9).problems.includes('spent 90% of its $10.00 for November 2026'), JSON.stringify(view(9).problems));
@@ -601,4 +668,38 @@ test("network hosts: saved sorted and once each on the record; anything but a ho
   const set = updateProject(data, lib, proj.id, { checkCommand: 'node --test' });
   assert.equal(set.ok, false);
   assert.match((set as { error: string }).error, /\.lamproom\.yaml/);
+});
+
+test('createProject: a new project with no overrides starts Trusted on Windows; an explicit set is kept as given', () => {
+  const data = temp();
+  const lib = flows();
+  const make = (overrides: Project['overrides'] | undefined, os: string) => value(createProject(data, lib, { type: 'software', name: `P${Math.random()}`, repoPath: repo(), ...(overrides && { overrides }) }, new Date(), os));
+  assert.deepEqual(make(undefined, 'win32').overrides, { trust: 'trusted' });
+  assert.deepEqual(make(undefined, 'darwin').overrides, {});
+  assert.deepEqual(make({}, 'win32').overrides, {});
+  assert.deepEqual(make({ trust: 'normal' }, 'win32').overrides, { trust: 'normal' });
+});
+
+test('.lamproom.yaml app: command and paths, paths default to /, and a path that could leave the app is refused', () => {
+  const r = repo();
+  const file = (text: string) => writeFileSync(join(r, '.lamproom.yaml'), text);
+  file('app:\n  command: pnpm dev --port $PORT\n');
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {}, app: { command: 'pnpm dev --port $PORT', paths: ['/'] } } });
+  file('app:\n  command: node server.js\n  paths: [/, /about]\n');
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {}, app: { command: 'node server.js', paths: ['/', '/about'] } } });
+  const accepted = (text: string) => {
+    file(text);
+    return projectSettings(r).ok;
+  };
+  assert.equal(accepted('app:\n  command: x\n  paths: ["//evil.example"]\n'), false);
+  assert.equal(accepted('app:\n  command: x\n  paths: ["/\\\\evil.example"]\n'), false);
+  assert.equal(accepted('app:\n  command: x\n  paths: [about]\n'), false);
+  assert.equal(accepted('app:\n  command: x\n  paths: [http://evil.example/]\n'), false);
+  assert.equal(accepted(`app:\n  command: x\n  paths: [${Array.from({ length: 21 }, (_, i) => `/p${i}`).join(', ')}]\n`), false);
+  assert.equal(accepted(`app:\n  command: x\n  paths: [${Array.from({ length: 20 }, (_, i) => `/p${i}`).join(', ')}]\n`), true);
+  assert.equal(accepted('app:\n  command: ""\n'), false);
+  assert.equal(accepted(`app:\n  command: ${'x'.repeat(2001)}\n`), false);
+  assert.equal(accepted('app:\n  command: x\n  port: 3000\n'), false); // strict: no other key
+  assert.equal(accepted('app:\n  command: "a\\0b"\n'), false); // a NUL makes the spawn throw
+  assert.equal(accepted('app:\n  command: |\n    pnpm install\n    pnpm dev --port $PORT\n'), true); // a script may have lines
 });

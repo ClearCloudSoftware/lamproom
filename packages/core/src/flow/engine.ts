@@ -24,6 +24,8 @@ export interface RunRecord {
   live: boolean;
   queued?: true;
   costUsd: number | null;
+  /** The ISO time `costUsd` was last set, when the host gave one (`run_ended`'s `at`); absent on a record from before it, which counts on its run's start day. */
+  costAt?: string;
   wasted: boolean;
   outcome?: Outcome;
   reason?: string;
@@ -46,7 +48,7 @@ export interface RunEnd { costUsd: number | null; outcome?: Outcome; reason?: st
 export type FlowEvent =
   | { type: 'start' }
   | { type: 'launched'; run: number }
-  | ({ type: 'run_ended'; run: number; interrupted?: boolean } & RunEnd)
+  | ({ type: 'run_ended'; run: number; interrupted?: boolean; at?: string } & RunEnd)
   | { type: 'decide'; step: string; decision: Decision; note?: string }
   | { type: 'answered'; run: number; answers: Answers }
   | { type: 'resume' };
@@ -222,10 +224,13 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
     if (r?.live) delete r.queued;
   } else if (event.type === 'run_ended') {
     const r = s.runs.find((x) => x.id === event.run);
-    if (r && !r.live) r.costUsd = event.costUsd; // a stopped run's late cost
-    else if (r && s.status === 'running') {
+    if (r && !r.live) {
+      r.costUsd = event.costUsd; // a stopped run's late cost
+      if (event.at) r.costAt = event.at;
+    } else if (r && s.status === 'running') {
       r.live = false;
       r.costUsd = event.costUsd;
+      if (event.at) r.costAt = event.at;
       if (event.outcome) r.outcome = event.outcome;
       if (event.reason) r.reason = event.reason;
       if (event.error) r.error = event.error;
@@ -265,7 +270,7 @@ export function advance(flow: FlowDef, state: FlowState, event: FlowEvent): { st
     if (event.decision === 'approve') complete(event.step, 'pass', event.note);
     else if (event.decision === 'reject') complete(event.step, 'fail', event.note);
     else if (event.decision === 'fail') failFlow();
-    else if (inst.gate.kind === 'run_failed') startRun(event.step, inst.attempts, inst.inputs, event.note ?? inst.note); // the same attempt
+    else if (inst.gate.kind === 'run_failed') startRun(event.step, inst.attempts, inst.inputs, event.note ?? inst.note, { resumes: s.runs.findLast((r) => r.step === event.step)?.resumes }); // the same attempt, still carrying the answers it was given
     else if (inst.gate.kind === 'escalation') {
       // One more attempt, past max_attempts, with the evidence the gate showed.
       redo(event.step, [...def(event.step).requires, ...inst.gate.evidence], inst.attempts + 1, event.note ?? inst.gate.note);

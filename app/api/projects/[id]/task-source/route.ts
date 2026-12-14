@@ -6,7 +6,7 @@ import { applyTaskChoice, taskChoiceDeps } from '../../task-choice.ts';
 
 type Params = { params: Promise<{ id: string }> };
 
-/** `{ tasks }`: saves it as the project's task source and starts the import it calls for, `{ importId?, lines }`; 400 on a bad body, 404 for no such project. */
+/** `{ tasks }`: saves it as the project's task source and starts the import it calls for, `{ importId?, reused?, lines }`; 400 on a bad body, 404 for no such project. */
 export async function PUT(request: Request, { params }: Params) {
   const { id } = await params;
   const no = refused(request);
@@ -17,6 +17,6 @@ export async function PUT(request: Request, { params }: Params) {
   if (!project) return Response.json({ error: `no project ${id}` }, { status: 404 });
   const lines: string[] = [];
   // Answers once the import has started; `finished` is not waited for.
-  const { importId } = await applyTaskChoice(project, input.data.tasks, (l) => lines.push(l), taskChoiceDeps());
-  return Response.json({ importId, lines });
+  const { importId, reused } = await applyTaskChoice(project, input.data.tasks, (l) => lines.push(l), taskChoiceDeps());
+  return Response.json({ importId, reused, lines });
 }

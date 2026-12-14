@@ -41,6 +41,9 @@ Response: `{queued}` (backlog 7.3, `05` §14). How the client follows progress i
 
 See [[Promoting A Task]]. No source lists its errors. **Proposal:** refuse when the task is not in `backlog`, when the project has no flow to pin, and when `git worktree add` fails (#14).
 
+> [!note] From a terminal
+> `pnpm lr-import` calls the same functions as the import routes from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Intake And Import Index]]

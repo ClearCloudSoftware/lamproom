@@ -9,16 +9,24 @@ pnpm lr-doctor          # what your projects need, what's up, and how to fix wha
 pnpm -s lr-doctor --json   # the same report as JSON (-s: without pnpm's own banner); exit 0 ready, 1 something needed is broken, 2 bad argument
 ```
 
-## Projects and runs from a terminal
+## Lamproom from a terminal
 
 ```bash
-pnpm lr-project add ~/code/app --trust trusted   # register a repo; lr-run-flow runs only in a project's repo
-pnpm lr-project list | set <project> … | remove <project> --yes [--purge]
+pnpm lr-doctor [--json]                          # check your machine (above)
+pnpm lr-project list | add <repo folder> | set <project> … | memory <project> | forget <project> <memory id> | remove <project> --yes [--purge]
+pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>] | dismiss <run>
 pnpm lr-inbox                                    # what waits on you, each with the command that answers it
-pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>]
+pnpm lr-workspace list | diff <id> | update <id> | land <id> --strategy merge|squash|ff | clean <id>   # task workspaces
+pnpm lr-library list | add <git url> | check | remove <name> --yes      # the skills library
+pnpm lr-settings show [<key>] | set '<json>'     # app settings
+pnpm lr-import markdown <file> --project <p> | jira --project <p> | jira-login --base-url https://<site>.atlassian.net --email <email>
+pnpm lr-run-flow --folder <dir> --task <file> <flow.yaml>    # run a flow; --check, --mermaid and --resume too
+pnpm lr-run-agent <task.yaml>                    # run one agent
 ```
 
-These commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM_RUNS_DIR`), so a terminal and the app can steer the same run. `--json` prints what the app's routes return; add `-s` (`pnpm -s`) to drop pnpm's banner. Exit 0 means done, 1 refused (with why), and 2 a bad argument. Only a run started with `--page`, as the app starts its runs, takes answers from another terminal.
+Every command prints its usage with `--help`. Its flags, what it changes and its exit codes are in the Command line section of `docs/Lamproom/Running Agent Work.md`, which the app's `/docs` page shows.
+
+The commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPROOM_RUNS_DIR`), so a terminal and the app can steer the same run. `--json` prints what the app's pages read: each command's usage says which ones take it (`lr-project list --json` adds each project's resolved settings). Add `-s` (`pnpm -s`) to drop pnpm's banner. Exit 0 means done, 1 refused (with why), and 2 a bad argument; `lr-doctor`, `lr-run-flow` and `lr-run-agent` have their own codes. Only a run started with `--page`, as the app starts its runs, takes answers from another terminal.
 
 ## The flow designer
 
@@ -26,18 +34,18 @@ These commands use the app's data and runs folders (`LAMPROOM_DATA_DIR`, `LAMPRO
 pnpm dev
 ```
 
-The first time, open the link it prints, `Lamproom: open http://127.0.0.1:3000/?key=<key>`. After that, open [http://127.0.0.1:3000/flows](http://127.0.0.1:3000/flows). Use 127.0.0.1, not localhost: another app on port 3000 over IPv6 would answer `localhost` instead. `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported.
+The first time, open the link it prints, `Lamproom: open http://127.0.0.1:5267/?key=<key>`. After that, open [http://127.0.0.1:5267/flows](http://127.0.0.1:5267/flows). Use 127.0.0.1, not localhost: it is the address the server listens on, and the saved links use it. `pnpm dev` and `pnpm start` always use port 5267: the script's `-p 5267` wins, so the `PORT` variable has no effect, and the server stops with an error when the port is taken. The desktop app also asks for 5267, but falls back to a free port when it is taken (`LAMPROOM_PORT` changes the port it asks for), so you can run both: start the web app first. `pnpm dev` and `pnpm start` listen on 127.0.0.1 only; reaching Lamproom from another machine isn't supported.
 
 The designer edits the recipes in `flows/`, the YAML files that `pnpm lr-run-flow` runs. Set `LAMPROOM_FLOWS_DIR` to edit another folder.
 
 - **Library**: every `<name>.yaml` in the folder. Name a new one at its foot.
 - **Canvas**: drag a step to arrange it; positions are not saved, and the layout follows the routes. Drag from a step's right edge to another step to draw a route, and click a route's label to cycle `always → on_pass → on_fail`. `Delete` removes what is selected.
-- **Inspector**: the selected step, the selected route, or with nothing selected, the flow's own budget, entry and defaults.
+- **Inspector**: the selected step (its **Runs** choice is an agent, a shell command, a person or the project's app), the selected route, or with nothing selected, the flow's own budget, entry and defaults.
 - **Validation strip**: `lr-run-flow --check` on the draft, as you type. Save stays off while it finds a problem.
 
-Save writes the file in place and changes only the lines whose meaning changed, so comments and alignment written by hand survive. It is refused if the file changed on disk since it was opened. A run already started keeps its own copy of the flow.
+Save writes the file in place and changes only the lines whose meaning changed, so comments and alignment written by hand survive. It is refused if the file changed on disk since it was opened. If the database cannot record the version, the file is still written and the designer warns that no version was recorded. A run already started keeps its own copy of the flow.
 
-The API answers only on `localhost`. A request made by another site's page is refused, read or write, while a typed URL and curl still read. A write (anything but `GET` and `HEAD`) also needs this install's key. The key is 32 random bytes in `<data>/api-key` (`LAMPROOM_DATA_DIR`, else `data/`), readable only by you. The server makes it as it starts and prints a link that carries it. Opening the link sets the `lamproom_key` cookie (HttpOnly, SameSite=Strict, for a year) and takes you to `/`. Without the cookie, reads still work and a write gets a 403 that says to open the link. A sandboxed step can reach this machine through `host.docker.internal`, but no box sees the key. A Docker box gets an empty folder over the data folder, and an OpenSandbox box gets only the repo's committed files. A Trusted project's steps run on this machine, so they could read the key, as they could anything else of yours. Browsers don't scope cookies by port, so the browser also sends the key cookie to every other server on `localhost`. `pnpm start` prints the same link. On Windows, keep Lamproom, or `LAMPROOM_DATA_DIR`, under `%USERPROFILE%`: the default data folder is the app's own `data/`, and `api-key`, `secrets.json`, `jira.json` and `sandbox.json` take that folder's permissions, because their `0600` is ignored there. To get the cookie again, for example in another browser, open the link again; `cat data/api-key` shows the key if the link has scrolled away. Notes: [Flow Design Screen](Lamproom/Flow%20Design/Flow%20Design%20Screen.md).
+The API answers only on `localhost`. A request made by another site's page is refused, read or write, while a typed URL and curl still read. A write (anything but `GET` and `HEAD`) also needs this install's key. The key is 32 random bytes in `<data>/api-key` (`LAMPROOM_DATA_DIR`, else `data/`), readable only by you. The server makes it as it starts and prints a link that carries it. Opening the link sets the `lamproom_key` cookie (HttpOnly, SameSite=Strict, for a year) and takes you to `/`. Without the cookie, reads still work and a write gets a 403 that says to open the link. A sandboxed step can reach this machine through `host.docker.internal`, but no box sees the key. A Docker box gets an empty folder over the data folder, and an OpenSandbox box gets only the repo's committed files. A Trusted project's steps run on this machine, so they could read the key, as they could anything else of yours, and so answer any question Lamproom asks. Browsers don't scope cookies by port, so the browser also sends the key cookie to every other server on `localhost`. `pnpm start` prints the same link. On Windows, keep Lamproom, or `LAMPROOM_DATA_DIR`, under `%USERPROFILE%`: the default data folder is the app's own `data/`, and `api-key`, `secrets.json`, `jira.json` and `sandbox.json` take that folder's permissions, because their `0600` is ignored there. To get the cookie again, for example in another browser, open the link again; `cat data/api-key` shows the key if the link has scrolled away. Notes: [Flow Design Screen](Lamproom/Flow%20Design/Flow%20Design%20Screen.md).
 
 ## The desktop app
 
@@ -46,7 +54,7 @@ pnpm electron:dev        # the app in a window, on `next dev`
 pnpm build && pnpm electron   # the same, on the production build
 ```
 
-`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 3210 (`LAMPROOM_PORT`; a free port when it is taken), and opens a window onto it. Before the window loads its first page, it sets the `lamproom_key` cookie from `<data>/api-key`, so the desktop app needs no link. The app runs once: a second launch brings the first window forward instead of starting another server. Links to other sites open in your browser, but only web, mail and Obsidian links; any other scheme is dropped. Windows run sandboxed, and the app grants no permission but clipboard writes. Closing the window quits the app, stops the server, and stops the runs the app started; `--resume` continues them. Electron downloads its binary the first time it runs. The app is not packaged yet.
+`electron/main.js` starts the Next server with the `node` on your PATH, bound to `127.0.0.1` on port 5267 (`LAMPROOM_PORT`; a free port when it is taken; a value that isn't a port from 1 to 65535 shows an error, and the app doesn't start), and opens a window onto it. Before the window loads its first page, it sets the `lamproom_key` cookie from `<data>/api-key`, so the desktop app needs no link. The app runs once: a second launch brings the first window forward instead of starting another server. Links to other sites open in your browser, but only web, mail and Obsidian links; any other scheme is dropped. Windows run sandboxed, and the app grants no permission but clipboard writes. Closing the window quits the app, stops the server, and stops the runs the app started; `--resume` continues them. If runs the app started are still going, quitting first asks: a dialog lists them, and you choose **Stop them and quit** or **Cancel**. Runs started from a terminal, or by `pnpm dev`, keep going; the dialog only says how many there are. `pnpm dev` and `pnpm start` have no dialog: Ctrl+C stops the server, the runs it started keep going, and `pnpm lr-runs` lists them. Electron downloads its binary the first time it runs. The app is not packaged yet.
 
 Opened from Finder or Explorer, an app does not get your terminal's PATH, so `electron/path.js` rebuilds it before the server starts: on macOS and Linux from a login shell (`$SHELL -ilc`, so nvm and Homebrew are found), on Windows from the registry, then the usual install folders that exist. `node --test electron/path.test.js` checks it.
 
@@ -88,7 +96,7 @@ The project was FlowBoard until 2026-11-16. Nothing reads the old names, so an e
 - In each project repo: `.flowboard.yaml` → `.lamproom.yaml`, `.flowboard/` → `.lamproom/`. Task branches are now `lr/task-<id>`; existing `fb/task-<id>` branches and worktrees are no longer listed.
 - Environment variables `FLOWBOARD_*` → `LAMPROOM_*`.
 - Docker images: rebuild as `lamproom:cli` and `lamproom:sandbox` (see `docker/README.md`).
-- Commands: `pnpm run-agent`, `run-flow`, `clean-workspace` → `pnpm lr-run-agent`, `lr-run-flow`, `lr-clean-workspace`. The MCP tools are `mcp__lamproom__*`.
+- Commands: `pnpm run-agent`, `run-flow`, `clean-workspace` → `pnpm lr-run-agent`, `lr-run-flow`, `lr-workspace clean`. The MCP tools are `mcp__lamproom__*`.
 
 ## Moved up from code/lamproom
 

@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { q } from '../src/knowledge.ts';
 import type { FlowDef } from '@lamproom/core';
 import { CLOSING } from '../src/config.ts';
 import type { ModelRules } from '../src/config.ts';
-import { agentNeeds, loadFlow, NEEDS, OUTCOME_CLOSING, toMermaid } from '../src/flow-config.ts';
+import { agentNeeds, APP_CHECK, DRAFT_TIMEOUT_MINUTES, loadFlow, NEEDS, OUTCOME_CLOSING, toMermaid } from '../src/flow-config.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { modelRules } from '../src/models.ts';
 import { APP_DEFAULTS, DRAFT_MODEL, FREE_WARNING, MODELS_PAGE } from '../src/settings.ts';
@@ -330,6 +333,85 @@ test("an empty shell: runs the project's check_command, and a run in a folder wi
   assert.deepEqual(r.config.steps.check, { kind: 'shell', command: 'node --test', timeoutMinutes: 30, fromProject: true });
 });
 
+// --- app: true, a step that runs the project's app check (app-check.ts)
+
+const APP_FLOW = (step = '{ app: true, produces: [app_output] }') => `budget_usd: 0\nsteps:\n  run_app: ${step}\n`;
+const b64 = (app: object) => Buffer.from(JSON.stringify(app)).toString('base64url');
+const decode = (arg: string) => JSON.parse(Buffer.from(arg, 'base64url').toString('utf8'));
+const loadApp = (step: string, project?: string) => loadFlow('flow.yaml', flowProject(APP_FLOW(step), project === undefined ? {} : { 'proj/.lamproom.yaml': project }), RUN_IN);
+
+test("an app step becomes a shell step that runs app-check on the project's app:", () => {
+  const r = loadApp('{ app: true, produces: [app_output] }', 'app: { command: "pnpm dev --port $PORT", paths: ["/", "/about"] }\n');
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.ok(existsSync(APP_CHECK) && APP_CHECK.endsWith('app-check.ts'), APP_CHECK);
+  const appArg = b64({ command: 'pnpm dev --port $PORT', paths: ['/', '/about'] });
+  assert.deepEqual(r.config.steps.run_app, { kind: 'shell', command: `node ${q(APP_CHECK)} ${q(appArg)}`, timeoutMinutes: 30, app: true, appArg });
+  assert.deepEqual(r.config.warnings, []);
+  const dflt = loadApp('{ app: true }', 'app: { command: "node server.js" }\n');
+  const step = dflt.ok ? dflt.config.steps.run_app : assert.fail(JSON.stringify(dflt));
+  assert.deepEqual(decode(step.kind === 'shell' ? step.appArg! : ''), { command: 'node server.js', paths: ['/'] });
+});
+
+test("app-check's argument is one word of A-Za-z0-9_- that decodes to the project's app, whatever its command holds", () => {
+  const command = `.\\server.js --port $PORT; it's "quoted" \\ back\\slash 'x'; echo $(not run) \`no\``;
+  const r = loadApp('{ app: true }', `app: { command: ${JSON.stringify(command)}, paths: ["/a b", "/it's"] }\n`);
+  assert.ok(r.ok, JSON.stringify(r));
+  const step = r.config.steps.run_app;
+  assert.ok(step.kind === 'shell' && step.appArg !== undefined);
+  assert.match(step.appArg, /^[A-Za-z0-9_-]+$/, 'nothing a shell or Windows quoting can change');
+  assert.deepEqual(decode(step.appArg), { command, paths: ['/a b', "/it's"] });
+  // quoted once: the path, then the argument, each as one word; the shell hands node the argument as it is
+  const head = `node ${q(APP_CHECK)} `;
+  assert.equal(step.command, `${head}${q(step.appArg)}`);
+  assert.equal(spawnSync('sh', ['-c', `printf %s ${step.command.slice(head.length)}`], { encoding: 'utf8' }).stdout, step.appArg);
+});
+
+test('an app step in a project with no app: echoes that it did not run, passes, and the load warns', () => {
+  // an empty file, or one of comments, is what removing the only key leaves: no settings, as a missing file
+  for (const project of [undefined, 'check_command: pnpm test\n', '', '\n', '# the app: was here\n', '---\n', 'null\n']) {
+    const r = loadApp('{ app: true, produces: [app_output] }', project);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepEqual(r.config.steps.run_app, { kind: 'shell', command: "echo 'no app: in .lamproom.yaml; not run'", timeoutMinutes: 30 });
+    assert.deepEqual(r.config.warnings, ['steps.run_app.app: no app: in .lamproom.yaml of the folder it runs in, so this step does not run the app']);
+    assert.equal(spawnSync('sh', ['-c', (r.config.steps.run_app as { command: string }).command], { encoding: 'utf8' }).stdout, 'no app: in .lamproom.yaml; not run\n');
+  }
+});
+
+test('a recipe checked alone has no project: an app step waits for the folder it runs in, with a warning', () => {
+  const r = loadFlow('flow.yaml', flowProject(APP_FLOW()));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(r.config.steps.run_app, { kind: 'shell', command: '', timeoutMinutes: 30, app: true });
+  assert.deepEqual(r.config.warnings, ['steps.run_app.app: runs the app: in .lamproom.yaml of the folder it runs in; a run where none is set skips it']);
+});
+
+test('an app step takes no shell, manual or agent keys, and app is only ever true', () => {
+  const none = 'app: { command: x }\n';
+  const cases: [string, string][] = [
+    ['{ app: true, shell: pnpm test }', 'steps.run_app: set app or shell, not both'],
+    ['{ app: true, shell: null }', 'steps.run_app: set app or shell, not both'],
+    ['{ app: true, manual: Look at it }', 'steps.run_app: set app or manual, not both'],
+    ['{ app: true, model: sonnet }', 'steps.run_app.model: not used by an app step'],
+    ['{ app: true, prompt: prompts/x.md }', 'steps.run_app.prompt: not used by an app step'],
+    ['{ app: true, write_roots: [src] }', 'steps.run_app.write_roots: not used by an app step'],
+    ['{ app: true, produces: [a, b] }', 'steps.run_app.produces: an app step writes one artifact'],
+  ];
+  for (const [step, line] of cases) {
+    const r = loadApp(step, none);
+    assert.ok(!r.ok && r.errors.some((e) => e.endsWith(`flow.yaml: ${line}`)), `${step}: ${JSON.stringify(r)}`);
+  }
+  const off = loadApp('{ app: false }', none);
+  assert.ok(!off.ok && off.errors.some((e) => e.includes('steps.run_app.app')), JSON.stringify(off));
+});
+
+test('an app step is refused under runtime: opensandbox, and runs under docker', () => {
+  const yaml = (runtime: string) => `sandbox: { runtime: ${runtime}, image: x }\n${APP_FLOW()}`;
+  const files = { 'proj/.lamproom.yaml': 'app: { command: x }\n' };
+  const os = loadFlow('flow.yaml', flowProject(yaml('opensandbox'), files), RUN_IN);
+  assert.ok(!os.ok && os.errors.some((e) => e.endsWith("flow.yaml: steps.run_app.app: not available under runtime: opensandbox; its box does not mount Lamproom's code")), JSON.stringify(os));
+  const docker = loadFlow('flow.yaml', flowProject(yaml('docker'), files), RUN_IN);
+  assert.ok(docker.ok, JSON.stringify(docker));
+});
+
 // --- classes: the profile in use picks a step's model (docs/Lamproom/Agent Providers/Model Catalogue.md, Resolution)
 
 /** balanced: standard → claude-code sonnet · high; deep → no opencode model. Sonnet takes low and high. */
@@ -437,6 +519,18 @@ test('draft mode puts every ai step on OpenCode and the free router, whatever it
   assert.ok(!r.config.warnings.some((w) => w.includes('names a model directly')), r.config.warnings.join('\n'));
 });
 
+test("a draft run gives an ai step a 30 minute limit unless the step sets its own; outside draft mode there is none", () => {
+  const limits = (r: ReturnType<typeof loadFlow>) => {
+    assert.ok(r.ok, JSON.stringify(r));
+    return Object.fromEntries(Object.entries(r.config.steps).map(([n, s]) => [n, s.kind === 'manual' ? undefined : s.timeoutMinutes]));
+  };
+  const own = change('plan: { prompt: prompts/plan.md,', 'plan: { prompt: prompts/plan.md, timeout_minutes: 90,');
+  assert.equal(DRAFT_TIMEOUT_MINUTES, 30);
+  assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(DELIVERY), DRAFT_IN)), { plan: 30, implement: 30, tests: 30, check: 30, review: 30 });
+  assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(own), DRAFT_IN)), { plan: 90, implement: 30, tests: 30, check: 30, review: 30 });
+  assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(own), RUN_IN)), { plan: 90, implement: undefined, tests: undefined, check: 30, review: undefined });
+});
+
 test('a draft run is refused when the free router is not approved, and warned of as a free model when it is', () => {
   const base = flowProject(classFlow(''));
   const data = join(base, 'data');
@@ -498,4 +592,17 @@ test('a skill the library holds mounts its installed commit; a plugin nowhere is
   assert.ok(local.ok, JSON.stringify(local));
   const typo = load('skills: [mine/echo], skill: /local:typo', { 'mine/echo/SKILL.md': '---\nname: echo\n---\nEcho.\n' }).r;
   assert.deepEqual(typo.ok ? [] : typo.errors, ['flow.yaml: steps.plan.skill: no skill "typo" in skills']);
+});
+
+test('the shipped SDLC flow runs the app between the check and the review', () => {
+  const file = fileURLToPath(new URL('../../../flows/sdlc.yaml', import.meta.url));
+  const r = loadFlow(file, dirname(file), undefined, undefined, { ...RULES, resolveClass: () => ({ model: 'sonnet', effort: 'high', profile: 'balanced' }) });
+  assert.ok(r.ok, JSON.stringify(r));
+  const { flow, steps } = r.config;
+  assert.equal(steps.run_app.kind, 'shell');
+  assert.deepEqual(flow.steps.find((s) => s.id === 'run_app')?.produces, ['app_output']);
+  assert.ok(flow.steps.find((s) => s.id === 'review')?.requires.includes('app_output'));
+  const edges = flow.edges.filter((e) => e.from === 'run_app' || e.to === 'run_app').map((e) => `${e.from}>${e.to}:${e.condition}`);
+  assert.deepEqual(edges, ['check>run_app:on_pass', 'run_app>review:on_pass', 'run_app>implement:on_fail']);
+  assert.ok(!flow.edges.some((e) => e.from === 'check' && e.to === 'review'), 'the review comes only after the app step');
 });

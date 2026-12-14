@@ -36,7 +36,7 @@ What not to copy:
 ## What Lamproom has today
 
 - **One list of statuses**, from the [board mockup](../../mockups/board.html). You manage `backlog`, `ready-for-agent`, `ready-for-human`, `done` and `wontfix`. Agents manage `needs-triage`, `needs-info`, `needs-context` and `in progress`. The move rules (`canMove`) already behave like Jira's transition rules:
-  - Only *Start run* puts a card in progress, which works like a **condition**.
+  - Only *Start run* puts a card in progress, which works like a **condition**. It is built: **Start** on a task's sheet (see below).
   - The triage agent checks every card moved to `ready-for-agent`, which works like a **validator**.
   - The provider command queued after each move works like a **post function**.
 - **One default flow per project.** A task pins a version of it ([[Project Default Flow]]). The docs list "several flows per project" as a gap.
@@ -67,14 +67,22 @@ The branch `feature/board-task-types` built the board half of this note, on the 
 - A task stores a **type**, a **parent key** and a Lamproom **status**. Jira, GitHub, the markdown parser and the backlog-importer agent fill in the type and parent.
 - The board draws one column per status. Cards are grouped epic, then story, then task, with the epic picker and the type filter. Epics and stories look like tinted boxes.
 - You can move a card between the statuses you own from its sheet. The move is stored in Lamproom only.
+- **Start on the sheet.** A task or bug in `backlog`, `ready-for-agent` or `ready-for-human` has a **Start** button that opens **New run** for it, on the project's default flow. A run started this way moves the card:
+  - `backlog`, `ready-for-agent` or `ready-for-human` → `in progress`: Start.
+  - `in progress` → `ready-for-human`: the run ended, whether done, failed or dismissed. The card says which.
+  - `ready-for-human` → `done`: the run's work is landed.
+  - A person can also move a card to `done` or `wontfix` by hand, as before.
+  The card keeps its workspace, run and pull request address. A card with a run shows one line that opens the run, or the **Land** page once the run is done. See [[Starting A Task#Start from a task's sheet]].
+- **One default flow for every task and bug.** Start uses the project's default flow, whatever the type.
 
 What it did **not** build. Each is its own plan:
 
 - Writing moves back to the provider, and the sync queue.
 - The triage agent and the `ready-for-agent` check.
-- Starting runs from the board.
+- **Promote and demote.** Start makes the workspace, and moving a card back keeps it.
+- **The `task_types` table and its settings page** (which flow each type runs). Every task and bug runs the project's default flow.
+- A Start on the card itself. Start is on the sheet; the card opens the sheet.
 - `story-breakdown`, `story-land` and story branches.
-- The task types settings page (type to flow).
 - Custom statuses. [Whether to have them](#open-question-should-you-be-able-to-create-statuses-2026-11-27) is still open.
 - Drag and drop, and keyboard navigation.
 - `## status` sections in `BACKLOG.md`.
@@ -108,8 +116,9 @@ The exact `bd` commands are illustrative, as in the board mockup.
 - **Rules** only where something happens, and those are what the status graph draws:
   - `needs-triage → *`: the triage agent.
   - `ready-for-agent → needs-context`: the check fails.
-  - `ready-for-agent → in progress`: Start run, once the check has passed and nothing blocks the card.
-  - `in progress → done`: the run lands.
+  - `ready-for-agent → in progress`: Start run. Built for `backlog`, `ready-for-agent` and `ready-for-human`, with no check yet, because the triage agent isn't built.
+  - `in progress → done`: the run lands. As built, a card whose run ended goes to `ready-for-human` first, and landing then moves it to `done`.
+  - **A markdown card also ticks its box.** When the task lands, or its pull request opens, the card's box in the backlog file is ticked: on the base after a land, on the task branch before the push for a pull request. It is the card's imported file, or `BACKLOG.md` at the top of the repo. A box that cannot be ticked (the file is outside the repo, is missing, or has no such task) is a note, never a failure. A box that is ticked already is left without a word. A card from Jira is not ticked. And a ticked box imports as `done`. See [[Backlog File Shapes#Ticking the box when a task lands]].
 - The status graph hides free moves. A toggle draws them, which shows why Jira users stop drawing them.
 
 ## Task types

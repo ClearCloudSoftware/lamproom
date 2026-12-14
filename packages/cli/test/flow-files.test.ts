@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { checkFlow, createFlow, draftFlow, listFlows, readFlow, readPrompt, saveFlow, toYaml, writePrompt } from '../src/flow-files.ts';
+import { checkFlow, createFlow, draftFlow, listFlows, readFlow, readPrompt, saveFlow, toYaml, unrecorded, writePrompt } from '../src/flow-files.ts';
 import { listVersions } from '../src/flow-versions.ts';
 import { DELIVERY, flowProject } from './fixtures/flow.ts';
 
@@ -223,13 +223,62 @@ test('a save keeps the hand-edited file as a version first, then the saved text'
   assert.equal(readFlow(dir, 'a', undefined, data)!.saved?.version, 3);
 });
 
-test('a new recipe whose version cannot be recorded is not created: nothing is left behind, and the name stays free', () => {
+test('a new recipe whose version cannot be recorded is still created, with a warning; the name is taken', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-flows-'));
   const notAFolder = join(dir, 'data');
   writeFileSync(notAFolder, ''); // a data "folder" that is a file: the database cannot open
-  assert.throws(() => createFlow(dir, 'a', DELIVERY, undefined, notAFolder));
-  assert.equal(existsSync(join(dir, 'a.yaml')), false);
-  assert.ok(createFlow(dir, 'a', DELIVERY, undefined, mkdtempSync(join(tmpdir(), 'lr-data-')))?.saved);
+  const made = createFlow(dir, 'a', DELIVERY, undefined, notAFolder)!;
+  assert.match(made.warning ?? '', /no version was recorded/);
+  assert.equal(made.saved, null);
+  assert.equal(readFileSync(join(dir, 'a.yaml'), 'utf8'), DELIVERY);
+  assert.equal(createFlow(dir, 'a', DELIVERY, undefined, notAFolder), undefined);
+});
+
+test('a save whose version cannot be recorded still writes the file, with a warning; the next save that works lists the text', () => {
+  const dir = flowProject(DELIVERY);
+  const path = join(dir, 'a.yaml');
+  writeFileSync(path, DELIVERY);
+  const broken = join(dir, 'not-a-folder');
+  writeFileSync(broken, ''); // a data "folder" that is a file
+  const file = readFlow(dir, 'a')!;
+  const d = parse(file.text) as Draft;
+  d.budget_usd = 3;
+  const first = saveFlow(dir, 'a', d, file.version, undefined, broken);
+  assert.ok(first.ok, JSON.stringify(first));
+  assert.match(first.file.warning ?? '', /saved, but no version was recorded: .+; the next save puts this text in History/);
+  assert.equal(first.file.saved, null);
+  assert.equal(first.file.versioned, false);
+  assert.equal(readFileSync(path, 'utf8'), first.file.text);
+  const data = mkdtempSync(join(tmpdir(), 'lr-data-'));
+  d.budget_usd = 4;
+  const second = saveFlow(dir, 'a', d, first.file.version, undefined, data);
+  assert.ok(second.ok, JSON.stringify(second));
+  assert.equal(second.file.warning, undefined);
+  assert.deepEqual(listVersions(data, path).map((v) => [v.version, v.by]), [[2, 'designer'], [1, 'disk']]);
+});
+
+test('the warning for a version that was not recorded carries the first line of the error, at most 200 characters', () => {
+  assert.equal(unrecorded(new Error('SQLITE_CANTOPEN: unable to open\n    at Database (node:sqlite)\n    at openDb')), 'saved, but no version was recorded: SQLITE_CANTOPEN: unable to open; the next save puts this text in History');
+  const long = unrecorded(new Error('x'.repeat(500)));
+  assert.equal(long, `saved, but no version was recorded: ${'x'.repeat(200)}…; the next save puts this text in History`);
+  assert.match(unrecorded('plain'), /: plain;/);
+});
+
+test('a save whose file write fails is an error, never a warning', (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) return t.skip('chmod does not stop this writer here');
+  const dir = flowProject(DELIVERY);
+  const path = join(dir, 'a.yaml');
+  writeFileSync(path, DELIVERY);
+  const file = readFlow(dir, 'a')!;
+  const d = parse(file.text) as Draft;
+  d.budget_usd = 3;
+  chmodSync(path, 0o444);
+  try {
+    assert.throws(() => saveFlow(dir, 'a', d, file.version, undefined, mkdtempSync(join(tmpdir(), 'lr-data-'))), /EACCES/);
+  } finally {
+    chmodSync(path, 0o644);
+  }
+  assert.equal(readFileSync(path, 'utf8'), DELIVERY);
 });
 
 test('without a data folder nothing is recorded, and saved is null', () => {

@@ -1,13 +1,14 @@
 'use client';
 /** The wizard's last step: everything at a glance, where the clone goes, then the clone as it happens. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FOLDER, FOLDER_RE, type ProjectType } from '../../../packages/cli/src/settings.ts';
 import { type AppView, cloneJobQuery, cloneLost, projectsQuery, startClone, targetQuery } from '../api.ts';
-import { type Ctx, type Draft, fromLabel, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
+import { analysisPrice, awaitingFollowUp, type Ctx, type Draft, effective, fromLabel, nextAfterClone, type PageId, problems, SETTING_PAGES, summary, toLimits, toOverrides } from '../settings-model.ts';
 import { NotCommitted, Warn } from '../settings-pages.tsx';
 import { Analysis } from '../analysis.tsx';
 import { ProjectNotices } from '../notices.tsx';
@@ -47,7 +48,7 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
   const destProblem = st.dest === 'custom' && !FOLDER_RE.test(st.custom.trim()) ? FOLDER : '';
   const target = useQuery({ ...targetQuery(parent, repo.name), enabled: !destProblem && !!parent && !st.job });
   const start = useMutation({
-    mutationFn: () => startClone({ repo: full, type: type.id, parent, makeDefault: st.dest === 'custom' && st.makeDefault, overrides: toOverrides(draft), limits: toLimits(draft), tasks: toChoice(st.tasks) }),
+    mutationFn: () => startClone({ repo: full, type: type.id, parent, makeDefault: st.dest === 'custom' && st.makeDefault, overrides: toOverrides(draft), limits: toLimits(draft), analyse: st.analyse, tasks: toChoice(st.tasks) }),
     onSuccess: (job) => onStarted(job.id),
   });
   const job = useQuery({ ...cloneJobQuery(st.job ?? ''), enabled: !!st.job });
@@ -63,7 +64,9 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
   }, [job.data?.lines.length]);
 
   const s = summary(draft, ctx);
+  const kn = effective(draft, ctx, 'knowledge');
   const pr = problems(draft, ctx);
+  const price = analysisPrice(app.app, effective(draft, ctx, 'draft'));
   const subAt = (id: PageId) => SETTING_PAGES.findIndex((x) => x.id === id);
   const src = (k: keyof typeof draft.ov) => (draft.ov[k] ? 'override' : fromLabel(ctx.base[k].from, type.name));
   const row = (k: string, v: ReactNode, edit?: number | PageId, from?: string, caution = false) => (
@@ -101,13 +104,14 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
               {done.repoPath} on <b>{done.baseBranch}</b> · {type.name}: {type.flows.join(', ')} · {s.trust}
             </span>
             <span>knowledge: {s.knowledge}</span>
+            {(kn.serena || kn.graphify) && <span className="text-muted-foreground">Knowledge is building in the background; the project page shows it.</span>}
             {j?.projectFile && <span className="text-muted-foreground">the repo&apos;s .lamproom.yaml holds the limits; Lamproom commits it on {done.baseBranch}, and the project page says if it could not</span>}
-            <span className="text-muted-foreground">Next: accept the proposals below, or later on the project page.</span>
+            <span className="text-muted-foreground">{nextAfterClone(st.analyse)}</span>
           </div>
         )}
         {done && <NotCommitted reason={j?.notCommitted} />}
         {registered && <div className="mb-2.5"><ProjectNotices project={registered} where="wizard" /></div>}
-        {done && <div className="mb-2.5"><Analysis projectId={done.id} mode="wizard" /></div>}
+        {done && <div className="mb-2.5"><Analysis projectId={done.id} mode="wizard" auto={st.analyse} hold={!lost && !!j && awaitingFollowUp(j)} /></div>}
         {failed && <Warn>{failed}</Warn>}
         {!done && !failed && (
           <>
@@ -176,8 +180,32 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
         {row('memory', s.memory, 'memory', src('memory'))}
         {row('knowledge', s.knowledge, 'knowledge', src('knowledge'), pr.warns.some((w) => w.caution && w.page === 'knowledge'))}
         {row('draft mode', s.draft, 'draft', src('draft'))}
-        {row('check command', 'proposed by the analysis agent after cloning')}
+        {row(
+          'check command',
+          <>
+            <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+              <input type="checkbox" className="accent-[var(--run)]" checked={st.analyse} onChange={(e) => set({ analyse: e.target.checked })} />
+              analyse the repo after cloning
+            </label>
+            <small className={`block font-normal ${small}`}>{st.analyse ? `the analysis agent proposes it; ${price.text}` : 'skipped: the project page has an Analyse button'}</small>
+          </>,
+        )}
       </div>
+      {st.analyse && price.hint && (
+        <div className="mb-3.5">
+          <Warn>
+            No free model is approved, so this analysis costs up to ${app.app.internal['repo-analyst'].budgetUsd.toFixed(2)}. To run it free, approve an Ollama or free OpenRouter model first, then come back. Approve one in{' '}
+            <Link href="/settings/agents/models" target="_blank" rel="noreferrer" className="underline underline-offset-[3px]">
+              OpenCode models
+            </Link>{' '}
+            or set up a source in{' '}
+            <Link href="/settings/llm-providers" target="_blank" rel="noreferrer" className="underline underline-offset-[3px]">
+              LLM providers
+            </Link>
+            .
+          </Warn>
+        </div>
+      )}
       <div className={`mb-1.5 ${small} tracking-[0.12em] uppercase`}>clone into</div>
       <div className="mb-2 grid gap-2 sm:grid-cols-2">
         {(['default', 'custom'] as const).map((d) => (

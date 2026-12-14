@@ -15,8 +15,7 @@
 - `pnpm dev`: the web app. `pnpm electron:dev`: the desktop shell.
 - `pnpm test:packages` and `pnpm typecheck:packages`: package tests and types. `pnpm test:app`: app tests. `pnpm lint`.
 - `pnpm test:live` calls real providers: OpenRouter costs money and Claude uses the subscription login. Run it only when asked.
-- `pnpm lr-run-flow <flow.yaml>`: run a flow from the CLI.
-- `pnpm lr-project`, `pnpm lr-runs`, `pnpm lr-inbox`: register projects and steer runs from a terminal; `--json` for scripts.
+- Terminal commands, each `pnpm lr-<name>`, all with `--help`: `lr-run-flow <flow.yaml>` runs a flow, `lr-run-agent <task.yaml>` runs one agent, `lr-doctor` checks the machine, `lr-project` (projects, their settings and memory), `lr-runs` and `lr-inbox` (steer runs), `lr-workspace` (task workspaces), `lr-library` (skills library), `lr-settings` (app settings) and `lr-import` (backlog and Jira import). `--json` for scripts on `lr-project`, `lr-runs`, `lr-inbox`, `lr-import`, `lr-workspace`, `lr-doctor`, `lr-library` and `lr-settings`; `lr-run-flow` and `lr-run-agent` take none. Reference: the Command line section of `docs/Lamproom/Running Agent Work.md`.
 - `pnpm db:generate --name <what>` after changing `packages/cli/src/schema.ts`: writes a migration into `packages/cli/drizzle/` (SQLite at `<data>/lamproom.db`); the app applies it on its next start.
 
 ## UI

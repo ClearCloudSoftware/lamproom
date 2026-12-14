@@ -76,9 +76,27 @@ export interface UnkeyedTask {
   body?: string;
   acceptanceCriteria?: string[];
   nonGoals?: string[];
+  /** Where the task's `[ ]`/`[x]` box sits in the file (the offset of its `[`), when a bold bullet has one. */
+  box?: { at: number; ticked: boolean };
 }
 
+/** The tasks of `content`, a ticked box (`- [x] **Title**`) marking its task done: `extras.statusCategory: 'done'`. */
 export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[] {
+  return parseWithBoxes(content, sourceId).map((t) => t.task);
+}
+
+/** The parser's tasks, each with where its box sits (`box`) when it has one. In file order, like `parseMarkdown`. */
+function parseWithBoxes(content: string, sourceId: SourceId): Array<{ task: ParsedTask; box?: { at: number; ticked: boolean } }> {
+  const raw = rawTasks(content);
+  return keyMarkdownTasks(raw, sourceId).map((task, i) => {
+    const box = raw[i]!.box;
+    if (box?.ticked) task.extras = { ...task.extras, statusCategory: 'done' };
+    return { task, ...(box && { box }) };
+  });
+}
+
+function rawTasks(file: string): UnkeyedTask[] {
+  const content = file.replace(/^\uFEFF/, ''); // the parser's offsets count from after a BOM
   const tree = unified().use(remarkParse).parse(content) as unknown as MdastNode;
   const children = tree.children ?? [];
 
@@ -120,9 +138,11 @@ export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[]
         const { title, attrs, block } = splitBullet(item);
         if (title === '') return;
         const body = bulletBody(content, item, block);
+        const box = boxOf(item, content);
         raw.push({
           title,
           ...attrs,
+          ...(box && { box }),
           ...(body !== undefined && { body }),
           ...(i === bullets.length - 1 && fields),
         });
@@ -136,7 +156,7 @@ export function parseMarkdown(content: string, sourceId: SourceId): ParsedTask[]
     raw.push({ title, ...attrs, ...(body !== undefined && { body }), ...fields });
   }
 
-  return keyMarkdownTasks(raw, sourceId);
+  return raw;
 }
 
 interface Span {
@@ -201,6 +221,13 @@ function boldAt(item: MdastNode): number {
   const kids = first.children ?? [];
   const i = kids[0]?.type === 'text' && TASK_BOX_RE.test(kids[0].value ?? '') ? 1 : 0;
   return kids[i]?.type === 'strong' ? i : -1;
+}
+
+/** A bold bullet's task-list box: the offset of its `[`, and whether it is ticked. */
+function boxOf(item: MdastNode, content: string): { at: number; ticked: boolean } | undefined {
+  if (boldAt(item) !== 1) return undefined;
+  const at = item.children![0]!.children![0]!.position?.start.offset;
+  return at !== undefined && /^\[[ xX]\]/.test(content.slice(at, at + 3)) ? { at, ticked: content[at + 1] !== ' ' } : undefined;
 }
 
 /** A list item that opens with bold text: `- **Title** — text`, or `- [ ] **Title.** text`. */
@@ -317,4 +344,47 @@ function sliceSource(content: string, nodes: MdastNode[]): string {
   const end = last.position?.end.offset;
   if (start === undefined || end === undefined) return '';
   return content.slice(start, end).replace(/\s+$/, '');
+}
+
+/** `tickBoxOrWhy`'s `why` for a box that is ticked already: not a problem, so a caller may leave it unsaid. */
+export const ALREADY_TICKED = 'the box is already ticked';
+
+/**
+ * Ticks the box of the task `key` (else the one whose title makes the same slug as `title`, when exactly one does) in
+ * `content`: `- [ ] **Title**` becomes `- [x] **Title**`, and no other byte changes. `why` when it does not: no such
+ * task, a task with no box, a box that is already ticked, a title that two tasks share.
+ */
+export function tickBoxOrWhy(content: string, key: string, title: string): { text: string } | { why: string } {
+  let found: ReturnType<typeof parseWithBoxes>;
+  try {
+    found = parseWithBoxes(content, 'markdown');
+  } catch (e) {
+    return { why: (e as Error).message };
+  }
+  let hit = found.find((f) => f.task.importKey === key);
+  if (!hit) {
+    const same = found.filter((f) => slugify(f.task.title) === slugify(title));
+    if (same.length > 1) return { why: `${same.length} tasks in the file have that title` };
+    hit = same[0];
+  }
+  if (!hit) return { why: 'no task with that key or title is in the file' };
+  if (!hit.box) return { why: 'the task has no box to tick' };
+  if (hit.box.ticked) return { why: ALREADY_TICKED };
+  const at = hit.box.at + (content.startsWith('\uFEFF') ? 1 : 0); // offsets count from after a BOM
+  return { text: `${content.slice(0, at + 1)}x${content.slice(at + 2)}` };
+}
+
+/** `tickBoxOrWhy`'s text, or `undefined` when the box is not ticked. */
+export function tickBox(content: string, key: string, title: string): string | undefined {
+  const r = tickBoxOrWhy(content, key, title);
+  return 'text' in r ? r.text : undefined;
+}
+
+/** The parser's keys of the tasks whose box is ticked; none when the file does not parse. For the importer agent's tasks, which carry no box. */
+export function tickedKeys(content: string): Set<string> {
+  try {
+    return new Set(parseWithBoxes(content, 'markdown').filter((f) => f.box?.ticked).map((f) => f.task.importKey));
+  } catch {
+    return new Set();
+  }
 }

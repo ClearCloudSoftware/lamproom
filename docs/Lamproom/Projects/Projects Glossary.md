@@ -20,8 +20,8 @@ Terms used across the Projects notes. ⚠ marks a word that means different thin
 | **Flow type** | What the new-project dialog offers: *"flow‑type select ("Empty" allowed); choosing one creates flow v1"*. | backlog Story 1.3 |
 | **Check command** ⚠ | `projects.check_command`, *"e.g. 'pnpm lint && pnpm test'; what a shell check step runs"*. **Overloaded:** *check step* (a `kind='shell'` step), *check container* (drawio: the sandbox that runs it), *Check for updates* (the library action), and `POST /api/projects/:id/plugins/check-updates`. See [[Project Check Command]]. | PRD §5, §12; drawio |
 | **Shell step / check step** | A `kind='shell'` step. Runs `step_defs.command`, or the project's `check_command` when that is null. See [[Check Steps]]. | PRD §5, §7 |
-| **Seed project** | The one project Lamproom creates on first run. Its fields: [[Seeded Project]]; the whole seed: [[Seed Data]] (Intake And Import). | PRD §14, §15 |
-| **Scratch repo** | The throwaway git repo the seed project points at, *"auto‑`git init`ed"*. See [[Seeded Project]]. | PRD §14; backlog Story 1.2 |
+| **Seed project** | The one project Lamproom used to create on first run; removed 2026-12-09. Its fields: [[Seeded Project]]; the whole seed: [[Seed Data]] (Intake And Import). | PRD §14, §15 |
+| **Scratch repo** | The throwaway git repo the removed seed project pointed at, *"auto‑`git init`ed"*. See [[Seeded Project]]. | PRD §14; backlog Story 1.2 |
 | **Base branch** | The branch the hook protects: it denies *"`git checkout` of the base branch"*. Never defined or stored; see [[Projects Open Questions]] #14. | PRD §7 |
 | **Registering a project** | PRD wording for adding one: *"Registering a project copies the seeds into its store under Lamproom's commit."* Not otherwise defined; read here as *creating* a project. | PRD §15 |
 | **Capability store / project store** | `<repo_path>/.lamproom/skills/<plugin>/<commit>/`, gitignored, per project. See [[Capability Storage On Disk]]. | PRD §5, §13; Capability Library D5 |

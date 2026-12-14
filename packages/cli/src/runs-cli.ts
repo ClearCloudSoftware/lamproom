@@ -4,29 +4,32 @@
  * 130 Ctrl+C at a question.
  */
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import type { ParseArgsOptionsConfig } from 'node:util';
 import { askStep } from '../../core/src/hitl/question.ts';
-import { printable, printableLine, type Prompts, terminalAnswerer } from './ask/terminal.ts';
+import { printable, type Prompts, terminalAnswerer } from './ask/terminal.ts';
+import { cliKit, type Io, parse } from './cli-kit.ts';
+import { shown } from './page-shared.ts';
 import { answerInLamproom } from './escalation.ts';
-import { listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
+import { dismissRun, listRuns, pauseRun, readBrief, readRun, type RunBrief, stopRun } from './flow-logs.ts';
 import { readInbox } from './inbox.ts';
-import { q } from './knowledge.ts';
 
 /** `tty`: stdin and stdout are both a terminal; `prompts`: stand-ins for @inquirer/prompts (tests). */
 export interface RunsDeps { cwd: string; dataDir: string; runsDir: string; tty: boolean; prompts?: Prompts }
-type Io = { out: (line: string) => void; err: (line: string) => void };
 
 const USAGE = `usage: pnpm lr-runs list [--json]
        pnpm lr-runs show <run> [--json]
        pnpm lr-runs stop <run> [--step <run number>]
        pnpm lr-runs pause <run>
        pnpm lr-runs answer <run> [<ask id>] [--answers <json>]
+       pnpm lr-runs dismiss <run>
 <run>: a run folder's name in the runs folder, or its path.`;
+const INBOX_USAGE = 'usage: pnpm lr-inbox [--json]';
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   list: { json: { type: 'boolean' } },
   show: { json: { type: 'boolean' } },
   stop: { step: { type: 'string' } },
   pause: {},
+  dismiss: {},
   answer: { answers: { type: 'string' } },
 };
 
@@ -38,33 +41,16 @@ export function runAt(arg: string, cwd: string, runsDir: string): { runsDir: str
 }
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
-/** A path as lr-run-flow's hints show it: quoted when the shell would split it. */
-const shown = (s: string) => (/^[\w./-]+$/.test(s) ? s : q(s));
+/** What continues the paused run `name`: the same command `lr-runs` and the inbox both print. */
+const resumeHint = (runsDir: string, name: string) => `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
 /** The asks a person can answer now, oldest first: as the inbox counts them, only while the run waits on the page. */
 const openAsks = (r: RunBrief) => (r.status === 'waiting' && r.page ? r.asks.filter((a) => a.questions.length).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) : []);
 
 export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<number> {
-  // One line per call: flow names, steps, questions and folders come from the run folder, which its agents can write.
-  const out = (s: string) => io.out(printableLine(s));
-  const err = (s: string) => io.err(printableLine(s));
-  const usage = (why?: string) => {
-    if (why) err(`lr-runs: ${why}`);
-    io.err(USAGE);
-    return 2;
-  };
-  const refused = (why: string) => {
-    err(`lr-runs: ${why}`);
-    return 1;
-  };
-  const [cmd = '', ...rest] = args;
-  if (!Object.hasOwn(OPTIONS, cmd)) return usage();
-  let v: Record<string, unknown>;
-  let pos: string[];
-  try {
-    ({ values: v, positionals: pos } = parseArgs({ args: rest, options: OPTIONS[cmd], allowPositionals: true, strict: true }));
-  } catch (e) {
-    return usage((e as Error).message);
-  }
+  const { out, err, usage, refused, help } = cliKit('lr-runs', USAGE, io);
+  const parsed = parse(args, OPTIONS, usage, help);
+  if (typeof parsed === 'number') return parsed;
+  const { cmd, v, pos } = parsed;
   const [least, most] = cmd === 'list' ? [0, 0] : cmd === 'answer' ? [1, 2] : [1, 1];
   if (pos.length < least || pos.length > most) return usage();
   const step = v.step as string | undefined;
@@ -81,7 +67,7 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
     const { runsDir, name } = runAt(arg, deps.cwd, deps.runsDir);
     const brief = readBrief(runsDir, name);
     if (!brief) return refused(`no run ${name} in ${runsDir}`);
-    const resume = `pnpm lr-run-flow --resume ${shown(join(runsDir, name))}`;
+    const resume = resumeHint(runsDir, name);
     if (cmd === 'answer') {
       const open = openAsks(brief);
       const stuck = brief.status === 'paused' ? `; continue it with: ${resume}, which asks its gates and questions again` : !brief.page && brief.status !== 'done' && brief.status !== 'failed' ? '; it takes answers only in the terminal it runs in' : '';
@@ -153,6 +139,12 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
       out(step === undefined ? `-- asked ${name} to stop; continue it with: ${resume}` : `-- asked ${name} to stop run ${step}; its step waits for Retry or Fail`);
       return 0;
     }
+    if (cmd === 'dismiss') {
+      if (brief.status !== 'paused') return refused(`${name} is ${brief.status}, not paused; only a paused run can be dismissed`);
+      if (!dismissRun(runsDir, name)) return refused(`${name} is not a paused run`); // changed since
+      out(`-- dismissed ${name}: its gates leave the inbox; continue it with: ${resume}, and a gate it stops at again comes back`);
+      return 0;
+    }
     const why = pauseRun(runsDir, name);
     if (why) return refused(why);
     out(`-- asked ${name} to pause: the runs going finish and nothing new starts; continue it with: ${resume}`);
@@ -164,14 +156,11 @@ export async function runsCli(args: string[], io: Io, deps: RunsDeps): Promise<n
 
 /** `lr-inbox`: what waits on a person, oldest first, each with the command that answers it, then the steps running now. */
 export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' | 'runsDir'>): number {
-  const out = (s: string) => io.out(printableLine(s)); // summaries and step names come from run folders, as in lr-runs
-  let json: boolean;
-  try {
-    json = !!parseArgs({ args, options: { json: { type: 'boolean' } }, strict: true }).values.json;
-  } catch (e) {
-    io.err(printable(`${(e as Error).message}\nusage: pnpm lr-inbox [--json]`));
-    return 2;
-  }
+  const { out, usage, refused, help } = cliKit('lr-inbox', INBOX_USAGE, io); // summaries and step names come from run folders, as in lr-runs
+  const parsed = parse(['inbox', ...args], { inbox: { json: { type: 'boolean' } } }, usage, help); // no subcommand: the one name stands in
+  if (typeof parsed === 'number') return parsed;
+  if (parsed.pos.length) return usage(`unexpected argument '${parsed.pos[0]}'; it takes no arguments`);
+  const json = !!parsed.v.json;
   try {
     const { cards, running } = readInbox(deps.runsDir, deps.dataDir);
     if (json) {
@@ -181,13 +170,13 @@ export function inboxCli(args: string[], io: Io, deps: Pick<RunsDeps, 'dataDir' 
     out(cards.length ? `${cards.length} waiting on you` : `nothing waiting on you in ${deps.runsDir}`); // a run started elsewhere is in another runs folder
     for (const c of cards) {
       out(`${c.kind}  ${c.run}  ${c.step}  ${c.summary}`);
-      out(c.ask ? `  → pnpm lr-runs answer ${c.run} ${c.ask.id}` : `  → pnpm lr-run-flow --resume ${shown(join(deps.runsDir, c.run))}`);
+      out(c.ask ? `  → pnpm lr-runs answer ${c.run} ${c.ask.id}` : `  → ${resumeHint(deps.runsDir, c.run)}`);
+      if (c.kind === 'paused') out(`  → or pnpm lr-runs dismiss ${c.run}`);
     }
     if (running.length) out('running now');
     for (const s of running) out(`  ${s.run}  ${s.step}  ${s.model}`);
     return 0;
   } catch (e) {
-    io.err(printableLine(`lr-inbox: ${(e as Error).message}`));
-    return 1;
+    return refused((e as Error).message);
   }
 }

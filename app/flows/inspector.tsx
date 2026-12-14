@@ -318,9 +318,10 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
           <form.Field name="kind">
             {(f) => (
               <Row id="f-kind" label="Runs">
-                <select id="f-kind" value={f.state.value} onChange={(e) => f.handleChange(e.target.value as 'agent' | 'shell' | 'manual')}>
+                <select id="f-kind" value={f.state.value} onChange={(e) => f.handleChange(e.target.value as 'agent' | 'shell' | 'manual' | 'app')}>
                   <option value="agent">an agent</option>
                   <option value="shell">a shell command</option>
+                  <option value="app">the project&rsquo;s app</option>
                   <option value="manual">a person</option>
                 </select>
               </Row>
@@ -359,6 +360,19 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
                   </form.Field>
                 </div>
                 <p className="in-note">It asks whoever answers the run, in the terminal, on the runs page or in Slack, to do this, then Done or Not done. Done is a pass. Their note is the step&rsquo;s output.</p>
+              </>,
+            )
+          ) : kind === 'app' ? (
+            group(
+              'command',
+              'App check',
+              (v) => ['starts the app', v.timeout ? `${v.timeout} min` : '30 min'].join(' · '),
+              <>
+                <div className="in-f">{input('timeout', 'Timeout', { type: 'number', min: 1, step: 1, placeholder: '30 (minutes)' }, positive)}</div>
+                <p className="in-note">
+                  Starts the <code>app:</code> in the folder&rsquo;s <code>.lamproom.yaml</code> on a free port, fetches each of its pages and reports the status, time and title of each, with the app&rsquo;s last lines. A page answering 400 or more, or an app that never answers, is a fail. With no <code>app:</code> the step passes without running anything. It runs in the run&rsquo;s folder
+                  {sandboxed(draft) ? ', in the flow’s sandbox' : ', at the project’s isolation: in a box, or on this machine only for a Trusted project'}. Not available under the <code>opensandbox</code> runtime.
+                </p>
               </>,
             )
           ) : kind === 'shell' ? (

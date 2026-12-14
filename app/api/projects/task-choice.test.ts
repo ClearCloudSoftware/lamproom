@@ -18,7 +18,7 @@ function setup(jira: ReturnType<TaskChoiceDeps['jira']> = Promise.resolve({ ok: 
   const calls = { markdown: [] as ImportInput[], jira: [] as string[][] };
   const deps: TaskChoiceDeps = {
     db,
-    markdown: async (_p, i) => (calls.markdown.push(i), { ok: true, importId: 'imp-1', finished: Promise.resolve() }),
+    markdown: async (_p, i) => (calls.markdown.push(i), { ok: true, importId: 'imp-1', finished: Promise.resolve(), reused: false }),
     jira: (id, jql) => (calls.jira.push([id, jql]), jira),
   };
   const lines: string[] = [];
@@ -46,7 +46,7 @@ test('a file on this machine is imported from its content with its name', async 
 test('Jira on a schedule: saved, marked synced, imported', async () => {
   const { db, calls, deps, lines, say } = setup();
   const r = await applyTaskChoice(project, { kind: 'jira', jiraProject: 'ING', jql: JQL, sync: 'auto', everyMin: 60, importNow: false }, say, deps, now);
-  assert.deepEqual(r, { importId: 'imp-2' });
+  assert.deepEqual(r, { importId: 'imp-2', reused: false });
   assert.deepEqual(calls.jira, [['p1', JQL]]);
   assert.deepEqual(readTaskSource(db, project.id), { kind: 'jira', label: 'ING', jql: JQL, sync: 'auto', everyMin: 60, lastSyncAt: now.toISOString() });
   assert.deepEqual(lines, ['-- import started: Jira ING (import imp-2)']);
@@ -59,8 +59,15 @@ test('Jira by hand without importNow: saved, not imported; with importNow it is'
   assert.deepEqual(calls.jira, []);
   assert.deepEqual(lines, []);
   assert.deepEqual(readTaskSource(db, project.id), { kind: 'jira', label: 'ING', jql: JQL, sync: 'manual', everyMin: 15, lastSyncAt: null });
-  assert.deepEqual(await applyTaskChoice(project, { ...choice, importNow: true }, say, deps, now), { importId: 'imp-2' });
+  assert.deepEqual(await applyTaskChoice(project, { ...choice, importNow: true }, say, deps, now), { importId: 'imp-2', reused: false });
   assert.equal(readTaskSource(db, project.id)!.lastSyncAt, now.toISOString());
+});
+
+test('an import already running is said, and its id comes back as reused', async () => {
+  const { deps, lines, say } = setup(Promise.resolve({ ok: true, importId: 'imp-9', reused: true }));
+  const r = await applyTaskChoice(project, { kind: 'jira', jiraProject: 'ING', jql: JQL, sync: 'auto', everyMin: 15, importNow: true }, say, deps, now);
+  assert.deepEqual(r, { importId: 'imp-9', reused: true });
+  assert.deepEqual(lines, ['-- import not started: an import of this project was already running (import imp-9); import again when it ends']);
 });
 
 test('an import that cannot start is said; the source stays', async () => {
@@ -97,7 +104,7 @@ test('a database write that throws is said, never thrown', async () => {
 test('after a clone, the analysis waits for a Markdown import to end (its run holds the folder), and a failed one never stops it', async () => {
   const { deps, say, lines } = setup();
   let end!: () => void;
-  deps.markdown = async () => ({ ok: true, importId: 'imp-1', finished: new Promise<void>((r) => (end = r)) });
+  deps.markdown = async () => ({ ok: true, importId: 'imp-1', finished: new Promise<void>((r) => (end = r)), reused: false });
   const order: string[] = [];
   const analyse = async () => (order.push('analyse'), { ok: true as const, run: 'a-run' });
   const done = applyThenAnalyse(project, { kind: 'markdown', path: 'a.md' }, say, deps, analyse);
@@ -106,7 +113,7 @@ test('after a clone, the analysis waits for a Markdown import to end (its run ho
   end();
   assert.deepEqual(await done, { ok: true, run: 'a-run' });
 
-  deps.markdown = async () => ({ ok: true, importId: 'imp-2', finished: Promise.reject(new Error('database is closed')) });
+  deps.markdown = async () => ({ ok: true, importId: 'imp-2', finished: Promise.reject(new Error('database is closed')), reused: false });
   assert.deepEqual(await applyThenAnalyse(project, { kind: 'markdown', path: 'a.md' }, say, deps, analyse), { ok: true, run: 'a-run' });
   assert.deepEqual(order, ['analyse', 'analyse']);
   assert.equal(lines.at(-1), '-- import failed: database is closed');

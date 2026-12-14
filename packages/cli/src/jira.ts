@@ -26,7 +26,9 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SourceCredentials } from '@lamproom/core';
+import { z } from 'zod';
 import { isFile, writeJsonFile } from './config.ts';
+import type { Result } from './projects.ts';
 
 /** The credential kinds this module understands. */
 export type JiraCredential =
@@ -115,4 +117,48 @@ export function jiraStatus(dataDir: string): JiraStatus {
     out.email = s.credential.email;
   }
   return out;
+}
+
+const SITE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.atlassian\.net$/;
+
+/**
+ * `https://<site>.atlassian.net` for an address that is exactly that (a trailing slash is fine), else undefined. An API
+ * token goes in the Authorization header of every request to this address, so nothing else may pass: not `http:`, not
+ * another host (the REST transport builds `https://<rest>`, so `https://evil.example\@acme.atlassian.net`, which reads as
+ * host evil.example, would have sent the token there), not a user part (`https://x@evil.example`), not a path, port,
+ * query or `x.atlassian.net.` with a trailing dot.
+ */
+export function jiraSiteUrl(raw: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  const plain = u.protocol === 'https:' && !u.username && !u.password && !u.port && !u.search && !u.hash && u.pathname === '/';
+  return plain && SITE.test(u.hostname) ? u.origin : undefined;
+}
+
+// The messages are fixed texts: a zod issue never carries the value, so no token reaches an error.
+const ApiTokenInput = z.object({
+  baseUrl: z
+    .string()
+    .trim()
+    .refine((s) => jiraSiteUrl(s) !== undefined, 'baseUrl must be https://<site>.atlassian.net'),
+  email: z.string().trim().email(),
+  token: z.string().trim().min(1, 'token is required'),
+  defaultJql: z.string().trim().optional(),
+});
+
+/** Saves the API-token credential (the route and `lr-import jira-login` both call this), keeping what else is in jira.json. */
+export function saveApiToken(dataDir: string, input: unknown): Result<JiraStatus> {
+  const parsed = ApiTokenInput.safeParse(input);
+  if (!parsed.success) return { ok: false, status: 400, error: parsed.error.issues.map((i) => i.message).join('; ') };
+  const { baseUrl, email, token, defaultJql } = parsed.data;
+  writeJira(dataDir, {
+    ...readJira(dataDir),
+    credential: { kind: 'atlassian_api_token', baseUrl: jiraSiteUrl(baseUrl)!, email, token },
+    ...(defaultJql ? { defaultJql } : {}),
+  });
+  return { ok: true, value: jiraStatus(dataDir) };
 }

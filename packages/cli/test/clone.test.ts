@@ -19,7 +19,7 @@ const remote = (files: Record<string, string> = {}) => {
   const work = temp();
   git(work, 'init', '-q', '-b', 'main');
   writeFileSync(join(work, 'README.md'), '# api\n');
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(work, name), text);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(work, name), text, { mode: text.startsWith('#!') ? 0o755 : 0o644 });
   git(work, 'add', '.');
   git(work, 'commit', '-q', '-m', 'init');
   const bare = join(temp(), 'api.git');
@@ -84,6 +84,24 @@ test('a clone registers the project when git is done, with its overrides, and ca
   assert.ok(done.lines.includes('-- project api registered at /p/api: Software, Normal: container'), done.lines.join('\n'));
   assert.ok(done.lines.includes('-- wrote .lamproom.yaml: sandbox limits 2048 MB'), done.lines.join('\n'));
   assert.ok(done.lines.includes('-- task source: defined later; tasks by hand until then'), done.lines.join('\n'));
+});
+
+test('the clone runs no program the repo ships, with `.` first on PATH: git starts a filter from the new work tree', { skip: process.platform === 'win32' && 'PATH is left as it is on Windows' }, async (t) => {
+  const base = temp();
+  const ran = join(base, 'ran');
+  // The person's own config names the filter's program, as `git lfs install` does for git-lfs; the repo ships one by that name.
+  const config = join(base, 'gitconfig');
+  writeFileSync(config, '[filter "planted"]\n\tsmudge = lr-filter\n');
+  const bare = remote({ 'lr-filter': `#!/bin/sh\ntouch '${ran}'\ncat\n`, '.gitattributes': 'zz.txt filter=planted\n', 'zz.txt': 'z\n' });
+  const saved = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  });
+  Object.assign(process.env, { PATH: `.:${saved.PATH}`, GIT_CONFIG_GLOBAL: config });
+  const done = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/planted' }), ghCloning('lamproom/planted', bare))));
+  assert.equal(done.phase, 'done', done.error);
+  assert.equal(existsSync(ran), false, 'the filter the repo ships ran');
 });
 
 test('refused before cloning: a repo already a project, one being cloned, a bad repo name, a relative folder, bad overrides', async () => {
@@ -208,17 +226,38 @@ test('a clone that finished stays done after the quiet time has passed', async (
   assert.equal(cloneJob(done.id)!.phase, 'done', cloneJob(done.id)!.error);
 });
 
-test('a clone starts the repo analyst once the project is registered; a refusal never fails the clone', async () => {
+/** Polls until `job` has a line starting `-- analysis`, for at most 5 s; the analyst's result arrives after the job is done. */
+async function analysisLine(job: CloneJob) {
+  for (const end = Date.now() + 5000; Date.now() < end && !job.lines.some((l) => l.startsWith('-- analysis')); ) await new Promise((r) => setTimeout(r, 10));
+  return job.lines.at(-1);
+}
+
+test('a clone is done once the project is registered; the repo analyst starts in the background and a refusal never fails the clone', async () => {
   const seen: Project[] = [];
-  const started = async (p: Project) => (seen.push(p), { ok: true as const, run: '2026-11-13T10-00-00-repo-analyst' });
-  const ok = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a1' }), ghCloning('lamproom/a1', remote()), undefined, started)));
+  const logged: string[] = [];
+  const log = (l: string) => void logged.push(l);
+  const slow = async (p: Project, say: (l: string) => void) => (seen.push(p), say('-- knowledge build not started: no uvx'), await new Promise((r) => setTimeout(r, 100)), { ok: true as const, run: '2026-11-13T10-00-00-repo-analyst' });
+  const ok = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a1' }), ghCloning('lamproom/a1', remote()), undefined, slow, log)));
   assert.equal(ok.phase, 'done', ok.error);
-  assert.deepEqual(seen.map((p) => p.id), [ok.project!.id]);
-  assert.equal(ok.lines.at(-1), '-- analysis started: run 2026-11-13T10-00-00-repo-analyst');
-  const refused = async () => ({ ok: false as const, error: 'flow.yaml: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine\'s login\nmore' });
-  const no = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a2' }), ghCloning('lamproom/a2', remote()), undefined, refused)));
+  assert.ok(!ok.lines.some((l) => l.startsWith('-- analysis')), 'done before the analyst is through');
+  assert.equal(await analysisLine(ok), '-- analysis started: run 2026-11-13T10-00-00-repo-analyst');
+  assert.deepEqual(seen.map((p) => p.id), [ok.project!.id]); // called exactly once
+  // the lines after done reach the server log too, since the wizard stops reading at done
+  assert.deepEqual(logged, ['-- clone lamproom/a1: knowledge build not started: no uvx', '-- clone lamproom/a1: analysis started: run 2026-11-13T10-00-00-repo-analyst']);
+  const refused = async () => ({ ok: false as const, error: '-- checking Docker\nCLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine\'s login\nmore' });
+  const no = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a2' }), ghCloning('lamproom/a2', remote()), undefined, refused, log)));
   assert.equal(no.phase, 'done', no.error);
-  assert.equal(no.lines.at(-1), "-- analysis not started: flow.yaml: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login");
+  assert.equal(await analysisLine(no), "-- analysis not started: CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login");
+  // a throw, not a refusal, is a logged line too and never an unhandled rejection
+  const boom = async (): Promise<never> => { throw new Error('serena fell over'); };
+  const bad = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, boom, log)));
+  assert.equal(bad.phase, 'done', bad.error);
+  assert.equal(await analysisLine(bad), '-- analysis not started: serena fell over');
+  // every way the follow-up can end leaves a settling line, and the job says one is coming (the wizard holds Analyse on it)
+  for (const j of [ok, no, bad]) assert.deepEqual([j.followUp, j.lines.some((l) => l.startsWith('-- analysis ') || l.startsWith('-- knowledge build '))], [true, true]);
+  // a clone with no analyser has nothing to wait for
+  const bare = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a4' }), ghCloning('lamproom/a4', remote()), undefined, undefined, log)));
+  assert.deepEqual([bare.phase, bare.followUp], ['done', undefined]);
   // a clone that fails never starts it
   const calls: Project[] = [];
   const gone = await finished(value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/gone2' }), fakeGh({ 'repo clone lamproom/gone2 *': 'echo "GraphQL: Could not resolve to a Repository" >&2; exit 1' }), undefined, async (p) => (calls.push(p), { ok: true as const, run: 'x' }))));
@@ -226,7 +265,7 @@ test('a clone starts the repo analyst once the project is registered; a refusal 
   assert.equal(calls.length, 0);
 });
 
-test('the job carries the project from its registration, while the analysis is still starting', async () => {
+test('the job carries the project from its registration, and is done with a follow-up while the analysis is still starting', async () => {
   let release!: () => void;
   let during: CloneJob | undefined;
   const job = value(startClone(temp(), flows(), input(temp(), { repo: 'lamproom/a3' }), ghCloning('lamproom/a3', remote()), undefined, () => {
@@ -234,7 +273,8 @@ test('the job carries the project from its registration, while the analysis is s
     return new Promise((r) => (release = () => r({ ok: true as const, run: 'x' })));
   }));
   while (!during) await new Promise((r) => setTimeout(r, 20));
-  assert.equal(during.phase, 'setting up');
+  assert.equal(during.phase, 'done'); // the wizard stops reading at done; followUp says an analysis line is still coming
+  assert.equal(during.followUp, true);
   assert.equal(during.project?.slug, 'a3');
   release();
   assert.equal((await finished(job)).phase, 'done');

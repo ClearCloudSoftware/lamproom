@@ -228,6 +228,11 @@ test('after a clone the maps are built first, and the analyst starts once the bu
   const off = project('normal', { graphify: false, serena: false, rebuild: 'manual' });
   await buildThenAnalyse(off.data, runs, off.p, (l) => lines.push(l), { build, analyse, pollMs: 20 });
   assert.deepEqual([order, lines], [['analyse'], []]);
+
+  // skipAnalysis: the build still runs, the analyst never does
+  order.length = 0;
+  const skipped = await buildThenAnalyse(data, runs, p, () => {}, { build, analyse, pollMs: 20, skipAnalysis: true });
+  assert.deepEqual([order, skipped], [['build'], { ok: false, error: 'unticked in the wizard' }]);
 });
 
 test('the maps and the analyst wait for a run that still holds the folder to let go of it', async () => {

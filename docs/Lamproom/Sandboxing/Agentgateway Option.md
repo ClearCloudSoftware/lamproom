@@ -106,7 +106,7 @@ This job uses only agentgateway's plain-proxy features: a CONNECT allowlist, a B
 | Code Lamproom owns | A YAML generator | The proxy, an estimated 100–150 lines plus tests |
 | Claude's Bearer swap | Unverified (check 1) | Direct |
 | Denials in the run log | Read from its access log | Written directly |
-| Later: one spend cap shared by parallel runs, prompt guards, per-tool MCP rules, `gen_ai` telemetry | Built in | Each is new work |
+| Later: prompt guards, per-tool MCP rules, `gen_ai` telemetry | Built in | Each is new work |
 
 ## Budgets
 
@@ -117,7 +117,7 @@ agentgateway's per-key budgets can't be Lamproom's ledger ([per-key budgets](htt
 - Cost is charged after the response, so the request that crosses the limit completes.
 - A second ledger is what the costs page design turned down (`docs/superpowers/specs/2026-12-06-costs-page-design.md`, approach B).
 
-What it could add: a key per run, with a budget of what is left of the flow's `budget_usd`, would stop parallel runs together, at the network. Today each parallel run may spend all that is left ([[Spend Caps And Limits]]). That covers only traffic through the gateway, which means OpenRouter calls from boxes. Claude on a subscription has no per-token bill, and its CLI already stops at `--max-budget-usd`.
+What it could add: a key per run, with a budget of what is left of the flow's `budget_usd`, would stop parallel runs together, at the network. Lamproom's own proxy now does that for Docker runs (not for Trusted runs, OpenSandbox runs, Ollama or a box with a real key of its own): it counts each step run's spend, and the host stops the flow when the sum passes the ceiling ([[Docker Egress Proxy Handoff]]). The gateway would cover only traffic through it, which means OpenRouter calls from boxes.
 
 ## Recommendation
 
@@ -125,7 +125,7 @@ Claude's, 2026-12-06:
 
 1. Don't adopt it yet. Its one fit is the docker runtime's egress and credential proxy, and that job needs only its plain-proxy features.
 2. In the coming proxy plan, write the proxy, or take agentgateway if check 1 passes and a new image is acceptable. Either way, keep what the box sees fixed: `HTTPS_PROXY`, base URLs and fake keys. The proxy behind them can then change without touching boxes or adapters.
-3. Look again when one of these becomes real: a spend cap that must hold across parallel runs, prompt guards for free models, or capability MCP servers that need per-tool rules or held credentials.
+3. Look again when one of these becomes real: prompt guards for free models, or capability MCP servers that need per-tool rules or held credentials.
 
 ## What to borrow for our own proxy
 
@@ -142,7 +142,7 @@ What agentgateway does, and what the docker runtime's own proxy should take from
 | 7 | Watches its YAML file and reloads it | Keep the run's allowlist in a file in the run folder and read it on each CONNECT. **Allow host & retry** and `allowHost` (`packages/cli/src/flow-run.ts:952-967`, OpenSandbox only today) then rewrite that file |
 | 8 | A `require` rule fails closed, but a `deny` rule whose expression errors does not match, so it fails open ([HTTP authorization](https://agentgateway.dev/docs/standalone/latest/documentation/configuration/security/authorization/http-authz/)) | Allowlists only. A parse error, an unknown host or a missing secret means refuse |
 | 9 | Logs model calls with `gen_ai.request.model`, `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` ([LLM observability](https://agentgateway.dev/docs/standalone/latest/documentation/llm/observability/)) | Write a JSON line per model call and per denial into the run folder, with those names. [[Egress Denials]] reads the denials, and OTel later is a mapping |
-| 10, later | Meters each key: cost is charged after the response, `tokenize` estimates before sending, and a model with no price costs 0 with no error. A spent budget gets 429 `budget_exceeded` with `retry-after` ([per-key budgets](https://agentgateway.dev/docs/standalone/latest/documentation/llm/cost-controls/budget-limits/per-key/)) | Only the proxy sees model calls the CLI didn't make. When metering is built: price from the approved models' price snapshot, refuse a model with no price rather than count it free, and stop a spent run with a status the CLIs don't retry (they retry a 429). This also stops parallel runs going past the flow's budget ([[Spend Caps And Limits]]) |
+| 10, built (2026-12-09) | Meters each key: cost is charged after the response, `tokenize` estimates before sending, and a model with no price costs 0 with no error. A spent budget gets 429 `budget_exceeded` with `retry-after` ([per-key budgets](https://agentgateway.dev/docs/standalone/latest/documentation/llm/cost-controls/budget-limits/per-key/)) | Only the proxy sees model calls the CLI didn't make. Built: it prices from the approved models' price snapshot, refuses a Claude model it has no price for rather than count it free (an approved OpenRouter model always has a saved price), and refuses a spent run's calls with 402 and `x-should-retry: false`. The CLIs retry a 429; they are expected not to retry a 402, which is unverified ([[Deferred Work#Deferred answers review#Checks no one has run]]). The count covers only Docker runs: not a Trusted run, an OpenSandbox run, Ollama, or a box with a real key of its own. The host sums the proxy's `spend` lines into the run's budget, so parallel runs in Docker stop together at the first spend line past the ceiling ([[Spend Caps And Limits]]) |
 | 11, skip | Virtual keys stored as hashes, `strict` mode, basic auth with a 407 on the egress port: caller identity for a gateway many clients share | One proxy per run, on the run's own internal network, needs no caller identity. Check a random per-run fake key only if one proxy ever serves several runs |
 
 Not worth copying: CEL policies, the budget database, xDS and Kubernetes, the admin UI, MCP federation, A2A, prompt guards, TLS interception with a dynamic CA, model renaming and failover.

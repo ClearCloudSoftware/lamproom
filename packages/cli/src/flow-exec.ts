@@ -11,10 +11,12 @@ import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, AnswerValue, Answers, ApprovalCall, ExecHost, Outcome, Parked, PromptParts, Question, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
 import { askAddress, runTemp, startBroker } from './ask/broker.ts';
-import { inside } from './flow-config.ts';
-import type { ManualStep } from './flow-config.ts';
+import { APP_CHECK, appCheckCommand, inside } from './flow-config.ts';
+import type { ManualStep, ShellStep } from './flow-config.ts';
 import type { Answerer } from './ask/broker.ts';
 import type { Adapter, RunConfig } from './config.ts';
+import { choicesOf } from './memory.ts';
+import type { Choice } from './memory.ts';
 import { SECRET_NAME } from './secrets.ts';
 import { openLog, streamRun, summaryLines, withAsking, WITHDRAWN, WITHDRAWN_QUEUED } from './run.ts';
 import type { Log } from './run.ts';
@@ -57,9 +59,10 @@ export function answersText(questions: Question[], answers: Answers): string {
  * The prompt of a run that picks up `parked`: a forked `session` has the task already, so it gets the answers and where to
  * write; a fresh run (a replay) gets the whole task, its notes to read, and the answers.
  */
-export function resumePrompt(prompt: PromptParts, parked: Parked, answers: Answers, session: boolean): PromptParts {
+export function resumePrompt(prompt: PromptParts, parked: Parked, answers: Answers, session: boolean, note?: string): PromptParts {
   const text = answersText(parked.questions, answers);
-  if (session) return { preamble: text, inputs: [], outputs: prompt.outputs, closing: prompt.closing };
+  // A replay's `prompt` already carries the note; a forked session does not, so it is added here.
+  if (session) return { preamble: note ? `${text}\n\nA person's note for this attempt: ${note}` : text, inputs: [], outputs: prompt.outputs, closing: prompt.closing };
   return { ...prompt, preamble: `${prompt.preamble}\n\nYou started this step before and stopped to wait for answers. Read your notes in ${parked.notes} first.\n\n${text}` };
 }
 export interface ExecContext {
@@ -69,9 +72,10 @@ export interface ExecContext {
   now(): Date;
   /**
    * Where steps run; absent, on this machine. `online` for agents, which reach their model APIs; `tmpDir` and
-   * `mounts` (read-only) are host folders the process sees at the same paths.
+   * `mounts` (read-only) are host folders the process sees at the same paths. `run`: the step run the box is for;
+   * behind a docker run's egress proxy its model calls carry that run's tag, so the proxy counts their spend against it.
    */
-  sandbox?(o: { online?: boolean; tmpDir?: string; mounts?: string[] }): ExecHost;
+  sandbox?(o: { online?: boolean; tmpDir?: string; mounts?: string[]; run?: number }): ExecHost;
   /**
    * runtime: opensandbox, where the box does not share this disk: brings these files back from it.
    * Its presence means the box holds Lamproom's own code and reaches lr-run-flow only through a tunnel.
@@ -85,6 +89,8 @@ export interface ExecContext {
   onInterrupt(): void;
   /** Live agent runs' temp folders, for a host that must exit before their runs end. */
   temps?: Set<string>;
+  /** The choices a person made, and a manual step's note: Lamproom's own record of them, which memory is written from. Absent: none kept. */
+  keep?(choices: Choice[]): void;
   /** The project's recalled memory for an attempt of `step` (prompt part 7), from its task and prompt; absent when memory is off. */
   recall?(step: string, query: string): string | undefined;
   /** OpenCode config a step's model needs beyond the step's own (`models.ts`), for where the step runs and its proxy's routes; absent: none. */
@@ -156,10 +162,20 @@ function missingInputs(run: RunCommand, ctx: ExecContext): string[] {
 }
 
 /**
+ * An app step's command, built as it runs from this checkout's app-check and the step's pinned argument, never from the
+ * pinned `command`, which names the checkout that started the run. The runner is named by its path in the box when one
+ * maps Lamproom's code (`mapPath`), and by its host path when the box mounts the code there (docker) or none runs it.
+ */
+export function appStepCommand(step: ShellStep, box?: ExecHost): string {
+  return step.app && step.appArg !== undefined ? appCheckCommand(box?.mapPath?.(APP_CHECK) ?? APP_CHECK, step.appArg) : step.command;
+}
+
+/**
  * Runs `command` in `folder`: exit 0 is pass, any other exit a fail, except 126, 127, 137 and a death by a signal,
  * which are setup failures. The output's tail is `produces[0]`'s artifact and the run log's last line.
+ * `mounts`: Lamproom's code or other host paths its sandbox shows read-only.
  */
-export function execShell(command: string, folder: string, run: RunCommand, produces: string[], ctx: ExecContext): StepRun {
+export function execShell(command: string, folder: string, run: RunCommand, produces: string[], ctx: ExecContext, mounts: string[] = []): StepRun {
   let logger: ReturnType<typeof runLog> | undefined;
   try {
     logger = runLog(ctx, run);
@@ -175,7 +191,7 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   // In a sandbox, the container is the group: it ends with the shell, and stopping `docker` stops it.
   // stdin is /dev/null (or closed): a check never waits for input. A person's note reaches it as LAMPROOM_NOTE.
   const env = { ...shellEnv(process.env).env, LAMPROOM_ARTIFACTS: ctx.artifactsDir, ...(run.note !== undefined && { LAMPROOM_NOTE: run.note }) };
-  const exec = ctx.sandbox?.({});
+  const exec = ctx.sandbox?.({ mounts });
   // A sandbox runs Linux's `sh`; the host runs this machine's (Git for Windows' on Windows).
   const sh = exec ? 'sh' : posixShell(process.platform, env);
   if (!sh) {
@@ -327,7 +343,8 @@ export function execManual(step: ManualStep, run: RunCommand, produces: string[]
         }
       }
       if (unsaved) return finish({ costUsd: 0, error: unsaved });
-      finish({ costUsd: 0, outcome: a.done === 'pass' ? 'pass' : 'fail', ...(note.trim() && { reason: note.trim() }) }, note);
+      if (note.trim()) ctx.keep?.([{ step: run.step, ask: 'note', text: note.trim() }]);
+      finish({ costUsd: 0, outcome: a.done === 'pass' ? 'pass' : 'fail', ...(note.trim() && { reason: note.trim() }), ...(a.done !== 'pass' && { fingerprint: fingerprint('not done') }) }, note); // the note is no part of it: the same Not done twice is stuck
     },
     (e: unknown) => {
       if ((e as Error).name === 'ExitPromptError') ctx.onInterrupt(); // Ctrl+C at the prompt: the host stops this run next
@@ -362,6 +379,7 @@ function writtenSince(path: string, since: number): boolean {
  * Runs one attempt of an agent step: inputs that exist go in the prompt, the rest are named as missing; the
  * verdict comes from set_outcome, else the provider's result; an output this run did not write is missing.
  * `verdict`: the step's routes or gate use the outcome; without it, set_outcome is not offered and no outcome kept.
+ * `snapshot`: the git tree taken of the folder before this run, noted on its `start` line;
  * `capUsd`: the most this run may spend, what the flow's budget has left; the step's own `budget_usd` if lower.
  * A question left unanswered for `parkAfterMs` parks the run: the agent writes notes and ends its turn, and the run ends
  * `parked`; `onPark` is told when it starts saving its place. `resume`: this run picks a parked one up with its answers,
@@ -372,7 +390,7 @@ export function execAi(
   run: RunCommand,
   produces: string[],
   ctx: ExecContext,
-  opts: { verdict?: boolean; capUsd?: number; parkAfterMs?: number; parkGraceMs?: number; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
+  opts: { verdict?: boolean; capUsd?: number; snapshot?: string; parkAfterMs?: number; parkGraceMs?: number; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
 ): StepRun {
   const verdict = opts.verdict ?? true;
   let stopReason: string | undefined;
@@ -382,6 +400,8 @@ export function execAi(
   let broker: Awaited<ReturnType<typeof startBroker>> | undefined;
   /** The agent's batches still waiting for an answer, on screen or queued, each with its park timer. */
   const open = new Map<number, NodeJS.Timeout>();
+  /** Those batches' questions, which an answer's choices are read against; dropped when the batch is answered, withdrawn, parked or failed. */
+  const asked = new Map<number, Question[]>();
   const notes = join(ctx.artifactsDir, '.parked', `${runName(run)}.md`);
   /** Set once parked: the questions the run waits on. `graceStopped`: the agent took too long to save its place. */
   let parkedQs: Question[] | undefined;
@@ -407,6 +427,7 @@ export function execAi(
   const closed = (batch: number) => {
     clearTimeout(open.get(batch));
     open.delete(batch);
+    asked.delete(batch);
   };
   /** Withdraws the owner's open approval questions once the run is stopped or over. */
   const approving = new AbortController();
@@ -448,10 +469,13 @@ export function execAi(
         broker = await startBroker(token ? { token } : askAddress(hostDir ?? tmp), ctx.answer, {
           onQuestion: (questions, batch) => {
             quietly('question', { batch, questions });
+            asked.set(batch, questions);
             open.set(batch, setTimeout(park, opts.parkAfterMs ?? PARK_AFTER_MS));
           },
           onAnswer: (answers, batch) => {
+            const qs = asked.get(batch) ?? [];
             closed(batch);
+            ctx.keep?.(choicesOf(run.step, qs, answers)); // choicesOf never throws
             quietly('answer', { batch, answers });
           },
           onWithdrawn: (batch, shown) => {
@@ -509,11 +533,12 @@ export function execAi(
       // Absent, not empty, when nothing is recalled: the prompt is then exactly the six parts.
       const memory = ctx.recall?.(run.step, `${preamble}\n${spec.prompt.template ?? ''}`);
       spec.prompt = { ...spec.prompt, preamble, inputs: run.inputs.filter((type) => !missing.includes(type)).map(ref), outputs: produces.map(ref), ...(memory && { memory }) };
+      const fresh = spec.prompt; // the whole task, should a forked session turn out to be gone
       if (opts.resume) {
         const { parked, answers, replay } = opts.resume;
         const fork = !replay && !!parked.sessionId && ctx.makeProvider(config.adapter).capabilities.has('resume_fork');
         if (fork) spec.resume = { sessionId: parked.sessionId!, fork: true };
-        spec.prompt = resumePrompt(spec.prompt, parked, answers, fork);
+        spec.prompt = resumePrompt(spec.prompt, parked, answers, fork, run.note);
       }
       spec.guards = { ...spec.guards, writeRoots: [...(spec.guards?.writeRoots ?? []), ctx.artifactsDir] };
       if (ctx.approve) {
@@ -526,12 +551,12 @@ export function execAi(
           });
       }
       if (opts.capUsd !== undefined) spec.limits = { ...spec.limits, maxBudgetUsd: Math.min(spec.limits?.maxBudgetUsd ?? Infinity, opts.capUsd) };
-      log('start', { step: run.step, attempt: run.attempt, adapter: config.adapter, config: spec });
+      log('start', { step: run.step, attempt: run.attempt, adapter: config.adapter, config: spec, ...(opts.snapshot && { snapshot: opts.snapshot }) });
       if (stopReason) return noRun(stopReason);
 
       const startedAt = Date.now();
-      const launch = () => {
-        agent = ctx.makeProvider(config.adapter).launch(spec);
+      const launch = (s: RunSpec) => () => {
+        agent = ctx.makeProvider(config.adapter).launch(s);
         agent.sessionId.then((id) => (sessionId = id), () => {}); // a parked run's session, for its resume to fork
         // To stop it, should this host die first; `started` tells it from a later process given the same pid. On this
         // machine its CLI leads a process group of its own, so what it started is stopped with it.
@@ -541,7 +566,17 @@ export function execAi(
         }, () => {});
         return agent;
       };
-      const { result, failedTools, last } = await streamRun(launch, log, ctx.show);
+      let { result, failedTools, last } = await streamRun(launch(spec), log, ctx.show);
+      // A fork whose session is gone ends before its CLI starts one, so every Retry would end the same way: start over, with the answers.
+      const firstError = result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
+      const spentNothing = !result.usage.costUsd && !(result.usage.input + result.usage.output + result.usage.cacheRead + result.usage.cacheWrite);
+      if (opts.resume && spec.resume?.fork && !sessionId && !stopReason && firstError && !isTransient(firstError) && spentNothing) {
+        ctx.show(`-- ${run.step}: its earlier session is gone; it starts over with your answers`);
+        log('replay', { error: firstError });
+        const again: RunSpec = { ...spec, prompt: resumePrompt(fresh, opts.resume.parked, opts.resume.answers, false, run.note) };
+        delete again.resume;
+        ({ result, failedTools, last } = await streamRun(launch(again), log, ctx.show));
+      }
       // Its own outputs and verdict only, before anything below reads them: other files may be newer here.
       await ctx.pull?.([...produces.map((type) => artifactPath(ctx.artifactsDir, type)), ...(verdict ? [outcomeFile] : []), ...(parkedQs ? [notes] : [])]);
       await broker.close(); // withdraw any question still open, so the log ends with the result
@@ -555,10 +590,15 @@ export function execAi(
       const costUsd = usage.costUsd ?? (tokens ? null : 0);
       // OpenCode reports 0 for a model it has no price for, so limits.budget_usd can never stop it. A local or :free model is really free; the free router is draft mode's, and the launch line says so.
       const model = config.spec.model;
-      if (config.adapter === 'opencode' && costUsd === 0 && tokens && model !== DRAFT_MODEL)
-        ctx.show(isLocal(model) ? `-- ${run.step}: ${model} runs locally at $0, so only limits.max_turns or a timeout stops it`
+      // Behind a docker run's proxy (its routes) the proxy counts each call at the price saved when the model was approved, so a $0 from OpenCode no longer hides spend: nothing to warn of.
+      const metered = !!spec.exec?.routes;
+      if (config.adapter === 'opencode' && costUsd === 0 && tokens && model !== DRAFT_MODEL) {
+        const line = isLocal(model) ? `-- ${run.step}: ${model} runs locally at $0, so only limits.max_turns or a timeout stops it`
           : model.endsWith(':free') ? `-- ${run.step}: ${model} is free, $0, so only limits.max_turns or a timeout stops it`
-          : `-- ${run.step}: no price for ${model}: its cost shows as $0, and limits.budget_usd cannot stop it`);
+          : metered ? undefined
+          : `-- ${run.step}: no price for ${model}: its cost shows as $0, and limits.budget_usd cannot stop it`;
+        if (line) ctx.show(line);
+      }
       // Parked: no outcome and no missing outputs, since the attempt is not over. Only the grace's own stop is forgiven.
       if (parkedQs && !stopReason && (graceStopped || (!result.error && result.exitCode === 0))) {
         return { costUsd, parked: { questions: parkedQs, notes, ...(sessionId && { sessionId }) } };

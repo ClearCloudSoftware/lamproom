@@ -4,7 +4,7 @@ tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design
 
 # Running agent work in Lamproom
 
-This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing, and ends with what the runs cost. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
+This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing, then what the runs cost. It ends with a reference for every `lr-` terminal command. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
 
 > [!note] Design versus build
 > Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. Where a note and the code disagree, the code-checked note wins.
@@ -52,6 +52,7 @@ Start by checking your machine, then follow one step from recipe to process:
 5. [Capability Library](#capability-library): the plugin skills a step uses.
 6. [Sandboxing](#sandboxing): where the process runs.
 7. [Cost](#cost): what your runs spent, what is burning now, and what was thrown away.
+8. [Command line](#command-line): every `lr-` terminal command, what it changes and how it exits.
 
 ## Check your machine
 
@@ -62,7 +63,7 @@ Before you run a flow, check that this machine has what your projects need. `lr-
 | Term | Meaning |
 |---|---|
 | Needed | Something your projects use now: a broken needed check is a `fail`, and runs that use it are refused or fail. |
-| Needed for new projects | Something only the trust level a new project gets would use (Normal today). A broken one is a `warn`, so a fresh clone with no projects is still ready. |
+| Needed for new projects | Something only the trust level a new project gets would use (Normal today, Trusted on Windows). A broken one is a `warn`, so a fresh clone with no projects is still ready. |
 | Optional | Something nothing uses yet, such as GitHub for the New Project wizard. A broken one is a `warn`, never a `fail`. |
 | Status | `ok`, `warn`, `fail`, or `skip`. `skip` means the check wasn't run, because it isn't needed or because something it depends on is down (no image check while Docker is down); the detail says which. |
 | Ready | No check is `fail`. Warnings don't change it. |
@@ -72,14 +73,14 @@ Before you run a flow, check that this machine has what your projects need. `lr-
 The doctor first works out what your setup needs, from what Lamproom already knows:
 
 - **Your projects' trust.** A Normal or Untrusted project runs its steps in containers, so it needs Docker, the `lamproom:cli` image and a Claude token (`CLAUDE_CODE_OAUTH_TOKEN`, or one saved in Settings → Agents). An Untrusted one also needs gVisor. A Trusted project runs its agents on this machine, so it needs the agent CLIs, and `uv` if its knowledge assets are on.
-- **The trust a new project gets.** What only that would need is a warning.
+- **The trust a new project gets.** What only that would need is a warning. On Windows a new project starts Trusted, because Windows has no sandbox yet, so the doctor does not ask for Docker for it.
 - **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped. In a project in draft mode, a flow with an AI step needs only OpenRouter, with OpenCode to reach it, since draft mode runs every AI step there; it needs neither Claude Code nor Ollama.
 
 Then it runs 16 checks, each through the function the runs or the Settings pages already use, each with a 30-second timeout:
 
 | Group | Check | What it probes |
 |---|---|---|
-| Core | `node`, `pnpm`, `git` | The version. Node below 22.18 fails, below 24 warns. pnpm warns when its major version isn't the pinned one. |
+| Core | `node`, `pnpm`, `git` | The version. Node below 22.18 fails, below 24 warns. pnpm warns when its major version isn't the pinned one. git below 2.38 warns: landing a workspace needs 2.38 or later. |
 | Core | `data` | The data folder exists and is writable, and `settings.json` and `projects.json` parse. |
 | Containers | `docker` | Docker is installed and its daemon answers; shows Docker's memory. |
 | Containers | `docker.image` | Each image a run would use exists: `lamproom:cli` (or `LAMPROOM_IMAGE`) and any image a flow's `sandbox:` names. |
@@ -154,7 +155,7 @@ Flow Design is where you define the *recipe* a task follows: a graph of steps, e
 |---|---|
 | Flow (recipe) | A reusable YAML file, `<name>.yaml`, named by its file name. It names no folder or task; each run gives them with `--folder` and `--task`. |
 | Step | An entry under `steps:`. Its key is its only name and must match `^[a-z0-9][a-z0-9_-]*$`. |
-| Agent step, shell step, manual step | A step with `shell:` is a shell step, or *check*: a plain command whose exit code is the verdict. A step with `manual:` is a manual step: a person does what it says and answers **Done** or **Not done**. Any other step is an agent step and needs a `prompt`, `skill`, or `system_prompt`. |
+| Agent step, shell step, manual step | A step with `shell:` is a shell step, or *check*: a plain command whose exit code is the verdict. A step with `manual:` is a manual step: a person does what it says and answers **Done** or **Not done**. A step with `app: true` is a shell step that starts the project's app and fetches its pages (`app:` in `.lamproom.yaml`); the SDLC flow runs one before its review. Any other step is an agent step and needs a `prompt`, `skill`, or `system_prompt`. |
 | Route | `{ from, to, condition }` in the top-level `edges:` list. `condition` is `always` (the default), `on_pass`, or `on_fail`. At most one route goes from one step to another. |
 | Outcome | `pass` or `fail`. A shell step's exit code sets it; an agent step sets it with the `set_outcome` tool. A missing outcome is never a pass. |
 | Rework route | An `on_fail` route to its own step, or to a step that reaches it along `always` and `on_pass` routes. The only loops a flow may have. |
@@ -213,14 +214,16 @@ A valid flow prints `-- flow ok: 2 steps, starting at implement`. Errors print a
 
 To edit a flow on the **Flow Design** screen, follow these steps:
 
-1. Run `pnpm dev`, and then open `http://localhost:3000/flows`.
+1. Run `pnpm dev`, and then open `http://127.0.0.1:5267/flows`.
 2. In the library, select a flow, or enter a name and click **New flow**. A new file holds only `budget_usd: 0`.
 3. To draw a route, drag from a step's right edge to another step. To change its condition, click its label; an `always` route shows its label only while you have it selected. To remove the selected step or route, press `Delete`.
 4. To edit a step, select it and use the inspector. A step is an agent, a shell command or a person (**Runs**). An agent step has **Class**, **Permissions** and **Skills** groups beside its model and prompt. To edit the flow's **Budget**, **Starts at** (`entry`), `defaults` (with **Class**) and **Sandbox**, click the empty canvas.
 5. Read the validation strip, which runs the check a quarter of a second after your last edit. To jump to a problem, click its row.
 6. Click **Save**, or press `⌘S`. **Save** is disabled when nothing has changed, while the check runs or finds an error, and when the file changed on disk since you opened it. Each save is kept as a version. **History** lists them with the runs and spend of each; **View** shows one, and **Restore** loads it into the editor as an edit, which **Save** then makes the newest version.
 
-To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Work in** (the repo folder itself, or a task workspace with its own worktree and branch), **Task**, and an optional **Budget**, tick *run even with uncommitted changes in the folder* if you want a run on a folder with uncommitted changes, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
+To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Work in** (the repo folder itself, or a task workspace with its own worktree and branch; for a new task workspace, **Builds on** can start it from another task's branch that hasn't landed yet, see [[Workspaces In The UI]]), **Task**, and an optional **Budget**, tick *run even with uncommitted changes in the folder* if you want a run on a folder with uncommitted changes, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
+
+To start a run for a task on a project's board, open the task and click **Start**. It opens the same **New run** sheet with the project's default flow, its folder, a task workspace named after the card, and the card's text filled in. A started run moves the card to `in progress`, and the card links to the run. When the run ends the card moves to `ready-for-human`, and a done run links to the **Land** page. Start is offered for a task or bug in `backlog`, `ready-for-agent` or `ready-for-human`. A run started from **New run** on its own never moves a card.
 
 ### Limits and status
 
@@ -261,7 +264,7 @@ Execution is the part of Lamproom that moves a task through its flow. It runs ea
 | Outcome | `pass`, `fail`, or none. The outcome is the only thing the engine takes from a run to choose a route. |
 | Rework | An `on_fail` route back to an earlier step. It reruns the target as its next attempt and wastes the superseded runs. |
 | `max_attempts` | The cap on attempts at a rework target, first attempt included. A retry after an infra failure or a resume reruns the same attempt and doesn't count. The default is 3: one try and two reworks. Every loop into the same target shares one budget. |
-| Fingerprint | A hash of a failing shell step's normalized output tail. The same fingerprint twice means the rework changed nothing. |
+| Fingerprint | A hash of a failing check's normalized output tail, or the same fixed mark for a manual step marked Not done (its note doesn't count). AI steps get none. The same fingerprint twice means the rework changed nothing. |
 | Escalation | What a spent or stuck loop does: it starts nothing and puts a gate on the rework target for you to decide. |
 | Gate | A decision the engine waits for. As built, three kinds: `verdict` (approval needed, no outcome reported, an unhandled fail, an unwritten output), `escalation`, and `run_failed`. |
 | Infra failure | A run that ends with an error, such as a rate limit, a crash, a nonzero agent exit, or a timeout. It is never a `fail`. |
@@ -283,7 +286,7 @@ When a run ends without an error, `lr-run-flow` checks the following, in order, 
 
 If more than one route fires, the targets start concurrently; this is the fan-out. A step that has forward routes into it from several steps is a join: it waits while any of those steps is pending, running, or at a gate, or can still be reached from one that is. Rework routes never make a join.
 
-On rework, the engine checks the loop guard before it starts anything. First it checks the budget: would the target's next run pass `max_attempts`? Then it checks whether the failing shell step has the same fingerprint as its previous failed run. If either is true, the loop escalates. **A spent or stuck loop is handed to you; it never fails the task.** In `lr-run-flow`, the target's gate reads `<target> has used <n> of <max> attempts` (or `<target> has used <n> attempts, past its max_attempts of <max>` after an earlier retry went past the budget) or `<step> failed the same way twice`, shows the failing step's `produces` artifacts, and discards everything below the target. You choose **Retry this step**, which grants one more attempt (past the budget, for a spent loop) and doesn't reset the counter, or **Fail the flow**. Only a person's **Fail the flow** ends a flow as `failed`.
+On rework, the engine checks the loop guard before it starts anything. First it checks the budget: would the target's next run pass `max_attempts`? Then it checks whether the failing check, or the manual step marked Not done, has the same fingerprint as its previous failed run. If either is true, the loop escalates. **A spent or stuck loop is handed to you; it never fails the task.** In `lr-run-flow`, the target's gate reads `<target> has used <n> of <max> attempts` (or `<target> has used <n> attempts, past its max_attempts of <max>` after an earlier retry went past the budget) or `<step> failed the same way twice`, shows the failing step's `produces` artifacts, and discards everything below the target. You choose **Retry this step**, which grants one more attempt (past the budget, for a spent loop) and doesn't reset the counter, or **Fail the flow**. Only a person's **Fail the flow** ends a flow as `failed`.
 
 ```mermaid
 flowchart TD
@@ -323,21 +326,40 @@ To run a flow from the terminal, follow these steps:
    pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>
    ```
 
-2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Open the app once to seed the *Scratch* project and use `--folder data/scratch`, or add your own repo with **New project** or `pnpm lr-project add <repo folder>`. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
+2. Pick a folder that is inside a Lamproom project's repo: a run outside every project is refused. Add your repo with **New project**, or `pnpm lr-project add <repo folder>`. If the project has a monthly cap (its **Budget** setting) and its runs have spent it, the run is refused; on an *ask me first* project, add `--over-project-budget` to run anyway.
 
-3. Start the run in that folder, with a task file. `--workspace <task id>` works in that task's own worktree and branch instead of the folder itself:
+3. Start the run in that folder, with a task file. `--workspace <task id>` works in that task's own worktree and branch instead of the folder itself. Add `--from <task id>` to start a new workspace from another task's branch, `lr/task-<id>`, instead of from the repo's current commit; the new branch tracks that one. A workspace that exists ignores `--from`, and the line says so. The branch must exist, and a task can't build on itself:
 
    ```
-   pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id>] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
+   pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
    ```
 
-4. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
+4. Know how to get a file back. Before each agent step, `lr-run-flow` records the folder as a git snapshot and ends the step's launch line with its first 7 characters. If an agent wipes a file, restore it from the snapshot sha in that line or in the step's log, then look at the difference:
+
+   ```
+   git restore --source=<snapshot> -- <file>
+   git diff <snapshot> -- <file>
+   ```
+
+5. At each gate, choose `Approve (pass)`, `Reject (fail)`, `Retry this step`, or `Fail the flow` (Reject appears only on a step with an `on_fail` route), and then optionally type a note at `Note for the next run (optional)`. The note goes to the runs that the decision starts.
 
 To steer a run from the browser, start it with `--page`, or click **+ New run** on `/runs`. The page then offers **Approve**, **Send back**, **Retry**, and **Fail** at each gate; the first answer, terminal or page, wins. **Stop run** works on any run whose host is alive. Since 2026-12-06 the page also offers **Pause**, which lets the runs going finish and starts nothing new, and, on a run that is still going, **Stop this run**, which ends only that run. **Settings → General → Runs at once** sets how many runs go at once on this machine.
 
-To steer a run from another terminal, run `pnpm lr-inbox`: it lists every question and gate waiting on you. `pnpm lr-runs answer <run>` asks the oldest one there. `pnpm lr-runs stop <run>` and `pnpm lr-runs pause <run>` do what the page's **Stop run** and **Pause** do. Like the page, these commands answer only a run started with `--page`.
+To steer a run from another terminal, run `pnpm lr-inbox`: it lists every question and gate waiting on you. `pnpm lr-runs answer <run>` asks the oldest one there. `pnpm lr-runs stop <run>` and `pnpm lr-runs pause <run>` do what the page's **Stop run** and **Pause** do. Like the page, these commands answer only a run started with `--page`. In a Trusted project with no `sandbox:` key an agent runs as you, so it could run these commands too; a sandboxed one can't reach them, as long as nothing on this machine runs a `.git` the box planted in the worktree (an open gap: Deferred Work, "No scan for a planted `.git` after a run").
 
 With Slack connected (**Settings → Connections → Escalation channels**), a question that waits longer than the project's escalation minutes is also posted to its Slack channel. Slack never shows a typed (text or number) answer, and a question that looks like it holds a secret is posted as a link to Lamproom only.
+
+To work with a task's workspace from a terminal, run `pnpm lr-workspace`. Every subcommand takes `--folder <dir>` (default: where you ran pnpm) or `--project <slug|id>`, never both:
+
+```
+pnpm lr-workspace list [--json]
+pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
+pnpm lr-workspace update <task id>
+pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run] [--json]
+pnpm lr-workspace clean <task id> [--force]
+```
+
+`list` shows each workspace's state, as the `/workspaces` page does, except that an unmerged workspace whose work is already in the base reads `landed`; the page doesn't check that, and still shows its commits as to land. `diff` shows the files a branch changes, and with `--patch` the patch. `update` replays the branch on the base. `land` merges the branch into the base branch of your checkout: `--strategy` is required, and `--message` defaults to the page's message. A land also marks the task's card done and ticks its box in the backlog file (see [[Backlog File Shapes#Ticking the box when a task lands]]); a tick it skips is a `-- the backlog box for <key> was not ticked: <why>` line, or in the `--json` output. A land also comments on the Jira issue of a task that came from Jira (`Lamproom landed lr/task-<id> in <base> at <sha>`); a comment that fails is a `-- Jira <key> was not commented on: <why>` line and never undoes the land (see [[Task Intake Handoff#Jira comments when a task lands or opens a pull request]]). `land --dry-run` prints the checks and any conflicts and changes nothing; with `--json` it prints the page's answer with the chosen strategy's own checks added, and exits 1 when landing would be refused. `clean` removes the workspace and keeps an unmerged branch. These commands refuse what the page refuses: a checkout with uncommitted changes, a run still working in the workspace (even one working in a subfolder of it), a broken workspace, uncommitted work in the workspace, a conflict (undone in full), and nothing to land. Neither `land` nor `clean` asks for `--yes`; a landed branch is a git commit you can undo with git.
 
 To continue a run that was stopped, paused, or cut off by a crash, run the following command. After a spent budget, add `--budget-usd` with a higher ceiling, or `0` for none:
 
@@ -348,7 +370,10 @@ pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--pa
 ### Limits and status
 
 - **Built (2026-10-23):** the engine and the `lr-run-flow` host, with fan-out, joins, conditional routes, approval gates, rework with `max_attempts` escalation, fingerprints, shell checks, the `requires` and `produces` contract, `budget_usd`, `--max-runs`, and `--resume`.
-- **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-clean-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
+- **Pull request from the Land page (2026-12-10):** instead of landing, **Pull request** pushes the task's branch to your GitHub origin with your own git login and opens a draft pull request with `gh`. It needs a GitHub origin and `gh` signed in. A branch that changes `.github/` waits for your tick, an Untrusted project can't do it, and the pushed commits are unsigned. The task's card is marked done with the pull request's link. A task from Jira also gets a comment with the pull request's link, once; a failed comment is a note. Details in [[Workspaces In The UI]].
+- **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
+- **Snapshot before every agent step (2026-12-09):** on the host and in Docker, new files too, but not ignored files and not `.lamproom/`. It is a git tree with no branch: git keeps it at least 2 weeks (its default `gc.pruneExpire`), and may remove it after that, the next time it cleans up. A folder outside git gets none, and a failed snapshot warns and the step launches anyway. OpenSandbox steps get none.
+- **Artifacts kept (2026-12-09):** when a run ends, whatever the status, `lr-run-flow` copies its artifacts into `<run folder>/artifacts/`, so cleaning up a workspace no longer deletes them. Each copy overwrites the last and drops a kept file the agent has since deleted. A run that ended before this shows its artifacts as lost. The copy never follows a link: an artifact that is one is skipped, a link in `<run folder>/artifacts/` is replaced, and an `artifacts` that is itself a link keeps nothing, with `-- warning: the artifacts were not kept in the run folder: <folder> is a link; remove it: …`.
 - **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, task statuses such as `blocked`, and Cancel.
 - **Built on 2026-12-06 (Claude's calls D1 to D6, open to Alex's review; the handoff is [[Run Engine Gaps Handoff]]):**
   - **Retries:** a rate limit, an overload or a network error on an agent run reruns the same attempt after 30 s, 2 min and 8 min, up to 3 times (D2).
@@ -357,7 +382,7 @@ pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--pa
   - **Park and resume:** an agent's question left unanswered for 20 minutes parks the run, which then holds no slot and bills nothing; the answer resumes the same attempt (D4).
   - **Manual steps** (D5) and **flow versions** (D6): see *Flow Design*.
 - **Not built:** Cancel, a Pause that keeps a run's process suspended, and parking an approval question (a Trusted project's *ask before edits*). Ctrl+C and **Stop run** still stop every run, which `--resume` reruns at the same attempt without asking, unless the agent was waiting on a question: that run parks instead.
-- **Known deviation:** the design principle "routes never spawn" doesn't hold. `POST /api/runs` and `POST /api/runs/:run/resume` start a detached `lr-run-flow --page`. Nothing records this as a decision; it is listed in [[Deferred Work#Run flow rough edges]].
+- **How runs start (decided 2026-12-09):** the web app starts runs itself. **Start** and **Resume** make `POST /api/runs` and `POST /api/runs/:run/resume` launch a detached `lr-run-flow --page`, so a run keeps going when the web server reloads. There is no separate worker. In the desktop app, quitting stops these runs (`--resume` continues them), and if any are still going, a dialog lists them and asks you to stop them and quit or cancel. A run started from a terminal, or by another Lamproom server, keeps going when the app quits; the dialog only says how many there are. `pnpm dev` has no such dialog: stopping the server leaves its runs going.
 - **Open to review:** many `lr-run-flow` rules are Claude's calls (2026-10-23), such as the one-`on_fail`-route rule and an escalation discarding everything below its target.
 
 ### Related notes
@@ -569,7 +594,7 @@ A run pins what it resolved. `flow.json` keeps each step's plugin folders as abs
 | Docker | Mounted read-only at its own path. The data folder stays hidden behind a tmpfs, and the deeper mount shows through it. |
 | OpenSandbox | Copied into the box, like a `plugins:` folder. |
 
-Your project's trust decides where a step runs, and a plugin's hooks run as the agent does. In a Trusted project that is on this machine, so read the amber marks before you install. Plugin MCP servers don't start, whatever the plugin ships.
+Your project's trust decides where a step runs, and a plugin's hooks run as the agent does. In a Trusted project that is on this machine, so read the amber marks before you install. Plugin MCP servers don't start, whatever the plugin ships. A plugin's tool that a flow's `permissions.allow` names runs without asking, in a Trusted project too: naming it is the flow author's yes.
 
 ### Configure and use
 
@@ -604,7 +629,7 @@ The routes under `/api/library` are in [[Capability Library API And Routes]]. Th
 - **Built (2026-12-06):** the store, the `plugins` table, install, update and remove with their refusals, update checks, used-by, the `/library` page, the `/api/library` routes, the check of `/<plugin>:<skill>` in every runner, and the designer's Skill suggestions.
 - **Skills only.** There are no agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt`, and a step mounts only the plugin its `skill:` names.
 - **Old commit folders are never deleted.** Nothing removes a folder once an update leaves it behind.
-- **Used by is partial.** It sees only the flows folder and the app's runs folder, not recipes elsewhere on disk or runs that `lr-run-flow` started in other folders.
+- **Used by is partial.** It sees only the recipes in the flows folder, not recipes elsewhere on disk, and the runs in the app's runs folder, not runs in a folder `LAMPROOM_RUNS_DIR` names.
 - **One kind of URL.** Any git URL over https, ssh or `file:///`, at the remote's default branch. There's no branch, tag or subfolder, and a repository whose only skill is a `SKILL.md` at its root doesn't install.
 - **Plugin MCP servers don't start.** The Claude Code adapter sets `strictMcpConfig: true`, and OpenCode mounts only a plugin's `skills/` folder.
 - **Stand-in kept:** `lr-run-agent` and each agent step of `lr-run-flow` build their runs from the YAML. Their `plugins:` folders become `plugin_dir` packs, and their `skills:` folders are copied into a temporary plugin named `local`, so `/name` becomes `/local:name`.
@@ -646,7 +671,7 @@ Sandboxing runs agent and shell steps inside a security boundary, a container or
 
 ### How it works
 
-A run must start in a folder a Lamproom project owns, and the project's trust decides the sandbox (`cli/src/isolation.ts`): Trusted with no `sandbox:` key leaves `RunSpec.exec` unset, so both provider adapters spawn on the host with `hostExecHost` (`adapters/src/exec/host.ts`), a shell check is a plain host process, and an agent's file edits and shell commands ask you first. **Allow from now on** saves a shell rule for a command prefix such as `pnpm test`, and the rule covers that prefix only when every word after it is plain: no option (a word starting with `-`), no force or delete refspec (a word starting with `+` or `:`), no `NAME=value`, and no quotes, braces, globs, `~`, `$`, backslash or backtick. git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool` are never saved. Normal with no key runs `{ runtime: docker, image: lamproom:cli }`. Untrusted runs Docker under gVisor, or is refused. A flow's own `sandbox:` key replaces the default when it is as strong. Whenever there is a sandbox, lr-run-flow (`cli/src/flow-exec.ts`) sets `spec.exec` for every agent run and sends shell checks through the same `ExecHost`. See [[Repository Trust And Sandboxing#Built]].
+A run must start in a folder a Lamproom project owns, and the project's trust decides the sandbox (`cli/src/isolation.ts`): Trusted with no `sandbox:` key leaves `RunSpec.exec` unset, so both provider adapters spawn on the host with `hostExecHost` (`adapters/src/exec/host.ts`), a shell check is a plain host process, and an agent's file edits and shell commands ask you first (a plugin's tool the flow allows by name does not ask). A Trusted agent runs as you, so it can answer your questions too, and only a sandbox stops it, as long as nothing on this machine runs a `.git` the box planted in the worktree (an open gap: Deferred Work, "No scan for a planted `.git` after a run"). **Allow from now on** saves a shell rule for a command prefix such as `pnpm test`, and the rule covers that prefix only when every word after it is plain: no option (a word starting with `-`), no force or delete refspec (a word starting with `+` or `:`), no `NAME=value`, and no quotes, braces, globs, `~`, `$`, backslash or backtick. git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool` are never saved. Trusted means trusted: with **every file edit** allowed and a saved command, an agent can edit `package.json` and run it, so grant both only to a project you would let the agent run commands in. Normal with no key runs `{ runtime: docker, image: lamproom:cli }`. Untrusted runs Docker under gVisor, or is refused. A flow's own `sandbox:` key replaces the default when it is as strong. Whenever there is a sandbox, lr-run-flow (`cli/src/flow-exec.ts`) sets `spec.exec` for every agent run and sends shell checks through the same `ExecHost`. See [[Repository Trust And Sandboxing#Built]].
 
 ```mermaid
 flowchart LR
@@ -665,7 +690,7 @@ The three levels behave differently:
 | Keys | Host environment | Fakes of the two agent credentials; the proxy adds the real values. Any other `sandbox.env` name goes in as it is, agent containers only | Fakes in the box; the real values are injected outside |
 | Your folder | Edited in place | Bind-mounted, edited in place | Untouched; the run ends with `changes.patch` |
 
-Under `runtime: docker`, every container runs as uid 1000 with `--read-only`, a tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, and `--pids-limit 512` (`adapters/src/exec/docker.ts`). The run's temp folder and the artifacts folder are mounted read-write. Lamproom's `packages/` and `node_modules/`, the step's plugin folders and the project's git dir are mounted read-only, each at its host path. The run folder and the rest of Lamproom's repo are not mounted, and a box never sees the runs folder, even when the project's folder holds it. A Unix socket can't cross Docker Desktop's VM, so the `ask_user` shim reaches the broker over TCP: `LAMPROOM_ASK_SOCKET` is `host.docker.internal:<port>`, and a per-run `LAMPROOM_ASK_TOKEN` authenticates it.
+Under `runtime: docker`, every container runs as uid 1000 with `--read-only`, a tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, and `--pids-limit 512` (`adapters/src/exec/docker.ts`). The run's temp folder and the artifacts folder are mounted read-write. Lamproom's `packages/` and `node_modules/`, the step's plugin folders and the project's git dir are mounted read-only, each at its host path. The run folder and the rest of Lamproom's repo are not mounted, and a box never sees the runs folder, even when the project's folder holds it. A Unix socket can't cross Docker Desktop's VM, so the `ask_user` shim reaches the broker over TCP: `LAMPROOM_ASK_SOCKET` is `host.docker.internal:<port>`, and a per-run `LAMPROOM_ASK_TOKEN` authenticates it. An `app: true` step runs in the same kind of box, offline, with the same read-only mounts of Lamproom's `packages/` and `node_modules/`, which hold the app check ([[Run Flow Reference#App steps]]); a flow's own `sandbox.image` needs Node 22.18 or later to run it, as it does for the shim.
 
 Under `runtime: opensandbox`, `flow-run.ts` drives one box (`adapters/src/exec/opensandbox/box.ts`) through these stages:
 
@@ -712,14 +737,14 @@ To choose which keys are injected, set `sandbox.credentials`. Only `CLAUDE_CODE_
 
 To unblock a denied host during an OpenSandbox run, answer the **run failed** or escalation gate at the terminal prompt `Host to allow before the retry`, or on the runs page if you started the run with `--page`. On the page, enter the host in the host field, or click **Use <host>** for the host the failed run most likely needed, and then click **Allow host & retry**. The page never fills it in for you: the agent wrote the output that names the host, so check it's a host you expect the step to need. The live box can reach the host at once, and lr-run-flow adds it to `sandbox.egress` in the run's `flow.json`, never to the recipe.
 
-A Normal project already runs each step in a local container (`lamproom:cli`) with no `sandbox:` key. To choose the image or the variables yourself, or to run a Trusted project's steps in one, set `sandbox: { runtime: docker }` with an `image`, and list in `env` the variables agent containers need. `credentials` is an error under Docker, and `env` is an error under OpenSandbox. Docker takes `egress` too: the hosts agents may reach besides their model APIs, `[]` by default. A Docker run starts its own egress proxy, and agent containers hold fakes of the two credentials. The proxy runs in `lamproom:cli` (or `LAMPROOM_IMAGE`) whatever `image` names, so a flow with an agent step needs that image too: without it, the start is refused with `the egress proxy: no image lamproom:cli; …`. For each other name in `env`, `--check` and every start print `-- warning: sandbox: <NAME> goes into agents' boxes as it is; the proxy keeps out only CLAUDE_CODE_OAUTH_TOKEN and OPENROUTER_API_KEY`. Under OpenSandbox, they print `-- warning: sandbox: agents' edits stay in the sandbox; the run ends with changes.patch to review`.
+A Normal project already runs each step in a local container (`lamproom:cli`) with no `sandbox:` key. To choose the image or the variables yourself, or to run a Trusted project's steps in one, set `sandbox: { runtime: docker }` with an `image`, and list in `env` the variables agent containers need. `credentials` is an error under Docker, and `env` is an error under OpenSandbox. Docker takes `egress` too: the hosts agents may reach besides their model APIs, `[]` by default. A Docker run starts its own egress proxy, and agent containers hold fakes of the two credentials, one set for each step run. The proxy counts what each model call costs against the budget. The proxy runs in `lamproom:cli` (or `LAMPROOM_IMAGE`) whatever `image` names, so a flow with an agent step needs that image too: without it, the start is refused with `the egress proxy: no image lamproom:cli; …`. For each other name in `env`, `--check` and every start print `-- warning: sandbox: <NAME> goes into agents' boxes as it is; the proxy keeps out only CLAUDE_CODE_OAUTH_TOKEN and OPENROUTER_API_KEY`. Under OpenSandbox, they print `-- warning: sandbox: agents' edits stay in the sandbox; the run ends with changes.patch to review`.
 
 ### Limits and status
 
 - **Built 2026-10-24, corrected 2026-11-10:** `runtime: docker` (per-step-run containers, hardened as described earlier in this section) and `runtime: opensandbox` (one box per run, egress allowlist, credential vault, `changes.patch`). The flow's key is optional and set once per flow; without it the project's tier applies. `flow.json` pins the tier in `config.sandbox` and `config.isolation`, and the run page shows it.
-- **Docker's egress proxy (built 2026-12-06).** Lamproom's own proxy, one per run, on an internal network. Agent containers hold fakes; the proxy adds the real keys and lets out only the allowed hosts ([[Docker Egress Proxy Handoff]]).
+- **Docker's egress proxy (built 2026-12-06).** Lamproom's own proxy, one per run, on an internal network. Agent containers hold fakes; the proxy adds the real keys, lets out only the allowed hosts, and counts the spend of every model call: once the flow's budget or the project's cap is spent, it refuses further model calls ([[Docker Egress Proxy Handoff]]). An agent waiting on a question may still spend during its park grace to save its place. Not counted this way: a Trusted run on this machine, an OpenSandbox run, Ollama (it is free), and a box that holds a real key of its own.
 - **Permission gate not built as designed.** No tier relaxes the refusal: on every tier, `bypassPermissions`, `auto`, or an unrestricted shell allow entry is refused unless the step sets `permissions.allow_unrestricted_shell: true`. `permissions.mode` defaults to `acceptEdits`.
-- **Resource limits.** Memory and CPUs are the project's, set in `.lamproom.yaml` in the repo, never in a flow. Docker caps every container at 512 processes and, when the project file sets no memory, at a quarter of Docker's memory. OpenSandbox uses the SDK's defaults, 1 CPU and 2 GiB, unless the project file sets them ([[Run Flow Reference#Project file]]). `timeout_minutes` is the wall clock: 30 minutes by default for a shell step, none for an agent step. No mapping from `max_turns` or `max_budget_usd` to physical limits exists.
+- **Resource limits.** Memory and CPUs are the project's, set in `.lamproom.yaml` in the repo, never in a flow. Docker caps every container at 512 processes and, when the project file sets no memory, at a quarter of Docker's memory. OpenSandbox uses the SDK's defaults, 1 CPU and 2 GiB, unless the project file sets them ([[Run Flow Reference#Project file]]). `timeout_minutes` is the wall clock: 30 minutes by default for a shell step, none for an agent step, except in a draft run, where an agent step gets 30 minutes too. A step's own `timeout_minutes` always wins. No mapping from `max_turns` or `max_budget_usd` to physical limits exists.
 - **OpenSandbox limits.** The box holds only the last commit (no `node_modules`, submodules, or LFS objects), so install dependencies in a first shell step. Shell steps share the agents' allowlist. Anyone who can call the server can run root commands in the box.
 - **Failure handling.** A sandboxed shell check that exits 125 is a setup failure (*"exit code 125: the sandbox could not start the command"*) and opens a **run failed** gate. The 2026-11-10 Docker fixes are tested only without a Docker daemon.
 - **Built 2026-11-13:** the project's trust is the floor (Trusted: the machine with approvals; Normal: Docker; Untrusted: Docker under gVisor, refused where Docker has no `runsc`), and a run outside every project is refused. `--resume` first refuses a `flow.json` that does not match its signature (`flow.json.sig`, an HMAC under `<data>/run-key`), so any edit to it, or a run paused before runs were signed, is refused with *start the flow again*; it then works the isolation out again from the project's current trust and refuses if it changed. Untrusted boxes get only the agents' credentials, never the flow's `sandbox.env`.
@@ -751,11 +776,11 @@ The **Cost** page (`/costs`, in the rail's All projects scope) shows what your r
 | Wasted | Spend on step runs the engine marked `wasted` ([[#Execution]], *Wasted spend*). Runs that **Fail the flow** stops aren't wasted. |
 | Burn rate | What the agent step runs going now spent in the last 10 minutes, per hour. |
 | Unpriced | A step run whose `costUsd` is `null`: a Claude run stopped before its result. It counts as $0, and the page says how many the window has. |
-| Without a live price | A live agent run with tokens but no price: a Claude model outside the `haiku`, `sonnet` and `opus` families. The burn rate leaves it out. |
+| Without a live price | A live agent run with tokens but no price: a Claude model whose id names none of `haiku`, `sonnet`, `opus`, `fable` and `mythos`. The burn rate leaves it out. |
 
 ### How it works
 
-- **A run's whole cost counts on the day it started**, in local time, read from its folder name. The project budget counts its month and the project page its last seven days the same way, so the figures agree. A run that pauses for days books its later spend on its first day.
+- **A step run's cost counts on the day it was spent**, in local time. The project budget counts its month and the project page its last seven days the same way, so the figures agree. A run that pauses for days books its later spend on the days it was spent. A step that runs over midnight counts on the day it ended. A run from before this was recorded, or a step with no recorded time, counts on the day its run started.
 - **Why a step run was wasted** comes from its record:
 
   | Shown as | Record | Cause |
@@ -765,9 +790,9 @@ The **Cost** page (`/costs`, in the rail's All projects scope) shows what your r
   | `redone` | `wasted: true` with no `error`, or `error: 'superseded'` | A rework, an escalation or a **Retry this step** at a verdict gate discarded it; `superseded` is a run still going when the rework came. |
 
   A wasted step run that cost nothing (a shell step, or one that never launched) isn't listed.
-- **The burn rate** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run is live when its record says `live`, it isn't `queued`, and its run's host is alive (`running` or `waiting`). Shell steps aren't agents. A step run's cost at a moment is its last `usage` event's `costUsd` up to then, which OpenCode reports as it runs. Claude reports cost only with its result, so until then it is priced from tokens at list price by family (`packages/cli/src/live-cost.ts`, which the run page's footer uses too). Before any tokens, the cost is 0. A run waiting at a gate or a question adds nothing, so the rate falls to $0 when agents wait on you.
-- **OpenCode's own figure is taken as given**, including the $0 it reports for a model it can't price; the run warns about that as it ends.
-- **Only the app's `runs/` folder is read.** A run started elsewhere isn't counted.
+- **The burn rate** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run is live when its record says `live`, it isn't `queued`, and its run's host is alive (`running` or `waiting`). Shell steps aren't agents. A step run's cost at a moment is its last `usage` event's `costUsd` up to then, which OpenCode reports as it runs. Claude reports cost only with its result, so until then it is priced from tokens at Anthropic's list price for its model (`packages/cli/src/live-cost.ts`, which the run page's footer and the Docker proxy use too). Before any tokens, the cost is 0. A run waiting at a gate or a question adds nothing, so the rate falls to $0 when agents wait on you.
+- **OpenCode's own figure is taken as given** outside Docker, including the $0 it reports for a model it can't price; the run warns about that as it ends. In a Docker run the proxy's count is used when it is higher, and it prices each call at the price saved when the model was approved, so that $0 no longer hides spend. The burn rate above still reads the CLI's live figures, not the proxy's. A Trusted run, an OpenSandbox run, Ollama and a box with a real key of its own are not counted by the proxy.
+- **Only the app's `runs/` folder is read.** A run you put elsewhere with `LAMPROOM_RUNS_DIR` isn't counted. In Windows `cmd.exe`, set it as `set "LAMPROOM_RUNS_DIR=D:\runs"`, so no space lands in the value.
 
 ### Configure and use
 
@@ -791,3 +816,335 @@ The page refreshes every 10 seconds. `GET /api/costs?days=7|30|90&project=<slug>
 - [[Live Cost|Pricing a run before its result]]
 - [[Spend Rollups|The rollups still to build]]
 - The design: `docs/superpowers/specs/2026-12-06-costs-page-design.md`
+
+## Command line
+
+Every `lr-` command is a script. Run it with `pnpm` in Lamproom's own folder, like `pnpm lr-project list`. Each command prints its usage with `--help` (or `-h`). The usage blocks below are what `--help` prints, so when this page and `--help` differ, `--help` is right. Each section says what the command changes and how it exits.
+
+### Rules every command follows
+
+| Rule | What it means |
+|---|---|
+| Help | `--help` or `-h` prints the usage on screen and exits 0, wherever you type it in the command. |
+| Folders | A command uses the same folders as the app. The data folder is `LAMPROOM_DATA_DIR` (default: `data/` in Lamproom's folder), and the runs folder is `LAMPROOM_RUNS_DIR` (default: `runs/` in Lamproom's folder). `lr-project` and `lr-library` also read the flows folder, `LAMPROOM_FLOWS_DIR` (default: `flows/`). Because of this, a terminal and the app can steer the same run. A relative path you type is read from the folder where you ran `pnpm`. |
+| Naming a project | A project is named by its slug or its id. `pnpm lr-project list` shows both. |
+| `--json` | These commands print JSON for scripts when you add `--json`: `lr-project list` and `memory`, `lr-runs list` and `show`, `lr-inbox`, `lr-workspace list`, `lr-library list` and `check`, `lr-settings show`, `lr-import markdown` and `jira`, and `lr-doctor`. `lr-run-flow` and `lr-run-agent` have no `--json`. It prints what the app's page reads, with none of the `--` lines. Add `-s` (`pnpm -s lr-inbox --json`) to drop pnpm's own banner. |
+| `--yes` | Something that cannot be undone needs `--yes`: `lr-project remove`, `lr-project forget --all` and `lr-library remove`. Without it the command says what it would do and stops. The exception is `forget --all` on a project with no memories, which has nothing to forget and exits 0. `lr-library add` asks you first, and `--yes` answers for you. |
+| No terminal | A command that has to ask you something and has no terminal exits 2 at once. It never waits for input. The message names what to add: `--yes` for `lr-library add`, `--answers` for `lr-runs answer`, or `LAMPROOM_JIRA_TOKEN` for `lr-import jira-login`. |
+| Output | A line that starts with `-- ` says what happened. A line that starts with `→ pnpm` suggests the next command. A row is one line. Text that an agent, a plugin repo or a memory note wrote can't drive your terminal: a control character in it shows as `?`. |
+| Errors | A refusal prints `lr-<name>: <why>` on stderr. A bad argument prints the usage on stderr, after a `lr-<name>: <why>` line when the command can say what was wrong. |
+
+The exit codes are the same for every command, except `lr-doctor`, `lr-run-flow` and `lr-run-agent`, which have their own and list them in their sections.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | Refused. The command understood you and won't do it, and says why. |
+| 2 | A bad argument, or a question it has no way to ask. |
+| 130 | You pressed Ctrl+C at a question, or while the command waited. |
+
+A flag value is checked in two places, and that decides between 1 and 2. The command checks the shape of a value first, and a wrong one exits 2. Then the same save the app's pages use checks the rest, and what it refuses exits 1. So `lr-project set --escalation-channel web` exits 1, because the save refuses a channel that isn't written like `#billing-alerts`, while `--escalation-nudge-min 500` exits 2, because the command itself wants a whole number from 1 to 120.
+
+### Who can run these commands
+
+These commands run as you, and so can anything else that runs as you. That includes an agent in a Trusted run that you allowed to run a command such as `pnpm`. The commands that change settings are `lr-library add --yes`, `lr-settings set`, `lr-project set` with approvals or trust, and `lr-project forget --all --yes`. A sandboxed run can't reach them, as long as nothing on this machine runs a `.git` the box planted in the worktree (an open gap: Deferred Work, "No scan for a planted `.git` after a run"). The other ways an agent on your machine gets in are listed under [[Deferred Work#Decisions in lr-project, lr-runs and lr-inbox|A Trusted run's agent can answer for you]].
+
+### On Windows
+
+A command that holds a quote needs it escaped. `lr-settings set '<json>'` works as written in a shell that reads single quotes, such as macOS's zsh or bash. cmd.exe and older PowerShell don't. In cmd.exe, put the JSON in double quotes and put a backslash before each quote inside it:
+
+```
+pnpm lr-settings set "{\"maxRuns\":8}"
+```
+
+In older PowerShell, keep the single quotes and add the backslashes:
+
+```
+pnpm lr-settings set '{\"maxRuns\":8}'
+```
+
+Both rely on the Windows rule that a backslash before a quote is a quote in the text. On macOS the text this leaves, `{"maxRuns":8}`, was checked to parse as JSON and to save. These two forms have not been run on Windows. If one fails there, change the setting on the Settings page.
+
+The commands that suggest a next command quote a path with a space, and every Windows path (`C:\…`), in single quotes, as a POSIX shell does. PowerShell and Git Bash accept that; cmd.exe doesn't, so there quote the path with double quotes yourself. A name that holds a `'` is escaped the POSIX way, which PowerShell may not read as one word.
+
+### lr-doctor
+
+Checks that this machine has what your projects need: Docker, the agent CLIs and their logins, and the rest. It is the same check as the System status page.
+
+```
+usage: pnpm lr-doctor [--json]
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `lr-doctor` | Prints a table of every check, with the command that fixes what isn't ready. `--json` prints the whole report. | Nothing. |
+
+| Exit | Meaning |
+|---|---|
+| 0 | Nothing the machine needs is broken. |
+| 1 | Something needed is broken. |
+| 2 | A bad argument, or the doctor crashed. |
+
+### lr-project
+
+Registers repos as projects, changes a project's settings, and lists or forgets what runs remembered about it. `set` can't change a project's name, its default flow or its base branch: change those on the project's Settings page.
+
+```
+usage: pnpm lr-project list [--json]
+       pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
+       pnpm lr-project set <project> [--trust trusted|normal|untrusted|inherit] [--check-command <command>]
+            [--budget-usd <dollars>|inherit] [--budget-alert-at <1-100>] [--budget-on-limit pause|ask]
+            [--memory on|off|inherit] [--draft on|off|inherit]
+            [--escalation-channel <#channel>] [--escalation-nudge-min <1-120>] [--escalation inherit]
+            [--knowledge-serena on|off] [--knowledge-graphify on|off] [--knowledge-rebuild push|daily|manual] [--knowledge inherit]
+            [--memory-mb <n>|none] [--cpus <n>|none]
+            [--allow-host <host>]... [--drop-host <host>]...
+            [--allow-edits] [--revoke-edits] [--allow-shell <prefix>]... [--revoke-shell <prefix>]... [--clear-approvals]
+       pnpm lr-project memory <project> [--json]
+       pnpm lr-project forget <project> <memory id> | --all --yes
+       pnpm lr-project remove <project> --yes
+<project>: its slug or id. An empty --check-command removes it. inherit drops the project's own value; a setting of
+several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.
+--memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
+--drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files
+or run commands starting with <prefix> without asking; --revoke-edits, --revoke-shell and --clear-approvals take them
+away. --clear-approvals cannot go with another approvals flag.
+memory lists what runs saved about a project, newest first. forget takes one memory by its id or the first 8 or more
+characters of it, or every memory with --all --yes, which cannot be undone.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `list` | Lists each project: its slug, trust, repo folder and name. `--json` prints each project's record with its settings as they stand now. | Nothing. |
+| `add` | Registers a repo folder as a software project. Its name is the folder's name, unless `--name` gives one. `--trust` and `--check-command` set those two at once. | Adds the project to `projects.json` in the data folder. A check command goes into the repo's `.lamproom.yaml`, which is committed when the base branch is checked out. On another branch the file stays uncommitted. If git refuses the commit (a signing program, no user name), the file stays uncommitted too, and `add` prints git's reason. |
+| `set` | Changes the settings in the next table. It prints the project's trust, budget and check command afterwards, and one line for each setting you changed, like `-- memory: on (this project)`. A trust change also prints the page's warnings for this machine. | `projects.json`, and the repo's `.lamproom.yaml` for the check command and the limits. |
+| `memory` | Lists what runs saved about the project, newest first, each with its short id, date, run and whole note. The first line says how many there are and whether memory is on for the project. `--json` prints the notes. | Nothing. |
+| `forget <project> <memory id>` | Forgets one memory. Give its id, or the first 8 or more characters of it. | The project's memory. |
+| `forget <project> --all --yes` | Forgets every memory of the project. It can't be undone. The project stays. It also deletes the files the project's memory was kept in before Lamproom used a database (`<data>/memory/<project id>.json.imported` and `.corrupt`), even when no memory is left. | The project's memory. |
+| `remove` | Removes the project from Lamproom. | Deletes the project's record, its memory, its imported tasks and its import history. The repo, its runs and its `.lamproom.yaml` stay. It refuses while one of the project's runs is going in the runs folder the command reads. |
+
+What `set` can change. A value of `inherit` drops the project's own value, so the project follows Lamproom's setting again. A setting that has several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now. If a field was inherited, that saves it into the project, as the page does when you turn an override on.
+
+| Flags | Setting | Saved in |
+|---|---|---|
+| `--trust` | Where the project's agents run: Trusted, Normal or Untrusted. | `projects.json` |
+| `--check-command` | The command that checks an agent's work. An empty one removes it. | The repo's `.lamproom.yaml` |
+| `--budget-usd`, `--budget-alert-at`, `--budget-on-limit` | The monthly cap in dollars, the percent at which Lamproom alerts you, and whether a run that hits the cap pauses or asks first. The alert and the limit action need a cap, so give `--budget-usd` too if the project has none. | `projects.json` |
+| `--memory`, `--draft` | Project memory on or off, and draft mode on or off. | `projects.json` |
+| `--escalation-channel`, `--escalation-nudge-min`, `--escalation` | The Slack channel an unanswered question goes to, and how many minutes it waits first (1 to 120). | `projects.json` |
+| `--knowledge-serena`, `--knowledge-graphify`, `--knowledge-rebuild`, `--knowledge` | Which code maps the project builds, and when they rebuild: on every push, daily or manually. | `projects.json` |
+| `--memory-mb`, `--cpus` | The repo's sandbox limits: at least 64 MB, and more than 0 CPUs. `none` removes one limit and leaves the other. | The repo's `.lamproom.yaml` |
+| `--allow-host`, `--drop-host` | The hosts the project's sandbox may reach. Repeat the flag for more than one. Hosts are kept in lower case, once each, at most 20. | `projects.json` |
+| `--allow-edits`, `--revoke-edits`, `--allow-shell`, `--revoke-shell`, `--clear-approvals` | The saved approvals that let an agent edit files, or run commands that start with a prefix, without asking. A rule that the app would not save is a bad argument (exit 2): one that starts with a shell or a program that runs what it is given, or that holds a line break. `--clear-approvals` can't go with another approvals flag. Asking for the same host or rule to be both added and removed is a bad argument. | `projects.json` |
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | No project has that name. `add` of a folder that can't be registered. The app's rules refuse a value, such as `--escalation-channel` with a name that isn't a Slack channel. The repo's `.lamproom.yaml` doesn't pass, so its limits can't change. `remove` or `forget --all` without `--yes`. A memory id that matches none or several. A project that still has a run going, for `remove`. |
+| 2 | A flag value the command itself can't use, such as `--escalation-nudge-min 500` or a rule that can't be saved. Flags that can't go together. `set` with nothing to set. `forget` with a memory id and `--all`, or with neither. A memory id shorter than 8 characters. |
+
+### lr-runs
+
+Lists runs, shows one, and steers a run that another process hosts: the app or a terminal. It works through the same files in the run folder as the runs page. `<run>` is a run folder's name in the runs folder, or its path.
+
+```
+usage: pnpm lr-runs list [--json]
+       pnpm lr-runs show <run> [--json]
+       pnpm lr-runs stop <run> [--step <run number>]
+       pnpm lr-runs pause <run>
+       pnpm lr-runs answer <run> [<ask id>] [--answers <json>]
+       pnpm lr-runs dismiss <run>
+<run>: a run folder's name in the runs folder, or its path.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `list` | Lists the runs: name, status, flow, spend, folder, and how many questions wait on you. `--json` prints the runs. | Nothing. |
+| `show` | Shows one run: its steps, its open questions, its artifacts and its patch. `--json` prints the run. | Nothing. |
+| `stop` | Asks the run to stop. With `--step`, it stops only that step run, and the step waits at a gate for Retry or Fail. | Writes a file in the run folder that the run's host reads. |
+| `pause` | Asks the run to pause: the runs going finish and nothing new starts. | Writes a file in the run folder that the run's host reads. |
+| `answer` | Asks the run's oldest open question in the terminal. With an ask id, it answers that one. With an ask id and `--answers` it asks nothing. | Writes the answer. Slack's message says it was answered in Lamproom. |
+| `dismiss` | Takes a paused run's gates out of the inbox, as **Dismiss** does on the inbox page. A gate the run stops at again after you continue it comes back. | Writes a `dismissed` file in the run folder. |
+
+`answer` works only on a run started with `--page`, as the app starts its runs. To continue a paused run, use the `pnpm lr-run-flow --resume <run folder>` line that `show`, `stop`, `pause` and `dismiss` print.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | No such run. Nothing to answer, or no open question with that id. A run that can't be stopped or paused as it is. `dismiss` on a run that isn't paused. |
+| 2 | A bad argument. `--step` that isn't a number. `--answers` that isn't a JSON object, or without the ask id. No terminal to ask in and no `--answers`. |
+| 130 | Ctrl+C at a question. Nothing is answered. |
+
+### lr-inbox
+
+Lists what waits on you, oldest first: each question and gate, with the command that answers it, then the steps running now.
+
+```
+usage: pnpm lr-inbox [--json]
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `lr-inbox` | Prints each card with a `→ pnpm lr-runs answer …` line, or for a paused run the `--resume` line and a `dismiss` line. `--json` prints the cards and the steps running. | Nothing. |
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done, even when nothing waits. |
+| 1 | The inbox couldn't be read. |
+| 2 | A bad argument. |
+
+### lr-workspace
+
+Lists, compares, updates, lands and cleans up the workspaces of tasks: one git worktree and branch (`lr/task-<id>`) for each. It does what the Workspaces and Land pages do, with the same checks. Every command takes `--folder <dir>` (default: where you ran `pnpm`) or `--project <slug|id>`, never both. This command replaces `lr-clean-workspace`.
+
+```
+usage: pnpm lr-workspace list [--folder <dir>] [--project <p>] [--json]
+       pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
+       pnpm lr-workspace update <task id>
+       pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run] [--json]
+       pnpm lr-workspace clean <task id> [--force]
+Every command takes --folder <dir> (default: where you ran pnpm) or --project <slug|id>.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `list` | Lists each workspace: its state, how many commits it is ahead of and behind the base, its branch and path. An unmerged workspace whose work is already in the base reads `landed`, though a squash land leaves its branch ahead; a workspace whose folder is gone keeps reading `branch-only`. Finding that takes a few git calls a workspace. `--json` prints the repo and the rows, and adds `landed: true` to any row whose branch is ahead of the base but whose work is already in it, whatever its state. | Nothing. |
+| `diff` | Lists the files the branch changes, or with `--commit` the files of one commit. `--patch` prints the patches. | Nothing. |
+| `update` | Replays the branch on the base branch. A conflict is undone in full, and the files are named. | The task's branch. |
+| `land` | Merges the branch into the base branch of your checkout. `--strategy` is required. The commit message is the page's, unless `--message` gives one. `--dry-run` prints the checks and any conflicts and changes nothing. Its checks include the strategy's own: `ff` needs the workspace folder, a `--message` can't be empty, and a squash whose changes cancel out has nothing to land. | A commit on the base branch, in your checkout. With `ff` there is no commit of its own: the branch is replayed on the base, and the base moves forward to it. Then, for a task started from a markdown backlog card, a second commit `backlog: tick <key>` holds the card's box in the backlog file alone, and the card goes to done. A task from Jira gets a comment on its issue. `--json` prints the result, with any skipped tick or failed comment in `notes`. You can undo it with git. |
+| `clean` | Removes the workspace. It keeps a branch that has commits not merged yet, and says so. A squashed branch counts as not merged, because git can't tell. | Deletes the workspace's folder, and its branch when it is merged. |
+
+These commands refuse what the pages refuse. That is a checkout with uncommitted changes to tracked files, a run still working in the workspace (even in a subfolder of it), a broken workspace, uncommitted work in the workspace, a branch with nothing to land, and a conflict. `clean` takes `--force` to remove a workspace that holds uncommitted work. Neither `land` nor `clean` asks for `--yes`, because a landed branch is a git commit you can undo.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | A refusal from the list above, a `--folder` that is in no project, or a `--project` that doesn't exist. `land --dry-run` when a check fails. |
+| 2 | A bad argument: no `--strategy` for `land`, a malformed task id (it starts with a letter or digit, then letters, digits, `_` or `-`), or both `--folder` and `--project`. |
+
+### lr-library
+
+Lists, installs, checks and removes the plugins in the skills library, so a machine set up without a browser can still install the skills its flows use. It does what the Library page does, with the same rules.
+
+```
+usage: pnpm lr-library list [--json]
+       pnpm lr-library add <git url> [--yes] [--allow-hooks]
+       pnpm lr-library check [--json]
+       pnpm lr-library remove <name> --yes
+<git url>: https://…, ssh://…, git@host:path or file:///…. add shows what the plugin holds and asks before installing; give the URL of an installed plugin to update it.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `list` | Lists each plugin: name, short commit, number of skills, URL, and which flows use it. `--json` prints the plugins. | Nothing. |
+| `add` | Fetches the plugin and shows its name, its source, each skill with the tools it may use, and any hooks or MCP servers. Then it asks before it installs. The URL of an installed plugin updates it: the preview names the commit installed now and the skills it has (`-- <commit> has: a, b`), then the new commit's skills. | The library folder, `skills/` in the data folder, and the plugin's record in `lamproom.db`. Saying no, or Ctrl+C, installs nothing and leaves no fetched files. |
+| `check` | Asks each plugin's remote for its latest commit, and says which have an update. A remote that doesn't answer in 30 seconds counts as unreachable. `--json` prints the plugins and the errors. | The latest commit and the time it checked, which it records in `lamproom.db` for each plugin. |
+| `remove` | Removes a plugin. It refuses while a flow uses it, or while an unfinished run has it mounted. | Deletes the plugin's files from the library folder and its record in `lamproom.db`. |
+
+With no terminal, `add` needs `--yes`. A plugin that ships hooks, which are commands Claude Code runs by itself in every step that mounts the plugin, needs `--allow-hooks` too whenever you give `--yes`, with a terminal or without. Without `--yes`, the question you answer says the plugin ships hooks.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. Saying no at the question counts: it prints `-- not installed`. `check` exits 0 when every remote answered. |
+| 1 | A refusal the Library page would give. `check` when a remote couldn't be reached. `remove` without `--yes`. |
+| 2 | A bad argument. `add` with no terminal and no `--yes`. `add` of a plugin with hooks, with `--yes` but no `--allow-hooks`. |
+| 130 | Ctrl+C at the question. |
+
+### lr-settings
+
+Shows and changes Lamproom's own settings: runs at once, the default trust, the budget, draft mode, the agents, the model classes and the rest. It changes them under the Settings page's rules, so what the page refuses, the command refuses.
+
+```
+usage: pnpm lr-settings show [<key>] [--json]
+       pnpm lr-settings set '<json>'
+set takes the keys to change, like '{"maxRuns":8,"draft":false}'. A key that holds an object (budget, escalation, knowledge, agents, internal, opencodeModels, modelClasses) is replaced whole, so give all of its fields.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `show` | Prints one row for each setting, or for the one `<key>` you name. It adds a `-- problem:` line when the settings file holds something wrong. `--json` prints the settings and the problem. | Nothing. |
+| `set` | Changes the keys in the JSON you give and prints each key as it was saved. A key you leave out stays as it is. A setting that holds an object is replaced whole, so give all of its fields: `{"budget":{"capUsd":5}}` is refused, because the alert and the limit action are missing. A key that Lamproom doesn't know is refused. | `settings.json` in the data folder. Keys that the file holds and Lamproom doesn't know stay in it. |
+
+The keys are `trust`, `escalation`, `memory`, `knowledge`, `draft`, `budget`, `projectsFolder`, `maxRuns`, `address`, `agents`, `modelClasses`, `internal` and `opencodeModels`. It never touches your tokens or keys: they are kept in their own file. Approve OpenCode models on the Models page, which checks each model against a live list. Quote the JSON for your shell: see [On Windows](#command-line--on-windows).
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | The save refused it: a key Lamproom doesn't know, a value the Settings page would refuse, or a settings file that doesn't parse. |
+| 2 | A bad argument: JSON that isn't an object, an empty object, or a `show` key that isn't a setting. |
+
+### lr-import
+
+Imports a backlog into a project's tasks, and saves a Jira token. `markdown` and `jira` do what the project's import dialogs do. A project runs one import of each source at a time, so a markdown import and a Jira import can run together.
+
+```
+usage: pnpm lr-import markdown <file> --project <project> [--json]
+       pnpm lr-import jira-login --base-url https://<site>.atlassian.net --email <email> [--jql <default query>]
+       pnpm lr-import jira --project <project> [--jql <query>] [--json]
+<project>: its slug or id. <file> is read here, so it may be anywhere on this machine (at most 256 KB).
+markdown: the importer agent reads the backlog first, the parser if it can't. Ctrl+C marks the import failed and stops
+waiting; the importer's run keeps going (see pnpm lr-runs list), up to its own budget.
+jira-login: saves a Jira API token. The token is never an argument: set LAMPROOM_JIRA_TOKEN, or type it at the hidden
+prompt. It is never printed. jira: --jql, else the default query saved with the login or in the app. Ctrl+C marks the
+import failed and stops it.
+One import of a project's backlog, and one of its Jira issues, runs at a time.
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `markdown` | Reads a backlog file, which can be anywhere on this machine and at most 256 KB, and imports it. The importer agent reads it first, and the parser if the agent can't. It prints `-- imported: <n> created, <n> updated`, and a note when the parser read it. `--json` prints only the final import row. | The project's tasks. The importer's run is a real run: it can spend up to its own budget, and `pnpm lr-runs list` shows it. |
+| `jira-login` | Saves a Jira API token. `--base-url` must be exactly `https://<site>.atlassian.net`. `--jql` saves a default query. The token is never an argument. Type it at the hidden prompt, or set `LAMPROOM_JIRA_TOKEN` for a script. Typing `LAMPROOM_JIRA_TOKEN=… pnpm lr-import jira-login …` puts the token in your shell history. It is printed nowhere. | `jira.json` in the data folder, the same file the app's Jira page uses. |
+| `jira` | Imports Jira issues, with `--jql`, or else the default query saved with the login or in the app. It prints `-- imported: <n> created, <n> updated`. `--json` prints only the final import row. | The project's tasks. |
+
+If an import of that project and source is already running, in the app or in another terminal, the command doesn't wait. It exits 1 and names the process and the import. Ctrl+C marks your import failed (`interrupted from the terminal`) and exits 130. The importer's run for a markdown import keeps going.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | No such project. A file that is missing, unreadable, empty or over 256 KB. An import of that project and source already running. An import that failed. No Jira credentials saved, or no query given and no default saved. A `--base-url` that isn't `https://<site>.atlassian.net`. |
+| 2 | A bad argument: no `--project`, no file, or no `--base-url` and `--email`. `jira-login` with no terminal and no `LAMPROOM_JIRA_TOKEN`. |
+| 130 | Ctrl+C at the token prompt, or while an import runs. |
+
+### lr-run-flow
+
+Runs a flow in a project's folder, or continues a run. It is the host that the app starts for each run. For the flow file, gates, budgets, sandboxes and resuming, see [Execution](#execution).
+
+```
+usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>
+       pnpm lr-run-flow --check | --mermaid [--folder <dir> --task <file>] <flow.yaml>
+       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `--check` or `--mermaid` | Checks a flow file, or draws it. It runs nothing. | Nothing. |
+| `--folder … --task … <flow.yaml>` | Runs the flow in the folder. `--workspace <task id>` works in that task's own worktree; `--from <task id>` (with `--workspace`) starts a new one from that task's branch. | A run folder in the runs folder, the project's files (the agents' work), a git snapshot before each agent step, and with `--workspace` a worktree and branch. |
+| `--resume <run folder>` | Continues a stopped, paused or cut-off run. | The same run folder. |
+
+| Exit | Meaning |
+|---|---|
+| 0 | The flow is done. |
+| 1 | The flow failed: a person chose **Fail the flow**, or `lr-run-flow` itself hit an error after saving its state. |
+| 2 | Bad usage, config or flow, no project, uncommitted changes, another run in the folder, or a refused `--resume`. Nothing launched. |
+| 3 | Paused: a gate nobody can answer, a spent budget, or a click on **Pause**. |
+| 4 | Refused: the project's monthly cap is spent and its budget says *ask me first*. `--over-project-budget` lifts it. |
+| 130 | Stopped with Ctrl+C. |
+
+### lr-run-agent
+
+Runs one agent from a task file, without a flow. For the task file, see [Agent Providers](#agent-providers).
+
+```
+usage: pnpm lr-run-agent <task.yaml>
+```
+
+| Command | What it does | What it changes |
+|---|---|---|
+| `lr-run-agent <task.yaml>` | Runs the agent, prints each event and asks its questions in the terminal. | A log in a `runs/` folder where you ran `pnpm` (not the runs folder above), named `<time>-<adapter>.jsonl`, and whatever the agent does in its folder. |
+
+| Exit | Meaning |
+|---|---|
+| 0 | The run succeeded. |
+| 1 | The run failed. |
+| 2 | A config error, before anything launched. |
+| 130 | Stopped. |

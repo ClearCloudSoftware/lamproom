@@ -3,13 +3,15 @@
  * One task, opened from the board: its column, type and parent, a "Move to" row, then what the source says.
  * Source content (title, body, labels) is data: rendered as text, never as HTML.
  */
+import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ExternalLink, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { canMove, STATUSES, type StatusId } from '../../packages/core/src/board.ts';
+import { canMove, canStart, STATUSES, type StatusId } from '../../packages/core/src/board.ts';
 import { moveTaskMutation, type TaskRow } from './api.ts';
-import { parentOf, taskId, type BoardIndex } from './board-model.ts';
+import { parentOf, prUrl, runLine, taskId, type BoardIndex } from './board-model.ts';
 
 export function statusName(t: TaskRow): string | undefined {
   const raw = t.extras['statusName'];
@@ -36,13 +38,18 @@ const label = 'text-[10px] font-medium tracking-[0.1em] text-muted-foreground up
 
 export function TaskSheet({
   projectId,
+  repoPath,
   row,
   ix,
+  onStart,
   onClose,
 }: {
   projectId: string;
+  repoPath: string;
   row: TaskRow | undefined;
   ix: BoardIndex;
+  /** Start was pressed: the board closes this sheet and opens New run for the task. */
+  onStart: (t: TaskRow) => void;
   onClose: () => void;
 }) {
   const open = row !== undefined;
@@ -66,7 +73,7 @@ export function TaskSheet({
             </SheetHeader>
             <div className="grid gap-4 overflow-y-auto px-4 pb-4 text-[13px]">
               {/* Keyed so a move's error belongs to the task it was made on. */}
-              <Placement key={taskId(row)} projectId={projectId} row={row} ix={ix} />
+              <Placement key={taskId(row)} projectId={projectId} repoPath={repoPath} row={row} ix={ix} onStart={onStart} />
               {row.labels.length > 0 && (
                 <section className="grid gap-1.5">
                   <h4 className={label}>labels</h4>
@@ -129,12 +136,14 @@ export function TaskSheet({
 }
 
 /** Where the task sits and where it can go. */
-function Placement({ projectId, row, ix }: { projectId: string; row: TaskRow; ix: BoardIndex }) {
+function Placement({ projectId, repoPath, row, ix, onStart }: { projectId: string; repoPath: string; row: TaskRow; ix: BoardIndex; onStart: (t: TaskRow) => void }) {
   const move = useMutation(moveTaskMutation(projectId, useQueryClient()));
   // A task gone after a refetch keeps its last status, so the sheet can still say why the move failed.
   const column: StatusId = ix.column.get(taskId(row)) ?? row.status;
   const def = STATUSES.find((s) => s.id === column);
   const parent = parentOf(row, ix.byId);
+  const run = runLine(row, repoPath);
+  const pr = prUrl(row);
   return (
     <section className="grid gap-2">
       <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-2 gap-y-1 text-xs">
@@ -148,7 +157,33 @@ function Placement({ projectId, row, ix }: { projectId: string; row: TaskRow; ix
           {row.type}
           {parent && ` · part of ${shownKey(parent)} ${parent.title}`}
         </dd>
+        {run && (
+          <>
+            <dt className="text-muted-foreground">run</dt>
+            <dd className="m-0">
+              <Link href={run.href} className="underline underline-offset-4">
+                {run.text}
+              </Link>
+            </dd>
+          </>
+        )}
+        {pr && (
+          <>
+            <dt className="text-muted-foreground">pull request</dt>
+            <dd className="m-0 [overflow-wrap:anywhere]">
+              <a href={pr} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-4">
+                {pr} <ExternalLink aria-hidden className="size-3" />
+              </a>
+            </dd>
+          </>
+        )}
       </dl>
+      {canStart(row.type, row.status) && (
+        <Button size="xs" className="justify-self-start" onClick={() => onStart(row)}>
+          <Play aria-hidden />
+          Start
+        </Button>
+      )}
       <h4 className={label}>Move to</h4>
       {/* The statuses you own, plus where the card sits now (as in the mockup); a refused one carries its reason in a tooltip. */}
       <div className="flex flex-wrap gap-1">

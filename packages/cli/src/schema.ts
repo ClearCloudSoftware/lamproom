@@ -41,6 +41,10 @@ export const tasksTable = sqliteTable(
     parentKey: text('parent_key'),
     /** The Lamproom board status; never overwritten by a re-import. */
     status: text('status').$type<StatusId>().notNull().default('backlog'),
+    /** The task workspace the card's run works in, the run's folder name, and the pull request's address; all null until a run starts or a PR opens. A re-import keeps them. */
+    workspace: text('workspace'),
+    run: text('run'),
+    pr: text('pr'),
     importedAt: text('imported_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -68,6 +72,8 @@ export const importsTable = sqliteTable(
     error: text('error'),
     /** How the import read its source when that is worth saying, e.g. the markdown parser standing in for the importer agent. */
     note: text('note'),
+    /** The process running the import (the app server or a terminal command). Null on rows from before this column: its owner counts as dead. */
+    pid: integer('pid'),
   },
   (t) => [index('imports_by_project').on(t.projectId, t.startedAt)],
 );

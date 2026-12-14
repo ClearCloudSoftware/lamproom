@@ -7,6 +7,9 @@ module: Workspaces
 
 There is no workspace API. Workspaces are made and removed as side effects of task endpoints and actions.
 
+> [!note] As built
+> The `/workspaces` page has its own routes under `app/api/workspaces/`, and `pnpm lr-workspace` calls the same functions (`packages/cli/src/workspace-git.ts`) from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Endpoints in the sources
 
 | Endpoint | Workspace effect | Source |

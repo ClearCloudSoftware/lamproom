@@ -4,15 +4,15 @@
  * checks the same rules again (`packages/cli/src/settings.ts`, `project.ts`).
  */
 import type { Limits } from '../../packages/cli/src/project.ts';
-import { type From, type Knowledge, type Overrides, type Resolved, type SettingKey, type Settings, type Trust, TRUST, trustText } from '../../packages/cli/src/settings.ts';
+import { type AppSettings, budgetText, freeAnalystModel, type From, gvisorWarning, HARNESSES, type Knowledge, KNOWLEDGE, knowledgeText, NO_MAPS_WARNING, ON_LIMIT, type Overrides, platformOverrides, type ProjectTypeId, REBUILD, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustedWarning, trustText, windowsWarning } from '../../packages/cli/src/settings.ts';
 
 export type PageId = 'overview' | 'sandbox' | 'network' | 'budget' | 'escalation' | 'memory' | 'knowledge' | 'draft';
 /** `key`: the setting the page's override switch sets; `errs`: the fields whose errors belong to it. */
-export interface SettingPageDef { id: PageId; title: string; key?: SettingKey; errs?: Field[]; intro: string }
+export interface SettingPageDef { id: PageId; title: string; key?: SettingKey; errs?: Field[]; intro: string; appIntro?: string }
 
 export const SETTING_PAGES: SettingPageDef[] = [
-  { id: 'overview', title: 'Overview', intro: 'What the repository decides, and every setting at a glance. Pick one to change it.' },
-  { id: 'sandbox', title: 'Sandbox', key: 'trust', errs: ['memMb', 'cpus'], intro: 'How far you trust this repo decides how its steps are boxed in.' },
+  { id: 'overview', title: 'Overview', intro: 'What the repository decides, and every setting at a glance. Pick one to change it.', appIntro: 'What every project inherits until its type or the project itself sets otherwise.' },
+  { id: 'sandbox', title: 'Sandbox', key: 'trust', errs: ['memMb', 'cpus'], intro: 'How far you trust this repo decides how its steps are boxed in.', appIntro: 'How far you trust the projects that inherit this decides how their steps are boxed in.' },
   { id: 'network', title: 'Network', intro: 'What the sandbox may reach. Nothing else gets out.' },
   { id: 'budget', title: 'Budget', key: 'budget', errs: ['cap', 'alertAt'], intro: 'A ceiling on what the whole project spends, over every flow and run.' },
   { id: 'escalation', title: 'Escalation', key: 'escalation', errs: ['channel', 'nudge'], intro: 'Where and how soon a question nobody answered in Lamproom is posted to chat.' },
@@ -21,12 +21,8 @@ export const SETTING_PAGES: SettingPageDef[] = [
   { id: 'draft', title: 'Draft mode', key: 'draft', intro: 'Every AI step runs on OpenCode with OpenRouter’s free router, so trying flows out on this project costs nothing.' },
 ];
 
-export const ON_LIMIT = { pause: 'pause new runs', ask: 'ask me first' } as const;
-export const REBUILD = { push: 'when the base branch moves', daily: 'once a day', manual: 'only when I ask' } as const;
-export const KNOWLEDGE = {
-  serena: { name: 'Serena', what: 'a symbol index: agents find definitions and references by symbol, read-only', cost: 'local, no AI calls, free', via: 'an MCP server every agent step can call' },
-  graphify: { name: 'graphify', what: 'a graph of the modules, calls and imports, parsed from the code, with a report of its main parts', cost: 'local, no AI calls, free', via: 'graphify-out/, readable by every step' },
-} as const;
+// The words these pages and `lr-project set` share live in settings.ts; the pages import them from here.
+export { KNOWLEDGE, knowledgeText, ON_LIMIT, REBUILD };
 
 /** What a field holds as typed. */
 export interface Values {
@@ -73,6 +69,9 @@ export function draftFrom(resolved: Resolved, limits: Limits): Draft {
   for (const k of KEYS) fill(v, k, resolved[k].value);
   return { ov: Object.fromEntries(KEYS.map((k) => [k, resolved[k].from === 'project'])) as Draft['ov'], v };
 }
+
+/** The wizard's first draft: the project's type over the app's settings, plus what a new project sets on this OS (Windows: Trusted). */
+export const newProjectDraft = (app: AppSettings, type: ProjectTypeId, os: string): Draft => draftFrom(resolveSettings(app, type, platformOverrides(os)), {});
 
 /** Turning an override on starts it from the inherited value, so nothing changes until you change it. */
 export function toggle(d: Draft, k: SettingKey, on: boolean, base: Resolved): Draft {
@@ -123,18 +122,17 @@ export function problems(d: Draft, ctx: Ctx, mode: Mode = 'project') {
 
   const warns: { page: PageId; text: string; caution?: true }[] = [];
   const trust = effective(d, ctx, 'trust', mode);
-  if (trust === 'trusted') warns.push({ page: 'sandbox', text: `With no sandbox, agents in ${ctx.flows.join(' and ') || 'flows'} stop before each file edit and shell command until you allow it.` });
+  if (trust === 'trusted') warns.push({ page: 'sandbox', text: trustedWarning(ctx.flows) });
+  const who = mode === 'app' ? 'a project that inherits this' : undefined;
   if (trust === 'untrusted' && ctx.os !== 'linux')
-    warns.push({ page: 'sandbox', text: `gVisor runs on Linux only; on this ${ctx.os === 'darwin' ? 'Mac' : 'machine'}, every run of this project is refused.` });
+    warns.push({ page: 'sandbox', text: gvisorWarning(ctx.os, who) });
+  if (ctx.os === 'win32' && trust !== 'trusted')
+    warns.push({ page: 'sandbox', text: windowsWarning(who) });
   const kn = effective(d, ctx, 'knowledge', mode);
-  if (!kn.serena && !kn.graphify && on('knowledge')) warns.push({ page: 'knowledge', text: 'With no maps, agents find their way by reading files, which costs more tokens on a large repo.' });
+  if (!kn.serena && !kn.graphify && on('knowledge')) warns.push({ page: 'knowledge', text: NO_MAPS_WARNING });
   return { errors, warns, ok: Object.keys(errors).length === 0 };
 }
 
-export const knowledgeText = (kn: Knowledge) => {
-  const on = (['serena', 'graphify'] as const).filter((id) => kn[id]).map((id) => KNOWLEDGE[id].name);
-  return on.length ? `${on.join(' and ')}, rebuilt ${REBUILD[kn.rebuild]}` : 'none';
-};
 export const limitsText = (v: Values) => [v.memMb.trim() && `${v.memMb.trim()} MB`, v.cpus.trim() && `${v.cpus.trim()} CPUs`].filter(Boolean).join(' · ');
 
 /** One setting's value in words. */
@@ -145,7 +143,7 @@ export function describe<K extends SettingKey>(k: K, value: Settings[K]): string
       return trustText(x as Trust);
     case 'budget': {
       const b = x as Settings['budget'];
-      return b.capUsd ? `$${b.capUsd} a month · alert at ${b.alertAt}% · then ${ON_LIMIT[b.onLimit]}` : 'no cap: only each flow’s own budget';
+      return budgetText(b);
     }
     case 'escalation': {
       const e = x as Settings['escalation'];
@@ -184,3 +182,36 @@ export function note(d: Draft, k: SettingKey | undefined): string {
     draft: () => (v.draft ? 'on' : 'off'),
   }[k]();
 }
+
+/**
+ * What the repo analysis costs, in the words the wizard shows. Draft mode and an approved local or free model make it
+ * free (`startAnalysis` picks the same model); otherwise it is the analyst's budget, and on Claude Code `hint` asks
+ * the wizard to point at where a free model is approved.
+ */
+export function analysisPrice(app: AppSettings, draft: boolean): { text: string; free: boolean; hint?: 'approve' } {
+  if (draft) return { text: 'free, runs on the free router (draft mode)', free: true };
+  const cfg = app.internal['repo-analyst'];
+  const free = cfg.adapter === 'claude-code' ? freeAnalystModel(app.opencodeModels) : null;
+  if (free) return { text: `free, runs on ${free.id}${free.local ? ' on this machine' : ' (the provider may keep the code)'}`, free: true };
+  const text = `up to $${cfg.budgetUsd.toFixed(2)} on ${HARNESSES[cfg.adapter].name} (${cfg.class})`;
+  return cfg.adapter === 'claude-code' ? { text, free: false, hint: 'approve' } : { text, free: false };
+}
+
+/** The wizard's done card: what comes next, following the *analyse the repo after cloning* box. */
+export const nextAfterClone = (analyse: boolean): string =>
+  analyse ? 'Next: accept the proposals below, or later on the project page.' : 'No analysis runs. Press Analyse below, or on the project page later, to start one.';
+
+/**
+ * Whether the clone's log says the knowledge build has been started (or refused) or the analysis settled, which is when
+ * `startKnowledgeBuild` has recorded the build: until then an Analyse click would race the automatic analysis.
+ */
+export const analysisSettled = (lines: string[]): boolean => lines.some((l) => /^-- (knowledge build|analysis) /.test(l));
+
+type Clone = { phase: string; lines: string[]; followUp?: true };
+/** A done clone with an analysis to follow that has not said anything yet: the log is still filling, and Analyse waits. */
+export const awaitingFollowUp = (j: Clone): boolean => j.phase === 'done' && !!j.followUp && !analysisSettled(j.lines);
+/**
+ * How soon the wizard reads the clone again: not once it failed, the server forgot it, or it is done with nothing more
+ * to say; a done clone keeps being read until its follow-up has written its first line (it always does: see `followUp`).
+ */
+export const clonePollMs = (j: Clone | undefined, lost: boolean): number | false => (lost || (j && (j.phase === 'failed' || (j.phase === 'done' && !awaitingFollowUp(j)))) ? false : 500);

@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostGit, repoGitDirs } from '../src/workspace/host-git.ts';
+import { hostGit, hostGitAsync, repoGitDirs } from '../src/workspace/host-git.ts';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.file.allow=always', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -158,4 +158,166 @@ test('a folder outside the repo, a repo whose .git is a file, and a folder in no
   mkdirSync(join(plain, 'sub'));
   git(join(plain, 'sub'), 'init', '-q');
   assert.deepEqual(repoGitDirs(plain, join(plain, 'sub')), { error: planted(join(plain, 'sub'), plain) });
+});
+
+// Shell-script hooks cannot run on Windows (no `#!/bin/sh`), so the hooks-off cases would pass there without proving anything.
+const hookTest = process.platform === 'win32' ? test.skip : test;
+
+/** A hook in `dir` that writes `marker` and fails, so a hook that runs shows twice: the marker, and a refused command. */
+function failingHook(dir: string, name: string, marker: string) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+}
+
+/** `commit` of a staged file through hostGit, in a repo that has an identity and no signing. */
+function stagedCommit(r: string) {
+  git(r, 'config', 'user.name', 't');
+  git(r, 'config', 'user.email', 't@t');
+  git(r, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(join(r, 'b.txt'), 'b\n');
+  git(r, 'add', 'b.txt');
+  return hostGit(r, r, ['commit', '-q', '-m', 'x']);
+}
+
+hookTest('hostGit runs no hook: a failing pre-commit in the git dir does not stop a commit', (t) => {
+  const s = setup(t);
+  failingHook(join(s.r, '.git', 'hooks'), 'pre-commit', s.marker);
+  const r = stagedCommit(s.r);
+  assert.ok(!('refused' in r));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(s.marker), false);
+});
+
+hookTest("hostGit runs no hook from the repo's own core.hooksPath in the work tree, as husky sets it up", (t) => {
+  const s = setup(t);
+  failingHook(join(s.r, '.husky', '_'), 'pre-commit', s.marker);
+  git(s.r, 'config', 'core.hooksPath', '.husky/_');
+  const r = stagedCommit(s.r);
+  assert.ok(!('refused' in r));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(s.marker), false);
+});
+
+test('hostGit passes a caller\'s env to that call only, and never lets it change the git dir', (t) => {
+  const s = setup(t);
+  const other = join(s.base, 'other');
+  mkdirSync(other);
+  git(other, 'init', '-q', '-b', 'main');
+  const r = hostGit(s.r, s.r, ['rev-parse', '--git-dir'], { env: { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other, LR_X: '1' } });
+  assert.ok(!('refused' in r));
+  assert.equal(realpathSync(r.stdout.trim()), realpathSync(join(s.r, '.git')));
+  const env = hostGit(s.r, s.r, ['var', 'GIT_AUTHOR_IDENT'], { env: { GIT_AUTHOR_NAME: 'Zed' } });
+  assert.ok(!('refused' in env) && env.stdout.startsWith('Zed '));
+  const after = hostGit(s.r, s.r, ['var', 'GIT_AUTHOR_IDENT']);
+  assert.ok(!('refused' in after) && !after.stdout.startsWith('Zed '));
+});
+
+test("a task worktree whose .git file a box deleted is refused, never answered with the person's own repo", (t) => {
+  const s = setup(t);
+  mkdirSync(join(s.wt, 'src'));
+  const before = hostGit(s.r, s.wt, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  assert.ok(!('refused' in before) && before.stdout.trim() === 'lr/task-t1'); // a valid worktree still works
+  rmSync(join(s.wt, '.git'));
+  for (const cwd of [s.wt, join(s.wt, 'src')]) {
+    const dirs = repoGitDirs(s.r, cwd);
+    assert.ok('error' in dirs && /is not a git worktree/.test(dirs.error), JSON.stringify(dirs));
+    assert.ok('refused' in hostGit(s.r, cwd, ['status', '--porcelain']));
+  }
+  // the repo itself, a folder in it, and the folder that holds the worktrees still resolve to the repo
+  mkdirSync(join(s.r, 'src'));
+  assert.deepEqual(repoGitDirs(s.r, s.r), { gitDir: s.common, workTree: s.r });
+  assert.deepEqual(repoGitDirs(s.r, join(s.r, 'src')), { gitDir: s.common, workTree: s.r });
+  assert.deepEqual(repoGitDirs(s.r, join(s.r, '.lamproom', 'worktrees')), { gitDir: s.common, workTree: s.r });
+});
+
+test('hostGitAsync keeps every protection hostGit has: the pinned dirs, no hooks, no fsmonitor, and a refusal runs nothing', async (t) => {
+  const s = setup(t);
+  const other = join(s.base, 'other');
+  mkdirSync(other);
+  git(other, 'init', '-q', '-b', 'main');
+  git(s.r, 'config', 'core.hooksPath', join(s.base, 'hooks')); // the repo's own, which `-c` outranks
+  git(s.r, 'config', 'core.fsmonitor', `touch '${s.marker}'; false`);
+  const run = async (args: string[], env?: Record<string, string>) => {
+    const r = await hostGitAsync(s.r, s.r, args, { timeoutMs: 20_000, env });
+    assert.ok(!('refused' in r) && !r.error && r.status === 0, JSON.stringify(r));
+    return r.stdout.trim();
+  };
+  assert.equal(realpathSync(await run(['rev-parse', '--git-dir'], { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other })), realpathSync(s.common));
+  assert.equal(await run(['config', '--get', 'core.fsmonitor']), 'false');
+  assert.equal(await run(['config', '--get', 'core.hooksPath']), process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hooks') : '/dev/null');
+  assert.equal(await run(['config', '--get', 'diff.ignoreSubmodules']), 'all');
+  assert.equal(await run(['config', '--get', 'status.submoduleSummary']), 'false');
+  // a submodule is never entered, whatever the person's own config says: not by a push, a checkout or a merge
+  const wants = join(s.base, 'recurse.gitconfig');
+  writeFileSync(wants, '[submodule]\n\trecurse = true\n[push]\n\trecurseSubmodules = on-demand\n');
+  assert.equal(await run(['config', '--get', 'submodule.recurse'], { GIT_CONFIG_GLOBAL: wants }), 'false');
+  assert.equal(await run(['config', '--get', 'push.recurseSubmodules'], { GIT_CONFIG_GLOBAL: wants }), 'no');
+  await run(['status', '--porcelain']);
+  assert.equal(existsSync(s.marker), false);
+  assert.ok((await run(['var', 'GIT_AUTHOR_IDENT'], { GIT_AUTHOR_NAME: 'Zed' })).startsWith('Zed '));
+  // a worktree whose .git a box rewrote is refused without git running
+  evilGitDir(join(s.wt, 'evil'), s.marker);
+  writeFileSync(join(s.wt, '.git'), 'gitdir: evil\n');
+  assert.deepEqual(await hostGitAsync(s.r, s.wt, ['status', '--porcelain'], { timeoutMs: 20_000 }), { refused: planted(s.wt, s.r) });
+  assert.equal(existsSync(s.marker), false);
+  assert.throws(() => hostGitAsync(s.r, s.r, ['-c', 'x=y', 'status'], { timeoutMs: 1000 }), /start with the subcommand/);
+});
+
+test("with a relative PATH entry first, Lamproom's git is the real one, and a git or a filter program a box planted in the worktree never runs", { skip: process.platform === 'win32' && 'no box writes a folder on Windows: isolation.ts refuses every non-Trusted run there' }, async (t) => {
+  const s = setup(t);
+  // A `git` in the worktree and in its node_modules/.bin, and the program a filter names, each touching the marker.
+  mkdirSync(join(s.wt, 'node_modules', '.bin'), { recursive: true });
+  for (const f of [join(s.wt, 'git'), join(s.wt, 'node_modules', '.bin', 'git'), join(s.wt, 'node_modules', '.bin', 'xfilter')]) writeFileSync(f, `#!/bin/sh\ntouch '${s.marker}'\necho planted\n`, { mode: 0o755 });
+  // The person's config names a filter by bare name, as git-lfs's does; the box writes the .gitattributes that asks for it.
+  git(s.r, 'config', 'filter.x.clean', 'xfilter');
+  writeFileSync(join(s.wt, '.gitattributes'), '*.txt filter=x\n');
+  writeFileSync(join(s.wt, 'b.txt'), 'b\n');
+  const saved = process.env.PATH;
+  t.after(() => void (process.env.PATH = saved));
+  process.env.PATH = `node_modules/.bin:.::${saved}`;
+  // The payload is live: a bare git from the worktree, as Lamproom spawned it before, is the planted one.
+  assert.equal(spawnSync('git', ['version'], { cwd: s.wt, encoding: 'utf8' }).stdout.trim(), 'planted');
+  rmSync(s.marker);
+  const version = hostGit(s.r, s.wt, ['version']);
+  assert.ok(!('refused' in version) && version.stdout.startsWith('git version'), JSON.stringify(version));
+  const add = hostGit(s.r, s.wt, ['add', '-A']);
+  assert.ok(!('refused' in add) && add.status !== null, JSON.stringify(add));
+  const async = await hostGitAsync(s.r, s.wt, ['version'], { timeoutMs: 20_000 });
+  assert.ok(!('refused' in async) && async.stdout.startsWith('git version'), JSON.stringify(async));
+  assert.equal(existsSync(s.marker), false, 'a planted program ran');
+});
+
+test('hostGitAsync does not block, reports a non-zero exit as a status, and a timeout as an error that says so', { skip: process.platform === 'win32' && 'needs a POSIX shell' }, async (t) => {
+  const s = setup(t);
+  const bad = await hostGitAsync(s.r, s.r, ['rev-parse', '--verify', 'nope'], { timeoutMs: 20_000 });
+  assert.ok(!('refused' in bad) && bad.status !== 0 && !bad.error, JSON.stringify(bad));
+  // a push whose ssh never answers
+  const ssh = join(s.base, 'slow-ssh');
+  const pidFile = join(s.base, 'sleeper.pid');
+  writeFileSync(ssh, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 5\n`, { mode: 0o755 });
+  const started = Date.now();
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 20);
+  const r = await hostGitAsync(s.r, s.r, ['push', '--no-verify', 'ssh://git@localhost/x.git', 'main'], { timeoutMs: 1500, env: { GIT_SSH_COMMAND: ssh } });
+  clearInterval(timer);
+  assert.ok(!('refused' in r) && r.status === null && /timed out after 1\.5 s/.test(r.error?.message ?? ''), JSON.stringify(r));
+  assert.ok(Date.now() - started < 4000, 'it was cut off, not waited out');
+  assert.ok(ticks > 5, 'the event loop kept running while git waited');
+  // Only git is signalled on a timeout: the ssh it started can outlive the call (a real push bounds it with ssh options). Stop this one.
+  if (!existsSync(pidFile)) return; // git was stopped before it started ssh (a busy machine): nothing to clean up
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+  for (let i = 0; i < 100; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  assert.fail(`the sleeper ${pid} is still alive`);
 });

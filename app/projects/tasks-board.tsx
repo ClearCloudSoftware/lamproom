@@ -9,14 +9,15 @@
  *
  * Trust boundary carries forward: a card renders title, labels, body, etc.
  * from source data. We show it as content inside <b>, <p>, <span> — never
- * execute it as HTML, never pass it to a prompt, never auto-fetch any URL
- * the title mentions.
+ * execute it as HTML, never auto-fetch any URL the title mentions. The one
+ * place its text goes into a prompt is Start: `taskText` becomes New run's
+ * task, which the person sees and can edit before the run starts.
  */
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
-import { Bug, ExternalLink, Layers, Lock, SquareCheck, Users } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Bug, CircleAlert, ExternalLink, GitMerge, GitPullRequest, Layers, Lock, Play, SquareCheck, Users } from 'lucide-react';
 import { Loader } from '@/components/loader';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
@@ -24,8 +25,9 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { STATUSES, TASK_TYPES, type StatusDef, type TaskType } from '../../packages/core/src/board.ts';
 import { Topbar } from './topbar.tsx';
 import { projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, taskId, type BoardIndex, type Filters } from './board-model.ts';
+import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, prUrl, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters } from './board-model.ts';
 import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
+import { NewRun } from '../runs/new-run.tsx';
 import { ProjectNotices } from './notices.tsx';
 import { shownKey, sourceBadge, statusName, TaskSheet } from './task-sheet.tsx';
 
@@ -38,6 +40,8 @@ export function TasksBoard() {
   const p = projects.data?.find((x) => x.slug === slug);
   const tasks = useQuery({ ...projectTasksQuery(p?.id ?? ''), enabled: p !== undefined });
   const [open, setOpen] = useState<TaskRow | undefined>(undefined);
+  const [starting, setStarting] = useState<TaskRow | undefined>(undefined);
+  const queryClient = useQueryClient();
   // Per visit, not saved.
   const [filters, setFilters] = useState<Filters>({ type: 'all', epic: '' });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -132,20 +136,50 @@ export function TasksBoard() {
             {tasks.data && tasks.data.tasks.length > 0 && (
               <div className="flex min-h-[60dvh] overflow-x-auto border-y border-border">
                 {STATUSES.filter((s) => agents || s.owner !== 'agent').map((s) => (
-                  <BoardColumn key={s.id} status={s} ix={ix} filters={filters} expanded={expanded} onFold={fold} onOpen={setOpen} />
+                  <BoardColumn key={s.id} status={s} repoPath={p.repoPath} ix={ix} filters={filters} expanded={expanded} onFold={fold} onOpen={setOpen} />
                 ))}
               </div>
             )}
           </>
         )}
       </main>
-      {p && <TaskSheet projectId={p.id} row={openRow} ix={ix} onClose={() => setOpen(undefined)} />}
+      {p && (
+        <TaskSheet
+          projectId={p.id}
+          repoPath={p.repoPath}
+          row={openRow}
+          ix={ix}
+          onStart={(t) => {
+            setOpen(undefined);
+            setStarting(t);
+          }}
+          onClose={() => setOpen(undefined)}
+        />
+      )}
+      {p && starting && (
+        // New run's styles live under `.fd`; this wrapper takes no room, and the sheet itself opens in the top layer.
+        <div className="fd" style={{ height: 0 }}>
+          <NewRun
+            flow={p.defaultFlow ?? undefined}
+            folder={p.repoPath}
+            workspace={starting.workspace ?? workspaceIdOf(starting)}
+            task={taskText(starting)}
+            link={{ project: p.id, source: starting.sourceId, key: starting.importKey }}
+            onStarted={() => {
+              void queryClient.invalidateQueries({ queryKey: ['project-tasks', p.id] });
+              void queryClient.invalidateQueries({ queryKey: ['projects'] });
+            }}
+            onClose={() => setStarting(undefined)}
+          />
+        </div>
+      )}
     </div>
   );
 }
 
 function BoardColumn({
   status,
+  repoPath,
   ix,
   filters,
   expanded,
@@ -153,6 +187,7 @@ function BoardColumn({
   onOpen,
 }: {
   status: StatusDef;
+  repoPath: string;
   ix: BoardIndex;
   filters: Filters;
   expanded: ReadonlySet<string>;
@@ -161,7 +196,7 @@ function BoardColumn({
 }) {
   const g = groupColumn(status.id, ix, filters, expanded);
   const agent = status.owner === 'agent';
-  const card = (t: TaskRow) => <TaskCard key={taskId(t)} row={t} ix={ix} onOpen={onOpen} />;
+  const card = (t: TaskRow) => <TaskCard key={taskId(t)} row={t} repoPath={repoPath} ix={ix} onOpen={onOpen} />;
   const group = { column: status.id, ix, onFold, onOpen };
   const empty = g.epics.length + g.stories.length + g.loose.length === 0;
   return (
@@ -206,7 +241,7 @@ function BoardColumn({
   );
 }
 
-function TaskCard({ row, ix, onOpen }: { row: TaskRow; ix: BoardIndex; onOpen: (t: TaskRow) => void }) {
+function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void }) {
   const status = statusName(row);
   const labels = row.labels.slice(0, 3);
   const extraLabels = row.labels.length - labels.length;
@@ -218,58 +253,71 @@ function TaskCard({ row, ix, onOpen }: { row: TaskRow; ix: BoardIndex; onOpen: (
       : row.type === 'story'
         ? 'border-l-[3px] border-l-[var(--ink-3)] bg-[var(--surface-2)]'
         : 'bg-[var(--surface)]';
+  const run = runLine(row, repoPath);
+  const pr = prUrl(row);
+  // The run line is a link, and a link cannot sit inside the card's button: the box is a div, the button fills it, the line sits below.
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(row)}
-      className={`grid w-full gap-[5px] border border-border px-2.5 pt-2 pb-[9px] text-left hover:border-[var(--line-2)] ${look}`}
-    >
-      <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-        {row.type === 'story' || row.type === 'epic' ? (
-          <TypeTag type={row.type} />
-        ) : (
-          <span title={row.type}>
-            {row.type === 'bug' ? <Bug aria-label="bug" className="size-3.5" /> : <SquareCheck aria-label="task" className="size-3.5" />}
-          </span>
-        )}
-        <span className="truncate font-mono">{shownKey(row)}</span>
-        <span className="flex-1" />
-        <span className="border border-dashed border-input px-1">{sourceBadge(row.sourceId)}</span>
-      </span>
-      <span className="font-sans text-[13px] leading-[1.3] font-medium [overflow-wrap:anywhere]">{row.title}</span>
-      {kids.length > 0 && (
-        <>
-          <KidBar kids={kids} ix={ix} />
-          <span className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
-            <Layers aria-hidden className="size-3" />
-            {done} of {kids.length} {kidsWord(kids)} done
-          </span>
-        </>
-      )}
-      {row.type === 'story' && kids.length === 0 && (
-        <span className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
-          <Layers aria-hidden className="size-3" />
-          not split yet
-        </span>
-      )}
-      {(labels.length > 0 || row.assignees.length > 0 || status !== undefined) && (
-        <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-          {status !== undefined && <span className="border border-border px-1.5">{status}</span>}
-          {labels.map((l) => (
-            <span key={l} className="border border-border px-1.5">
-              {l}
-            </span>
-          ))}
-          {extraLabels > 0 && <span className="text-muted-foreground">+{extraLabels}</span>}
-          {row.assignees.length > 0 && (
-            <span className="ml-auto inline-flex items-center gap-1">
-              <Users aria-hidden className="size-3" />
-              {row.assignees.length}
+    <div className={`border border-border hover:border-[var(--line-2)] ${look}`}>
+      <button type="button" onClick={() => onOpen(row)} className="grid w-full gap-[5px] px-2.5 pt-2 pb-[9px] text-left">
+        <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          {row.type === 'story' || row.type === 'epic' ? (
+            <TypeTag type={row.type} />
+          ) : (
+            <span title={row.type}>
+              {row.type === 'bug' ? <Bug aria-label="bug" className="size-3.5" /> : <SquareCheck aria-label="task" className="size-3.5" />}
             </span>
           )}
+          <span className="truncate font-mono">{shownKey(row)}</span>
+          <span className="flex-1" />
+          <span className="border border-dashed border-input px-1">{sourceBadge(row.sourceId)}</span>
         </span>
+        <span className="font-sans text-[13px] leading-[1.3] font-medium [overflow-wrap:anywhere]">{row.title}</span>
+        {kids.length > 0 && (
+          <>
+            <KidBar kids={kids} ix={ix} />
+            <span className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
+              <Layers aria-hidden className="size-3" />
+              {done} of {kids.length} {kidsWord(kids)} done
+            </span>
+          </>
+        )}
+        {row.type === 'story' && kids.length === 0 && (
+          <span className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
+            <Layers aria-hidden className="size-3" />
+            not split yet
+          </span>
+        )}
+        {(labels.length > 0 || row.assignees.length > 0 || status !== undefined) && (
+          <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+            {status !== undefined && <span className="border border-border px-1.5">{status}</span>}
+            {labels.map((l) => (
+              <span key={l} className="border border-border px-1.5">
+                {l}
+              </span>
+            ))}
+            {extraLabels > 0 && <span className="text-muted-foreground">+{extraLabels}</span>}
+            {row.assignees.length > 0 && (
+              <span className="ml-auto inline-flex items-center gap-1">
+                <Users aria-hidden className="size-3" />
+                {row.assignees.length}
+              </span>
+            )}
+          </span>
+        )}
+      </button>
+      {run && (
+        <Link href={run.href} className="flex items-center gap-1.5 px-2.5 pb-2 text-[11px] text-[var(--ink-2)] underline-offset-4 hover:underline">
+          {row.runStatus === 'done' ? <GitMerge aria-hidden className="size-3" /> : row.runStatus === 'failed' || row.runStatus === 'dismissed' ? <CircleAlert aria-hidden className="size-3" /> : <Play aria-hidden className="size-3" />}
+          {run.text}
+        </Link>
       )}
-    </button>
+      {pr && (
+        <a href={pr} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-2.5 pb-2 text-[11px] text-[var(--ink-2)] underline-offset-4 hover:underline">
+          <GitPullRequest aria-hidden className="size-3" />
+          pull request
+        </a>
+      )}
+    </div>
   );
 }
 

@@ -14,6 +14,7 @@ import type { Memory } from '../../packages/cli/src/memory.ts';
 import type { TaskChoice } from '../../packages/cli/src/task-source-rules.ts';
 import type { ProviderModel } from '../../packages/core/src/ports/agent-provider.ts';
 import { ApiError, call } from '../flows/api.ts';
+import { clonePollMs } from './settings-model.ts';
 
 /**
  * Mirrors `JiraStatus` and `ImportRow` from `packages/cli/src/{jira,schema}.ts`.
@@ -51,6 +52,12 @@ export interface TaskRow {
   hint: { upstream?: string; titleSlug: string };
   importedAt: string;
   updatedAt: string;
+  /** The task workspace, run folder and pull request the card is linked to; null until a run starts or a PR opens. */
+  workspace: string | null;
+  run: string | null;
+  pr: string | null;
+  /** How the run is doing; left off a closed card and a card with no run, or whose run folder is gone. Mirrors `RunStatus` in `flow-logs.ts`. */
+  runStatus?: 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed' | 'dismissed';
 }
 
 const PAGE = 500;
@@ -99,6 +106,8 @@ export interface ImportRow {
   error: string | null;
   /** How the import read its source, e.g. the markdown parser standing in for the importer agent. */
   note: string | null;
+  /** The process running the import (the app or a terminal command); null on rows from before it was kept. */
+  pid: number | null;
 }
 
 export type { AppSettings, CloneJob, GhRepo, GhStatus, Project, ProjectView, Saved };
@@ -147,15 +156,15 @@ export const switchAccount = (login: string) => call<{ ok: true }>('/api/github/
 /** Where a clone of `name` into `parent` would land, numbered past a folder that holds something. */
 export const targetQuery = (parent: string, name: string) =>
   queryOptions({ queryKey: ['clone-target', parent, name], queryFn: () => call<{ folder: string }>(`/api/projects/clone?parent=${encodeURIComponent(parent)}&name=${encodeURIComponent(name)}`) });
-export const startClone = (input: CloneInput) => call<CloneJob>('/api/projects/clone', { method: 'POST', body: JSON.stringify(input) });
+export const startClone = (input: CloneInput & { analyse: boolean }) => call<CloneJob>('/api/projects/clone', { method: 'POST', body: JSON.stringify(input) });
 /** The server no longer knows the clone: it restarted. Any other error is passing, and polling goes on. */
 export const cloneLost = (e: Error | null) => e instanceof ApiError && e.status === 404;
-/** A clone as it goes, polled until it is done or failed, or the server has forgotten it. */
+/** A clone as it goes, polled until it has failed, the server has forgotten it, or it is done and its follow-up has said its first line. */
 export const cloneJobQuery = (id: string) =>
   queryOptions({
     queryKey: ['clone', id],
     queryFn: () => call<CloneJob>(`/api/projects/clone/${id}`),
-    refetchInterval: (q) => ((q.state.data && ['done', 'failed'].includes(q.state.data.phase)) || cloneLost(q.state.error) ? false : 500),
+    refetchInterval: (q) => clonePollMs(q.state.data, cloneLost(q.state.error)),
     retry: false,
   });
 
@@ -208,9 +217,12 @@ export const previewBacklog = (body: { content: string } | { repo: string; branc
 /** The Markdown files git tracks in a project's repo, `BACKLOG.md` first. */
 export const projectMarkdownFilesQuery = (projectId: string) =>
   queryOptions({ queryKey: ['project-files', projectId], queryFn: () => call<{ files: { path: string; sizeKb: number }[] }>(`/api/projects/${projectId}/markdown-files`), staleTime: 60_000 });
-/** Saves the project's task source and starts the import it calls for; `importId` to poll with `importQuery`, `lines` say what happened. */
+/**
+ * Saves the project's task source and starts the import it calls for; `importId` to poll with `importQuery`, `lines` say
+ * what happened. `reused`: an import of the project was already running, so `importId` is that one's and none started.
+ */
 export const saveTaskSource = (projectId: string, tasks: TaskChoice) =>
-  call<{ importId?: string; lines: string[] }>(`/api/projects/${projectId}/task-source`, { method: 'PUT', body: JSON.stringify({ tasks }) });
+  call<{ importId?: string; reused?: boolean; lines: string[] }>(`/api/projects/${projectId}/task-source`, { method: 'PUT', body: JSON.stringify({ tasks }) });
 
 /** One import row, polled every 1.5s while running; the poll stops once state leaves 'running'. */
 export const importQuery = (importId: string) =>

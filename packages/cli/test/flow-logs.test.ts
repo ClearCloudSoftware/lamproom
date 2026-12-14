@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, listArtifacts, readArtifact, listRuns, planOf, pauseRun, readBrief, readLogs, readRun, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, keepArtifacts, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, runStatus, stopRun, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -15,8 +16,8 @@ test('runs are listed newest first, and each step log is read line by line, a ha
   }
   mkdirSync(join(runs, 'not-a-run'));
   assert.deepEqual(listRuns(runs), [
-    { name: '2026-10-27T11-00-00-delivery', flow: 'delivery', status: 'paused', folder: '/repo', spentUsd: 0, inbox: 0 }, // no state, no host: it never got going
-    { name: '2026-10-27T10-00-00-delivery', flow: 'delivery', status: 'done', folder: '/repo', spentUsd: 0.75, inbox: 0 }, // a run with no reported cost adds nothing
+    { name: '2026-10-27T11-00-00-delivery', flow: 'delivery', status: 'paused', folder: '/repo', spentUsd: 0, spentByDay: {}, inbox: 0 }, // no state, no host: it never got going
+    { name: '2026-10-27T10-00-00-delivery', flow: 'delivery', status: 'done', folder: '/repo', spentUsd: 0.75, spentByDay: { '2026-10-27': 0.75 }, inbox: 0 }, // a run with no reported cost adds nothing
   ]);
 
   const dir = join(runs, '2026-10-27T10-00-00-delivery');
@@ -41,7 +42,7 @@ test('a run as the page shows it: steps with their state, spend and waste, artif
   const config = {
     name: 'delivery', folder: '/w', budgetUsd: 5, warnings: [],
     flow: { steps: [{ id: 'plan', requires: [], produces: ['plan'], approval: false, maxAttempts: 3 }, { id: 'tests', requires: ['plan'], produces: [], approval: true, maxAttempts: 3 }], edges: [] },
-    steps: { plan: { kind: 'ai', verdict: false, run: { adapter: 'claude-code', spec: { model: 'opus', effort: 'high' } }, resolved: { class: 'deep', profile: 'balanced' } }, tests: { kind: 'shell', command: 'pnpm test', timeoutMinutes: 30 } },
+    steps: { plan: { kind: 'ai', verdict: false, run: { adapter: 'claude-code', spec: { model: 'opus', effort: 'high' } }, resolved: { class: 'deep', profile: 'balanced' } }, tests: { kind: 'shell', command: 'pnpm test', timeoutMinutes: 30, app: true } },
   };
   writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: arts }));
   writeFileSync(join(dir, 'state.json'), JSON.stringify({
@@ -59,6 +60,8 @@ test('a run as the page shows it: steps with their state, spend and waste, artif
   assert.equal(r.page, true);
   assert.deepEqual(r.steps.map((s) => [s.name, s.kind, s.model ?? s.command, s.state, s.attempts]), [['plan', 'ai', 'opus', 'done', 2], ['tests', 'shell', 'pnpm test', 'awaiting_approval', 1]]);
   assert.equal(r.steps[1].gate?.reason, 'approval needed');
+  // an app step is a shell step once loaded; the pin says which it was, so the run page can say `app`
+  assert.deepEqual(r.steps.map((s) => s.app), [undefined, true]);
   // what the run pinned as it started, whatever the profile table says now
   assert.deepEqual([r.steps[0].class, r.steps[0].profile, r.steps[0].effort], ['deep', 'balanced', 'high']);
   assert.equal(r.spentUsd.toFixed(2), '0.40');
@@ -290,6 +293,153 @@ test("a project's artifacts: newest run first, in step order within a run, with 
   assert.deepEqual(readRun(runs, '2026-12-01T10-00-00-delivery')!.artifacts.map((a) => a.type), ['plan', 'check_output', 'aa_notes']);
 });
 
+test("a run whose artifacts folder was cleaned up reads the copy in its run folder; with neither folder it is counted as gone", () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-arts-kept-'));
+  const runs = join(root, 'runs');
+  const repo = join(root, 'repo');
+  const flow = { steps: [{ id: 'plan', requires: [], produces: ['plan'], approval: false, maxAttempts: 1 }], edges: [] };
+  const steps = { plan: { kind: 'ai', verdict: false, run: { adapter: 'claude-code', spec: { model: 'opus' } } } };
+  const run = (name: string) => {
+    mkdirSync(join(runs, name), { recursive: true });
+    writeFileSync(join(runs, name, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: repo, budgetUsd: 0, warnings: [], flow, steps }, artifactsDir: join(repo, '.lamproom', name) }));
+    writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
+    return join(runs, name);
+  };
+  const kept = run('2026-12-01T10-00-00-delivery');
+  mkdirSync(join(kept, 'artifacts'));
+  writeFileSync(join(kept, 'artifacts', 'plan.md'), '# Kept plan');
+  run('2026-12-02T10-00-00-delivery'); // neither folder
+  assert.equal(readRun(runs, '2026-12-01T10-00-00-delivery')!.artifacts[0].type, 'plan');
+  assert.equal(readArtifact(runs, '2026-12-01T10-00-00-delivery', 'plan')!.text, '# Kept plan');
+  const { artifacts, gone } = listArtifacts(runs, () => true);
+  assert.deepEqual(artifacts.map((a) => [a.run.slice(0, 10), a.type]), [['2026-12-01', 'plan']]);
+  assert.equal(gone, 1);
+
+  // A live folder with nothing in it (a cleaned worktree's) does not hide the copy.
+  mkdirSync(join(repo, '.lamproom', '2026-12-01T10-00-00-delivery'), { recursive: true });
+  assert.equal(readRun(runs, '2026-12-01T10-00-00-delivery')!.artifacts[0].type, 'plan');
+  assert.equal(readArtifact(runs, '2026-12-01T10-00-00-delivery', 'plan')!.text, '# Kept plan');
+
+  // The live folder, while it holds files, is read first.
+  writeFileSync(join(repo, '.lamproom', '2026-12-01T10-00-00-delivery', 'plan.md'), '# Live plan');
+  assert.equal(readArtifact(runs, '2026-12-01T10-00-00-delivery', 'plan')!.text, '# Live plan');
+});
+
+test('keepArtifacts copies the top-level markdown files, overwriting, and never a link or a folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  const secret = join(root, 'secret');
+  mkdirSync(live);
+  mkdirSync(runDir);
+  mkdirSync(secret);
+  writeFileSync(join(secret, 'key.md'), 'private');
+  writeFileSync(join(root, 'outside.md'), 'private');
+  writeFileSync(join(live, 'plan.md'), '# Plan');
+  writeFileSync(join(live, 'notes.txt'), 'not markdown');
+  symlinkSync(join(root, 'outside.md'), join(live, 'linked.md'));
+  symlinkSync(secret, join(live, 'dir.md'));
+  mkdirSync(join(live, 'sub'));
+  writeFileSync(join(live, 'sub', 'deep.md'), 'nested');
+  keepArtifacts(live, runDir);
+  assert.deepEqual(readdirSync(join(runDir, 'artifacts')), ['plan.md']);
+  writeFileSync(join(live, 'plan.md'), '# Plan 2');
+  keepArtifacts(live, runDir);
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'plan.md'), 'utf8'), '# Plan 2');
+  rmSync(live, { recursive: true });
+  keepArtifacts(live, runDir); // nothing to copy is not an error, and the copy stays
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'plan.md'), 'utf8'), '# Plan 2');
+});
+
+test("keepArtifacts keeps each file's modified time, and drops a kept file the agent deleted since", () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-time-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  mkdirSync(live);
+  mkdirSync(runDir);
+  writeFileSync(join(live, 'plan.md'), '# Plan');
+  writeFileSync(join(live, 'old.md'), '# Old');
+  const then = new Date('2026-01-02T03:04:05Z');
+  utimesSync(join(live, 'plan.md'), then, then);
+  keepArtifacts(live, runDir);
+  assert.equal(lstatSync(join(runDir, 'artifacts', 'plan.md')).mtimeMs, then.getTime());
+  rmSync(join(live, 'old.md'));
+  writeFileSync(join(runDir, 'artifacts', 'notes.txt'), 'not an artifact: left alone');
+  keepArtifacts(live, runDir);
+  assert.deepEqual(readdirSync(join(runDir, 'artifacts')).sort(), ['notes.txt', 'plan.md']);
+});
+
+test('a time that cannot be set never stops the copies, or the cleanup of a deleted file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-stamp-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  mkdirSync(live);
+  mkdirSync(join(runDir, 'artifacts'), { recursive: true });
+  writeFileSync(join(live, 'a.md'), '# A');
+  writeFileSync(join(live, 'b.md'), '# B');
+  writeFileSync(join(runDir, 'artifacts', 'gone.md'), '# deleted by the agent');
+  keepArtifacts(live, runDir, () => {
+    throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  });
+  assert.deepEqual(readdirSync(join(runDir, 'artifacts')).sort(), ['a.md', 'b.md']);
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'b.md'), 'utf8'), '# B');
+});
+
+test('keepArtifacts never writes through a link in the run folder: a linked artifacts folder is refused, and a link in it is replaced, its target untouched', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-link-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  const elsewhere = join(root, 'elsewhere');
+  mkdirSync(live);
+  mkdirSync(runDir);
+  mkdirSync(elsewhere);
+  writeFileSync(join(live, 'plan.md'), '# Plan');
+  symlinkSync(elsewhere, join(runDir, 'artifacts'));
+  assert.throws(() => keepArtifacts(live, runDir), { message: `${join(runDir, 'artifacts')} is a link; remove it: Lamproom keeps its lock, artifacts and maps there` });
+  assert.deepEqual(readdirSync(elsewhere), []);
+  unlinkSync(join(runDir, 'artifacts'));
+  mkdirSync(join(runDir, 'artifacts'));
+  writeFileSync(join(root, 'outside.md'), 'private');
+  symlinkSync(join(root, 'outside.md'), join(runDir, 'artifacts', 'plan.md'));
+  keepArtifacts(live, runDir);
+  assert.equal(readFileSync(join(root, 'outside.md'), 'utf8'), 'private');
+  assert.ok(lstatSync(join(runDir, 'artifacts', 'plan.md')).isFile());
+  assert.equal(readFileSync(join(runDir, 'artifacts', 'plan.md'), 'utf8'), '# Plan');
+});
+
+test('keepArtifacts never follows a link an agent swaps in for an artifact after it is listed', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-keep-swap-'));
+  const live = join(root, 'live');
+  const runDir = join(root, 'run');
+  mkdirSync(live);
+  mkdirSync(runDir);
+  writeFileSync(join(root, 'secret.md'), 'private');
+  const plan = join(live, 'plan.md');
+  writeFileSync(plan, '# Plan');
+  // keepArtifacts lists the folder with lstatSync, then copies: the swap lands in between.
+  const fs = createRequire(import.meta.url)('node:fs') as { lstatSync: typeof lstatSync };
+  const real = fs.lstatSync;
+  t.after(() => {
+    fs.lstatSync = real;
+    syncBuiltinESMExports();
+  });
+  let swapped = false;
+  fs.lstatSync = ((p: string, o?: { throwIfNoEntry?: boolean }) => {
+    const at = real(p, o);
+    if (p === plan && !swapped) {
+      swapped = true; // rmSync looks too
+      rmSync(plan);
+      symlinkSync(join(root, 'secret.md'), plan);
+    }
+    return at;
+  }) as typeof lstatSync;
+  syncBuiltinESMExports();
+  keepArtifacts(live, runDir);
+  assert.ok(swapped && lstatSync(plan).isSymbolicLink(), 'the swap happened');
+  const copy = join(runDir, 'artifacts', 'plan.md');
+  assert.ok(!existsSync(copy), `copied through the link: ${existsSync(copy) && readFileSync(copy, 'utf8')}`);
+});
+
 test("a run whose flow.json is a bare pin is skipped, not counted as gone, and doesn't break the project's artifacts", () => {
   const root = mkdtempSync(join(tmpdir(), 'lr-arts-bare-'));
   const runs = join(root, 'runs');
@@ -355,6 +505,18 @@ test('a paused run dismissed from the inbox counts no cards, until its state cha
   assert.deepEqual([isDismissed(dir), listRuns(runs)[0].inbox], [false, 1]);
   assert.equal(dismissRun(runs, '../x'), false);
   assert.equal(dismissRun(runs, 'nope'), false);
+  // A `dismissed` a run folder planted as a link is replaced, never written through: to a file, or to none yet.
+  writeFileSync(join(runs, 'outside'), 'keep');
+  rmSync(join(dir, 'dismissed'));
+  symlinkSync(join(runs, 'outside'), join(dir, 'dismissed'));
+  assert.equal(dismissRun(runs, 'r1'), true);
+  assert.equal(readFileSync(join(runs, 'outside'), 'utf8'), 'keep');
+  assert.ok(lstatSync(join(dir, 'dismissed')).isFile());
+  rmSync(join(dir, 'dismissed'));
+  symlinkSync(join(runs, 'made'), join(dir, 'dismissed'));
+  assert.equal(dismissRun(runs, 'r1'), true);
+  assert.ok(!existsSync(join(runs, 'made')));
+  assert.ok(lstatSync(join(dir, 'dismissed')).isFile());
 });
 
 test('answerAsk: blank answers are refused when required, stored as null when not; numbers need to be finite', () => {
@@ -506,4 +668,107 @@ test('listRuns: a state.json an agent mangled counts nothing and never throws', 
     writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', runs: rs }));
   }
   assert.deepEqual(listRuns(runs).map((r) => [r.name.slice(20), r.spentUsd]), [['c', 0.5], ['b', 0]]);
+});
+
+test('liveRuns keeps running and waiting runs and drops done, failed and paused ones', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const config = { name: 'delivery', folder: '/repo', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  const make = (name: string, pid: number, status: string, asks = 0) => {
+    const dir = join(runs, name);
+    mkdirSync(join(dir, 'asks'), { recursive: true });
+    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
+    writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid, page: true }));
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({ status, steps: {}, runs: [] }));
+    for (let i = 0; i < asks; i++) writeFileSync(join(dir, 'asks', `${i}-0.json`), JSON.stringify({ id: `${i}-0`, heading: '-- plan asks:', at: '', questions: [{ id: 'q', kind: 'text', prompt: 'Why?' }] }));
+  };
+  make('a-running', process.pid, 'running');
+  make('b-waiting', process.pid, 'running', 1);
+  make('c-done', 999999, 'done');
+  make('d-failed', 999999, 'failed');
+  make('e-paused', 999999, 'running');
+  assert.deepEqual(liveRuns(runs).map((r) => [r.name, r.status]).sort(), [['a-running', 'running'], ['b-waiting', 'waiting']]);
+});
+
+test("a live run carries the desktop app's pid its host.json records; one started elsewhere, an old host.json or a forged value carries none", () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const config = { name: 'delivery', folder: '/repo', budgetUsd: 0, warnings: [], flow: { steps: [], edges: [] }, steps: {} };
+  const make = (name: string, host: Record<string, unknown>) => {
+    const dir = join(runs, name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config, artifactsDir: join(runs, 'none') }));
+    writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid, page: true, ...host }));
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  };
+  make('a-app', { appPid: 4242 });
+  make('b-terminal', {});
+  for (const [name, appPid] of [['c-text', '4242'], ['d-negative', -1], ['e-fraction', 1.5], ['f-object', { pid: 1 }]] as const) make(name, { appPid });
+  const pids = Object.fromEntries(liveRuns(runs).map((r) => [r.name, 'appPid' in r ? r.appPid : 'none']));
+  assert.deepEqual(pids, { 'a-app': 4242, 'b-terminal': 'none', 'c-text': 'none', 'd-negative': 'none', 'e-fraction': 'none', 'f-object': 'none' });
+  assert.ok(listRuns(runs).every((r) => !('appPid' in r)), 'only the live list reads it');
+});
+
+test('listRuns splits a run\'s spend by the local day of each record\'s costAt; a bad or missing costAt lands on the start day and never throws', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const name = '2026-10-31T12-00-00-delivery';
+  mkdirSync(join(runs, name));
+  writeFileSync(join(runs, name, 'flow.json'), JSON.stringify({ version: 1, config: { name: 'delivery', folder: '/repo' } }));
+  const at = (m: number, d: number) => new Date(2026, m, d, 12).toISOString(); // noon local: the same local day in any zone
+  writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', runs: [
+    { costUsd: 0.4, costAt: at(9, 31) }, { costUsd: 0.6, costAt: at(10, 2) }, { costUsd: 0.1 }, { costUsd: 0.2, costAt: null }, { costUsd: 0.3, costAt: 5 },
+    { costUsd: 0.05, costAt: 'soon' }, { costUsd: 0.07, costAt: { a: 1 } }, { costUsd: -1, costAt: at(10, 3) }, { costUsd: null, costAt: at(10, 3) },
+  ] }));
+  const [run] = listRuns(runs);
+  assert.deepEqual(Object.keys(run.spentByDay).sort(), ['2026-10-31', '2026-11-02']);
+  assert.equal(run.spentByDay['2026-11-02'], 0.6);
+  assert.equal(run.spentByDay['2026-10-31'].toFixed(2), '1.12');
+  assert.equal(run.spentUsd.toFixed(2), '1.72');
+});
+
+test('listRuns: a cost with no day (no costAt, a folder name with no time) stays out of every day', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  mkdirSync(join(runs, 'scratch'));
+  writeFileSync(join(runs, 'scratch', 'flow.json'), JSON.stringify({ version: 1, config: { name: 'x', folder: '/repo' } }));
+  writeFileSync(join(runs, 'scratch', 'state.json'), JSON.stringify({ status: 'done', runs: [{ costUsd: 1 }, { costUsd: 2, costAt: new Date(2026, 10, 2, 12).toISOString() }] }));
+  const [run] = listRuns(runs);
+  assert.deepEqual(run.spentByDay, { '2026-11-02': 2 });
+  assert.equal(run.spentUsd, 3);
+});
+
+test('runStatus: the run as statusOf reads it, dismissed once dismissed, undefined for a folder that is gone', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
+  const dir = join(runs, 'r1');
+  mkdirSync(dir);
+  assert.equal(runStatus(runs, 'r1'), undefined); // no flow.json: not a run
+  assert.equal(runStatus(runs, 'nope'), undefined);
+  assert.equal(runStatus(runs, '../x'), undefined);
+  writeFileSync(join(dir, 'flow.json'), '{}');
+  assert.equal(runStatus(runs, 'r1'), 'failed'); // died before its first state.json: no host.json at all
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));
+  assert.equal(runStatus(runs, 'r1'), 'failed'); // a host.json whose process is gone
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid }));
+  assert.equal(runStatus(runs, 'r1'), 'starting'); // a live host and no state yet is still starting
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', steps: {}, runs: [] }));
+  assert.equal(runStatus(runs, 'r1'), 'running');
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));
+  assert.equal(runStatus(runs, 'r1'), 'paused');
+  const at = (file: string, ms: number) => utimesSync(join(dir, file), new Date(ms), new Date(ms));
+  const t0 = Date.now();
+  at('state.json', t0 - 60_000);
+  writeFileSync(join(dir, 'dismissed'), '');
+  at('dismissed', t0);
+  assert.equal(runStatus(runs, 'r1'), 'dismissed'); // its status stays paused; dismissing is what ends it for a card
+  // resumed: state.json is written again after the dismiss, so the run counts as live again
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid }));
+  at('state.json', t0 + 60_000);
+  assert.equal(runStatus(runs, 'r1'), 'running');
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
+  at('state.json', t0 + 120_000);
+  assert.equal(runStatus(runs, 'r1'), 'done');
+  at('state.json', t0 - 60_000); // an ended run dismissed afterwards still reads dismissed
+  assert.equal(runStatus(runs, 'r1'), 'dismissed');
+  rmSync(join(dir, 'dismissed'));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'failed', steps: {}, runs: [] }));
+  assert.equal(runStatus(runs, 'r1'), 'failed');
+  rmSync(dir, { recursive: true });
+  assert.equal(runStatus(runs, 'r1'), undefined);
 });

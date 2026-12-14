@@ -38,6 +38,22 @@ Each is already known, from [[Domain Schema]]:
 - the optional `memories` (with FTS5) and `run_memories` tables, added at M9 (PRD §11.2, §14). **Inference:** memory is additive, so these can be created whether or not memory is on;
 - **Inference:** keys added to `settings` need no migration, because `settings` is key/value; under the proposed encoding their defaults live in code ([[Settings Data Model]]).
 
+## Built migrations
+
+Migrations live in `packages/cli/drizzle/`, one `NNNN_<name>.sql` each, listed in `meta/_journal.json`. Change `packages/cli/src/schema.ts`, then run `pnpm db:generate --name <what>`. The app and every command apply new migrations the first time they open `<data>/lamproom.db` (`openDb`); a process that loses a race with another one opening the same file tries once more.
+
+| Migration | What it does |
+|---|---|
+| `0000_acoustic_warhawk` | Creates `imports` and `tasks`, with their indexes. |
+| `0001_import-note` | Adds `imports.note`. |
+| `0002_task-types` | Adds `tasks.type`, `tasks.parent_key` and `tasks.status`, and an index on the parent. |
+| `0003_memories` | Creates `memories`. |
+| `0004_run-queue` | Creates `run_queue`. |
+| `0005_flow-versions` | Creates `flow_versions`. |
+| `0006_plugins` | Creates `plugins`. |
+| `0007_task-sources` | Creates `task_sources` (a project's task source and its sync) and `project_notices` (the delete-the-backlog note). |
+| `0008_import-owner-and-task-runs` | Adds `tasks.workspace`, `tasks.run` and `tasks.pr`, and `imports.pid`, a nullable integer: the process running the import. Nothing is backfilled; an old `running` row has no pid, its owner counts as dead, and the next import of that project or the next app start fails it. See [[Import Job Lifecycle]]. |
+
 ## Gaps
 
 > [!question] Who runs the migrator?

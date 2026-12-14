@@ -32,8 +32,8 @@ module: Intake And Import
 | **Demote** | Todo → Backlog, keeping the worktree. | backlog 2.1 |
 | **Send to backlog** | Task-detail action that returns a task to the backlog from *"anywhere"*. Maybe demote. | task-detail mockup and guide |
 | **Start** | Todo → running. Separate from promote under D1. | backlog 2.1 |
-| **Seed project** | The project Lamproom seeds, on a scratch repo, *"so the app is alive on first run"*. See [[Seed Data]]. | PRD §14, §15; drawio |
-| **Scratch repo** | An *"auto‑`git init`ed"* repo for the seed project. | backlog 1.2 |
+| **Seed project** | The project Lamproom used to seed (removed 2026-12-09), on a scratch repo, *"so the app is alive on first run"*. See [[Seed Data]]. | PRD §14, §15; drawio |
+| **Scratch repo** | An *"auto‑`git init`ed"* repo for the seed project (removed 2026-12-09). | backlog 1.2 |
 
 ## Overloaded words
 

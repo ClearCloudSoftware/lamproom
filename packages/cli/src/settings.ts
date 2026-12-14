@@ -111,6 +111,14 @@ export function modelProblem(id: string, approved: ApprovedModel[], catalogue: C
   return undefined;
 }
 
+/**
+ * The approved model the repo analyst runs on for $0: a local one first (private), then a free OpenRouter one; null when none.
+ * ponytail: takes the first in list order; sort by context window if the picks turn out poor.
+ */
+export function freeAnalystModel(approved: ApprovedModel[]): ApprovedModel | null {
+  return approved.find((m) => m.local) ?? approved.find((m) => m.free && !m.local) ?? null;
+}
+
 /** Free as OpenRouter lists it now, else as it was when approved. */
 export const isFree = (id: string, approved: ApprovedModel[], catalogue: Catalogue | null) =>
   catalogue?.models.find((m) => m.id === id)?.free ?? approved.find((m) => m.id === id)?.free ?? false;
@@ -132,6 +140,11 @@ export type InternalStep = 'repo-analyst' | 'backlog-importer';
 export interface InternalStepConfig { adapter: Harness; class: ModelClass; budgetUsd: number }
 /** A project's own values; a key present is overridden. In an override, `budget.capUsd` is a number above 0. */
 export type Overrides = Partial<Settings>;
+/**
+ * What a new project sets over its type on this OS. Windows has no sandbox yet (`isolation.ts` refuses every sandboxed run there),
+ * so a new project is Trusted there. Revisit when path translation or another sandbox lands (Deferred Work, Sandboxes on Windows).
+ */
+export const platformOverrides = (os: string): Overrides => (os === 'win32' ? { trust: 'trusted' } : {});
 
 export type ProjectTypeId = 'software' | 'research' | 'writing' | 'data';
 /** `flows`: the library flows a project of the type runs; `defaults`: what the type sets over the app's settings. */
@@ -152,11 +165,31 @@ export const PROJECT_TYPES: Record<ProjectTypeId, ProjectType> = {
 
 /** Each trust tier as the pages and the clone log name it. */
 export const TRUST: Record<Trust, { label: string; tier: string; text: string }> = {
-  trusted: { label: 'Trusted', tier: 'on this machine', text: 'No sandbox. Agents ask before each file edit and shell command; “Allow from now on” keeps the answer for this project.' },
+  trusted: { label: 'Trusted', tier: 'on this machine', text: 'No sandbox: agents run as you. They ask before each file edit and shell command; “Allow from now on” keeps the answer for this project. A command you allow can do anything you can, including answering Lamproom’s questions.' },
   normal: { label: 'Normal', tier: 'container', text: 'A throwaway container per step. Only the repo’s folder is writable. Agents reach their model APIs through Lamproom’s proxy, which holds the keys, and only the hosts the project allows.' },
   untrusted: { label: 'Untrusted', tier: 'gVisor', text: 'A container under gVisor, a stronger wall for code nobody has reviewed. Needs a Linux host with gVisor; anywhere else, runs are refused.' },
 };
 export const trustText = (t: Trust) => `${TRUST[t].label}: ${TRUST[t].tier}`;
+
+// The words the pages and `lr-project set` say about a project's settings; one copy, so they cannot drift.
+export const ON_LIMIT = { pause: 'pause new runs', ask: 'ask me first' } as const;
+export const REBUILD = { push: 'when the base branch moves', daily: 'once a day', manual: 'only when I ask' } as const;
+export const KNOWLEDGE = {
+  serena: { name: 'Serena', what: 'a symbol index: agents find definitions and references by symbol, read-only', cost: 'local, no AI calls, free', via: 'an MCP server every agent step can call' },
+  graphify: { name: 'graphify', what: 'a graph of the modules, calls and imports, parsed from the code, with a report of its main parts', cost: 'local, no AI calls, free', via: 'graphify-out/, readable by every step' },
+} as const;
+export const knowledgeText = (kn: Knowledge) => {
+  const on = (['serena', 'graphify'] as const).filter((id) => kn[id]).map((id) => KNOWLEDGE[id].name);
+  return on.length ? `${on.join(' and ')}, rebuilt ${REBUILD[kn.rebuild]}` : 'none';
+};
+export const budgetText = (b: Budget) => (b.capUsd ? `$${b.capUsd} a month · alert at ${b.alertAt}% · then ${ON_LIMIT[b.onLimit]}` : 'no cap: only each flow’s own budget');
+/** What follows from a trust tier, or from knowledge with no maps, on a machine: `os` is the machine's (`AppView.machine.os`); `flows` are the project type's. */
+export const trustedWarning = (flows: string[]) => `With no sandbox, agents in ${flows.join(' and ') || 'flows'} stop before each file edit and shell command until you allow it.`;
+/** `who`: what is refused: the project the page is about, or on the app-wide page the projects that inherit the setting. */
+export const gvisorWarning = (os: string, who = 'this project') => `gVisor runs on Linux only; on this ${os === 'darwin' ? 'Mac' : 'machine'}, every run of ${who} is refused.`;
+export const windowsWarning = (who = 'this project') => `Windows cannot run sandboxes yet, so every run of ${who} is refused; Trusted runs on this machine.`;
+export const WINDOWS_WARNING = windowsWarning();
+export const NO_MAPS_WARNING = 'With no maps, agents find their way by reading files, which costs more tokens on a large repo.';
 
 export const DEFAULT_PROJECTS_FOLDER = '~/Lamproom/projects';
 
@@ -194,10 +227,12 @@ export const INTERNAL_STEPS: Record<InternalStep, { name: string; text: string; 
 
 const claudeCell = (model: string, effort: Effort): Record<Harness, ClassCell | null> => ({ 'claude-code': { model, effort }, opencode: null });
 
+export const APP_PORT = 5267;
+
 export const APP_DEFAULTS: AppSettings = {
   projectsFolder: null,
   maxRuns: 4,
-  address: 'http://localhost:3000',
+  address: `http://127.0.0.1:${APP_PORT}`,
   trust: 'normal',
   budget: { capUsd: null, alertAt: 80, onLimit: 'pause' },
   escalation: { channel: '#lamproom', nudgeMin: 5 },
@@ -227,7 +262,7 @@ const CAP = 'a dollar amount above 0';
 const ALERT = 'alert at 1 to 100 percent';
 const CHANNEL = 'a Slack channel, like #billing-alerts';
 const NUDGE = '1 to 120 minutes';
-export const ADDRESS = 'a web address, like http://localhost:3000';
+export const ADDRESS = `a web address, like http://127.0.0.1:${APP_PORT}`;
 export const ADDRESS_RE = /^https?:\/\/[^\s/]+(\/\S*)?$/;
 export const MAX_RUNS = 'a whole number from 0 to 64; 0 for no limit';
 export const FOLDER = 'a folder path: absolute, or starting with ~/';

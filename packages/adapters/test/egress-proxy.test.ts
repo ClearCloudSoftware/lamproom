@@ -4,7 +4,8 @@ import http from 'node:http';
 import type https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
-import { hostAllowed, isInternalAddress, sniOf, startProxy } from '../src/exec/egress-proxy.ts';
+import { gzipSync } from 'node:zlib';
+import { hostAllowed, isInternalAddress, sniOf, startProxy, tagOf } from '../src/exec/egress-proxy.ts';
 import type { Proxy, ProxyEvent } from '../src/exec/egress-proxy.ts';
 
 const listen = (s: net.Server) => new Promise<number>((r) => s.listen(0, '127.0.0.1', () => r((s.address() as net.AddressInfo).port)));
@@ -103,7 +104,9 @@ type Seen = { method: string; url: string; headers: http.IncomingHttpHeaders; bo
 const seen: Seen[] = [];
 let upstream: http.Server;
 let upstreamPort: number;
-const routePorts = { anthropic: 0, openrouter: 0, unset: 0, checked: 0 };
+const routePorts = { anthropic: 0, openrouter: 0, unset: 0, checked: 0, claude: 0 };
+/** The answers /hold has begun and not ended; a test ends them. */
+const held: http.ServerResponse[] = [];
 let inboundPort: number;
 let startForward: net.Server;
 let startForwardPort: number;
@@ -119,7 +122,22 @@ before(async () => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     seen.push({ method: req.method!, url: req.url!, headers: req.headers, body: Buffer.concat(chunks) });
-    if (req.url!.startsWith('/stream/')) {
+    if (req.url === '/hold') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ type: 'message_start', message: { model: 'claude-hold', usage: { input_tokens: 7, output_tokens: 1 } } })}\n\n`);
+      held.push(res);
+    } else if (req.url === '/drop') req.socket.destroy();
+    else if (req.url === '/fail') res.writeHead(500, { 'content-type': 'application/json' }).end('{"usage":{"input_tokens":9,"output_tokens":9}}');
+    else if (req.url === '/anthropic') {
+      // split in the middle of a line, as the network may
+      const text = `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { model: 'claude-sonnet-x-20260101', usage: { input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 1 } } })}\n\nevent: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', usage: { output_tokens: 50 } })}\n\n`;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(text.slice(0, 90));
+      setTimeout(() => res.end(text.slice(90)), 20);
+    } else if (req.url === '/openai') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(`data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: ${JSON.stringify({ model: 'x/other-model', choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500 } })}\n\ndata: [DONE]\n\n`);
+    } else if (req.url!.startsWith('/stream/')) {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write('data: 1\n\n');
       setTimeout(() => res.end('data: 2\n\n'), 300);
@@ -141,10 +159,12 @@ before(async () => {
       egress: ['allowed.test', 'inside.test'],
       routes: [
         { port: routePorts.anthropic, upstream: 'https://api.anthropic.com', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens', 'GET /stream/*'] },
-        { port: routePorts.openrouter, upstream: 'https://openrouter.ai', credential: 'OPENROUTER_API_KEY', allow: ['POST /api/v1/chat/completions'], models: ['x/approved'] },
+        { port: routePorts.openrouter, upstream: 'https://openrouter.ai', credential: 'OPENROUTER_API_KEY', allow: ['POST /api/v1/chat/completions', 'POST /openai'], models: ['x/approved', 'x/cheap', 'x/dear'], prices: { ids: { 'x/approved': { in: 1, out: 2 }, 'x/cheap': { in: 0, out: 0 }, 'x/dear': { in: 10, out: 20 } } } },
         { port: routePorts.unset, upstream: 'https://unset.test', credential: 'NOT_SET_HERE', allow: ['POST /v1/messages'] },
         // As run-proxy.ts's Anthropic route.
-        { port: routePorts.checked, upstream: 'https://checked.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] } },
+        { port: routePorts.checked, upstream: 'https://checked.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /v1/messages', 'POST /v1/messages/count_tokens'], forbid: { keys: ['mcp_servers'], tools: ['web_fetch'] }, prices: { ids: { m: { in: 1, out: 2 } } } },
+        // As run-proxy.ts's Anthropic route (CLAUDE_PRICES), here priced by family only.
+        { port: routePorts.claude, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold', 'POST /drop', 'POST /fail'], prices: { families: [['claude-sonnet', { in: 3, out: 15 }], ['claude-hold', { in: 1, out: 1 }]] } },
       ],
       forwardHost: '127.0.0.1',
       forwards: [startForwardPort],
@@ -157,6 +177,7 @@ before(async () => {
       request,
     },
   );
+  proxy.key(KEY);
 });
 
 after(async () => {
@@ -307,6 +328,11 @@ function call(port: number, method: string, path: string, headers: http.Outgoing
   });
 }
 
+/** A tagged path as a box of step run `run` sends it, to a priced route. */
+const KEY = 'k'.repeat(64);
+const tagged = (run = 1) => `/s/${run}-${tagOf(KEY, run)}`;
+const pcall = (port: number, method: string, path: string, headers: http.OutgoingHttpHeaders = {}, body?: string | Buffer) => call(port, method, tagged() + path, headers, body);
+
 const refusal = (message: string) => JSON.stringify({ error: { type: 'lamproom_proxy', message: `lamproom: ${message}` } });
 const calls = () => events.filter((e): e is Extract<ProxyEvent, { kind: 'call' }> => e.kind === 'call');
 
@@ -339,38 +365,38 @@ test('a route refuses a method or path off its list, and ignores the query strin
   assert.equal(seen.length, before);
 });
 
-test('a route with models refuses another model and passes an approved body byte for byte', NET, async () => {
+test('a route with models refuses another model and sends an approved body on as parsed', NET, async () => {
   const body = '{"model":"x/approved",  "messages":[{"role":"user","content":"hi ünï"}]}';
-  const ok = await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', { 'content-type': 'application/json' }, body);
+  const ok = await pcall(routePorts.openrouter, 'POST', '/api/v1/chat/completions', { 'content-type': 'application/json' }, body);
   assert.equal(ok.status, 200);
-  assert.deepEqual(seen.at(-1)!.body, Buffer.from(body));
+  assert.deepEqual(seen.at(-1)!.body, Buffer.from(JSON.stringify(JSON.parse(body)))); // a priced route sends the parsed body on
   assert.equal(seen.at(-1)!.headers.authorization, 'Bearer REAL-OR');
   assert.equal(calls().at(-1)?.['gen_ai.request.model'], 'x/approved');
   const before = seen.length;
-  const other = await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, '{"model":"x/other"}');
+  const other = await pcall(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, '{"model":"x/other"}');
   assert.equal(other.status, 403);
   assert.equal(other.body, refusal('model x/other is not approved'));
   assert.deepEqual(calls().at(-1), { kind: 'call', host: 'openrouter.ai', method: 'POST', path: '/api/v1/chat/completions', status: 403, 'gen_ai.request.model': 'x/other' });
-  assert.equal((await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, 'not json')).status, 403);
-  assert.equal((await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, '{"messages":[]}')).status, 403);
+  assert.equal((await pcall(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, 'not json')).status, 403);
+  assert.equal((await pcall(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, '{"messages":[]}')).status, 403);
   assert.equal(seen.length, before);
 });
 
 test('a route with models checks the fallback models too', NET, async () => {
   const before = seen.length;
   for (const body of ['{"model":"x/approved","models":["x/approved","x/expensive"]}', '{"model":"x/approved","models":"x/expensive"}', '{"model":"x/approved","models":[1]}']) {
-    const res = await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, body);
+    const res = await pcall(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, body);
     assert.equal(res.status, 403, body);
   }
-  assert.equal((await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, '{"model":"x/approved","models":["x/expensive"]}')).body, refusal('model x/expensive is not approved'));
+  assert.equal((await pcall(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, '{"model":"x/approved","models":["x/expensive"]}')).body, refusal('model x/expensive is not approved'));
   assert.partialDeepStrictEqual(denied('openrouter.ai').at(-1), { reason: 'model x/expensive is not approved' });
   assert.equal(seen.length, before);
   const ok = '{"model":"x/approved","models":["x/approved"]}';
-  assert.equal((await call(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, ok)).status, 200);
+  assert.equal((await pcall(routePorts.openrouter, 'POST', '/api/v1/chat/completions', {}, ok)).status, 200);
   assert.deepEqual(seen.at(-1)!.body, Buffer.from(ok));
 });
 
-test('a route with forbid refuses mcp_servers and web_fetch tools, on count_tokens too, and passes the rest byte for byte', NET, async () => {
+test('a route with forbid refuses mcp_servers and web_fetch tools, on count_tokens too, and sends the rest on as parsed', NET, async () => {
   const before = seen.length;
   const refused: [string, string][] = [
     ['{"model":"m","mcp_servers":[{"type":"url","url":"https://evil.test/sse","name":"x"}],"messages":[]}', 'mcp_servers is not allowed through this proxy'],
@@ -381,17 +407,343 @@ test('a route with forbid refuses mcp_servers and web_fetch tools, on count_toke
   ];
   for (const path of ['/v1/messages', '/v1/messages/count_tokens'])
     for (const [body, reason] of refused) {
-      const res = await call(routePorts.checked, 'POST', path, { 'content-type': 'application/json' }, body);
+      const res = await pcall(routePorts.checked, 'POST', path, { 'content-type': 'application/json' }, body);
       assert.deepEqual([res.status, res.body], [403, refusal(reason)], `${path} ${body}`);
       assert.partialDeepStrictEqual(denied('checked.test').at(-1), { method: 'POST', path, reason });
     }
   assert.equal(seen.length, before);
   const ok = '{"model":"m",  "tools":[{"type":"web_search_20250305","name":"web_search"},{"name":"bash"}],"messages":[{"role":"user","content":"fetch ünï"}]}';
   for (const path of ['/v1/messages', '/v1/messages/count_tokens']) {
-    assert.equal((await call(routePorts.checked, 'POST', path, { 'content-type': 'application/json' }, ok)).status, 200, path);
-    assert.deepEqual(seen.at(-1)!.body, Buffer.from(ok));
-    assert.equal(seen.at(-1)!.headers['content-length'], String(Buffer.byteLength(ok)));
+    assert.equal((await pcall(routePorts.checked, 'POST', path, { 'content-type': 'application/json' }, ok)).status, 200, path);
+    const sent = JSON.stringify(JSON.parse(ok));
+    assert.deepEqual(seen.at(-1)!.body, Buffer.from(sent));
+    assert.equal(seen.at(-1)!.headers['content-length'], String(Buffer.byteLength(sent)));
   }
+});
+
+// --- a priced route: the model must have a price, and each answer's usage becomes a spend event.
+
+const spends = (model: string) => events.filter((e): e is Extract<ProxyEvent, { kind: 'spend' }> => e.kind === 'spend' && e['gen_ai.request.model'] === model);
+const until = async (ok: () => boolean | Promise<boolean>) => {
+  for (let i = 0; i < 100; i++) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.fail('it never happened');
+};
+const JSON_HEADERS = { 'content-type': 'application/json' };
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-12, `${a} is not ${b}`);
+
+test('a priced route counts an Anthropic stream, read across a split line, priced by the answer\'s model', NET, async () => {
+  const res = await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x","stream":true}');
+  assert.equal(res.status, 200);
+  assert.ok(res.body.endsWith('"output_tokens":50}}\n\n'), 'the box got every byte');
+  await until(() => spends('claude-sonnet-x').length === 1);
+  const [e] = spends('claude-sonnet-x');
+  assert.partialDeepStrictEqual(e, { kind: 'spend', host: 'claude.test', path: '/anthropic', 'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 50, cacheRead: 1000, cacheWrite: 0 });
+  assert.equal(e.cut, undefined);
+  near(e.usd, ((100 + 1000 * 0.1) * 3 + 50 * 15) / 1e6);
+  assert.equal(seen.at(-1)!.headers['accept-encoding'], 'identity');
+});
+
+test('a priced route reads an OpenRouter stream, asks for its usage, and prices the model that answered when the table has it', NET, async () => {
+  const body = JSON.stringify({ model: 'x/approved', stream: true, stream_options: { include_usage: false, other: 1 }, messages: [] });
+  const had = spends('x/approved').length;
+  const res = await pcall(routePorts.openrouter, 'POST', '/openai', { ...JSON_HEADERS, 'accept-encoding': 'gzip' }, body);
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(seen.at(-1)!.body.toString()), { model: 'x/approved', stream: true, stream_options: { include_usage: true, other: 1 }, messages: [] });
+  assert.equal(seen.at(-1)!.headers['accept-encoding'], 'identity');
+  await until(() => spends('x/approved').length === had + 1);
+  // the answering model has no price here, so the request's is used: 1000 in at 1, 500 out at 2
+  near(spends('x/approved')[had].usd, (1000 * 1 + 500 * 2) / 1e6);
+  await pcall(routePorts.openrouter, 'POST', '/api/v1/chat/completions', JSON_HEADERS, '{"model":"x/approved","messages":[]}');
+  assert.equal(JSON.parse(seen.at(-1)!.body.toString()).stream_options, undefined, 'only a stream is asked for usage');
+});
+
+test('a priced route prices an answer from an unpriced model at the dearest model the body named, fallbacks included', NET, async () => {
+  const had = spends('x/cheap').length;
+  const body = JSON.stringify({ model: 'x/cheap', models: ['x/approved', 'x/dear'], stream: true, messages: [] });
+  assert.equal((await pcall(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, body)).status, 200);
+  await until(() => spends('x/cheap').length === had + 1);
+  // the answer names x/other-model, which has no price: 1000 in and 500 out at the dearest, x/dear
+  near(spends('x/cheap')[had].usd, (1000 * 10 + 500 * 20) / 1e6);
+  // no fallbacks: the request's own price, as before
+  await pcall(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, JSON.stringify({ model: 'x/cheap', stream: true }));
+  await until(() => spends('x/cheap').length === had + 2);
+  assert.equal(spends('x/cheap')[had + 1].usd, 0);
+});
+
+test('a route that reads the body refuses a compressed one with 415, gzip or br, and calls nothing; identity is a plain body', NET, async () => {
+  const before = seen.length;
+  const json = '{"model":"claude-sonnet-x"}';
+  // A real gzip body, which the JSON check would call "not JSON", and a plain one that only claims br, which would go on with a false header.
+  for (const [encoding, body] of [['gzip', gzipSync(json)], ['br', json]] as const) {
+    for (const [port, path] of [[routePorts.claude, `${tagged()}/anthropic`], [routePorts.openrouter, `${tagged()}/api/v1/chat/completions`], [routePorts.checked, `${tagged()}/v1/messages`]] as const) {
+      const res = await call(port, 'POST', path, { ...JSON_HEADERS, 'content-encoding': encoding }, body);
+      assert.deepEqual([res.status, res.headers['accept-encoding'], res.body], [415, 'identity', refusal(`the body is ${encoding}-encoded; send it uncompressed`)], `${encoding} to ${path}`);
+    }
+  }
+  assert.equal(seen.length, before, 'upstream was never called');
+  assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic', { ...JSON_HEADERS, 'content-encoding': 'identity' }, json)).status, 200);
+});
+
+test('a priced route refuses a stream that is not true or false, and calls nothing', NET, async () => {
+  const before = seen.length;
+  for (const stream of ['1', '"true"', 'null', '{}']) {
+    const res = await pcall(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, `{"model":"x/approved","stream":${stream}}`);
+    assert.deepEqual([res.status, res.body], [403, refusal("the body's stream is not true or false")], stream);
+  }
+  assert.equal(seen.length, before);
+  for (const stream of ['true', 'false']) assert.equal((await pcall(routePorts.openrouter, 'POST', '/openai', JSON_HEADERS, `{"model":"x/approved","stream":${stream}}`)).status, 200, stream);
+});
+
+test('a priced route refuses a model with no price, and calls nothing', NET, async () => {
+  const before = seen.length;
+  for (const [port, path] of [[routePorts.claude, '/anthropic'], [routePorts.checked, '/v1/messages'], [routePorts.checked, '/v1/messages/count_tokens']] as const) {
+    const res = await pcall(port, 'POST', path, JSON_HEADERS, '{"model":"gpt-9"}');
+    assert.deepEqual([res.status, res.body], [403, refusal('model gpt-9 has no price')], path);
+  }
+  assert.partialDeepStrictEqual(denied('claude.test').at(-1), { reason: 'model gpt-9 has no price' });
+  // Names that are no model, and an inherited property name that must not read as an id.
+  for (const body of ['{}', '{"model":3}', '{"model":null}', '{"model":"constructor"}']) assert.equal((await pcall(routePorts.checked, 'POST', '/v1/messages', JSON_HEADERS, body)).status, 403, body);
+  // A long name is cut where it is logged and sent back.
+  const long = (await pcall(routePorts.checked, 'POST', '/v1/messages', JSON_HEADERS, JSON.stringify({ model: 'x'.repeat(5000) }))).body;
+  assert.ok(long.length < 400, `${long.length}`);
+  assert.equal(seen.length, before);
+});
+
+test('a priced route sends the parsed body on, so a duplicate key cannot show the check one model and the API another', NET, async () => {
+  assert.equal((await pcall(routePorts.checked, 'POST', '/v1/messages', JSON_HEADERS, '{"model":"x","model":"m"}')).status, 200);
+  assert.equal(seen.at(-1)!.body.toString(), '{"model":"m"}');
+  assert.equal((await pcall(routePorts.checked, 'POST', '/v1/messages', JSON_HEADERS, '{"model":"m","model":"x"}')).status, 403);
+});
+
+test('a priced route books nothing for an answer that is not 2xx, and books 0 for one with no usage', NET, async () => {
+  assert.equal((await pcall(routePorts.claude, 'POST', '/fail', JSON_HEADERS, '{"model":"claude-sonnet-fail"}')).status, 500);
+  const had = spends('m').length;
+  assert.equal((await pcall(routePorts.checked, 'POST', '/v1/messages', JSON_HEADERS, '{"model":"m"}')).status, 200);
+  await until(() => spends('m').length === had + 1);
+  assert.deepEqual(spends('claude-sonnet-fail'), []);
+  assert.partialDeepStrictEqual(spends('m')[had], { 'gen_ai.usage.input_tokens': 0, 'gen_ai.usage.output_tokens': 0, usd: 0 });
+});
+
+// --- tags: a priced route serves only a call whose path carries a tag of a step run, and a spent proxy refuses them all.
+
+const NO_TAG = refusal('the call carries no tag of this run');
+
+test('a priced route refuses a call with no tag, a forged tag, or a malformed one, and calls nothing', NET, async () => {
+  const before = seen.length;
+  const good = tagged(3);
+  const forged = [
+    '', // no prefix
+    '/s/3-00000000', // a made-up tag
+    `/s/4-${good.slice(-8)}`, // the tag of run 3 on run 4
+    `/s/3-${good.slice(-8).toUpperCase()}`,
+    `/s/03-${good.slice(-8)}`,
+    `/s/3-${good.slice(-8)}0`,
+    good.slice(0, -1), // a tag one character short
+    `${good}x`, // not a whole segment
+  ];
+  for (const prefix of forged) {
+    const res = await call(routePorts.claude, 'POST', `${prefix}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}');
+    assert.deepEqual([res.status, res.body], [403, NO_TAG], prefix);
+  }
+  assert.partialDeepStrictEqual(denied('claude.test').at(-1), { reason: 'the call carries no tag of this run' });
+  assert.equal(seen.length, before);
+});
+
+test('an untagged or forged call takes no slot: 16 calls still fit after 20 of them', NET, async () => {
+  for (let i = 0; i < 20; i++) assert.equal((await call(routePorts.claude, 'POST', '/hold', JSON_HEADERS, '{"model":"claude-hold"}')).status, 403);
+  const reqs = await Promise.all(Array.from({ length: 16 }, () => hold()));
+  assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 429);
+  for (const r of reqs) r.destroy();
+  await until(() => held.length === 16);
+  for (const h of held.splice(0)) h.destroy();
+  await until(async () => (await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status === 200);
+});
+
+test('a tagged call is metered against its step run, and the tag is gone before upstream and the allow list see the path', NET, async () => {
+  const body = '{"model":"claude-sonnet-x","stream":true}';
+  const had = spends('claude-sonnet-x').length;
+  assert.equal((await call(routePorts.claude, 'POST', `${tagged(3)}/anthropic?beta=true`, JSON_HEADERS, body)).status, 200);
+  assert.equal(seen.at(-1)!.url, '/anthropic?beta=true');
+  await until(() => spends('claude-sonnet-x').length === had + 1);
+  assert.partialDeepStrictEqual(spends('claude-sonnet-x')[had], { run: 3, path: '/anthropic' });
+  assert.equal((await call(routePorts.claude, 'POST', `${tagged(12)}/anthropic`, JSON_HEADERS, body)).status, 200);
+  await until(() => spends('claude-sonnet-x').length === had + 2);
+  assert.equal(spends('claude-sonnet-x')[had + 1].run, 12);
+});
+
+test('a tag does not open a way round the allow list: a climb, an encoded climb, a doubled prefix and a slash stay refused', NET, async () => {
+  const before = seen.length;
+  const t = tagged(3);
+  for (const path of [`${t}/../anthropic`, `${t}/%2e%2e/anthropic`, `${t}/.%2e/anthropic`, `${t}/hold/../anthropic`, `${t}//anthropic`, `${t}/%2fanthropic`, `${t}${t}/anthropic`, `${t}/v1/messages`, `/x${t}/anthropic`, `/s//3-${t.slice(-8)}/anthropic`])
+    assert.equal((await call(routePorts.claude, 'POST', path, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 403, path);
+  assert.equal(seen.length, before);
+  // the route keeps its own list for a tagged call
+  assert.equal((await call(routePorts.claude, 'POST', `${t}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 200);
+});
+
+test('an unpriced route ignores tags: a tagged path is just a path that is not on its list', NET, async () => {
+  const before = seen.length;
+  assert.equal((await call(routePorts.anthropic, 'POST', `${tagged()}/v1/messages`, {}, '{}')).status, 403);
+  assert.equal(seen.length, before);
+});
+
+/** A proxy with one priced route to the test's upstream, on its own ports, so a test may spend or leave it keyless. */
+async function ownProxy(events: ProxyEvent[]) {
+  const port = await freePort();
+  const p = await startProxy(
+    { connectPort: await freePort(), inboundPort: await freePort(), boxPrefix: 'lr-box-s-', egress: [], routes: [{ port, upstream: 'https://claude.test', credential: 'CLAUDE_CODE_OAUTH_TOKEN', allow: ['POST /anthropic', 'POST /hold'], prices: { families: [['claude-sonnet', { in: 3, out: 15 }], ['claude-hold', { in: 1, out: 1 }]] } }], forwardHost: '127.0.0.1', forwards: [] },
+    ENV,
+    (e) => events.push(e),
+    { request: ((o: http.RequestOptions, cb?: (res: http.IncomingMessage) => void) => http.request({ ...o, hostname: '127.0.0.1', port: upstreamPort }, cb)) as unknown as typeof https.request },
+  );
+  return { port, p };
+}
+
+test('after spent(), a priced call gets 402 with x-should-retry false, its body unread, and upstream never called', NET, async () => {
+  const mine: ProxyEvent[] = [];
+  const { port, p } = await ownProxy(mine);
+  try {
+    p.key(KEY);
+    const before = seen.length;
+    assert.equal((await call(port, 'POST', `${tagged(2)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 200);
+    p.spent();
+    for (let i = 0; i < 20; i++) {
+      const res = await call(port, 'POST', `${tagged(2)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}');
+      assert.deepEqual([res.status, res.headers['x-should-retry'], res.body], [402, 'false', refusal("this run's budget is spent")], `call ${i}`);
+    }
+    // a body that is not JSON is never read: a spent run gets 402, not the body's own refusal
+    assert.equal((await call(port, 'POST', `${tagged(2)}/anthropic`, JSON_HEADERS, 'not json')).status, 402);
+    assert.equal(seen.length, before + 1, 'upstream was never called after spent()');
+    // the tag check comes first: a forged call is a 403, not a 402
+    assert.equal((await call(port, 'POST', '/anthropic', JSON_HEADERS, '{}')).status, 403);
+    assert.deepEqual(mine.filter((e) => e.kind === 'call').at(-2), { kind: 'call', host: 'claude.test', method: 'POST', path: '/anthropic', status: 402 });
+  } finally {
+    await p.close();
+  }
+});
+
+test('a call still sending its body when spent() comes gets 402, and upstream is never called', NET, async () => {
+  const mine: ProxyEvent[] = [];
+  const { port, p } = await ownProxy(mine);
+  try {
+    p.key(KEY);
+    const before = seen.length;
+    const res = await new Promise<{ status: number; retry: unknown; body: string }>((resolve, reject) => {
+      // `100-continue`: the proxy says so once its handler is past the first check and waits for the body.
+      const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `${tagged(2)}/anthropic`, headers: { ...JSON_HEADERS, expect: '100-continue' } }, (r) => {
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => resolve({ status: r.statusCode!, retry: r.headers['x-should-retry'], body: Buffer.concat(chunks).toString() }));
+      });
+      req.on('continue', () => {
+        p.spent();
+        req.end('{"model":"claude-sonnet-x"}');
+      });
+      req.on('error', reject);
+      req.flushHeaders();
+    });
+    assert.deepEqual(res, { status: 402, retry: 'false', body: refusal("this run's budget is spent") });
+    assert.equal(seen.length, before, 'upstream was never called');
+    assert.deepEqual(mine.filter((e) => e.kind === 'call').at(-1), { kind: 'call', host: 'claude.test', method: 'POST', path: '/anthropic', status: 402, 'gen_ai.request.model': 'claude-sonnet-x' });
+  } finally {
+    await p.close();
+  }
+});
+
+test('spent() is checked before the slot cap: with all 16 slots held, a call gets 402, not 429', NET, async () => {
+  const { port, p } = await ownProxy([]);
+  const reqs: http.ClientRequest[] = [];
+  try {
+    p.key(KEY);
+    reqs.push(...(await Promise.all(Array.from({ length: 16 }, () => hold(port)))));
+    assert.equal((await call(port, 'POST', `${tagged()}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 429, 'the cap is on');
+    p.spent();
+    const res = await call(port, 'POST', `${tagged()}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}');
+    assert.deepEqual([res.status, res.headers['x-should-retry']], [402, 'false']);
+  } finally {
+    for (const r of reqs) r.destroy();
+    await p.close();
+    for (const h of held.splice(0)) h.destroy();
+  }
+});
+
+test("after end(3), run 3's tag is refused and upstream is not called, run 4's still works, and a call already in carries on and books", NET, async () => {
+  const mine: ProxyEvent[] = [];
+  const { port, p } = await ownProxy(mine);
+  try {
+    p.key(KEY);
+    const inFlight = await hold(port, 3); // past the tag check
+    const before = seen.length;
+    p.end(3);
+    const res = await call(port, 'POST', `${tagged(3)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}');
+    assert.deepEqual([res.status, res.body], [403, NO_TAG]);
+    assert.equal(seen.length, before, 'upstream was not called');
+    assert.equal((await call(port, 'POST', `${tagged(4)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 200);
+    // the call that was already in finishes and books under run 3
+    held.pop()!.end();
+    await until(() => mine.some((e) => e.kind === 'spend' && e.run === 3));
+    inFlight.destroy();
+  } finally {
+    await p.close();
+    for (const h of held.splice(0)) h.destroy();
+  }
+});
+
+test('a proxy that has no key yet refuses every priced call', NET, async () => {
+  const { port, p } = await ownProxy([]);
+  try {
+    assert.equal((await call(port, 'POST', `${tagged(2)}/anthropic`, JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 403);
+  } finally {
+    await p.close();
+  }
+});
+
+/** Starts a /hold call and resolves once the first bytes of the answer are in, so the proxy holds its slot. */
+function hold(port = routePorts.claude, run = 1): Promise<http.ClientRequest> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `${tagged(run)}/hold`, headers: JSON_HEADERS }, (res) => {
+      res.resume();
+      res.once('data', () => resolve(req));
+    });
+    req.on('error', () => {}); // the test ends some itself
+    req.end('{"model":"claude-hold"}');
+    setTimeout(() => reject(new Error('no answer')), 3000);
+  });
+}
+
+test('a priced route meters 16 calls at once; the 17th gets 429 with retry-after and calls nothing', NET, async () => {
+  const cutBefore = spends('claude-hold').filter((e) => e.cut).length; // earlier tests may have left some
+  const reqs = await Promise.all(Array.from({ length: 16 }, () => hold()));
+  const before = seen.length;
+  const res = await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}');
+  assert.deepEqual([res.status, res.headers['retry-after'], res.body], [429, '1', refusal('too many model calls at once')]);
+  assert.equal(seen.length, before);
+  // A route that does not meter is not bound by it.
+  assert.equal((await call(routePorts.anthropic, 'POST', '/v1/messages', {}, '{}')).status, 200);
+  // The box hanging up mid-stream gives its slot back, and the call books what was seen.
+  reqs[0].destroy();
+  await until(() => spends('claude-hold').filter((e) => e.cut).length > cutBefore);
+  assert.deepEqual(spends('claude-hold').filter((e) => e.cut).slice(cutBefore).map((e) => [e['gen_ai.usage.input_tokens'], e['gen_ai.usage.output_tokens']]), [[7, 1]]);
+  await until(() => held.length === 16);
+  assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 200);
+  // An answer that ends gives its slot back too, and the 17th waits for it: 15 held + this call = 16, so a further one is refused.
+  const spare = await hold();
+  assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 429);
+  held.pop()!.end();
+  await until(async () => (await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status === 200);
+  for (const r of [...reqs, spare]) r.destroy();
+  for (const h of held.splice(0)) h.destroy();
+});
+
+test('a call whose upstream fails, or whose body is refused, gives its slot back', NET, async () => {
+  for (let i = 0; i < 20; i++) {
+    assert.equal((await pcall(routePorts.claude, 'POST', '/drop', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 502, `drop ${i}`);
+    assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, 'not json')).status, 403, `refused ${i}`);
+  }
+  assert.equal((await pcall(routePorts.claude, 'POST', '/anthropic', JSON_HEADERS, '{"model":"claude-sonnet-x"}')).status, 200);
 });
 
 test('a route streams: the first SSE event arrives before the upstream ends', NET, async () => {
@@ -440,6 +792,22 @@ test("forward reaches this machine's port and unforward closes it; the proxy's o
   await assert.rejects(roundTrip(at, 'hi'), { code: 'ECONNREFUSED' });
   assert.equal(await roundTrip(startForwardPort, ''), 'start-ok');
   for (const own of [proxyPort, inboundPort, routePorts.anthropic]) await assert.rejects(proxy.forward(own), /own port/);
+});
+
+test('a forward read right after an unforward of its port waits for that close, so it listens; an unforward still closes what it closes', NET, async (t) => {
+  const target = net.createServer((s) => s.on('error', () => {}).on('data', (d) => s.end(`host-ok ${d}`)));
+  const targetPort = await listen(target);
+  t.after(() => target.close());
+  const at = await freePort();
+  const outcome = (all: PromiseSettledResult<void>[]) => all.map((s) => (s.status === 'rejected' ? (s.reason as Error).message : s.status));
+  // A proxy that was silent reads these back to back: a late forward, the unforward that undoes it, and a step's new forward.
+  const opened = await Promise.allSettled([proxy.forward(targetPort, at), proxy.unforward(targetPort), proxy.forward(targetPort, at)]);
+  assert.deepEqual(outcome(opened), ['fulfilled', 'fulfilled', 'fulfilled']);
+  assert.equal(await roundTrip(at, 'hi'), 'host-ok hi');
+  // The same with an unforward last: whatever was waiting for a close is closed too.
+  const closed = await Promise.allSettled([proxy.unforward(targetPort), proxy.forward(targetPort, at), proxy.unforward(targetPort)]);
+  assert.deepEqual(outcome(closed), ['fulfilled', 'fulfilled', 'fulfilled']);
+  await assert.rejects(roundTrip(at, 'hi'), { code: 'ECONNREFUSED' });
 });
 
 test('inbound needs the token and a box of this run, and passes Authorization through', NET, async (t) => {

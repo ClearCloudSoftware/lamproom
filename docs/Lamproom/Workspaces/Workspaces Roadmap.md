@@ -48,7 +48,7 @@ From the architecture and drawio, all drawn dashed or marked later:
 - **Container workspace** — devcontainer, Docker sandbox (`07`, drawio). Backlog 3.5 files it under Epic 3 (M3) as **NEW**; see [[Sandboxing Roadmap]].
 - **gVisor and microVM** tiers — *"opt-in for untrusted repos"* (`08`, backlog D8).
 - **Remote workspace** — *"the later shared/remote tier"* (PRD §17), *"the honest path to a shared or remote tier later without a rewrite"* (pitch).
-- **Host-side push / fetch** — dashed edge to GitHub on the drawio *Harness* page.
+- **Host-side push / fetch** — dashed edge to GitHub on the drawio *Harness* page. The push is built (2026-12-10): **Pull request** on the Land page pushes the task branch with your own git login and opens a draft pull request with `gh`; see [[Workspaces In The UI]]. A fetch is not built.
 
 ## Ideas
 

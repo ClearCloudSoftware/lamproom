@@ -46,6 +46,8 @@ The same split is [[Task Detail Open Questions]] #13 and [[Execution Open Questi
 
 ## What is lost
 
+**Decided 2026-12-09:** a run copies its artifacts into its run folder (`runs/<run>/artifacts/`) each time it ends, so cleanup no longer deletes the only copy. Only runs that ended before the copy existed lose theirs. The note below is the earlier reading.
+
 Artifacts live in `<worktree>/.vibe/task-<id>/`. After cleanup, `artifacts.path` (*"absolute path on disk"*, PRD §5) points at nothing. Plan vs built and the artifact viewer have no files. The Task Detail set raises this: [[Task Storage On Disk]] and [[Task Detail Open Questions]] #14. If the branch is kept (the `07` behaviour) and the artifacts were committed, they survive on the branch *(inferred)*.
 
 ## Where it is triggered
@@ -53,6 +55,9 @@ Artifacts live in `<worktree>/.vibe/task-<id>/`. After cleanup, `artifacts.path`
 - Task detail, top actions, once the task is done: **Open workspace** · **Clean up workspace** (task-detail mockup `drawHeader`).
 - Backlog 2.3 lists *"Retry, Cancel, Cleanup, Promote, Start, Demote"* as sheet actions (**PRD/GAP**).
 - PRD §12 has no endpoint. See [[Workspaces API And Routes]].
+
+> [!note] From a terminal
+> `pnpm lr-workspace clean <task id> [--force]` does what **Clean up** on `/workspaces` does, with the same refusals (a run holds the workspace, even one working in a subfolder of it, or uncommitted work without `--force`). It replaces `lr-clean-workspace`. All the commands are in [[Running Agent Work#Command line]].
 
 ## Related
 

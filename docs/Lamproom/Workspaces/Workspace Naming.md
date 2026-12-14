@@ -23,6 +23,10 @@ The mockup's `TASK` object: `repo:'lamproom/api', branch:'lamproom/auth-refactor
 - **Branch prefix names the tool.** `vibe/`, `lr/`, `lamproom/`. *(Observation across the three, not a stated rule.)*
 - **The PRD and drawio put the folder inside the repo.** Both need the parent repo to ignore it. See [[Parent Repo Hygiene]].
 
+## Where a branch starts
+
+A new branch `lr/task-<id>` starts at the repo's current commit. With **Builds on** (or `--from <task id>`) it starts at the tip of another task's branch, `lr/task-<other id>`, and tracks it. The name does not change: it is still `lr/task-<id>`. See [[Workspaces In The UI]].
+
 ## Where the names are stored
 
 PRD §5 `tasks`: `branch_name TEXT`, `worktree_path TEXT`. PRD §11: *"Store both paths on the task."* See [[Workspaces Data Model]].

@@ -1,14 +1,15 @@
 /**
  * The Cost page's numbers, added up from the run folders (`docs/superpowers/specs/2026-12-06-costs-page-design.md`).
- * A run's whole cost counts on the local day it started, as the budget counts it in its month. Every cost goes through
+ * A step run's cost counts on the local day it was spent (`costTime`), as the budget counts it in its month; a record
+ * with no time counts on its run's start day. Every cost goes through
  * `countedCost`: an agent on a Trusted project can write `state.json`.
  */
 import { join } from 'node:path';
 import { z } from 'zod';
-import { dayOf, windowDays } from './budget.ts';
+import { costTime, dayOf, startOf, windowDays } from './budget.ts';
 import { countedCost, json, jsonl, listRuns, type RunSummary } from './flow-logs.ts';
 import { liveCostUsd } from './live-cost.ts';
-import { type Project, runOwner, startOf } from './projects.ts';
+import { type Project, runOwner } from './projects.ts';
 
 export { windowDays };
 export const COST_WINDOWS = [7, 30, 90] as const;
@@ -23,7 +24,7 @@ export interface WastedRun { run: string; id: number; flow: string; startedAt: n
 export interface Spend { days: CostDay[]; unpriced: number; wasted: WastedRun[] }
 
 // A `retry` that isn't a number reads as none: the record and its cost still count.
-const Entry = z.object({ id: z.number(), step: z.string(), attempt: z.number(), retry: z.number().optional().catch(undefined), wasted: z.boolean().default(false), error: z.string().optional(), costUsd: z.unknown() });
+const Entry = z.object({ id: z.number(), step: z.string(), attempt: z.number(), retry: z.number().optional().catch(undefined), wasted: z.boolean().default(false), error: z.string().optional(), costUsd: z.unknown(), costAt: z.unknown().optional() });
 /** A run's step-run records from its `state.json`; a malformed one is skipped, a `runs` that isn't a list is empty. */
 const entriesOf = (dir: string) => {
   const runs = (json(join(dir, 'state.json')) as { runs?: unknown } | undefined)?.runs;
@@ -42,9 +43,9 @@ export function spendOf(runsDir: string, runs: RunSummary[], projects: CostProje
   let unpriced = 0;
   for (const run of runs) {
     const startedAt = startOf(run.name);
-    const day = byDay.get(dayOf(startedAt));
-    if (!day) continue;
     for (const e of entriesOf(join(runsDir, run.name))) {
+      const day = byDay.get(dayOf(costTime(e.costAt, startedAt))); // a run that started before the window can spend inside it
+      if (!day) continue;
       const cost = countedCost(e.costUsd);
       if (e.costUsd === null) unpriced++;
       if (!e.wasted) {

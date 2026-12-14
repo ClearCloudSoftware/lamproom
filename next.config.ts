@@ -9,8 +9,11 @@ const nextConfig: NextConfig = {
     optimizePackageImports: ["radix-ui"],
   },
   cacheComponents: true,
-  // `/settings/connections` opens its first page; a page that redirects as it renders fails instant validation.
-  redirects: async () => [{ source: "/settings/connections", destination: "/settings/connections/repositories", permanent: false }],
+  // `/settings/connections` and `/settings/llm-providers` open their first page; a page that redirects as it renders fails instant validation.
+  redirects: async () => [
+    { source: "/settings/connections", destination: "/settings/connections/repositories", permanent: false },
+    { source: "/settings/llm-providers", destination: "/settings/llm-providers/openrouter", permanent: false },
+  ],
   partialPrefetching: true,
   turbopack: {
     rules: {

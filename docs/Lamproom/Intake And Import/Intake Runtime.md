@@ -45,6 +45,9 @@ for (const t of tasks) { /* upsert on (projectId, importKey) */ }
 
 **Proposal** (assembled, not in a source): the worker's `import_backlog` handler reads `{ projectId, path, cleanup }`, calls the markdown source, falls back to or prefers the agent per [[Intake And Import Open Questions]] #3, normalises keys, upserts, records counts and the path that ran, then deletes the temp file when `cleanup` is set.
 
+> [!note] From a terminal
+> `pnpm lr-import markdown <file> --project <project>` and `pnpm lr-import jira --project <project>` run an import from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Intake And Import Index]]

@@ -5,15 +5,15 @@
  * repo holds their folder.
  */
 import { spawnSync } from 'node:child_process';
-import { excludeLamproom, hostGit } from '@lamproom/adapters';
+import { absolutePath, excludeLamproom, hostGit } from '@lamproom/adapters';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
-import { budgetState, dayOf, monthName, monthOf, windowDays } from './budget.ts';
+import { budgetState, monthName, monthOf, startOf, windowDays } from './budget.ts';
 import { expandHome, isDir, isFile, writeJsonFile } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
@@ -26,7 +26,9 @@ import type { ImportRow } from './schema.ts';
 import type { TaskSource } from './task-source-rules.ts';
 import type { RunStatus, RunSummary } from './flow-logs.ts';
 import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
-import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
+import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
+
+export { startOf };
 
 /** Where the repo came from: cloned from GitHub as `owner/name`, or a folder already on this machine. */
 export type Source = { kind: 'github'; repo: string } | { kind: 'local' };
@@ -72,6 +74,9 @@ export function readProjects(dataDir: string): Project[] {
   return projects.map((p) => ({ ...p, type: p.type ?? 'software', source: p.source ?? { kind: 'local' }, overrides: p.overrides ?? {} }) as Project);
 }
 
+/** The project a command's `--project` (or `<project>`) names: by its slug or its id. `findProject` (isolation.ts) finds one by a folder. */
+export const projectByRef = (dataDir: string, ref: string): Project | undefined => readProjects(dataDir).find((p) => p.slug === ref || p.id === ref);
+
 // ponytail: read, change, write with no lock; the app, lr-run-flow (addApproval) and the knowledge scheduler all write, so a rare simultaneous write could be lost
 const writeProjects = (dataDir: string, projects: Project[]) => writeJsonFile(fileOf(dataDir), projects);
 
@@ -100,7 +105,8 @@ export function repoRoot(path: string): Result<string> {
   if (!isDir(p)) return fail(400, `${p}: no such folder`);
   // Plain git: registering trusts the repo the person names (createProject refuses one inside a project's repo, which a box
   // may have made); from then on Lamproom's git uses only its .git (hostGit).
-  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, encoding: 'utf8', windowsHide: true });
+  // PATH's absolute entries only: the folder may be one a box wrote, holding a planted `git` a relative entry would find.
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, env: absolutePath(process.env), encoding: 'utf8', windowsHide: true });
   if (git.error || git.status !== 0) return fail(400, `${p}: not in a git repository; run git init there first`);
   // A .git a box wrote can name any work tree (core.worktree) or git dir: the folder must be in the one, and git's
   // dir the repo's own.
@@ -151,25 +157,45 @@ const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', 
 
 const REASON_MAX = 2000; // characters of git's reason a save answers with
 
+/** Git reads a pathspec as plain text, never as `:(glob)` or other magic: a file name can come from an agent. */
+export const LITERAL_PATHSPECS = { GIT_LITERAL_PATHSPECS: '1' };
+
+/**
+ * Commits `file` (relative to the checkout) alone, with `message`, when `base` is the branch checked out. It is a
+ * literal pathspec commit, so whatever else is staged stays staged and out of it, and a file name is never read as a
+ * pattern. A task worktree is cut from the base's last commit, so what its runs should see has to be committed
+ * there. Hooks never run (`hostGit`). Returns why it did not commit: the checkout is on another branch, or git
+ * refuses (signing, no user name), its words cut to the last `REASON_MAX` characters. The file stays as it is then.
+ * `at`: a task worktree `cwd` of the repo at `repo`, whose branch is `base`, and `unsigned` to commit without a
+ * signature, as its step commits are. Otherwise it signs as the land's own merge and squash commits do
+ * (workspace-git.ts), and as `commitProjectFile` always did.
+ */
+export function commitRepoFile(repo: string, base: string | null, file: string, message: string, at: { cwd?: string; unsigned?: true } = {}): string | undefined {
+  const cwd = at.cwd ?? repo;
+  const head = hostGit(repo, cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
+  const on = 'refused' in head || head.status !== 0 ? undefined : head.stdout.trim();
+  if (!base || on !== base) return `${cwd} is on ${on ?? 'no branch'}, not ${base ?? 'a base branch'}, so ${file} was not committed`;
+  const run = (...args: string[]) => {
+    const r = hostGit(repo, cwd, args, { env: LITERAL_PATHSPECS });
+    if ('refused' in r) return r.refused;
+    if (r.status === 0) return undefined;
+    const why = r.stderr?.trim() || r.stdout?.trim() || r.error?.message || `git ${args[0]} failed`;
+    return why.length > REASON_MAX ? `…${why.slice(-REASON_MAX)}` : why; // a chatty signing program's last words say why it refused
+  };
+  return run('add', '--', file) ?? run('commit', ...(at.unsigned ? ['--no-gpg-sign'] : []), '-q', '-m', message, '--', file);
+}
+
 /**
  * Commits `.lamproom.yaml` alone, as Lamproom just wrote it, when the base branch is checked out: a task worktree is
  * cut from that branch's last commit, so its runs see the check command and limits only once they are committed. On
- * another branch the file stays uncommitted and `repoProblems` says so. Returns git's reason when git refuses (a hook,
- * signing, no user name), cut to its last `REASON_MAX` characters: the file stays uncommitted then too.
+ * another branch the file stays uncommitted and `repoProblems` says so. Returns git's reason when git refuses.
  */
 function commitProjectFile(repo: string, base: string | null): string | undefined {
   const st = base && currentBranch(repo) === base ? gitOut(repo, 'status', '--porcelain=v1', '--untracked-files=normal', '--', PROJECT_FILE) : undefined;
   if (!st) return; // another branch, nothing changed, or git cannot read the repo, which repoProblems reports
   const xy = st.slice(0, 2);
   const verb = xy === '??' || xy.includes('A') ? 'Add' : xy.includes('D') ? 'Remove' : 'Update';
-  const run = (...args: string[]) => {
-    const r = hostGit(repo, repo, args);
-    if ('refused' in r) return r.refused;
-    if (r.status === 0) return undefined;
-    const why = r.stderr?.trim() || r.stdout?.trim() || r.error?.message || `git ${args[0]} failed`;
-    return why.length > REASON_MAX ? `…${why.slice(-REASON_MAX)}` : why; // a chatty hook's last words say why it refused
-  };
-  return run('add', '--', PROJECT_FILE) ?? run('commit', '-q', '-m', `${verb} ${PROJECT_FILE}, Lamproom's project settings`, '--', PROJECT_FILE);
+  return commitRepoFile(repo, base, PROJECT_FILE, `${verb} ${PROJECT_FILE}, Lamproom's project settings`);
 }
 
 /** What a save answers: the project, and git's reason when the `.lamproom.yaml` it wrote could not be committed. */
@@ -188,7 +214,7 @@ const hasLimits = (l: Limits | undefined): l is Limits => !!l && (l.memoryMb !==
  * from `projectSlug`. Limits and a check command given are written to the repo's `.lamproom.yaml`, unless that file
  * does not pass.
  */
-export function createProject(dataDir: string, flowsDir: string, input: NewProject, now = new Date()): Result<Saved> {
+export function createProject(dataDir: string, flowsDir: string, input: NewProject, now = new Date(), os: string = process.platform): Result<Saved> {
   const name = input.name.trim();
   if (!name) return fail(400, 'name the project');
   const type = PROJECT_TYPES[input.type];
@@ -233,7 +259,7 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
     createdAt: now.toISOString(),
     type: type.id,
     source: input.source ?? { kind: 'local' },
-    overrides: input.overrides ?? {},
+    overrides: input.overrides ?? platformOverrides(os), // recorded here, not resolved by OS: existing projects never change
   };
   writeProjects(dataDir, [...projects, project]);
   return { ok: true, value: { ...project, ...(notCommitted && { notCommitted }) } };
@@ -337,33 +363,6 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
   return { ok: true, value: p };
 }
 
-// Plain git: the scratch repo is one Lamproom makes here, before any run.
-const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-c', 'user.name=Lamproom', '-c', 'user.email=lamproom@localhost', ...args], { cwd, encoding: 'utf8', windowsHide: true });
-
-/**
- * The first time Lamproom looks for projects, it makes one so there is something to run: a scratch repo in the
- * data folder, committed once so worktrees can branch from it, with a test its check command runs. Never again,
- * even once every project is removed.
- */
-export function seedOnce(dataDir: string, flowsDir: string) {
-  if (isFile(fileOf(dataDir))) return;
-  writeProjects(dataDir, []);
-  const repo = join(dataDir, 'scratch');
-  if (isDir(join(repo, '.git'))) return; // a seed left from before projects.json was deleted: not made twice
-  mkdirSync(repo, { recursive: true });
-  const files: Record<string, string> = {
-    'README.md': '# Scratch\n\nLamproom made this repo so a flow has somewhere to run. Break the test to watch a check fail.\n',
-    'package.json': '{ "type": "module" }\n',
-    'sum.js': 'export const sum = (a, b) => a + b;\n',
-    'sum.test.js': "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { sum } from './sum.js';\n\ntest('sum adds', () => assert.equal(sum(2, 3), 5));\n",
-    [PROJECT_FILE]: '# What a shell step with an empty `shell:` runs.\ncheck_command: node --test\n',
-  };
-  for (const [f, text] of Object.entries(files)) writeFileSync(join(repo, f), text);
-  if (git(repo, 'init', '-q', '-b', 'main').status !== 0 || git(repo, 'add', '.').status !== 0 || git(repo, 'commit', '-q', '-m', 'Scratch repo for Lamproom').status !== 0) return;
-  // Lamproom wrote this repo itself, so its runs work on this machine, asking before agents' edits and commands.
-  createProject(dataDir, flowsDir, { name: 'Scratch', repoPath: repo, type: 'software', overrides: { trust: 'trusted' } });
-}
-
 /** A project as the projects page shows it: its runs counted by status and what they cost in the last seven days. */
 export interface ProjectView extends Project {
   checkCommand: string | null;
@@ -375,7 +374,7 @@ export interface ProjectView extends Project {
   problems: string[];
   runs: Partial<Record<RunStatus, number>>;
   weekSpendUsd: number;
-  /** What its runs started this calendar month have spent, against its monthly cap (`budget.ts`). */
+  /** What its runs spent this calendar month, each step run's cost in the month it was spent, against its monthly cap (`budget.ts`). */
   monthSpendUsd: number;
   /** Its latest repo analysis as it stands, read from `analysis.run`, or null when it has none (`analysis.ts`). */
   analysed: AnalysisView | null;
@@ -394,12 +393,6 @@ const unread = (run: string): AnalysisView => ({ run, status: 'failed', spentUsd
 /** Until a caller passes `knowledgeView`, likewise. */
 const unbuilt = (p: Project, kn: Knowledge): KnowledgeView => (!kn.graphify && !kn.serena ? { status: 'off' } : p.knowledgeBuild ? { status: 'failed', error: 'not read' } : { status: 'never' });
 
-/** A run folder's name starts with its local start time, `2026-11-12T13-32-04`. */
-export const startOf = (run: string) => {
-  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)-(\d\d)/.exec(run);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : NaN;
-};
-
 /** `path` with its links resolved, or as given when it no longer exists. */
 export const realOr = (path: string) => {
   try {
@@ -413,13 +406,17 @@ export const realOr = (path: string) => {
 export const runOwner = <P extends Pick<Project, 'repoPath'>>(projects: P[], folder: string) => ownerOf(projects, realOr(folder));
 
 /**
- * What the project `projectId`'s runs that started in `month` (`'2026-11'`, `budget.ts`) have spent, the run named
- * `except` left out. A run counts toward the innermost project holding its folder (`ownerOf`).
+ * What the project `projectId`'s runs spent in `month` (`'2026-11'`, `budget.ts`), each step run's cost in the month it
+ * was spent, the run named `except` left out. A run counts toward the innermost project holding its folder (`ownerOf`).
  */
 export function projectSpendUsd(runs: RunSummary[], projects: Pick<Project, 'id' | 'repoPath'>[], projectId: string, month: string, except?: string): number {
   return runs
-    .filter((r) => r.name !== except && monthOf(startOf(r.name)) === month && runOwner(projects, r.folder)?.id === projectId)
-    .reduce((n, r) => n + r.spentUsd, 0);
+    .flatMap((r) => {
+      if (r.name === except) return [];
+      const spent = Object.entries(r.spentByDay).reduce((n, [day, usd]) => (day.startsWith(`${month}-`) ? n + usd : n), 0);
+      return spent > 0 && runOwner(projects, r.folder)?.id === projectId ? [spent] : []; // the owner is looked up (a realpath) only for a run that spent in the month
+    })
+    .reduce((n, usd) => n + usd, 0);
 }
 
 /**
@@ -462,14 +459,14 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
  * (`readTaskSource`) and `lastImportOf` its newest import (`listImports`): they are passed in, because importing them here would loop back through
  * `flow-logs.ts` and `isolation.ts` to this module.
  */
-// ponytail: "this week" is the last seven calendar days, as on the Cost page, and a run's whole cost counts on the day it started (Projects OQ 11)
+// ponytail: "this week" is the last seven calendar days, as on the Cost page, and each step run's cost counts on the day it was spent
 export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt, noticesOf: (id: string) => Notice[] = () => [], taskSourceOf: (id: string) => ProjectView['taskSource'] = () => null, lastImportOf: (id: string) => ProjectView['lastImport'] = () => null): ProjectView[] {
-  const week = new Set(windowDays(7, now));
+  const week = windowDays(7, now);
   return projects.map((p) => {
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
     const counts: ProjectView['runs'] = {};
     for (const r of mine) counts[r.status] = (counts[r.status] ?? 0) + 1;
-    const weekSpendUsd = mine.filter((r) => week.has(dayOf(startOf(r.name)))).reduce((n, r) => n + r.spentUsd, 0);
+    const weekSpendUsd = mine.reduce((n, r) => week.reduce((m, d) => m + (r.spentByDay[d] ?? 0), n), 0);
     const month = monthOf(now);
     const monthSpendUsd = projectSpendUsd(runs, projects, p.id, month);
     const resolved = resolveSettings(app, p.type, p.overrides);

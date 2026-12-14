@@ -49,7 +49,7 @@ See [[Projects Open Questions]] #13.
 
 | State | Source |
 |---|---|
-| Empty | backlog Story 1.3 names it. Rarely seen if the seed project exists *(inferred)*; see [[Seeded Project]]. |
+| Empty | backlog Story 1.3 names it. Shown on a fresh install, since Lamproom no longer seeds a project (removed 2026-12-09; see [[Seeded Project]]): *No projects yet.* |
 | Submit error | backlog Story 1.3 BUG: non-JSON error bodies |
 | Loading, stale | not specified for this page; the design handoff's inbox pattern (1d: skeleton, a `stale` badge, the stale queue kept visible) is the nearest model |
 

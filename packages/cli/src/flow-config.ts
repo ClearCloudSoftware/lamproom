@@ -5,13 +5,15 @@
  * relative to its file.
  */
 import { readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isMap, isScalar, parseDocument } from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, isRework, validateFlow } from '@lamproom/core';
 import type { FlowDef } from '@lamproom/core';
 import { CLOSING, configFromObject, isDir, isFile, issueLines, readPlugin, readYaml, RunSchema, SKILLS_PLUGIN, toAbs } from './config.ts';
 import type { ModelRules, RunConfig } from './config.ts';
+import { q } from './knowledge.ts';
 import { PROJECT_FILE, projectSettings } from './project.ts';
 import type { Limits } from './project.ts';
 import type { Isolation } from './isolation.ts';
@@ -26,8 +28,19 @@ export const OUTCOME_CLOSING =
  * for and the profile that picked its model, as the run started; absent for a step that named its model. `draft`: the step was moved to OpenCode on `DRAFT_MODEL`.
  */
 export interface AiStep { kind: 'ai'; run: RunConfig; timeoutMinutes?: number; verdict: boolean; resolved?: { class: ModelClass; profile: Profile }; draft?: true }
-/** `fromProject`: the step's `shell:` is empty, so it runs the project's `check_command` (`.lamproom.yaml`). */
-export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: number; fromProject?: true }
+/**
+ * `fromProject`: the step's `shell:` is empty, so it runs the project's `check_command` (`.lamproom.yaml`).
+ * `app`: the step runs `app-check.ts` on the project's `app:`, so its box mounts Lamproom's code. `appArg` is the app as
+ * base64url JSON, pinned with the step; a run builds the command from it and the runner's path then (`appStepCommand`),
+ * so `command` is only what is shown.
+ */
+export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: number; fromProject?: true; app?: true; appArg?: string }
+/** The app check's runner: it starts the project's `app:` and fetches its pages. */
+export const APP_CHECK = resolve(dirname(fileURLToPath(import.meta.url)), 'app-check.ts'); // not new URL(…): Turbopack bundles this file and reads that form as an asset
+/** The command that runs app-check from `path` on the app `arg` (base64url JSON); each word goes through `q` once. */
+export const appCheckCommand = (path: string, arg: string) => `node ${q(path)} ${q(arg)}`;
+const NO_APP = 'no app: in .lamproom.yaml; not run';
+
 /** A person does it: asked Done or Not done, their note is the step's one output. No cost, no timeout. */
 export interface ManualStep { kind: 'manual'; instructions: string }
 /**
@@ -54,6 +67,8 @@ export type FlowLoadResult = { ok: true; config: FlowConfig } | { ok: false; err
 export interface RunInputs { folder: string; task: string; budgetUsd?: number; draft?: boolean }
 
 const SHELL_TIMEOUT_MINUTES = 30;
+/** The limit a draft run gives an AI step that sets no `timeout_minutes`: on free models a step still going after this is almost always retrying 429s. */
+export const DRAFT_TIMEOUT_MINUTES = 30;
 /** Step names and artifact types become file names; lowercase only, since macOS treats Plan.md and plan.md as one file. */
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 const DIGITS = 'a step name needs a letter; JavaScript would move it to the front';
@@ -71,6 +86,7 @@ const StepSchema = Launch.extend({
   gate: z.literal('approval').optional(),
   max_attempts: z.number().int().min(1).optional(),
   shell: z.string().min(1).nullable().optional(), // null: the project's check_command
+  app: z.literal(true).optional(), // the project's app check (app-check.ts)
   manual: z.string().trim().min(1, { error: 'say what the person does' }).optional(),
   write_roots: z.array(z.string().min(1)).optional(),
   timeout_minutes: z.number().positive().optional(),
@@ -212,6 +228,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
     const launch = Object.fromEntries(Object.entries(st).filter(([k]) => LAUNCH_KEYS.has(k)));
     if (st.manual !== undefined) {
       if (st.shell !== undefined) err(4, `${at}: set shell or manual, not both`);
+      if (st.app) err(4, `${at}: set app or manual, not both`);
       for (const key of Object.keys(launch)) err(4, `${at}.${key}: not used by a manual step`);
       if (st.write_roots) err(4, `${at}.write_roots: not used by a manual step`);
       if (st.timeout_minutes !== undefined) err(4, `${at}.timeout_minutes: not used by a manual step`);
@@ -224,18 +241,38 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
       steps[name] = { kind: 'manual', instructions: st.manual };
       continue;
     }
-    if (st.shell !== undefined) {
-      for (const key of Object.keys(launch)) err(4, `${at}.${key}: not used by a shell step`);
+    if (st.shell !== undefined || st.app) {
+      const kind = st.app ? 'an app' : 'a shell';
+      if (st.app && st.shell !== undefined) err(4, `${at}: set app or shell, not both`);
+      for (const key of Object.keys(launch)) err(4, `${at}.${key}: not used by ${kind} step`);
       // write_roots guard an agent's file tools; on a check it would only look like a sandbox.
-      if (st.write_roots) err(4, `${at}.write_roots: not used by a shell step`);
-      if ((st.produces ?? []).length > 1) err(5, `${at}.produces: a shell step writes one artifact`);
+      if (st.write_roots) err(4, `${at}.write_roots: not used by ${kind} step`);
+      if ((st.produces ?? []).length > 1) err(5, `${at}.produces: ${kind} step writes one artifact`);
       const timeoutMinutes = st.timeout_minutes ?? SHELL_TIMEOUT_MINUTES;
       // A check's failure only stops the flow where a route reads it; an `always` edge sends it on regardless.
       const out = y.edges.filter((e) => e.from === name);
       if (st.gate !== 'approval' && out.length && out.every((e) => e.condition === 'always')) {
         warnings.push(`${at}: a failed check still goes on to ${out.map((e) => e.to).join(', ')}; give the route condition: on_pass to stop on a failure`);
       }
-      if (st.shell !== null) steps[name] = { kind: 'shell', command: st.shell, timeoutMinutes };
+      if (st.app) {
+        // A box of the opensandbox runtime does not mount Lamproom's code, and cannot serve a page to the check.
+        if (y.sandbox?.runtime === 'opensandbox') err(4, `${at}.app: not available under runtime: opensandbox; its box does not mount Lamproom's code`);
+        else if (!run || !filesOk) {
+          steps[name] = { kind: 'shell', command: '', timeoutMinutes, app: true }; // a recipe alone has no project
+          if (!run) warnings.push(`${at}.app: runs the app: in ${PROJECT_FILE} of the folder it runs in; a run where none is set skips it`);
+        } else {
+          const project = projectSettings(folder);
+          if (!project.ok) project.errors.forEach((l) => err(4, `${at}.app: ${l}`));
+          else if (!project.settings.app) {
+            steps[name] = { kind: 'shell', command: `echo ${q(NO_APP)}`, timeoutMinutes };
+            warnings.push(`${at}.app: no app: in ${PROJECT_FILE} of the folder it runs in, so this step does not run the app`);
+          } else {
+            // base64url: one word of A-Za-z0-9_-, which no shell (Git's sh.exe included) can change on the way to node
+            const appArg = Buffer.from(JSON.stringify(project.settings.app)).toString('base64url');
+            steps[name] = { kind: 'shell', command: appCheckCommand(APP_CHECK, appArg), timeoutMinutes, app: true, appArg };
+          }
+        }
+      } else if (st.shell !== null) steps[name] = { kind: 'shell', command: st.shell!, timeoutMinutes }; // shell or app is set here
       else if (!run || !filesOk) {
         steps[name] = { kind: 'shell', command: '', timeoutMinutes, fromProject: true }; // a recipe alone has no project
         if (!run) warnings.push(`${at}.shell: empty, so it runs the check_command in ${PROJECT_FILE} of the folder it runs in; a run where none is set is refused`);
@@ -336,13 +373,14 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
     if (warning) warnings.push(`${at}.model: ${warning}`);
     if (r.config.unrestrictedShell) warnings.push(`${at}: unrestricted shell: commands can write outside ${run ? folder : 'the folder'}`);
     if (st.write_roots) spec.guards = { ...spec.guards, writeRoots: roots }; // [] leaves only the artifacts folder
+    const timeoutMinutes = st.timeout_minutes ?? (run?.draft ? DRAFT_TIMEOUT_MINUTES : undefined);
     steps[name] = {
       kind: 'ai',
       run: { yamlPath: read.abs, ...r.config },
       verdict,
       ...(resolved && { resolved }),
       ...(run?.draft && { draft: true as const }),
-      ...(st.timeout_minutes !== undefined && { timeoutMinutes: st.timeout_minutes }),
+      ...(timeoutMinutes !== undefined && { timeoutMinutes }),
     };
   }
 

@@ -11,10 +11,12 @@
  * The shape this transport serves is the SAME envelope Rovo would return:
  *   { content: [{ type: 'text', text: '<JSON string of search result>' }] }
  * so `JiraTaskSource` + `normalize.ts` see no difference. When Rovo opens up
- * to third parties, swap `restTransport` for `httpTransport` and nothing
- * else needs to change.
+ * to third parties, swap `restTransport` for `httpTransport`; search needs
+ * nothing else.
  *
- * Only the `searchJiraIssuesUsingJql` tool is implemented. Other tools throw.
+ * Two tools are implemented: `searchJiraIssuesUsingJql` and `addCommentToJiraIssue`. Other tools throw.
+ * The comment tool takes Lamproom's own arguments (`{ issueKey, text, url? }`, which this transport turns into the
+ * ADF body), not those of Rovo's tool of the same name: `jira-comment.ts` (cli) would need to change with a swap.
  */
 
 import type { McpTransport, McpToolDescriptor } from '../../mcp/client.ts';
@@ -36,6 +38,18 @@ interface JiraSearchArgs {
   fields?: string[];
 }
 
+/** A Jira issue key: the project's key, a dash, a number. Nothing in it can change the URL path. */
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/i;
+/** The only address the comment's link mark may point at: a GitHub pull request. */
+const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+
+interface JiraCommentArgs {
+  issueKey: string;
+  text: string;
+  /** Appended to `text` as a link, when it is a GitHub pull request's address; plain text otherwise. */
+  url?: string;
+}
+
 /**
  * When the operator stored a hostname (API-token path), hit the hostname directly.
  * When they stored a UUID (OAuth path), use Atlassian's gateway.
@@ -52,8 +66,27 @@ export function restTransport(opts: RestTransportOptions): McpTransport {
 
   return {
     async callTool(name, args, signal) {
+      if (name === 'addCommentToJiraIssue') {
+        const c = args as unknown as JiraCommentArgs;
+        if (typeof c.issueKey !== 'string' || !ISSUE_KEY.test(c.issueKey)) throw new Error('jira REST comment: not a Jira issue key');
+        const link: AdfNode[] = c.url === undefined ? [] : [PR_URL.test(c.url) ? { type: 'text', text: c.url, marks: [{ type: 'link', attrs: { href: c.url } }] } : { type: 'text', text: c.url }];
+        const adf = { version: 1, type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: c.text }, ...link] }] };
+        const response = await fetchFn(`${base}/rest/api/3/issue/${encodeURIComponent(c.issueKey)}/comment`, {
+          method: 'POST',
+          headers: { Authorization: opts.authorization, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ body: adf }),
+          ...(signal !== undefined ? { signal } : {}),
+        });
+        if (!response.ok) {
+          // No body in the message: Jira's own errors can echo what was sent.
+          const err = new Error(`jira REST comment returned ${response.status}`);
+          (err as Error & { status?: number }).status = response.status;
+          throw err;
+        }
+        return { content: [{ type: 'text', text: '{"ok":true}' }] };
+      }
       if (name !== 'searchJiraIssuesUsingJql') {
-        throw new Error(`jira REST transport: tool '${name}' not supported; only searchJiraIssuesUsingJql`);
+        throw new Error(`jira REST transport: tool '${name}' not supported; only searchJiraIssuesUsingJql and addCommentToJiraIssue`);
       }
       const a = args as unknown as JiraSearchArgs;
       const body = {
@@ -101,7 +134,10 @@ export function restTransport(opts: RestTransportOptions): McpTransport {
       return { content: [{ type: 'text', text: JSON.stringify(envelopePayload) }] };
     },
     async listTools(): Promise<McpToolDescriptor[]> {
-      return [{ name: 'searchJiraIssuesUsingJql', description: 'Search Jira issues via REST (REST fallback)' }];
+      return [
+        { name: 'searchJiraIssuesUsingJql', description: 'Search Jira issues via REST (REST fallback)' },
+        { name: 'addCommentToJiraIssue', description: 'Add a comment to a Jira issue via REST' },
+      ];
     },
     async close() {
       // No persistent connection to close.
@@ -136,6 +172,7 @@ interface AdfNode {
   type?: string;
   text?: string;
   content?: AdfNode[];
+  marks?: Array<{ type: string; attrs: { href: string } }>;
 }
 
 function walk(node: AdfNode, paragraphs: string[], buffer: string[]): void {

@@ -20,8 +20,12 @@ export function taskChoiceDeps(): TaskChoiceDeps {
   return { db, markdown: (p, i) => startBacklogImport(db, dataDir(), runsDir(), p, i), jira: startJiraIntake };
 }
 
-/** What a choice started: the import's id, and for a Markdown import, `finished`, which settles (never rejects) once it ended. */
-export type TaskChoiceApplied = { importId?: string; finished?: Promise<void> };
+/**
+ * What a choice started: the import's id, and for a Markdown import, `finished`, which settles (never rejects) once it
+ * ended. `reused`: an import of the project was already running (here or in a terminal), so that one's id came back and
+ * none was started.
+ */
+export type TaskChoiceApplied = { importId?: string; reused?: boolean; finished?: Promise<void> };
 
 /**
  * Saves `c` as the project's task source and starts the import it calls for, saying what happened; only the start is
@@ -43,7 +47,7 @@ async function apply(p: Project, c: TaskChoice, say: (line: string) => void, dep
     return {};
   }
   let what: string;
-  let start: () => Promise<{ ok: true; importId: string; finished?: Promise<void> } | { ok: false; error: string }>;
+  let start: () => Promise<{ ok: true; importId: string; reused: boolean; finished?: Promise<void> } | { ok: false; error: string }>;
   if (c.kind === 'markdown') {
     const path = 'path' in c;
     what = path ? c.path : c.fileName;
@@ -57,9 +61,12 @@ async function apply(p: Project, c: TaskChoice, say: (line: string) => void, dep
     start = () => deps.jira(p.id, c.jql);
   }
   const r = await start();
-  say(r.ok ? `-- import started: ${what} (import ${r.importId})` : `-- import not started: ${r.error}`);
-  if (!r.ok) return {};
-  return { importId: r.importId, ...(r.finished && { finished: r.finished.catch((e: unknown) => say(`-- import failed: ${e instanceof Error ? e.message : String(e)}`)) }) };
+  if (!r.ok) {
+    say(`-- import not started: ${r.error}`);
+    return {};
+  }
+  say(r.reused ? `-- import not started: an import of this project was already running (import ${r.importId}); import again when it ends` : `-- import started: ${what} (import ${r.importId})`);
+  return { importId: r.importId, reused: r.reused, ...(r.finished && { finished: r.finished.catch((e: unknown) => say(`-- import failed: ${e instanceof Error ? e.message : String(e)}`)) }) };
 }
 
 /**

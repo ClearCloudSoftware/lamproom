@@ -36,6 +36,10 @@ Execution detail lives in [[Shell Step Execution]] and [[Check Steps]].
 
 The `check` step, *Lint & test*, is `shell (project check_command)` (PRD §15). It is the join after the `implement`/`tests` fan-out, and runs before review: *"`check → review` on `on_pass` and `check → implement` on `on_fail` (the mechanical loop: the model never gets reviewed on code that doesn't pass)."* And: *"Seed the scratch project's `check_command` with something that exists in the scratch repo."* (PRD §15). See [[Seeded Project]].
 
+## Running the app
+
+`check_command` says whether the code passes its tests. It doesn't start the app. For that, a project sets `app:` in the same `.lamproom.yaml`, and a flow step with `app: true` starts the app and fetches its pages after the check has passed. The SDLC flow does this before its review, so the review can read what the app did. A project with no `app:` skips it. See [[Project Settings#The app check]].
+
 ## Where you set it
 
 No source specifies a field for it. The feature map's create form is *"name it and choose which recipe"* (§1); backlog Story 1.3 adds only the flow-type select; settings (§19, PRD §13, backlog Story 8.3) list global switches only. See [[Projects Open Questions]] #6.

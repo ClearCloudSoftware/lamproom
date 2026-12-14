@@ -30,6 +30,8 @@ export interface Step extends Launch {
   shell?: string | null;
   /** What a person does: the step asks whoever answers the run, then Done or Not done. */
   manual?: string;
+  /** The step starts the project's app (`app:` in `.lamproom.yaml`) and fetches its pages. */
+  app?: true;
   requires?: string[];
   produces?: string[];
   gate?: 'approval';
@@ -197,7 +199,7 @@ const permissionsOf = (p: Launch['permissions'], v: StepValues) => {
 /** A step's fields as the inspector's form holds them: text for inputs, lists for chips. */
 export interface StepValues {
   name: string;
-  kind: 'agent' | 'shell' | 'manual';
+  kind: 'agent' | 'shell' | 'manual' | 'app';
   shell: string;
   manual: string;
   adapter: string;
@@ -226,7 +228,7 @@ export interface StepValues {
 export function toValues(id: string, s: Step): StepValues {
   return {
     name: id,
-    kind: s.manual !== undefined ? 'manual' : s.shell === undefined ? 'agent' : 'shell',
+    kind: s.manual !== undefined ? 'manual' : s.app ? 'app' : s.shell === undefined ? 'agent' : 'shell',
     shell: text(s.shell),
     manual: text(s.manual),
     adapter: text(s.adapter),
@@ -253,7 +255,7 @@ export function toValues(id: string, s: Step): StepValues {
   };
 }
 
-/** lr-run-agent's keys and `write_roots`: a shell or manual step takes none, so a step that becomes one drops them, as lr-run-flow would refuse them. */
+/** lr-run-agent's keys and `write_roots`: a shell, app or manual step takes none, so a step that becomes one drops them, as lr-run-flow would refuse them. */
 const AGENT_ONLY = ['adapter', 'class', 'model', 'effort', 'prompt', 'system_prompt', 'skill', 'skills', 'plugins', 'permissions', 'guards', 'limits', 'write_roots'];
 
 /** The step the form describes, over the step as read: keys the form has no field for stay, and an emptied field's key goes. */
@@ -266,17 +268,22 @@ export function fromValues(v: StepValues, s: Step): Step {
     produces: list(v.produces),
   };
   if (v.kind === 'manual') {
-    const kept = Object.fromEntries(Object.entries(s).filter(([k]) => !AGENT_ONLY.includes(k) && k !== 'shell')) as Step;
+    const kept = Object.fromEntries(Object.entries(s).filter(([k]) => !AGENT_ONLY.includes(k) && k !== 'shell' && k !== 'app')) as Step;
     // always written, even empty: the kind sticks, and the check says what is missing
     return assign(kept, { manual: v.manual.trim(), ...both, timeout_minutes: undefined, gate: undefined });
   }
   if (v.kind === 'shell') {
-    const kept = Object.fromEntries(Object.entries(s).filter(([k]) => !AGENT_ONLY.includes(k) && k !== 'manual')) as Step;
+    const kept = Object.fromEntries(Object.entries(s).filter(([k]) => !AGENT_ONLY.includes(k) && k !== 'manual' && k !== 'app')) as Step;
     return assign(kept, { shell: v.shell.trim() || null, ...both });
+  }
+  if (v.kind === 'app') {
+    const kept = Object.fromEntries(Object.entries(s).filter(([k]) => !AGENT_ONLY.includes(k) && k !== 'manual' && k !== 'shell')) as Step;
+    return assign(kept, { app: true, ...both });
   }
   return assign(s, {
     shell: undefined,
     manual: undefined,
+    app: undefined,
     adapter: str(v.adapter),
     class: str(v.model) ? undefined : str(v.class), // a model and a class on one level is refused; the model wins
     model: str(v.model),

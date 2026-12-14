@@ -229,7 +229,16 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
         return want && v.version.split('.')[0] !== want ? { ...degraded(`${v.version}; Lamproom pins pnpm ${want}`, 'corepack enable'), version: v.version } : ok(v.version, v.version);
       },
     },
-    git: { group: 'core', label: 'git', need: 'yes', why: 'worktrees, clones and approvals', run: tool('git', 'install git') },
+    git: {
+      group: 'core', label: 'git', need: 'yes', why: 'worktrees, clones and approvals',
+      run: async () => {
+        const v = await p.version('git');
+        if (!v.ok) return broken(v.missing ? 'not installed' : v.error, 'install git');
+        const [maj, min] = v.version.split('.').map(Number);
+        // Landing a workspace merges in memory (`merge-tree --write-tree`, git 2.38); runs, clones and worktrees work without it.
+        return maj < 2 || (maj === 2 && min < 38) ? { ...degraded(`${v.version}; landing a workspace needs git 2.38 or later`, 'install git 2.38 or later'), version: v.version } : ok(v.version, v.version);
+      },
+    },
     data: {
       group: 'core', label: 'data', need: 'yes', why: `settings, projects and secrets: ${dataDir}`,
       run: async () => {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appSettingsFallback, appSettingsForRun, appSettingsProblem, readAppSettings, updateAppSettings } from '../src/app-settings.ts';
 import type { ProviderModel } from '@lamproom/core';
-import { APP_DEFAULTS, AppSettingsSchema, cellProblem, MODELS_PAGE, OverridesSchema, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
+import { APP_DEFAULTS, APP_PORT, AppSettingsSchema, cellProblem, freeAnalystModel, MODELS_PAGE, OverridesSchema, platformOverrides, type ProjectTypeId, resolveSettings } from '../src/settings.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-settings-')));
 const value = <T>(r: { ok: true; value: T } | { ok: false; error: string }) => (r.ok ? r.value : assert.fail(r.error));
@@ -197,11 +197,31 @@ test('old settings files: agents keep their path, an old internal entry falls ba
 
 test('the Lamproom address is an app setting, for the links in Slack', () => {
   const data = mkdtempSync(join(tmpdir(), 'lr-address-'));
-  assert.equal(readAppSettings(data).address, 'http://localhost:3000');
-  assert.deepEqual(updateAppSettings(data, { address: 'ftp://x' }), { ok: false, status: 400, error: 'a web address, like http://localhost:3000' });
-  assert.deepEqual(updateAppSettings(data, { address: 'localhost:3000' }), { ok: false, status: 400, error: 'a web address, like http://localhost:3000' });
+  assert.equal(readAppSettings(data).address, 'http://127.0.0.1:5267');
+  assert.deepEqual(updateAppSettings(data, { address: 'ftp://x' }), { ok: false, status: 400, error: 'a web address, like http://127.0.0.1:5267' });
+  assert.deepEqual(updateAppSettings(data, { address: 'localhost:3000' }), { ok: false, status: 400, error: 'a web address, like http://127.0.0.1:5267' });
   assert.equal(updateAppSettings(data, { address: ' http://mac.local:3000/ ' }).ok, true);
   assert.equal(readAppSettings(data).address, 'http://mac.local:3000');
+});
+
+test('a saved old default address reads as the new default; any other saved address stays', () => {
+  const data = temp();
+  const file = join(data, 'settings.json');
+  for (const old of ['http://localhost:3000', 'http://127.0.0.1:3000/']) {
+    writeFileSync(file, JSON.stringify({ address: old }));
+    assert.equal(readAppSettings(data).address, 'http://127.0.0.1:5267');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).address, old); // reading does not rewrite the file
+  }
+  writeFileSync(file, JSON.stringify({ address: 'http://mac.local:3000' }));
+  assert.equal(readAppSettings(data).address, 'http://mac.local:3000');
+});
+
+test('the port is written in three places; they all agree', () => {
+  const root = join(import.meta.dirname, '..', '..', '..');
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
+  assert.match(scripts.dev, new RegExp(`-p ${APP_PORT}\\b`));
+  assert.match(scripts.start, new RegExp(`-p ${APP_PORT}\\b`));
+  assert.ok(readFileSync(join(root, 'electron', 'main.js'), 'utf8').includes(`?? ${APP_PORT}`));
 });
 
 test('a settings.json holding null, or a list, falls back to the defaults', () => {
@@ -231,4 +251,18 @@ test('maxRuns defaults to 4 and takes 0 to 64', () => {
     assert.deepEqual(updateAppSettings(data, { maxRuns: bad as number }), { ok: false, status: 400, error: 'a whole number from 0 to 64; 0 for no limit' });
   }
   assert.equal(readAppSettings(data).maxRuns, 64);
+});
+
+test('platformOverrides: a new project is Trusted on Windows, which has no sandbox yet, and sets nothing elsewhere', () => {
+  assert.deepEqual(platformOverrides('win32'), { trust: 'trusted' });
+  assert.deepEqual(platformOverrides('darwin'), {});
+  assert.deepEqual(platformOverrides('linux'), {});
+});
+
+test('the analyst model: an approved local model first, then a free OpenRouter one, never a paid one', () => {
+  const m = (id: string, free: boolean, local?: true) => ({ id, free, price: { in: 0, out: 0 }, approvedAt: '2026-12-09T00:00:00.000Z', ...(local ? { local } : {}) });
+  assert.equal(freeAnalystModel([]), null);
+  assert.equal(freeAnalystModel([m('openrouter/a/paid', false)]), null);
+  assert.equal(freeAnalystModel([m('openrouter/a/free:free', true), m('ollama/q', true, true)])?.id, 'ollama/q');
+  assert.equal(freeAnalystModel([m('openrouter/a/paid', false), m('openrouter/a/free:free', true)])?.id, 'openrouter/a/free:free');
 });

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { analysisAccepted } from '../../packages/cli/src/analysis.ts';
 import { appSettingsQuery, projectsQuery, startAnalysis, updateProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
+import { analysisPrice } from './settings-model.ts';
 import { NotCommitted, Warn } from './settings-pages.tsx';
 
 const small = 'text-[11px] text-muted-foreground';
@@ -20,8 +21,12 @@ const runHref = (run: string) => `/runs?run=${encodeURIComponent(run)}`;
 
 type Key = 'checkCommand' | 'networkHosts';
 
-/** `wizard`: offers Later, which leaves a proposal for the project page. */
-export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard' | 'project' }) {
+/**
+ * `wizard`: offers Later, which leaves a proposal for the project page. `auto`: the wizard's box was ticked, so the analysis starts on its
+ * own after the knowledge build; only the wizard knows that, so the project page never promises it. `hold`: Analyse waits,
+ * because the clone has not recorded its knowledge build yet and a click would race the automatic analysis.
+ */
+export function Analysis({ projectId, mode, auto, hold = false }: { projectId: string; mode: 'wizard' | 'project'; auto?: boolean; hold?: boolean }) {
   const queryClient = useQueryClient();
   // Polled fast while the analyst runs, so its proposals show as soon as it is done.
   const projects = useQuery({ ...projectsQuery, refetchInterval: (q) => (q.state.data?.find((x) => x.id === projectId)?.analysed?.status === 'running' ? 2000 : 10_000) });
@@ -39,16 +44,27 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
     onSuccess: refresh,
   });
   const p = projects.data?.find((x) => x.id === projectId);
-  if (!p) return null;
+  // The wizard's done card points at Analyse before the projects list has the new project: the button shows, waiting.
+  if (!p)
+    return mode === 'wizard' ? (
+      <section className="grid gap-2" aria-label="analysis">
+        <div className={head}>the analysis agent</div>
+        <div>
+          <Button size="sm" variant="outline" disabled>
+            Analyse
+          </Button>
+        </div>
+      </section>
+    ) : null;
   const a = p.analysed;
   // A click during the knowledge build is refused by the folder lock (422), so the button waits it out.
   const building = p.knowledge.status === 'building';
   const again = (label: string) => (
     <>
-      <Button size="sm" variant="outline" disabled={start.isPending || building} onClick={() => start.mutate()}>
+      <Button size="sm" variant="outline" disabled={start.isPending || building || hold} onClick={() => start.mutate()}>
         {start.isPending ? 'Starting…' : label}
       </Button>
-      {building && <span className={small}>after the knowledge build{p.source.kind === 'github' ? '; starts on its own' : ''}</span>}
+      {building && <span className={small}>after the knowledge build{auto ? '; starts on its own' : ''}</span>}
     </>
   );
   const errors = [start.error, accept.error].filter(Boolean).map((e) => (
@@ -60,11 +76,11 @@ export function Analysis({ projectId, mode }: { projectId: string; mode: 'wizard
 
   let body;
   if (!a) {
-    const budget = app.data?.app.internal['repo-analyst'].budgetUsd;
+    const price = app.data && analysisPrice(app.data.app, p.settings.draft.value);
     body = (
       <div className="flex flex-wrap items-center gap-3">
         {again('Analyse')}
-        <span className={small}>reads the repo and proposes its check command and network hosts{budget ? `; about ${usd(budget)} at most` : ''}</span>
+        <span className={small}>reads the repo and proposes its check command and network hosts{price ? `; ${price.text}` : ''}</span>
       </div>
     );
   } else if (a.status === 'running') {

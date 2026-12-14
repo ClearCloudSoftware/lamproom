@@ -30,7 +30,7 @@ The plan is `docs/superpowers/plans/2026-11-15-slack-escalation.md`.
 - **Budget:** each check, a project with a cap whose spend this month (`projectSpendUsd`) crossed `alertAt` gets *Scratch has spent 85% of its $10.00 for November 2026.*; at the cap, *… new runs are paused until December 2026.* or, for *ask me first*, *… new runs ask first, and Start anyway is on the runs page: <address>/runs*. Once each a month.
 - **Without Slack:** each question is logged to the server's console once (*-- escalation: Scratch: <run> asks "…"; Slack is not connected, so it waits in Lamproom*), and posted later if a bot token is saved while it still waits (PRD §10: Slack is optional). Budget lines are logged the same way.
 - **Problems:** `not_in_channel`, `channel_not_found`, `is_archived` or any other refusal of a post is kept against the channel and shown on the project (its problems list) and on the Connections page, until a post to that channel goes through. A refused post is retried a minute later; nothing throws into the server.
-- **The pages:** Settings → Connections → **Escalation channels** makes Slack real: paste the bot token and the app-level token (each shows only *set* or *not set*, never the token), **Save**, **Test** (`auth.test`: the workspace and the bot's name), **Remove**, the connection's state (*Connected to <workspace>*, *Connecting…*, *Not connected: <why>*), the refused channels, and the **Lamproom address** links point at (an app setting, `http://localhost:3000` by default). The other channels stay *coming soon*. A project's *Escalation* page now says *Slack is connected…* or *Slack is not connected…: waiting questions are only logged.*
+- **The pages:** Settings → Connections → **Escalation channels** makes Slack real: paste the bot token and the app-level token (each shows only *set* or *not set*, never the token), **Save**, **Test** (`auth.test`: the workspace and the bot's name), **Remove**, the connection's state (*Connected to <workspace>*, *Connecting…*, *Not connected: <why>*), the refused channels, and the **Lamproom address** links point at (an app setting, `http://127.0.0.1:5267` by default; a saved `http://localhost:3000` or `http://127.0.0.1:3000`, the old default, reads as the default). The other channels stay *coming soon*. A project's *Escalation* page now says *Slack is connected…* or *Slack is not connected…: waiting questions are only logged.*
 - **The tokens** live in `<data>/secrets.json` (owner-only) as `slackBot` and `slackApp`, beside `openrouter`. Saving or removing one credential no longer wipes the others (`secrets.ts`; before, saving the OpenRouter key rewrote the whole file).
 
 ## Setting up Slack
@@ -64,7 +64,7 @@ The same steps are in the app: the round **?** beside Slack on Settings → Conn
 3. In *Basic Information* → **App-Level Tokens**, **Generate Token and Scopes** with the scope `connections:write`, and copy it (`xapp-…`).
 4. In Lamproom, Settings → Connections → Escalation channels: paste both, **Save**, then **Test**. The state should read *Connected to <workspace>* within a few seconds.
 5. In Slack, invite the bot to each channel a project escalates to (`/invite @Lamproom`); the default is `#lamproom`. A channel the bot isn't in shows as a problem on the project.
-6. If you open Lamproom on another address than `http://localhost:3000`, set **Lamproom address** on the same page, so the links in Slack work.
+6. If you open Lamproom on another address than `http://127.0.0.1:5267`, set **Lamproom address** on the same page, so the links in Slack work. An address of `http://localhost:3000` or `http://127.0.0.1:3000` (with or without a trailing slash) is always read back as `http://127.0.0.1:5267`, even when you saved it on purpose. It was the old default. Use another port, or the machine's name, for an address of your own.
 
 ## What was checked
 
@@ -118,6 +118,9 @@ A fresh reviewer read the branch (`a9fd234..38e972a`): no critical findings, two
 - **I2, one malformed ask stopped all escalation** (fixed in `c273cf3`, `93e0bbc`): an ask file whose `questions` or a `prompt` had the wrong type threw inside the pass, so no later run was escalated or repainted and budget lines stopped; a flood of forged asks would each have been posted. Ask files are now checked by shape (ruling 14), each ask, repaint and the budget fail on their own, and the pass is capped (ruling 13). Tests: *a malformed ask neither stops the pass nor the asks behind it*, *a flood of asks is posted at most 10 per run and 20 per pass*, *a pass that throws on one ask still repaints and posts the budget* (`escalation.test.ts`), and the shape check in `flow-logs.test.ts`.
 - **The reviewer accepted the rulings except ruling 6** (see m2).
 - **Left to judgement by the reviewer:** whether real Slack accepts these payloads, total message size included; Slack turning bare URLs in `plain_text` into links; `clip` splitting a surrogate pair (an emoji cut in half); stale asks left by a crashed run; what Next does with an unhandled rejection; agents outside a box reading `secrets.json` (the isolation layer's job, not this one's); two servers on one data folder both posting.
+
+> [!note] From a terminal
+> `pnpm lr-project set <project> --escalation-channel` and `--escalation-nudge-min` change a project's Slack channel and wait from a terminal. All the commands are in [[Running Agent Work#Command line]].
 
 ## Related
 

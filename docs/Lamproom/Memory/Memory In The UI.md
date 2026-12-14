@@ -46,6 +46,9 @@ The drawio card *Pays for itself, or it's off*: *"memory's own cost is tagged ap
 
 See [[Memory Open Questions]] #19 and #25.
 
+> [!note] From a terminal
+> `pnpm lr-project memory <project>` lists a project's memories and `pnpm lr-project forget <project> <memory id>` forgets one, from a terminal. All the commands are in [[Running Agent Work#Command line]].
+
 ## Related
 
 - [[Memory Carried Into A Task]]
