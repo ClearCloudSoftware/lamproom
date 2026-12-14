@@ -14,7 +14,7 @@ import { createProject, ownerOf, type Project, readProjects, type Result } from 
 import { FOLDER, FOLDER_RE, type Overrides, OverridesSchema, PROJECT_TYPES, type ProjectTypeId, trustText } from './settings.ts';
 
 /** `owner/name` as GitHub allows them; anything else never reaches gh's arguments. */
-const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
+export const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 const expand = (p: string) => toAbs(p.trim().replace(/\/+$/, ''), '/');
 /** `folder` with its nearest existing part resolved through symlinks, so it compares with a registered repo's path. */
 function realTarget(folder: string): string {

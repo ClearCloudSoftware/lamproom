@@ -6,6 +6,9 @@
 /** A backlog larger than this is not one a person keeps by hand. */
 export const MAX_BACKLOG_BYTES = 256 * 1024;
 
+/** A Markdown file's path inside a repo: relative, no `..`, no spaces, ending `.md` or `.markdown`. */
+export const MD_PATH = /^(?!.*(^|\/)\.\.(\/|$))[^/~\s][^\s]*\.(md|markdown)$/i;
+
 /** Minutes between automatic Jira syncs. */
 export type Every = 15 | 60 | 1440;
 export const EVERY: Record<Every, string> = { 15: 'every 15 min', 60: 'every hour', 1440: 'once a day' };
