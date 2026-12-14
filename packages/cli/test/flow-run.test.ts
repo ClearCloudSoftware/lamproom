@@ -14,7 +14,7 @@ import { CREDENTIALS, DOCKER_HOST_NAME, dockerArgs, hostExecHost, ReplayProvider
 import type { Box, BoxProxy, ProxyEvent, RunProxy, RunProxyOptions } from '@lamproom/adapters';
 import { askBroker } from '@lamproom/ask-user';
 import { LAMPROOM_CODE, processStart } from '../src/flow-exec.ts';
-import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
+import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, SNAPSHOT_HINT, stopLeftovers } from '../src/flow-run.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { versionOf } from '../src/flow-files.ts';
 import { listVersions, recordVersion } from '../src/flow-versions.ts';
@@ -37,7 +37,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'unspawned' | 'park-late' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'unspawned' | 'unstarted-busy' | 'unstarted-hang' | 'park-late' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const DATABASE: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -89,7 +89,7 @@ function scripted(plays: Record<string, Play[]>) {
       const result = (async (): Promise<RunResult> => {
         const usage = { ...ZERO_USAGE, costUsd: play === 'dear' ? 0.3 : 0.1 };
         await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : play === 'park-late' ? 1000 : 20); // long enough for parallel runs to overlap
-        if (play === 'hang') await stopped;
+        if (play === 'hang' || play === 'unstarted-hang') await stopped;
         if (play === 'ask' && !halted) await askColour(env);
         if (play.startsWith('choose') && !halted) await askColour(env, DATABASE);
         if (play === 'choose-slow') await delay(700); // answered, and still going when a Pause is looked for (every 400 ms)
@@ -104,6 +104,9 @@ function scripted(plays: Record<string, Play[]>) {
         if (play === 'write-own' && !halted) approvals.push(await spec.approve!({ kind: 'edit', tool: 'Write', path: spec.prompt.outputs[0].path }).catch(() => false));
         timeline.push(`end:${step}`);
         live -= 1;
+        // before any session or spend: an overload, and a stop by the host
+        if (play === 'unstarted-busy') return { usage: ZERO_USAGE, exitCode: 1, error: 'API Error: 529 Overloaded' };
+        if (play === 'unstarted-hang') return { usage: ZERO_USAGE, exitCode: 1, error: 'stopped' };
         if (halted) return { usage: { ...ZERO_USAGE, input: 1000 }, exitCode: 1, error: 'stopped' };
         if (play === 'gone') return { usage: ZERO_USAGE, exitCode: 1, error: 'No conversation found with session ID: s-1' };
         if (play === 'unspawned') return { usage: ZERO_USAGE, exitCode: 1, error: 'spawn claude ENOENT' }; // the CLI never started
@@ -118,7 +121,7 @@ function scripted(plays: Record<string, Play[]>) {
       async function* events(): AsyncGenerator<NormalizedEvent> {
         await result;
       }
-      return { sessionId: play.startsWith('gone') || play === 'unspawned' ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
+      return { sessionId: play.startsWith('gone') || play === 'unspawned' || play.startsWith('unstarted') ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
     },
   };
   return {
@@ -615,7 +618,7 @@ test('every agent step in a git repo gets a snapshot: logged, in the launch line
   assert.ok(out.includes('-- check attempt 1 (shell)'), out.join('\n')); // a shell step gets none
   assert.equal(readFileSync(join(runDir, '003-check.jsonl'), 'utf8').includes('snapshot'), false);
   const hint = out.filter((l) => l.startsWith('-- snapshots: '));
-  assert.deepEqual(hint, ["-- snapshots: git restore --source=<snapshot> -- <file> brings a file back as it was before that step; each agent step's line ends with its snapshot"]);
+  assert.deepEqual(hint, [SNAPSHOT_HINT]);
   assert.equal(existsSync(join(runDir, 'snapshot.index')), false);
   assert.equal(execFileSync('git', ['stash', 'list'], { cwd: proj, encoding: 'utf8' }), '');
   assert.equal(out.some((l) => l.includes('no snapshot')), false);
@@ -1297,7 +1300,7 @@ test("a transient retry of a parked run's first pick-up forks again; a later pic
 });
 
 test('a resumed run whose session is gone starts over with the answers, in the same run and without a gate', async () => {
-  const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'gone', 'pass'] });
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'gone', 'pass'] });
   deps.parkAfterMs = 50;
   deps.answer = parkThenRetry();
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
@@ -1310,6 +1313,33 @@ test('a resumed run whose session is gone starts over with the answers, in the s
   assert.equal(state().status, 'done');
   assert.equal(state().runs.length, 2, 'no new run, no gate');
   assert.equal(state().runs[1].costUsd, 0.1, "the cost is the relaunch's");
+  // the run's log says so between the two launches
+  const kinds = readFileSync(join(runDir, '002-build.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(kinds.find((l) => l.kind === 'replay')?.error, 'No conversation found with session ID: s-1');
+  assert.deepEqual(kinds.map((l) => l.kind).filter((k) => k === 'start' || k === 'replay' || k === 'result'), ['start', 'replay', 'result']);
+});
+
+test('a resumed run that fails before its agent starts on an overload is retried as a fork, not started over', async () => {
+  const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'unstarted-busy', 'pass'] });
+  deps.parkAfterMs = 50;
+  deps.infraBackoffMs = [10, 10, 10];
+  deps.answer = parkThenRetry();
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(!out.some((l) => l.includes('it starts over with your answers')), out.join('\n'));
+  assert.equal(script.specs.length, 3);
+  for (const n of [1, 2]) assert.deepEqual(script.specs[n].resume, { sessionId: 's-1', fork: true }, `run ${n + 1}`);
+  assert.deepEqual(state().runs.map((r) => [r.resumes, r.retry]), [[undefined, undefined], [1, undefined], [1, 1]]);
+});
+
+test('a resumed run the host stops before its agent starts is not started over', { timeout: 20_000 }, async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'unstarted-hang'] });
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => existsSync(join(runDir, 'state.json')) && !!state().runs[0]?.parked && open().length > 0, () => writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ colour: 'red' })));
+  deps.parkAfterMs = 50;
+  when(() => script.specs.length >= 2, () => writeFileSync(join(runDir, 'stop'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
+  assert.ok(!out.some((l) => l.includes('it starts over with your answers')), out.join('\n'));
+  assert.equal(script.specs.length, 2);
 });
 
 test("a resumed run whose CLI can't start is not said to have lost its session: the line names what went wrong", async () => {
@@ -1332,6 +1362,21 @@ test('a resumed run whose session is gone is not started over once it has spent 
   assert.equal(script.specs.length, 3);
   assert.equal(state().runs.length, 3, 'the failed run, then a new one at Retry');
   assert.equal(state().status, 'done');
+});
+
+test("in a flow with two agent steps, each step's parked run is picked up by a fork of its own session, with its own answers", async () => {
+  const { out, deps, state, script } = setup(LINEAR, { plan: ['park', 'pass'], build: ['park', 'pass'] });
+  deps.parkAfterMs = 50;
+  let asked = 0;
+  // each step's first ask waits until it parks; the ask after the park gets that step's answer
+  deps.answer = (qs: Question[], signal: AbortSignal) =>
+    asked++ % 2 === 0 ? new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))) : Promise.resolve({ [qs[0].id]: asked === 2 ? 'red' : 'blue' });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const ai = state().runs.filter((r) => r.step !== 'check');
+  assert.deepEqual(ai.map((r) => [r.step, !!r.parked, r.resumes]), [['plan', true, undefined], ['plan', false, ai[0].id], ['build', true, undefined], ['build', false, ai[2].id]]);
+  assert.deepEqual([script.specs[1].resume, script.specs[3].resume], [{ sessionId: 's-1', fork: true }, { sessionId: 's-1', fork: true }], 'the first pick-up of each step forks');
+  assert.ok(script.specs[1].prompt.preamble.includes('Colour?: red'), script.specs[1].prompt.preamble);
+  assert.ok(script.specs[3].prompt.preamble.includes('Colour?: blue'), script.specs[3].prompt.preamble);
 });
 
 test('Stop while an agent waits on its question parks it; --resume asks again and resumes the session', { timeout: 20_000 }, async () => {
@@ -1937,6 +1982,21 @@ test('an opensandbox flow opens one box, syncs artifacts around each step and en
   assert.equal(statSync(join(s.runDir, 'sandbox.json')).mode & 0o777, 0o600, 'it holds the relay token');
   assert.ok(s.out.some((l) => l.startsWith('-- sandbox box-1: ')), s.out.join('\n'));
   assert.ok(s.out.includes(`-- changes: ${join('runs', STAMPED, 'changes.patch')} (1 file); review it, then: git -C ${join(s.base, 'proj')} apply ${join(s.runDir, 'changes.patch')}`), s.out.join('\n'));
+});
+
+test('a docker agent step gets a snapshot; an opensandbox one gets none, as its box works on its own copy', async (t) => {
+  const docker = normalSetup(t, ONE_BUILD);
+  const proj = gitProj(docker.base);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], docker.deps), 0, docker.out.join('\n'));
+  const { tree } = snapshotOf(docker.runDir, '001-build.jsonl', proj);
+  assert.match(tree ?? '', /^[0-9a-f]{40}$/);
+  assert.ok(docker.out.includes(SNAPSHOT_HINT), docker.out.join('\n'));
+
+  const boxed = setup(BOXED(ONE_BUILD));
+  gitProj(boxed.base);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], { ...boxed.deps, ...fakeBox().deps }), 0, boxed.out.join('\n'));
+  assert.equal(snapshotOf(boxed.runDir, '001-build.jsonl', proj).tree, undefined);
+  assert.equal(boxed.out.some((l) => l.includes('snapshot')), false, boxed.out.join('\n'));
 });
 
 test('a paused opensandbox flow keeps its box and --resume reconnects to it', async () => {
@@ -3472,6 +3532,35 @@ test("a run in the repo's own folder gets no maps through a link at .lamproom/kn
   renameSync(join(proj, '.lamproom', 'knowledge'), real);
   symlinkSync(real, join(proj, '.lamproom', 'knowledge'));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, false]);
+});
+
+test("a resumed worktree run in a Normal project's box mounts the base repo's maps into its agents' boxes again", { timeout: 10_000 }, async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'x');
+  const s = setup(GATE.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`), { review: ['none'] });
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  const boxes: Array<{ online: boolean; mounts: Array<{ source: string; readOnly?: boolean }> }> = [];
+  s.deps.dockerExecHost = (profile, opts) => (boxes.push({ online: !!opts?.proxy, mounts: profile.mounts ?? [] }), { ...hostExecHost, id: 'container' });
+  const proj = gitProj(s.base);
+  builtMaps(s.base);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  boxes.length = 0;
+  s.deps.answer = deciding('approve').answer;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.err.join('\n'));
+  assert.ok(s.script.timeline.includes('start:ship'), s.script.timeline.join(' '));
+  const maps = join(proj, '.lamproom', 'knowledge');
+  assert.ok(boxes.some((b) => b.online && b.mounts.some((x) => x.source === maps && x.readOnly === true)), JSON.stringify(boxes));
+});
+
+test('a run in a task folder reached through a link at .lamproom/worktrees gets no maps', async () => {
+  const s = setup(ONE_BUILD);
+  const proj = gitProj(s.base);
+  builtMaps(s.base);
+  mkdirSync(join(proj, 'elsewhere', 'task-t1'), { recursive: true });
+  symlinkSync(join(proj, 'elsewhere'), join(proj, '.lamproom', 'worktrees'));
+  assert.equal(await runFlow(['--folder', 'proj/.lamproom/worktrees/task-t1', '--task', 'task.md', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, false]);
 });
 

@@ -519,7 +519,7 @@ test('draft mode puts every ai step on OpenCode and the free router, whatever it
   assert.ok(!r.config.warnings.some((w) => w.includes('names a model directly')), r.config.warnings.join('\n'));
 });
 
-test("a draft run gives an ai step a 30 minute limit unless the step sets its own; outside draft mode there is none", () => {
+test("a draft run gives an ai step a 30 minute limit unless the step sets its own, higher or lower; outside draft mode there is none", () => {
   const limits = (r: ReturnType<typeof loadFlow>) => {
     assert.ok(r.ok, JSON.stringify(r));
     return Object.fromEntries(Object.entries(r.config.steps).map(([n, s]) => [n, s.kind === 'manual' ? undefined : s.timeoutMinutes]));
@@ -529,6 +529,9 @@ test("a draft run gives an ai step a 30 minute limit unless the step sets its ow
   assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(DELIVERY), DRAFT_IN)), { plan: 30, implement: 30, tests: 30, check: 30, review: 30 });
   assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(own), DRAFT_IN)), { plan: 90, implement: 30, tests: 30, check: 30, review: 30 });
   assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(own), RUN_IN)), { plan: 90, implement: undefined, tests: undefined, check: 30, review: undefined });
+  // a step's own limit wins below the draft one too
+  const low = change('plan: { prompt: prompts/plan.md,', 'plan: { prompt: prompts/plan.md, timeout_minutes: 5,');
+  assert.deepEqual(limits(loadFlow('flow.yaml', flowProject(low), DRAFT_IN)), { plan: 5, implement: 30, tests: 30, check: 30, review: 30 });
 });
 
 test('a draft run is refused when the free router is not approved, and warned of as a free model when it is', () => {
