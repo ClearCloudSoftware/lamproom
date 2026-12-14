@@ -82,14 +82,17 @@ export function posixShell(platform: NodeJS.Platform = process.platform, env: No
 }
 
 /**
- * What to spawn for `command`. Off Windows, a bare name as the path of the first runnable file of that name in PATH's
- * absolute entries, so one a box planted where a relative entry finds it never runs. On Windows, the first
- * `.com`/`.exe`/`.bat`/`.cmd` on PATH × PATHEXT: an `.exe` as its path, and a `.cmd` or `.bat` (npm's shims) through the
- * system's `cmd.exe` (`ComSpec`), since Node refuses to spawn those without a shell. Not found: the input, so ENOENT stays ENOENT.
+ * What to spawn for `command`: every host spawn of a bare name goes through it (git, the agent CLIs, the doctor's probes).
+ * Off Windows, a bare name as the path of the first runnable file of that name in PATH's absolute entries, so one a box
+ * planted where a relative entry finds it never runs; not found, the input, which Node looks up in the env's PATH, so
+ * ENOENT stays ENOENT. On Windows, the first `.com`/`.exe`/`.bat`/`.cmd` in PATH's absolute entries × PATHEXT: an `.exe`
+ * as its path, and a `.cmd` or `.bat` (npm's shims) through the system's `cmd.exe` (`ComSpec`), since Node refuses to
+ * spawn those without a shell. A bare name not found there throws an `ENOENT` error that names it: spawned by name, it
+ * would be looked up in the spawn's cwd first, a worktree or an untrusted repo that may hold a planted `git.exe`.
  */
 // ponytail: the shim's own path goes in quotes unescaped, so a folder on PATH named like %VAR% would expand; no real install has one
-// ponytail: a program in no absolute entry is spawned by name, so one only a relative entry holds still runs; Lamproom's own git
-// never relies on this (`absolutePath`), and an agent CLI that is not installed is a run that fails anyway
+// ponytail: off Windows, a program in no absolute entry is spawned by name, so one only a relative entry holds still runs; Lamproom's
+// own git never relies on this (`absolutePath`), and an agent CLI that is not installed is a run that fails anyway
 export function hostCommand(
   command: string,
   args: string[],
@@ -118,7 +121,8 @@ export function hostCommand(
       return { command: cmd, args: ['/d', '/v:off', '/s', '/c', `""${file}" ${args.map(shimArg).join(' ')}"`], windowsVerbatimArguments: true };
     }
   }
-  return { command, args };
+  if (dirs[0] === '') return { command, args };
+  throw Object.assign(new Error(`${command} is not installed, or not on PATH: install it, then start Lamproom again`), { code: 'ENOENT' });
 }
 
 /**

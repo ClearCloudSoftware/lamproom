@@ -40,6 +40,7 @@ import { ollamaAddress } from './ollama.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
 import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
+import { claimStart, START_FILE } from './flow-start.ts';
 import { commitStep, snapshot } from './workspace-git.ts';
 import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, SERENA_PROJECT, serenaTool } from './knowledge.ts';
 import { knowledgeView, lamproomTracked, writeSerenaConfig } from './knowledge-run.ts';
@@ -90,6 +91,10 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   const printErr = (line: string) => (given.printErr ?? console.error)(printable(line));
   const deps: RunDeps = { ...given, print, printErr };
   const now = deps.now ?? (() => new Date());
+  // The page's start file (`launch`, flow-start.ts) is this start's alone: taken out of the environment at once, so no
+  // step, and no lr-run-flow a step starts, inherits it and reads its claim as the page giving up.
+  const startFile = process.env[START_FILE];
+  delete process.env[START_FILE];
   const usage = () => {
     USAGE.forEach((l) => printErr(l));
     return 2;
@@ -167,6 +172,13 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   // busy. A check or a diagram prints what it always has, so `--mermaid`'s output stays the diagram alone.
   const fetching = v.check || v.mermaid ? undefined : () => print('-- fetching the OpenRouter model list');
   const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr, fetching) : undefined;
+  // A start the runs page gave up on (`launch`, flow-start.ts) ends between its setup steps, never inside one: on Windows
+  // what lr-run-flow started ends with it, so a stop would cut a `git worktree add` off mid-checkout.
+  const givenUp = (before: string) => {
+    if (!startFile || !existsSync(startFile)) return false;
+    printErr(`${yaml}: the runs page gave up on this start; stopped before ${before}`);
+    return true;
+  };
   // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
   const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
   // A run reads its recipe once: the text it is checked on, and the text its version is recorded for.
@@ -176,6 +188,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   let isolated: Isolated | undefined;
   let capped: Capped | undefined;
   if (loaded.ok && !v.check && !v.mermaid) {
+    if (givenUp("checking the project's isolation")) return 2;
     const { folder, sandbox, steps } = loaded.config;
     const project = findProject(dataDir, folder);
     const r = project ? isolate(project, sandbox, steps, dataDir, deps) : { refused: [`${folder}: not in a Lamproom project (none in ${join(dataDir, 'projects.json')}); create one for this repo first`] };
@@ -290,6 +303,11 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       }
     }
     excludeLamproom(repoPath);
+    // The start is this run's from here: nothing waits between the file and the run folder's line, which the page then waits for.
+    if (startFile && claimStart(startFile) === 'theirs') {
+      printErr(`${yaml}: the runs page gave up on this start; stopped before making the run folder`);
+      return 2;
+    }
 
     // The run folder is claimed by making it: a name another host made first, even this second, is passed over.
     // LAMPROOM_RUNS_DIR is where the runs page looks, so a run it starts lands where it lists them.

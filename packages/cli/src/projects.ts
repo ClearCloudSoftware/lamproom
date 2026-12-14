@@ -5,7 +5,7 @@
  * repo holds their folder.
  */
 import { spawnSync } from 'node:child_process';
-import { absolutePath, excludeLamproom, hostGit } from '@lamproom/adapters';
+import { absolutePath, excludeLamproom, hostCommand, hostGit } from '@lamproom/adapters';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
@@ -106,7 +106,16 @@ export function repoRoot(path: string): Result<string> {
   // Plain git: registering trusts the repo the person names (createProject refuses one inside a project's repo, which a box
   // may have made); from then on Lamproom's git uses only its .git (hostGit).
   // PATH's absolute entries only: the folder may be one a box wrote, holding a planted `git` a relative entry would find.
-  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: p, env: absolutePath(process.env, [p]), encoding: 'utf8', windowsHide: true });
+  // git by its path (`hostCommand`): on Windows a bare name is looked up in the cwd, this folder, first.
+  const env = absolutePath(process.env, [p]);
+  let bin: ReturnType<typeof hostCommand>;
+  try {
+    bin = hostCommand('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'], process.platform, env);
+  } catch (e) {
+    return fail(400, (e as Error).message);
+  }
+  const { command, args, ...verbatim } = bin;
+  const git = spawnSync(command, args, { ...verbatim, cwd: p, env, encoding: 'utf8', windowsHide: true });
   if (git.error || git.status !== 0) return fail(400, `${p}: not in a git repository; run git init there first`);
   // A .git a box wrote can name any work tree (core.worktree) or git dir: the folder must be in the one, and git's
   // dir the repo's own.

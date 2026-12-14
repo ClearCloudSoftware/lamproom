@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { absolutePath } from '@lamproom/adapters';
+import { absolutePath, hostCommand } from '@lamproom/adapters';
 
 const run = promisify(execFile);
 
@@ -35,7 +35,10 @@ const env = (root?: string) => absolutePath({
 /** git with `args`, ending after `seconds`; on failure an Error whose message is git's reason. `root`: the clone's folder, kept off PATH. */
 async function git(args: string[], seconds: number, cwd?: string, root = cwd): Promise<string> {
   try {
-    const { stdout } = await run('git', [...SAFE, ...args], { cwd, env: env(root), timeout: seconds * 1000 });
+    // git by its path: on Windows a bare name is looked up in the cwd, the fresh clone, first. None on PATH throws its own reason.
+    const vars = env(root);
+    const { command, args: argv, ...verbatim } = hostCommand('git', [...SAFE, ...args], process.platform, vars);
+    const { stdout } = await run(command, argv, { ...verbatim, cwd, env: vars, timeout: seconds * 1000 });
     return stdout;
   } catch (e) {
     const err = e as { killed?: boolean; stderr?: string; message: string };

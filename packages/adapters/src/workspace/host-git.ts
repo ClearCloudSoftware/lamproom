@@ -9,7 +9,7 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { absolutePath } from '../exec/host.ts';
+import { absolutePath, hostCommand } from '../exec/host.ts';
 import { endWithProcess, killTree } from '../exec/terminate.ts';
 
 export type GitDirs = { gitDir: string; workTree: string } | { error: string; noRepo?: true };
@@ -141,6 +141,19 @@ export function hostGitCommand(repoRoot: string, cwd: string, args: string[], en
 }
 
 /**
+ * The git to spawn, by its path in the call's PATH (`hostCommand`): spawned by name on Windows, git would be looked up in
+ * `cwd` first, a worktree a box may have planted a `git.exe` in. `error`: on Windows, none on PATH.
+ */
+function gitProgram(c: { argv: string[]; env: NodeJS.ProcessEnv }): { command: string; args: string[]; verbatim: { windowsVerbatimArguments?: true } } | { error: Error } {
+  try {
+    const { command, args, ...verbatim } = hostCommand('git', c.argv, process.platform, c.env);
+    return { command, args, verbatim };
+  } catch (e) {
+    return { error: e as Error };
+  }
+}
+
+/**
  * `git <args>` in `cwd`, in the repo at `repoRoot`, with the git dir `repoGitDirs` found, never one git discovers;
  * `refused` without running git when there is none it may use. Submodules are left alone: a box can replace theirs.
  * Hooks never run: `core.hooksPath` points at an empty path, because a repo that keeps its hooks in its work tree
@@ -155,7 +168,13 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
 export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; env?: Record<string, string>; buffer?: true } = {}): SpawnSyncReturns<string | Buffer> | { refused: string } {
   const c = hostGitCommand(repoRoot, cwd, args, opts.env);
   if ('refused' in c) return c;
-  return spawnSync('git', c.argv, {
+  const git = gitProgram(c);
+  if ('error' in git) {
+    const none = opts.buffer ? Buffer.alloc(0) : '';
+    return { pid: 0, output: [null, none, none], stdout: none, stderr: none, status: null, signal: null, error: git.error };
+  }
+  return spawnSync(git.command, git.args, {
+    ...git.verbatim,
     cwd,
     env: c.env,
     encoding: opts.buffer ? 'buffer' : 'utf8',
@@ -174,10 +193,12 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
 export function hostGitAsync(repoRoot: string, cwd: string, args: string[], opts: { timeoutMs: number; env?: Record<string, string>; maxBuffer?: number }): Promise<{ status: number | null; stdout: string; stderr: string; error?: Error } | { refused: string }> {
   const c = hostGitCommand(repoRoot, cwd, args, opts.env);
   if ('refused' in c) return Promise.resolve(c);
+  const git = gitProgram(c);
+  if ('error' in git) return Promise.resolve({ status: null, stdout: '', stderr: '', error: git.error });
   return new Promise((done) => {
     let late = false;
     // spawn, not execFile, which doesn't pass `detached` on. `maxBuffer` caps what is kept of each stream.
-    const child = spawn('git', c.argv, { cwd, env: c.env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(git.command, git.args, { ...git.verbatim, cwd, env: c.env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
     endWithProcess(child);
     const max = opts.maxBuffer ?? 16 * 1024 * 1024;
     const out = { stdout: '', stderr: '' };
