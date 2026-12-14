@@ -9,7 +9,23 @@ export const LIVE: ReadonlySet<RunStatus> = new Set(['starting', 'running', 'que
 const at = (run: string) => `/api/runs/${encodeURIComponent(run)}`;
 
 /** Every run, newest first, polled so a new one shows up. */
-export const runsQuery = queryOptions({ queryKey: ['runs'], queryFn: () => call<RunSummary[]>('/api/runs'), refetchInterval: 5000 });
+/** The run page's two clocks: time steps ran, and time a person held the run up (its gates, and its manual steps, which wait on you). */
+export function timesOf(run: RunDetail, now: number): { agentMs: number; waitingMs: number } {
+  const manual = new Set(run.steps.filter((s) => s.kind === 'manual').map((s) => s.name));
+  let agentMs = 0;
+  let waitingMs = run.waitingMs;
+  for (const r of run.runs) {
+    if (!r.startedAt) continue;
+    const ms = (r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt);
+    if (manual.has(r.step)) waitingMs += ms;
+    else agentMs += ms;
+  }
+  return { agentMs, waitingMs };
+}
+
+/** A run as GET /api/runs lists it: `project` is the id of the project that owns its folder, as the server works it out. */
+export type RunRow = RunSummary & { project?: string };
+export const runsQuery = queryOptions({ queryKey: ['runs'], queryFn: () => call<RunRow[]>('/api/runs'), refetchInterval: 5000 });
 
 /**
  * One run's steps, spend, artifacts and open questions. The run page refetches it on every pushed change
@@ -36,6 +52,10 @@ export const artifactQuery = (run: string, type: string, version = 0) =>
   queryOptions({ queryKey: ['artifact', run, type, version], queryFn: () => call<{ text: string; cut: boolean }>(`${at(run)}/artifact?type=${encodeURIComponent(type)}`) });
 
 const post = (url: string, body: unknown = {}) => call<{ ok: true }>(url, { method: 'POST', body: JSON.stringify(body) });
+/** An artifact the page uses only when the run wrote one: `null` when it didn't, never a 404. */
+export const optionalArtifactQuery = (run: string, type: string) =>
+  queryOptions({ queryKey: ['artifact', run, type, 'optional'], queryFn: () => call<{ text: string; cut: boolean } | null>(`${at(run)}/artifact?type=${encodeURIComponent(type)}&optional=1`) });
+
 export const answerRun = (run: string, id: string, answers: Record<string, unknown>) => post(`${at(run)}/answer`, { id, answers });
 /** Stops the whole flow, or only step run `stepRun`, whose step then waits for Retry or Fail. */
 export const stopRun = (run: string, stepRun?: number) => post(`${at(run)}/stop`, stepRun === undefined ? {} : { run: stepRun });
