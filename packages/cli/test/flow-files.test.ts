@@ -91,6 +91,19 @@ test('a folder of recipes: listed with what the library shows, each checked as -
   });
 });
 
+const unreadable = process.platform === 'win32' || process.getuid?.() === 0 ? 'no file mode refuses a read here' : false;
+test('an unreadable prompt file is a problem of its own flow, not a failure of the whole list', { skip: unreadable }, () => {
+  const dir = flowProject(DELIVERY, { 'two.yaml': 'budget_usd: 1\nsteps:\n  a: { shell: "true" }\n' });
+  const path = join(dir, 'prompts', 'plan.md');
+  chmodSync(path, 0o000);
+  try {
+    assert.deepEqual(listFlows(dir).map((f) => [f.name, f.errors]), [['flow', 1], ['two', 0]]);
+    assert.match(readFlow(dir, 'flow')!.check.errors[0], new RegExp(`^steps\\.plan\\.prompt: can't read ${path}: EACCES`));
+  } finally {
+    chmodSync(path, 0o644);
+  }
+});
+
 test('a new recipe is created with its budget only, and never over an existing one', () => {
   const dir = flowProject(DELIVERY);
   const made = createFlow(join(dir, 'flows'), 'fresh')!;
