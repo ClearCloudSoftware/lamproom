@@ -136,8 +136,11 @@ test('the wizard keeps reading a done clone until its follow-up has said somethi
   assert.deepEqual([awaitingFollowUp(quiet), awaitingFollowUp(said), awaitingFollowUp(job('done', [])), awaitingFollowUp(job('cloning', [], true))], [true, false, false, false]);
 });
 
-test('the app-wide settings pages never talk about "this repo": there is no repo there', () => {
+test('the app-wide settings pages never talk about one repo or project: there is none there', () => {
   const sandbox = SETTING_PAGES.find((x) => x.id === 'sandbox')!;
   assert.match(sandbox.intro, /this repo/); // a project's own page keeps its wording
-  assert.doesNotMatch(sandbox.appIntro ?? sandbox.intro, /this repo/);
+  const one = /\bthis (repo|project|codebase)\b|\bthe repo\b|whole project/; // "the project itself" in the overview is any project
+  // Network is a project's page only; the app-wide settings leave it out.
+  for (const page of SETTING_PAGES.filter((x) => x.id !== 'network')) assert.doesNotMatch(page.appIntro ?? page.intro, one, page.id);
+  assert.doesNotMatch(describe('memory', true), one); // its summary line shows on both
 });
