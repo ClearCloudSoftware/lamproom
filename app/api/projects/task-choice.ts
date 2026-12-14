@@ -95,3 +95,9 @@ export async function applyThenAnalyse(
   await (await applyTaskChoice(p, c, say, deps)).finished;
   return analyse(p, say);
 }
+
+/** What a clone starts once its project is registered. `analyse`: the wizard's box; unticked, the maps are still built but the analyst is not started. */
+export const cloneFollowUp =
+  (c: TaskChoice, analyse: boolean, deps: TaskChoiceDeps, then = buildThenAnalyse) =>
+  (p: Project, say: (line: string) => void) =>
+    applyThenAnalyse(p, c, say, deps, (p, say) => then(dataDir(), runsDir(), p, say, { skipAnalysis: !analyse }));

@@ -1,12 +1,11 @@
 import { connection } from 'next/server';
 import { z } from 'zod';
 import { cloneTarget, startClone } from '../../../../packages/cli/src/clone.ts';
-import { buildThenAnalyse } from '../../../../packages/cli/src/knowledge-run.ts';
 import type { Overrides } from '../../../../packages/cli/src/settings.ts';
 import { FOLDER, FOLDER_RE } from '../../../../packages/cli/src/settings.ts';
 import { TaskChoiceSchema } from '../../../../packages/cli/src/task-sources.ts';
-import { body, dataDir, flowsDir, refused, runsDir } from '../../flows/local.ts';
-import { applyThenAnalyse, taskChoiceDeps } from '../task-choice.ts';
+import { body, dataDir, flowsDir, refused } from '../../flows/local.ts';
+import { cloneFollowUp, taskChoiceDeps } from '../task-choice.ts';
 
 /** `?parent=&name=`: the folder a clone of `name` would go to, `{ folder }`, numbered past one that holds something. */
 export async function GET(request: Request) {
@@ -42,7 +41,6 @@ export async function POST(request: Request) {
   const { analyse, ...clone } = input.data;
   const deps = taskChoiceDeps();
   // The choice is applied from the hook, so it still runs when the wizard's dialog has closed mid-clone.
-  const r = startClone(dataDir(), flowsDir(), { ...clone, overrides: clone.overrides as Overrides }, 'gh', undefined, (p, say) =>
-    applyThenAnalyse(p, clone.tasks, say, deps, (p, say) => buildThenAnalyse(dataDir(), runsDir(), p, say, { skipAnalysis: !analyse })));
+  const r = startClone(dataDir(), flowsDir(), { ...clone, overrides: clone.overrides as Overrides }, 'gh', undefined, cloneFollowUp(clone.tasks, analyse, deps));
   return r.ok ? Response.json(r.value, { status: 201 }) : Response.json({ error: r.error }, { status: r.status });
 }
