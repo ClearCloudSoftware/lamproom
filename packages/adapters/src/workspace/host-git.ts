@@ -6,7 +6,7 @@
  */
 import { execFile, spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { absolutePath } from '../exec/host.ts';
@@ -69,6 +69,31 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   }
 }
 
+/**
+ * Why each `.git` under `folder` (in the repo at `repoRoot`) is one Lamproom would refuse (`repoGitDirs`): one a box
+ * planted or rewrote, which git a person runs there would use, config and all. Empty when all are git's own.
+ */
+// ponytail: node_modules is not looked into (it can hold 100,000 files, and an IDE skips it too), nor a link to a folder.
+export function plantedGits(repoRoot: string, folder: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return; // gone, or not readable: nothing git would find there either
+    }
+    for (const e of entries) {
+      if (e.name === '.git') {
+        const r = repoGitDirs(repoRoot, dir);
+        if ('error' in r && !r.noRepo) found.push(r.error);
+      } else if (e.isDirectory() && e.name !== 'node_modules') walk(join(dir, e.name));
+    }
+  };
+  walk(folder);
+  return found;
+}
+
 /** Where git looks for hooks: nowhere. `-c` outranks the repo's own `core.hooksPath`. */
 // ponytail: a folder never created, so no hook file is there; a same-user process could create it. Plain /dev/null on win32 would rely on how Git for Windows reads it.
 const NO_HOOKS = process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hooks') : '/dev/null';
@@ -91,7 +116,7 @@ export function hostGitCommand(repoRoot: string, cwd: string, args: string[], en
     // ponytail: F1 takes "resolve from PATH's absolute entries only", through the env: Node finds a bare `git` in the env's PATH,
     // and the programs git itself starts (a filter a box's .gitattributes asks for, a credential helper, ssh, gpg) inherit it.
     // An absolute git alone, or `-C <folder>`, would still let git find those in the folder, its cwd either way.
-    env: absolutePath({ ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }),
+    env: absolutePath({ ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }, [repoRoot, dirs.workTree]),
   };
 }
 

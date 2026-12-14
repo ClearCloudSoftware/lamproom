@@ -84,6 +84,21 @@ test('a JSON store from before is imported once', () => {
   assert.equal(readMemories(d, 'p-2').length, 0);
 });
 
+test("forgetting one note also takes it out of the file it was imported from, with any note no longer kept", () => {
+  const d = temp();
+  const old: Memory[] = ['1', '2', '3'].map((n) => ({ id: `${n.repeat(8)}-1111-4111-8111-111111111111`, text: `Imported note number ${n}, long enough`, source: { run: `r${n}` }, at: at(Number(n)).toISOString() }));
+  legacy(d, 'p-1', old);
+  assert.equal(readMemories(d, 'p-1').length, 3); // imported
+  const file = `${memoryFile(d, 'p-1')}.imported`;
+  forgetMemory(d, 'p-1', old[0].id);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).memories, [old[1], old[2]]);
+  assert.equal(forgetMemory(d, 'p-1', old[2].id), true);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: 1, memories: [old[1]] });
+  assert.equal(forgetMemory(d, 'p-1', old[1].id), true);
+  assert.equal(existsSync(file), false); // nothing left in it
+  assert.deepEqual(readMemories(d, 'p-1'), []);
+});
+
 test('the JSON file from before is renamed only after its rows are committed', () => {
   const d = temp();
   openDb(join(d, 'lamproom.db'));

@@ -17,6 +17,7 @@ import { VISIBLE } from './analysis.ts';
 import { readPlain } from './config.ts';
 import { type LamproomDb, openDb } from './db.ts';
 import { CHOICES, QuestionsSchema } from './ask/page.ts';
+import { publish } from './pin.ts';
 import { looksSecret } from './secrets.ts';
 import { answerText } from './slack-blocks.ts';
 import type { Trust } from './settings.ts';
@@ -129,8 +130,34 @@ export function addMemories(dataDir: string, projectId: string, notes: Note[], n
   return fresh.size;
 }
 
+/**
+ * Forgets note `id`. The file its project's notes were imported from (`.imported`) keeps only the notes still kept, so a
+ * forgotten one is gone from there too, and so is one forgotten, replaced or dropped before; with none left it goes.
+ * In the delete's transaction, last: a file that can't be written leaves the note kept.
+ */
 export function forgetMemory(dataDir: string, projectId: string, id: string): boolean {
-  return store(dataDir, projectId).delete(M).where(and(eq(M.projectId, projectId), eq(M.id, id))).run().changes > 0;
+  const db = store(dataDir, projectId);
+  const file = `${memoryFile(dataDir, projectId)}.imported`;
+  return db.transaction(
+    () => {
+      if (db.delete(M).where(and(eq(M.projectId, projectId), eq(M.id, id))).run().changes === 0) return false;
+      if (!existsSync(file)) return true;
+      const kept = new Set(rows(db, projectId).map((m) => m.id));
+      // ponytail: a file edited since its import so it no longer parses is left as it is; only a Forget all deletes it then.
+      let parsed;
+      try {
+        parsed = Store.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+      } catch {
+        return true;
+      }
+      if (!parsed.success) return true;
+      const memories = parsed.data.memories.filter((m) => kept.has(m.id));
+      if (!memories.length) rmSync(file, { force: true });
+      else if (memories.length < parsed.data.memories.length) publish(file, JSON.stringify({ version: 1, memories }), true);
+      return true;
+    },
+    { behavior: 'immediate' },
+  );
 }
 
 /**

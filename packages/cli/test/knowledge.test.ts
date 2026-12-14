@@ -137,6 +137,20 @@ test('a Trusted build runs here through uvx with Lamproom’s Serena config; wit
   assert.deepEqual(await startKnowledgeBuild(off.data, temp(), off.p, ok), { ok: false, error: 'knowledge assets are off for this project' });
 });
 
+test('a build is refused while git tracks anything under .lamproom/, as runs refuse its maps then', async () => {
+  const { data, p, r } = project('trusted');
+  mkdirSync(join(r.dir, '.lamproom'));
+  writeFileSync(join(r.dir, '.lamproom', 'x'), 'shipped');
+  git(r.dir, 'add', '-f', '.lamproom/x');
+  git(r.dir, 'commit', '-q', '-m', 'ships .lamproom');
+  let calls = 0;
+  const ok: typeof startRun = async () => (calls++, { ok: true, name: 'n' });
+  const got = await startKnowledgeBuild(data, temp(), p, ok);
+  assert.deepEqual([got.ok, calls], [false, 0]);
+  assert.match((got as { error: string }).error, /^git tracks files under \.lamproom\/ in .+; Lamproom builds its maps there only in a folder of its own: untrack them \(git rm -r --cached \.lamproom\), then build again$/);
+  assert.equal(readProjects(data)[0].knowledgeBuild, undefined);
+});
+
 /** A knowledge-build run folder as lr-run-flow leaves it: its pin, its state, its host, and the build step's output. */
 function buildRun(runsDir: string, name: string, status: string | null, output?: string, host?: number) {
   const r = repo();
@@ -289,6 +303,48 @@ test('a tick starts each due build once; the scheduler starts once per process',
   delete (globalThis as { __lrKnowledge?: unknown }).__lrKnowledge;
 });
 
+test("the scheduler prints a build's refusal and its own failure on one line, without the control characters in them", async (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, 'log', (l: string) => lines.push(l));
+  t.mock.method(console, 'error', (l: string) => lines.push(l));
+  let pass = 0;
+  const tick = async () => {
+    if (pass++) throw new Error('db\x1b[2Jgone\nfor good');
+    return [{ project: 'p\x07', why: 'never built', error: 'refused\x1b[31m\rred\nsecond' }];
+  };
+  const timer = startScheduler(temp(), temp(), 20, tick);
+  t.after(() => {
+    clearInterval(timer);
+    delete (globalThis as { __lrKnowledge?: unknown }).__lrKnowledge;
+  });
+  while (lines.length < 2) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(lines.slice(0, 2), ['-- knowledge: p?: never built; build not started: refused?[31m?red second', "-- knowledge: the scheduler's pass failed: db?[2Jgone for good"]);
+});
+
+test('with both maps off a tick removes the maps folder, so a Serena index does not outlive them; never while a run holds the folder, nor what git tracks', async () => {
+  const runs = temp();
+  const { data, r } = project('normal', { graphify: false, serena: false, rebuild: 'manual' });
+  const maps = join(r.dir, KNOWLEDGE_DIR);
+  mkdirSync(join(maps, 'serena', 'cache'), { recursive: true });
+  const never = async () => assert.fail('a build started with both maps off');
+  // a run holds the folder: it may still be reading them
+  writeFileSync(join(r.dir, '.lamproom', 'lock'), JSON.stringify({ pid: process.pid, runDir: 'x' }));
+  await knowledgeTick(data, runs, Date.now(), never);
+  assert.equal(existsSync(maps), true);
+  rmSync(join(r.dir, '.lamproom', 'lock'));
+  // the repo ships something under .lamproom/: not Lamproom's to delete
+  writeFileSync(join(maps, 'shipped.md'), 'x');
+  git(r.dir, 'add', '-f', '.lamproom/knowledge/shipped.md');
+  git(r.dir, 'commit', '-q', '-m', 'ships it');
+  await knowledgeTick(data, runs, Date.now(), never);
+  assert.equal(existsSync(maps), true);
+  git(r.dir, 'rm', '-q', '-r', '--cached', '.lamproom');
+  git(r.dir, 'commit', '-q', '-m', 'untracked');
+  await knowledgeTick(data, runs, Date.now(), never);
+  assert.equal(existsSync(maps), false);
+  assert.equal(existsSync(join(r.dir, '.lamproom')), true); // only the maps go
+});
+
 test('a refused build is not tried again for a day', async () => {
   const runs = temp();
   const { data } = project('normal');
@@ -361,4 +417,22 @@ test('a build stuck at a gate, or past its deadline, is stopped; the clone goes 
   assert.ok(Date.now() - t0 < 5000);
   assert.equal(existsSync(join(runs, slow, 'stop')), true);
   assert.match(lines.at(-1)!, /^-- knowledge build failed: .*the analysis starts anyway$/);
+});
+
+test("a clone's build waiting its turn in the machine's queue is not timed out: its deadline starts when it leaves the queue", async () => {
+  const runs = temp();
+  const { data, p, r } = project('normal');
+  const name = '2026-11-15T10-00-03-knowledge-build';
+  buildRun(runs, name, 'running', '-- knowledge built at abc1234\n', process.pid);
+  const host = (queued: boolean) => writeFileSync(join(runs, name, 'host.json'), JSON.stringify({ pid: process.pid, page: true, queued }));
+  host(true);
+  const build = async () => (setKnowledgeBuild(data, p.id, { run: name, commit: r.head() }), { ok: true as const, run: name });
+  const analyse = async () => ({ ok: true as const, run: 'a-run' });
+  setTimeout(() => host(false), 400); // queued twice the deadline
+  setTimeout(() => {
+    writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status: 'done', steps: {}, runs: [] }));
+    rmSync(join(runs, name, 'host.json'));
+  }, 500);
+  await buildThenAnalyse(data, runs, p, () => {}, { build, analyse, pollMs: 20, deadlineMs: 200 });
+  assert.equal(existsSync(join(runs, name, 'stop')), false);
 });

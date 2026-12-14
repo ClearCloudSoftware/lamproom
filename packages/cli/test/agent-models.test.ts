@@ -162,6 +162,21 @@ test('app start: a settings key Lamproom does not know does not stop the listing
   assert.equal(listed, 2, lines.join('\n'));
 });
 
+test("app start: a settings key that falls back stops the listing only when it is agents or opencodeModels", async () => {
+  const data = temp();
+  stubs(data);
+  const file = join(data, 'settings.json');
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...saved, knowledge: 'oops' }));
+  let listed = 0;
+  const lines: string[] = [];
+  await listAllAgentModels(data, async () => (listed++, [m('sonnet')]), (l) => lines.push(l));
+  assert.equal(listed, 2, lines.join('\n'));
+  writeFileSync(file, JSON.stringify({ ...saved, agents: 'oops' }));
+  await listAllAgentModels(data, async () => assert.fail('listed with the agents fallen back'), (l) => lines.push(l));
+  assert.match(lines.at(-1)!, /could not list the agent CLIs' models: .*agents: must be an object/);
+});
+
 test('the models route lists approved ids for OpenCode, falls back to the saved list with an error, and has no fetchedAt before the first list', async () => {
   const data = temp();
   const down: ListFn = async () => { throw new Error('not signed in'); };

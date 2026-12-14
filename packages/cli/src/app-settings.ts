@@ -23,16 +23,18 @@ export const defaultFlowsDir = () =>
 export const defaultRunsDir = (cwd: string) =>
   process.env.LAMPROOM_RUNS_DIR ? resolve(cwd, process.env.LAMPROOM_RUNS_DIR) : resolve(dirname(fileURLToPath(import.meta.url)), '../../../runs');
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 /**
  * A file from before model classes, made to fit: each agent keeps only its `path`, and an `internal` entry that still
- * names a model is replaced by its step's default. Without this the whole file would fail the schema and reset.
+ * names a model is replaced by its step's default. Without this the whole file would fail the schema and reset. What is
+ * no object, `agents` or `internal` or one of their entries, is left as it is, for the schema to name as it falls back.
  */
-function upgradeOld(raw: unknown): unknown {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw; // the schema refuses it: the defaults
-  const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+function upgradeOld(raw: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw };
-  if ('agents' in raw) out.agents = Object.fromEntries(Object.entries(APP_DEFAULTS.agents).map(([cli, d]) => [cli, 'path' in obj(obj(raw.agents)[cli]) ? { path: obj(obj(raw.agents)[cli]).path } : d]));
-  if ('internal' in raw) out.internal = Object.fromEntries(Object.entries(APP_DEFAULTS.internal).map(([id, d]) => [id, id in obj(raw.internal) && !('model' in obj(obj(raw.internal)[id])) ? obj(raw.internal)[id] : d]));
+  const { agents, internal } = raw;
+  if (isObject(agents)) out.agents = Object.fromEntries(Object.entries(APP_DEFAULTS.agents).map(([cli, d]) => { const a = agents[cli]; return [cli, !isObject(a) ? (cli in agents ? a : d) : 'path' in a ? { path: a.path } : d]; }));
+  if (isObject(internal)) out.internal = Object.fromEntries(Object.entries(APP_DEFAULTS.internal).map(([id, d]) => { const i = internal[id]; return [id, id in internal && !(isObject(i) && 'model' in i) ? i : d]; }));
   return out;
 }
 
@@ -43,7 +45,7 @@ function upgradeOld(raw: unknown): unknown {
  * the keys that fall back alone. `unparsed` is set when the file is not JSON, or JSON that is not an object. No file is
  * no problem.
  */
-function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<AppSettings>; problem?: string; unparsed?: true; invalid?: string; fallback?: string } {
+function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<AppSettings>; problem?: string; unparsed?: true; invalid?: string; fallback?: string; fellBack?: Set<string> } {
   const file = fileOf(dataDir);
   if (!isFile(file)) return {};
   let parsed: unknown;
@@ -54,14 +56,16 @@ function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { problem: `${file} does not parse: it is not a JSON object`, unparsed: true };
   const raw = parsed as Record<string, unknown>;
-  const old = upgradeOld(raw) as Record<string, unknown>;
+  const old = upgradeOld(raw);
   const data: Record<string, unknown> = {};
   const bad: string[] = [];
+  const fellBack = new Set<string>(); // the top-level keys in `bad`
   const check = (path: string, schema: z.ZodType, value: unknown): unknown => {
     const r = schema.safeParse(value);
     if (r.success) return r.data;
     const i = r.error.issues[0];
     bad.push(`${[path, ...i.path].join('.')}: ${i.message}`);
+    fellBack.add(path.split('.')[0]);
   };
   for (const [key, schema] of Object.entries(AppSettingsSchema.shape) as [keyof AppSettings, z.ZodType][]) {
     if (!(key in old)) continue;
@@ -74,6 +78,7 @@ function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<
     const mine = old[key];
     if (typeof mine !== 'object' || mine === null || Array.isArray(mine)) {
       bad.push(`${key}: must be an object`);
+      fellBack.add(key);
       continue;
     }
     const defaults = APP_DEFAULTS[key] as Record<string, unknown>;
@@ -83,16 +88,21 @@ function load(dataDir: string): { raw?: Record<string, unknown>; data?: Partial<
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(AppSettingsSchema.shape, k)).map((k) => `${k}: unknown setting, ignored`);
   const all = [...bad, ...unknown];
   const say = (keys: string[]) => `${file}: ${keys.join('; ')}; Lamproom uses the default for each`;
-  return { raw, data: data as Partial<AppSettings>, ...(all.length && { invalid: all.join('; '), problem: say(all) }), ...(bad.length && { fallback: say(bad) }) };
+  return { raw, data: data as Partial<AppSettings>, ...(all.length && { invalid: all.join('; '), problem: say(all) }), ...(bad.length && { fallback: say(bad), fellBack }) };
 }
 
 /** What is wrong with `settings.json`, if anything: it does not parse, a key breaks a rule of the schema and reads as its default, or a key is not one Lamproom knows and is ignored. */
 export const appSettingsProblem = (dataDir: string): string | undefined => load(dataDir).problem;
 
-/** What in `settings.json` reads as a default, if anything: the file does not parse, or a key breaks its rule. An unknown key changes nothing read, so it is left out: a reader that keeps its last good value checks this. */
-export const appSettingsFallback = (dataDir: string): string | undefined => {
+/**
+ * What in `settings.json` reads as a default, if anything: the file does not parse, or a key breaks its rule. An unknown
+ * key changes nothing read, so it is left out: a reader that keeps its last good value checks this. `keys`: the keys that
+ * reader uses; another key falling back is no reason for it to keep its last value. None given: any key.
+ */
+export const appSettingsFallback = (dataDir: string, ...keys: (keyof AppSettings)[]): string | undefined => {
   const l = load(dataDir);
-  return l.unparsed ? l.problem : l.fallback;
+  if (l.unparsed) return l.problem;
+  return !keys.length || keys.some((k) => l.fellBack?.has(k)) ? l.fallback : undefined;
 };
 
 /**
