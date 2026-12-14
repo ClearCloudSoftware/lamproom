@@ -925,5 +925,4 @@ Each says what was decided, why, and what it costs if wrong, in the order they w
 
 - **The real `gh` ran once during the browser checks**, because the stand-in wasn't executable: `gh repo clone acme/widgets`, a repo that doesn't exist, so it only looked it up and failed. The same checks fetched OpenRouter's public model list, with no key, and stopped their knowledge-build runs before any AI step.
 - **Bugs older than the branch were recorded, not fixed**: the entries listed under [[Deferred Fixes Handoff#Left for later]], an unreadable prompt file emptying the flow library among them.
-- **The local triage note** (`docs/Lamproom/Deferred Work Triage.md`, uncommitted) still lists batches 1–3 as to do.
 - **The build's working folder is gone.** Its log, briefs and reports were deleted at the finish, as the process requires; the rulings above are the complete list from that log.

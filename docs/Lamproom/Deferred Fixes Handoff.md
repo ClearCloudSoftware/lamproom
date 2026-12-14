@@ -8,7 +8,7 @@ module: Deferred Work
 Branch `fix/deferred-batches-1-3` (from `dev` at `f104059`, 2026-12-08) works through the first three batches of the
 Deferred Work triage (2026-12-08, a local note that sorted [[Deferred Work]] into what Claude can fix alone and what
 needs Alex): a test suite and lint that tell the truth, the quick fixes, and no Lamproom process left
-running without you knowing. The plan is `docs/superpowers/plans/2026-12-08-deferred-batches-1-3.md`.
+running without you knowing. Its plan was deleted after the merge; git history keeps it.
 
 This note is the record of what changed, written for the user guide that will come later: each fix as a person using
 Lamproom meets it, the calls made without asking, and how each was checked. Each fixed entry is gone from
