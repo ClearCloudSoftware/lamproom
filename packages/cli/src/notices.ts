@@ -7,9 +7,13 @@ import { projectNoticesTable as N } from './schema.ts';
 /** `delete-backlog`: a backlog file was imported and can now be deleted, in the repo or elsewhere on the machine. */
 export interface Notice { id: string; projectId: string; kind: 'delete-backlog'; file: string; location: 'repo' | 'machine'; tasks: number; at: string }
 
+/** Replaces the project's notice of the same kind, file and location, so importing a file again leaves one note with the new count. */
 export function addNotice(db: LamproomDb, n: Omit<Notice, 'id' | 'at'>, now: Date = new Date()): Notice {
   const notice: Notice = { ...n, id: randomUUID(), at: now.toISOString() };
-  db.insert(N).values(notice).run();
+  db.transaction((tx) => {
+    tx.delete(N).where(and(eq(N.projectId, n.projectId), eq(N.kind, n.kind), eq(N.file, n.file), eq(N.location, n.location))).run();
+    tx.insert(N).values(notice).run();
+  });
   return notice;
 }
 
