@@ -33,3 +33,17 @@ test('jiraProjects reads every page of the project search, not just the first 10
   assert.equal(urls.length, 2);
   assert.match(urls[1], /startAt=100/);
 });
+
+test('jiraProjects pages by what Jira sent, not by what it asked for, and stops at 10,000 projects', async () => {
+  let calls = 0;
+  const fetchFn = (async (u: string) => {
+    calls++;
+    const startAt = Number(new URL(u).searchParams.get('startAt'));
+    // A site that answers 50 a page and never says it is on the last one.
+    return new Response(JSON.stringify({ values: Array.from({ length: 50 }, (_, i) => ({ key: `P${startAt + i}`, name: 'x' })), isLast: false }));
+  }) as typeof fetch;
+  const r = await jiraProjects({ cloudId: 'acme.atlassian.net', authorization: 'Basic x', fetchFn });
+  assert.equal(r.length, 10_000);
+  assert.equal(r[9_999].key, 'P9999');
+  assert.equal(calls, 200);
+});

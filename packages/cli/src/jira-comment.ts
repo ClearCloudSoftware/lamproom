@@ -8,7 +8,7 @@
 import { type JiraMoveResult, redactJiraTokens, type McpTransport } from '@lamproom/adapters';
 import type { StatusId } from '@lamproom/core';
 import { printableLine } from './ask/terminal.ts';
-import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, oauthSecretMissing, readJiraSettings, resolveClientSecret } from './jira-import.ts';
+import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, readJiraSettings, refreshFailure, resolveClientSecret } from './jira-import.ts';
 import type { JiraCredential } from './jira.ts';
 import type { TaskRow } from './schema.ts';
 
@@ -105,15 +105,7 @@ export async function updateJira(dataDir: string, cards: TaskRow[], what: { stat
     try {
       fresh = await ensureFreshCredential(dataDir, settings);
     } catch (e) {
-      // Atlassian's answer is never quoted: it can echo what was sent, the client secret included.
-      const status = /refresh failed with status (\d+)/.exec((e as Error).message)?.[1];
-      const code = (e as NodeJS.ErrnoException).code;
-      const hint = oauthSecretMissing(settings) ? "; the OAuth client secret is not saved: save it on the app's Jira page" : '';
-      const why =
-        status !== undefined ? `the Jira sign-in could not be refreshed (status ${status}); connect Jira again${hint}`
-        : typeof code === 'string' ? `the refreshed Jira sign-in could not be saved (${code}); check that Lamproom may write jira.json in its data folder`
-        : `the Jira sign-in could not be refreshed: ${(e as Error).message}`; // no answer came, so nothing of Atlassian's is quoted
-      throw Object.assign(new Error(why), { refresh: true });
+      throw Object.assign(new Error(refreshFailure(e, settings)), { refresh: true });
     }
     secrets.push(...collectJiraTokens(fresh.cred));
     return (deps.transport ?? buildJiraTransport)(fresh.cred);

@@ -13,7 +13,7 @@ import { cliKit, type Io, parse } from './cli-kit.ts';
 import { isFile, toAbs } from './config.ts';
 import { startIntake } from './intake.ts';
 import { clearJiraCredential, jiraSiteUrl, readJira, saveApiToken, type JiraCredential } from './jira.ts';
-import { collectJiraTokens, ensureFreshCredential, jiraImportSource, oauthSecretMissing, readJiraSettings } from './jira-import.ts';
+import { collectJiraTokens, ensureFreshCredential, jiraImportSource, readJiraSettings, refreshFailure, resolveClientSecret } from './jira-import.ts';
 import { projectByRef, type Project } from './projects.ts';
 import { failRunning, findLiveImport, getImport, openDb } from './storage.ts';
 
@@ -167,16 +167,18 @@ export async function importCli(args: string[], io: Io, deps: ImportCliDeps): Pr
     // A running import answers before any token refresh: it holds a valid token, and a refresh that fails now must not hide it.
     const live = findLiveImport(db, project.id, 'jira');
     if (live) return refused(alreadyRunning(project, live, live.id));
-    let built: ReturnType<typeof jiraImportSource>;
-    // A refresh error can quote a secret: redact the saved ones, as the import's own errors are.
-    const secrets = [...collectJiraTokens(settings.credential), settings.oauthClientSecret];
+    let fresh: Awaited<ReturnType<typeof ensureFreshCredential>>;
     try {
-      const fresh = await ensureFreshCredential(deps.dataDir, settings);
+      fresh = await ensureFreshCredential(deps.dataDir, settings);
+    } catch (e) {
+      return refused(`Jira: ${refreshFailure(e, settings)}`); // a fixed text: Atlassian's answer can echo the client secret
+    }
+    let built: ReturnType<typeof jiraImportSource>;
+    try {
       built = jiraImportSource(deps.dataDir, fresh, jql, deps.jiraTransport);
     } catch (e) {
-      // The refresh needs the OAuth client secret: the app may have it only in .env.local, which this command does not read.
-      const hint = oauthSecretMissing(settings) && /refresh failed/.test((e as Error).message) ? "; the OAuth client secret is not saved: save the client secret on the app's Jira page" : '';
-      return refused(`Jira: ${redactJiraTokens((e as Error).message, ...secrets)}${hint}`);
+      // The source's own refusals (an address or cloud id that isn't Atlassian's); redacted all the same.
+      return refused(`Jira: ${redactJiraTokens((e as Error).message, ...collectJiraTokens(fresh.cred), resolveClientSecret(settings))}`);
     }
     const trap = trapCtrlC();
     const r = startIntake(db, { projectId: project.id, sourceId: 'jira', source: built.source, input: {}, redactFn: built.redact });

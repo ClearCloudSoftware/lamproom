@@ -11,16 +11,18 @@ after(() => rmSync(data, { recursive: true, force: true }));
 process.env.LAMPROOM_DATA_DIR = data;
 const { startJiraIntake } = await import('./intake.ts');
 
-test('a token refresh that fails is said without the tokens', async () => {
+test('a token refresh that fails is said by a fixed text, without the tokens or the client secret', async () => {
   writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'p1', slug: 'p1', name: 'p1', repoPath: data }]));
   const credential = { kind: 'atlassian_oauth', accessToken: 'old-access', refreshToken: 'secret-refresh', expiresAt: '2000-01-01T00:00:00Z', cloudId: 'c', siteName: 's' };
   writeFileSync(join(data, 'jira.json'), JSON.stringify({ credential }));
   const real = globalThis.fetch;
-  globalThis.fetch = async () => new Response('bad refresh_token secret-refresh for old-access', { status: 400 });
+  writeFileSync(join(data, 'jira.json'), JSON.stringify({ credential, oauthClientSecret: 'client-secret-1' }));
+  globalThis.fetch = async () => new Response('bad refresh_token secret-refresh for old-access with client-secret-1', { status: 400 });
   try {
     const r = await startJiraIntake('p1', 'project = ING');
     assert.equal(r.ok, false);
-    assert.equal(!r.ok && r.error, 'Jira token refresh failed: atlassian oauth: refresh failed with status 400: bad refresh_token [redacted] for [redacted]');
+    // Atlassian's answer is never quoted: it can echo what was sent, the client secret included.
+    assert.equal(!r.ok && r.error, 'the Jira sign-in could not be refreshed (status 400); connect Jira again');
   } finally {
     globalThis.fetch = real;
   }

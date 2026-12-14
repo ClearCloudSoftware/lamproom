@@ -11,8 +11,9 @@ function headers(o: RestTransportOptions): Record<string, string> {
 
 export async function jiraProjects(o: RestTransportOptions): Promise<{ key: string; name: string }[]> {
   const out: { key: string; name: string }[] = [];
-  // ponytail: 100 pages (10,000 projects) is the ceiling, so a site that never says isLast can't loop forever.
-  for (let page = 0; page < 100; page++) {
+  // ponytail: 10,000 projects is the ceiling, whatever page size Jira answers with (it may give fewer than the 100
+  // asked for); each page either adds projects or ends the loop, so a site that never says isLast can't loop forever.
+  while (out.length < 10_000) {
     const res = await (o.fetchFn ?? fetch)(
       `${jiraBase(o.cloudId)}/rest/api/3/project/search?maxResults=100&orderBy=name&startAt=${out.length}`,
       { headers: headers(o) },

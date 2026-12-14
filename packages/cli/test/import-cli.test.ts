@@ -8,7 +8,7 @@ import type { McpTransport } from '@lamproom/adapters';
 import type { Prompts } from '../src/ask/terminal.ts';
 import type { RunLook } from '../src/backlog-import.ts';
 import { importCli, type ImportCliDeps } from '../src/import-cli.ts';
-import { clientSecretFromEnvLocal } from '../src/jira-import.ts';
+import { resolveClientSecret, secretFromEnvLocal } from '../src/jira-import.ts';
 import { finishImport, getImport, listImports, listTasks, openDb, recordImport } from '../src/storage.ts';
 
 const BACKLOG = '## Backlog\n\n- **Filter list by status** — add a dropdown\n- **Export CSV**: from the table\n';
@@ -238,19 +238,24 @@ test('jira-logout removes the saved Jira credential, as the Jira page\'s Disconn
   assert.equal((await cli(['jira-logout', 'extra'], deps)).code, 2);
 });
 
-test('the OAuth client secret is read from .env.local when the environment has none, and only that variable', () => {
+test('the OAuth client secret is read from .env.local when nothing else has one, and never put in the environment', () => {
   const { dir } = setup();
   const file = join(dir, '.env.local');
   writeFileSync(file, 'OTHER=x\nATLASSIAN_CLIENT_SECRET="from-file"\n');
-  const env: NodeJS.ProcessEnv = {};
-  clientSecretFromEnvLocal(file, env);
-  assert.deepEqual(env, { ATLASSIAN_CLIENT_SECRET: 'from-file' });
-  const set: NodeJS.ProcessEnv = { ATLASSIAN_CLIENT_SECRET: 'already' };
-  clientSecretFromEnvLocal(file, set);
-  assert.deepEqual(set, { ATLASSIAN_CLIENT_SECRET: 'already' });
-  const none: NodeJS.ProcessEnv = {};
-  clientSecretFromEnvLocal(join(dir, 'missing'), none);
-  assert.deepEqual(none, {});
+  const env = process.env.ATLASSIAN_CLIENT_SECRET;
+  delete process.env.ATLASSIAN_CLIENT_SECRET;
+  secretFromEnvLocal(file);
+  try {
+    assert.equal(resolveClientSecret({}), 'from-file');
+    assert.equal(resolveClientSecret({ oauthClientSecret: 'saved' }), 'saved');
+    assert.equal(process.env.ATLASSIAN_CLIENT_SECRET, undefined); // a child process inherits nothing
+    assert.equal(process.env.OTHER, undefined);
+    secretFromEnvLocal(join(dir, 'missing'));
+    assert.equal(resolveClientSecret({}), undefined);
+  } finally {
+    secretFromEnvLocal(undefined);
+    if (env !== undefined) process.env.ATLASSIAN_CLIENT_SECRET = env;
+  }
 });
 
 test('jira-login with a terminal and no environment token asks at a masked prompt', async () => {
@@ -431,21 +436,44 @@ async function oauthRefreshFails<T>(status: number, fn: () => Promise<T>): Promi
 
 test('an OAuth refresh that fails with no client secret saved says where to save it; with one saved it adds no hint, and no secret is printed', async () => {
   const cred = { kind: 'atlassian_oauth', accessToken: 'acc-1', refreshToken: 'ref-1', expiresAt: '2000-01-01T00:00:00Z', cloudId: '11111111-2222-3333-4444-555555555555', siteName: 'acme' };
-  const hint = /save the client secret on the app's Jira page/;
+  const hint = /save it on the app's Jira page/;
   const none = setup();
   writeFileSync(join(none.dataDir, 'jira.json'), JSON.stringify({ credential: cred, defaultJql: 'project = A' }));
   const a = await oauthRefreshFails(401, () => cli(['jira', '--project', 'demo'], jiraDeps(none.deps)));
   assert.equal(a.code, 1);
-  assert.match(a.err, /refresh failed/);
+  assert.match(a.err, /could not be refreshed \(status 401\)/);
   assert.match(a.err, hint);
   const saved = setup();
   writeFileSync(join(saved.dataDir, 'jira.json'), JSON.stringify({ credential: cred, defaultJql: 'project = A', oauthClientSecret: 'CLIENT-SECRET-VALUE' }));
   const b = await oauthRefreshFails(401, () => cli(['jira', '--project', 'demo'], jiraDeps(saved.deps)));
   assert.equal(b.code, 1);
-  assert.match(b.err, /refresh failed/);
+  assert.match(b.err, /could not be refreshed \(status 401\)/);
   assert.doesNotMatch(b.err, hint);
   for (const r of [a, b]) for (const secret of ['CLIENT-SECRET-VALUE', 'acc-1', 'ref-1']) assert.ok(!everything(r).includes(secret), secret);
   assert.deepEqual([listImports(none.db, 'p1'), listImports(saved.db, 'p1')], [[], []]);
+});
+
+test('a refresh refused with a body that echoes the .env.local client secret prints a fixed text, never the body', async () => {
+  const cred = { kind: 'atlassian_oauth', accessToken: 'acc-1', refreshToken: 'ref-1', expiresAt: '2000-01-01T00:00:00Z', cloudId: '11111111-2222-3333-4444-555555555555', siteName: 'acme' };
+  const { dir, dataDir, deps, db } = setup();
+  writeFileSync(join(dataDir, 'jira.json'), JSON.stringify({ credential: cred, defaultJql: 'project = A' }));
+  writeFileSync(join(dir, '.env.local'), 'ATLASSIAN_CLIENT_SECRET=ENV-LOCAL-SECRET\n');
+  secretFromEnvLocal(join(dir, '.env.local'));
+  const real = globalThis.fetch;
+  const env = process.env.ATLASSIAN_CLIENT_SECRET;
+  delete process.env.ATLASSIAN_CLIENT_SECRET;
+  globalThis.fetch = (async () => new Response('invalid_client: client_secret ENV-LOCAL-SECRET is not valid', { status: 401 })) as typeof fetch;
+  try {
+    const r = await cli(['jira', '--project', 'demo'], jiraDeps(deps));
+    assert.equal(r.code, 1);
+    assert.equal(r.err, 'lr-import: Jira: the Jira sign-in could not be refreshed (status 401); connect Jira again\n');
+    assert.ok(!everything(r).includes('ENV-LOCAL-SECRET'));
+    assert.deepEqual(listImports(db, 'p1'), []);
+  } finally {
+    globalThis.fetch = real;
+    secretFromEnvLocal(undefined);
+    if (env !== undefined) process.env.ATLASSIAN_CLIENT_SECRET = env;
+  }
 });
 
 test('a wrong number of arguments exits 2 before the project is looked up', async () => {

@@ -1,7 +1,7 @@
 /** GET /api/jira/count?jql=... — how many issues a JQL query matches. */
 
 import { jiraCount, redactJiraTokens } from '../../../../packages/adapters/src/index.ts';
-import { collectJiraTokens, ensureFreshCredential, readJiraSettings, restOptionsOf } from '../../../../packages/cli/src/jira-import.ts';
+import { collectJiraTokens, ensureFreshCredential, readJiraSettings, resolveClientSecret, restOptionsOf } from '../../../../packages/cli/src/jira-import.ts';
 import { dataDir, refused } from '../../flows/local.ts';
 
 export async function GET(request: Request) {
@@ -22,6 +22,6 @@ export async function GET(request: Request) {
     return r.ok ? Response.json({ count: r.count }) : Response.json({ error: r.error }, { status: 400 });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: redactJiraTokens(message, ...collectJiraTokens(cred)) }, { status: 502 });
+    return Response.json({ error: redactJiraTokens(message, ...collectJiraTokens(cred), resolveClientSecret(settings)) }, { status: 502 });
   }
 }

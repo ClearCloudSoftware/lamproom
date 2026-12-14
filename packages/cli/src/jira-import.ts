@@ -68,29 +68,52 @@ export function makeRefreshOAuthFn(dataDir: string, settings: JiraSettings) {
   };
 }
 
-/** Secret stored in jira.json wins; `.env.local` is the legacy fallback. */
+/** The `.env.local` a terminal command reads the client secret from (`secretFromEnvLocal`); the app's own server has it in its environment. */
+let envLocal: string | undefined;
+
+/**
+ * Has `resolveClientSecret` fall back to `ATLASSIAN_CLIENT_SECRET` in the `.env.local` at `file`, where the app reads it,
+ * so a terminal command refreshes an OAuth sign-in as the app does. The file is read only when a refresh asks, and only
+ * that variable; it never goes into the environment, so no child process inherits it. `undefined` turns it off.
+ */
+export function secretFromEnvLocal(file: string | undefined): void {
+  envLocal = file;
+}
+
+function envLocalSecret(): string | undefined {
+  if (envLocal === undefined) return undefined;
+  try {
+    return parseEnv(readFileSync(envLocal, 'utf8')).ATLASSIAN_CLIENT_SECRET?.trim() || undefined;
+  } catch {
+    return undefined; // missing or unreadable: no secret
+  }
+}
+
+/** Secret stored in jira.json wins, then `ATLASSIAN_CLIENT_SECRET` in the environment, then a terminal's `.env.local`. */
 export function resolveClientSecret(settings: JiraSettings): string | undefined {
   const stored = settings.oauthClientSecret;
   if (stored !== undefined && stored.trim() !== '') return stored.trim();
   const env = process.env['ATLASSIAN_CLIENT_SECRET'];
   if (env !== undefined && env.trim() !== '') return env.trim();
-  return undefined;
+  return envLocalSecret();
 }
 
 /**
- * Sets `ATLASSIAN_CLIENT_SECRET` from the `.env.local` at `file`, where the app reads it, when `env` has none: that one
- * variable, so a terminal command refreshes an OAuth sign-in as the app does. A missing or unreadable file is no secret.
+ * Why `ensureFreshCredential` failed, as one line that quotes nothing Atlassian sent: its answer can echo what was
+ * sent, the client secret included. Atlassian refused (its status), the refreshed sign-in could not be saved (the
+ * file error's code), or Atlassian was not reached.
  */
-export function clientSecretFromEnvLocal(file: string, env: NodeJS.ProcessEnv = process.env): void {
-  if (env.ATLASSIAN_CLIENT_SECRET?.trim()) return;
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch {
-    return;
+export function refreshFailure(e: unknown, settings: JiraSettings): string {
+  const message = e instanceof Error ? e.message : String(e);
+  const status = /refresh failed with status (\d+)/.exec(message)?.[1];
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  if (status !== undefined) {
+    const hint = oauthSecretMissing(settings) ? "; the OAuth client secret is not saved: save it on the app's Jira page" : '';
+    return `the Jira sign-in could not be refreshed (status ${status}); connect Jira again${hint}`;
   }
-  const secret = parseEnv(text).ATLASSIAN_CLIENT_SECRET;
-  if (secret?.trim()) env.ATLASSIAN_CLIENT_SECRET = secret;
+  if (typeof code === 'string') return `the refreshed Jira sign-in could not be saved (${code}); check that Lamproom may write jira.json in its data folder`;
+  // `fetch failed` carries no answer; anything else (an answer that isn't JSON, say) may quote one, so it isn't shown.
+  return message === 'fetch failed' ? 'the Jira sign-in could not be refreshed: fetch failed' : 'the Jira sign-in could not be refreshed; connect Jira again';
 }
 
 /** True when an OAuth credential has no client secret to refresh with: none saved, and none in ATLASSIAN_CLIENT_SECRET. */

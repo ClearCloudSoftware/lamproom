@@ -9,11 +9,10 @@
  */
 
 import { join } from 'node:path';
-import { redactJiraTokens } from '../../../packages/adapters/src/index.ts';
 import { findLiveImport, importEnded, openDb } from '../../../packages/cli/src/storage.ts';
 import { startIntake } from '../../../packages/cli/src/intake.ts';
 import { readProjects } from '../../../packages/cli/src/projects.ts';
-import { collectJiraTokens, ensureFreshCredential, jiraImportSource, readJiraSettings } from '../../../packages/cli/src/jira-import.ts';
+import { ensureFreshCredential, jiraImportSource, readJiraSettings, refreshFailure } from '../../../packages/cli/src/jira-import.ts';
 import { dataDir } from '../flows/local.ts';
 
 export type JiraIntakeResult =
@@ -54,8 +53,7 @@ export async function startJiraIntake(projectId: string, jql: string): Promise<J
     const r = await ensureFreshCredential(dataDir(), settings);
     fresh = { cred: r.cred, settings: r.settings };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, status: 401, error: `Jira token refresh failed: ${redactJiraTokens(message, ...collectJiraTokens(settings.credential))}` };
+    return { ok: false, status: 401, error: refreshFailure(err, settings) }; // a fixed text: Atlassian's answer can echo the client secret
   }
   let built: ReturnType<typeof jiraImportSource>;
   try {
