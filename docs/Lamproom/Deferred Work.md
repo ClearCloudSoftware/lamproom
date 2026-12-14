@@ -104,6 +104,16 @@ The Jira page and `lr-import jira-login` now take only an address shaped `https:
 
 **Claude's pick: c,** with b if a box ever gets near the runs folder. Today the forger already has everything the forgery would give.
 
+### 27. A parked question that comes back, and its Slack message
+
+An agent's question left unanswered for 20 minutes parks: the question comes down while the agent saves its place (a few seconds, at most 2 minutes), then the run asks it again under a new id and time. So its inbox card drops down the queue as if newly asked, and an answer typed into it but not sent is lost ([[#Inbox]], known limits). Batch 6 meant to fix that by having the second ask reuse the first one's id and time. That turned out to change Slack too. The escalation check runs every 15 seconds. It sees the question gone while the agent saves its place, so it marks the Slack message *Answered in the terminal*. That's false, but it happens today as well. Today the second ask then gets a fresh Slack message 5 minutes later. If the second ask reused the first one's id, the check would take it as already closed and never post it again: a parked question would drop off Slack for good.
+
+- **a.** Reuse the first ask's id and time (`Parked`, `execAi`, `askPark`, `pageAnswerer`, `either`), and have the escalation check leave a question's Slack message open while its run is parked waiting on it. Slack then shows one message per question, answerable before and after the park, instead of a false *Answered in the terminal* and then a second message. The cost: about six files instead of four, and the check reads each live run's `state.json`. During the minute or two the agent saves its place, a Slack answer gets *No longer waiting*. If the park also took questions the agent had queued behind the first, the Slack message still shows only the first ones.
+- **b.** Keep only the first ask's time, with a new id. The card keeps its place, but text typed into it is still lost. On Slack the second ask is posted at the next check (it has already waited past the 5 minutes), and the first message still says *Answered in the terminal*. The cost: half the entry.
+- **c.** Leave it. A question parks only after 20 minutes unanswered.
+
+**Claude's pick: a.** It is what "keeps its place" means once Slack is on, and it removes the false *Answered in the terminal*.
+
 ### To talk through
 
 - **Legal homework, and how Lamproom makes money** (was question 11). Before a packaged app or a published Docker image goes out, it must carry the license notices of the libraries inside it (libvips, which comes with `sharp`, is LGPL). And someone must read Anthropic's terms for the Agent SDK and the Claude Code CLI, which the image would hand out. You want to talk this through together with how Lamproom will make money. More: [[#License]] item 1.
@@ -278,6 +288,7 @@ From [[Slack Escalation Handoff]].
 - **Answers from Slack need the server's socket.** While it reconnects, a click or a submission is delivered again by Slack on the next connection, or lost after Slack's retries.
 - **`escalations.json` keeps a secret-looking ask's prompt text for a week**, because the Slack repaint needs it. `looksSecret` knows only a few secret shapes. `askModal` still uses `stepOf` and is safe only because `escalation.ts` refuses secret asks before it builds one.
 - **Agents' questions in runs started without `--page`** (a terminal-only `pnpm lr-run-flow`) have no asks file and never escalate.
+- **A parked question's Slack message says *Answered in the terminal*.** The question comes down while its agent saves its place, and `escalationTick` closes any escalated ask that is gone while its run lives as answered in the terminal (`close`, `packages/cli/src/escalation.ts`). The second ask is posted again as a new message. Found by Batch 6 item 18; the fix goes with [[#27. A parked question that comes back, and its Slack message|question 27]].
 
 ## Machine doctor
 
@@ -570,7 +581,7 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 Known limits, and the final review's minor findings, not fixed:
 
 - A dismissed paused run comes back if anything rewrites its `state.json` without resuming it.
-- An agent's question left unanswered for 20 minutes parks, and its run asks it again under a new ask id: its card moves down the queue as if newly asked, and an answer typed into it but not sent is lost (the page keeps what you type by card key). Batch 6 left it: keeping the card's place needs the time the question was first asked kept through the park (`Parked` in `packages/core/src/flow/engine.ts`, `execAi` in `flow-exec.ts`, `pageAnswerer` in `ask/page.ts`, `askPark` in `flow-run.ts`), and Batch 1 was changing those same paths. Do it once Batch 1 has merged: the re-ask then reuses the first ask's id and `at`.
+- An agent's question left unanswered for 20 minutes parks, and its run asks it again under a new ask id: its card moves down the queue as if newly asked, and an answer typed into it but not sent is lost (the page keeps what you type by card key). Batch 6 left it: keeping the card's place needs the time the question was first asked kept through the park (`Parked` in `packages/core/src/flow/engine.ts`, `execAi` in `flow-exec.ts`, `pageAnswerer` in `ask/page.ts`, `askPark` in `flow-run.ts`), and Batch 1 was changing those same paths. Checked again on `fix/deferred-b6-item18` after Batch 1: reusing the first ask's id would stop the second ask reaching Slack, so it waits on [[#27. A parked question that comes back, and its Slack message|question 27]].
 
 ## Docker egress proxy leftovers
 
@@ -1075,7 +1086,7 @@ What Alex should look at from `fix/deferred-b6-pages` (2026-12-14): the app page
 11. **Restore with an unsaved edit asks once.**
 12. **`inProject` is gone**: the board, the project page and the sidebar count a run under the project the server says owns it (the innermost one).
 13. **A long task key wraps on its card** instead of overflowing (found during the browser pass).
-14. **Batch 6's item 18 (a re-asked parked question keeps its card) was left**, since its fix runs through the park path Batch 1 was changing ([[#Inbox]]).
+14. **Batch 6's item 18 (a re-asked parked question keeps its card) was left**, since its fix runs through the park path Batch 1 was changing ([[#Inbox]]). Checked again after Batch 1 (`fix/deferred-b6-item18`): the fix would also change what Slack shows, so it is now question 27 in [[#Questions for Alex]].
 15. **`GET /api/runs` lists the runs with no owner when the projects list can't be read**, instead of answering 500, and looks a folder's owner up once per request (found by the review). If wrong: during a damaged `projects.json`, the board and project pages show no runs as theirs rather than an error.
 
 ### Checks no one has run

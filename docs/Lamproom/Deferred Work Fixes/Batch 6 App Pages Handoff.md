@@ -80,7 +80,7 @@ is still there. The calls made without asking and the checks no one has run are 
 11. **Restore asks once.**
 12. **`inProject` deleted**, ownership from the server.
 13. **The run line still says *run done: land it* with no workspace**; recorded in [[Deferred Work#App pages]], not changed.
-14. **Item 18 (a re-asked parked question keeps its card) left for after Batch 1**, which was changing the park path.
+14. **Item 18 (a re-asked parked question keeps its card) left for after Batch 1**, which was changing the park path. Checked again after Batch 1 on `fix/deferred-b6-item18`: reusing the first ask's id would also change Slack. The escalation check closes the message while the agent saves its place, and would then never post the second ask. So nothing changed, and it is question 27 in [[Deferred Work#Questions for Alex]].
 
 ## How it was checked
 
