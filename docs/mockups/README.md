@@ -153,6 +153,18 @@ browser, or run `python3 -m http.server` in this folder.
     request access and an owner approves; a mockup control (bottom left)
     makes GitHub reject the token, which blocks the clone until you reconnect,
     keeping the repo and settings. Keys: `↵` continues, `Esc` closes.
+  - **[`new-project-task-source.html`](./new-project-task-source.html)**: **proposal** (2026-12-14), the
+    wizard above with a **Tasks** step between Repository and Settings: Type → Source → Repository → **Tasks**
+    → Settings → Clone. A project takes its tasks from exactly one source. Only a provider set up in app
+    settings → Connections → Task providers can be picked: Jira when it is connected; a Markdown backlog
+    always, since it is a file in the repo. A provider that is not set up stays in the list, hatched and
+    marked *not set up*, with *Open Jira settings ↗* and *Check again*; the unbuilt ones (GitHub Issues,
+    Linear, Webhook) sit on one *coming soon* line. *No task source* means tasks made by hand. Picking Jira
+    asks for the Jira project (the one whose name matches the repo is first) and a JQL filter, shows how
+    many issues match, and offers to import them right after the clone; Markdown asks for the backlog file
+    and says whether it is on the base branch. Review, the clone log and the projects list show the source.
+    The mockup bar disconnects Jira in app settings, so a project already set to Jira marks the Tasks step;
+    `?jira=off` opens with Jira not set up.
   - **[`new-project-page.html`](./new-project-page.html)**: one page where each
     answered step folds into a one-line summary you can change; the clone
     log runs inline.
