@@ -17,7 +17,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bug, CircleAlert, ExternalLink, GitMerge, GitPullRequest, Layers, Lock, Play, SquareCheck, Users } from 'lucide-react';
+import { Bug, CircleAlert, Clock, ExternalLink, GitMerge, GitPullRequest, Hand, Layers, Lock, type LucideIcon, Pause, Play, SquareCheck, Users } from 'lucide-react';
 import { Loader } from '@/components/loader';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
@@ -202,7 +202,7 @@ function BoardColumn({
   return (
     <section
       aria-label={status.id}
-      className={`flex min-w-[226px] max-w-[360px] flex-[1_1_226px] flex-col border-r border-border ${agent ? 'bg-[var(--surface-2)]' : ''}`}
+      className={`flex min-w-[176px] max-w-[360px] flex-[1_1_176px] flex-col border-r border-border ${agent ? 'bg-[var(--surface-2)]' : ''}`}
     >
       <header className="border-b border-border px-3 pt-3 pb-2">
         <h2 className="m-0 flex items-center gap-1.5 text-[12.5px] font-semibold">
@@ -241,6 +241,18 @@ function BoardColumn({
   );
 }
 
+/** The run line's icon: Play only for a run that is going; a run held up shows why. */
+const RUN_ICONS: Record<NonNullable<TaskRow['runStatus']>, LucideIcon> = {
+  starting: Play,
+  running: Play,
+  queued: Clock,
+  waiting: Hand,
+  paused: Pause,
+  done: GitMerge,
+  failed: CircleAlert,
+  dismissed: CircleAlert,
+};
+
 function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void }) {
   const status = statusName(row);
   const labels = row.labels.slice(0, 3);
@@ -254,11 +266,12 @@ function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: strin
         ? 'border-l-[3px] border-l-[var(--ink-3)] bg-[var(--surface-2)]'
         : 'bg-[var(--surface)]';
   const run = runLine(row, repoPath);
+  const RunIcon = row.runStatus ? RUN_ICONS[row.runStatus] : Play;
   const pr = prUrl(row);
   // The run line is a link, and a link cannot sit inside the card's button: the box is a div, the button fills it, the line sits below.
   return (
     <div className={`border border-border hover:border-[var(--line-2)] ${look}`}>
-      <button type="button" onClick={() => onOpen(row)} className="grid w-full gap-[5px] px-2.5 pt-2 pb-[9px] text-left">
+      <button type="button" onClick={() => onOpen(row)} className="grid w-full grid-cols-[minmax(0,1fr)] gap-[5px] px-2.5 pt-2 pb-[9px] text-left">
         <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           {row.type === 'story' || row.type === 'epic' ? (
             <TypeTag type={row.type} />
@@ -307,7 +320,7 @@ function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: strin
       </button>
       {run && (
         <Link href={run.href} className="flex items-center gap-1.5 px-2.5 pb-2 text-[11px] text-[var(--ink-2)] underline-offset-4 hover:underline">
-          {row.runStatus === 'done' ? <GitMerge aria-hidden className="size-3" /> : row.runStatus === 'failed' || row.runStatus === 'dismissed' ? <CircleAlert aria-hidden className="size-3" /> : <Play aria-hidden className="size-3" />}
+          <RunIcon aria-hidden className="size-3" />
           {run.text}
         </Link>
       )}

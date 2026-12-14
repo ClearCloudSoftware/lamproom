@@ -55,7 +55,15 @@ export function TaskSheet({
   const open = row !== undefined;
   return (
     <Sheet open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <SheetContent side="right" className="w-full font-sans sm:max-w-xl">
+      {/* Focus the sheet itself, not its first button: that may be a tooltip's, whose tooltip would then take the first Escape. */}
+      <SheetContent
+        side="right"
+        className="w-full font-sans sm:max-w-xl"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
+        }}
+      >
         {row && (
           <>
             <SheetHeader>
