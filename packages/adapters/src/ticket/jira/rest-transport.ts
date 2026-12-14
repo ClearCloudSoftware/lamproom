@@ -14,9 +14,10 @@
  * to third parties, swap `restTransport` for `httpTransport`; search needs
  * nothing else.
  *
- * Two tools are implemented: `searchJiraIssuesUsingJql` and `addCommentToJiraIssue`. Other tools throw.
- * The comment tool takes Lamproom's own arguments (`{ issueKey, text, url? }`, which this transport turns into the
- * ADF body), not those of Rovo's tool of the same name: `jira-comment.ts` (cli) would need to change with a swap.
+ * Three tools are implemented: `searchJiraIssuesUsingJql`, `addCommentToJiraIssue` and `moveJiraIssueToStatus`. Other
+ * tools throw. The comment tool takes Lamproom's own arguments (`{ issueKey, text, url? }`, which this transport turns
+ * into the ADF body), not those of Rovo's tool of the same name: `jira-comment.ts` (cli) would need to change with a
+ * swap. `moveJiraIssueToStatus` (`{ issueKey, status }`) is Lamproom's own; Rovo has no such tool.
  */
 
 import type { McpTransport, McpToolDescriptor } from '../../mcp/client.ts';
@@ -54,6 +55,14 @@ interface JiraCommentArgs {
  * When the operator stored a hostname (API-token path), hit the hostname directly.
  * When they stored a UUID (OAuth path), use Atlassian's gateway.
  */
+/** What `moveJiraIssueToStatus` answers: moved; already there; or no transition to it, with where the issue can go. */
+export type JiraMoveResult = { moved: true } | { moved: false; already: true } | { moved: false; targets: string[] };
+
+/** A request's failure, with its status and no response body in the message: Jira's own errors can echo what was sent. */
+function refused(what: string, status: number): Error {
+  return Object.assign(new Error(`jira REST ${what} returned ${status}`), { status });
+}
+
 export function jiraBase(cloudId: string): string {
   return isUuid(cloudId)
     ? `https://api.atlassian.com/ex/jira/${cloudId}`
@@ -85,8 +94,33 @@ export function restTransport(opts: RestTransportOptions): McpTransport {
         }
         return { content: [{ type: 'text', text: '{"ok":true}' }] };
       }
+      if (name === 'moveJiraIssueToStatus') {
+        const { issueKey, status } = args as { issueKey?: unknown; status?: unknown };
+        if (typeof issueKey !== 'string' || !ISSUE_KEY.test(issueKey)) throw new Error('jira REST move: not a Jira issue key');
+        if (typeof status !== 'string' || status === '') throw new Error('jira REST move: no status');
+        const headers = { Authorization: opts.authorization, 'Content-Type': 'application/json', Accept: 'application/json' };
+        const issue = `${base}/rest/api/3/issue/${encodeURIComponent(issueKey)}`;
+        const at = signal !== undefined ? { signal } : {};
+        const answer = (r: JiraMoveResult) => ({ content: [{ type: 'text' as const, text: JSON.stringify(r) }] });
+        // Jira has no "set status": the issue's workflow lists the transitions open from where it is, each landing on one status.
+        const list = await fetchFn(`${issue}/transitions`, { headers, ...at });
+        if (!list.ok) throw refused('transitions', list.status);
+        const { transitions = [] } = (await list.json()) as { transitions?: Array<{ id: string; to?: { name?: string } }> };
+        const same = (n?: string) => n?.toLowerCase() === status.toLowerCase(); // 1:1 by name, case ignored: no mapping
+        const hit = transitions.find((t) => same(t.to?.name));
+        if (hit) {
+          const post = await fetchFn(`${issue}/transitions`, { method: 'POST', headers, body: JSON.stringify({ transition: { id: hit.id } }), ...at });
+          if (!post.ok) throw refused('transition', post.status);
+          return answer({ moved: true });
+        }
+        // A workflow rarely offers a transition to where the issue already is, so no hit may mean it is there.
+        const now = await fetchFn(`${issue}?fields=status`, { headers, ...at });
+        if (!now.ok) throw refused('issue', now.status);
+        const { fields } = (await now.json()) as { fields?: { status?: { name?: string } } };
+        return answer(same(fields?.status?.name) ? { moved: false, already: true } : { moved: false, targets: transitions.map((t) => t.to?.name ?? '?') });
+      }
       if (name !== 'searchJiraIssuesUsingJql') {
-        throw new Error(`jira REST transport: tool '${name}' not supported; only searchJiraIssuesUsingJql and addCommentToJiraIssue`);
+        throw new Error(`jira REST transport: tool '${name}' not supported; only searchJiraIssuesUsingJql, addCommentToJiraIssue and moveJiraIssueToStatus`);
       }
       const a = args as unknown as JiraSearchArgs;
       const body = {
@@ -137,6 +171,7 @@ export function restTransport(opts: RestTransportOptions): McpTransport {
       return [
         { name: 'searchJiraIssuesUsingJql', description: 'Search Jira issues via REST (REST fallback)' },
         { name: 'addCommentToJiraIssue', description: 'Add a comment to a Jira issue via REST' },
+        { name: 'moveJiraIssueToStatus', description: 'Move a Jira issue to the status of the same name via REST' },
       ];
     },
     async close() {

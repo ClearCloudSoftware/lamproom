@@ -1,10 +1,12 @@
 /**
- * A comment on the Jira issue of each Jira card of a task, when its workspace lands or its pull request opens. The
- * comment is a courtesy: whatever goes wrong (no connection, no right to comment, a timeout) comes back as a note
- * and never throws, so the land or the pull request stands. A note holds no token and no response body: a failed
+ * What Lamproom writes back to the Jira issue of each Jira card: its new status, when the card changes status (moved
+ * on the board, started, its run ended, landed), and a comment when its workspace lands or its pull request opens.
+ * Both are a courtesy: whatever goes wrong (no connection, no right to write, a status Jira lacks, a timeout) comes
+ * back as a note and never throws, so the move, the land or the pull request stands. A note holds no token and no response body: a failed
  * token refresh is reported by a fixed text, whatever Atlassian answered.
  */
-import { redactJiraTokens, type McpTransport } from '@lamproom/adapters';
+import { type JiraMoveResult, redactJiraTokens, type McpTransport } from '@lamproom/adapters';
+import type { StatusId } from '@lamproom/core';
 import { printableLine } from './ask/terminal.ts';
 import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, oauthSecretMissing, readJiraSettings, resolveClientSecret } from './jira-import.ts';
 import type { JiraCredential } from './jira.ts';
@@ -31,24 +33,62 @@ function targets(cards: TaskRow[]): Array<{ key: string; site?: string }> {
   return [...seen.values()];
 }
 
+/** One thing done on each issue: `verb` names it in a note ("commented on"); `call` returns why it was not done, or nothing when it was. */
+interface JiraOp {
+  verb: string;
+  /** What a 403 on an API token says the Jira user must be allowed to do, and what an OAuth reconnect allows. */
+  may: string;
+  allow: string;
+  call: (t: McpTransport, key: string, signal: AbortSignal) => Promise<string | undefined>;
+}
+
+const commentOp = (text: string, url?: string): JiraOp => ({
+  verb: 'commented on',
+  may: 'comment on this issue',
+  allow: 'comments',
+  call: async (t, key, signal) => {
+    await t.callTool('addCommentToJiraIssue', { issueKey: key, text, ...(url !== undefined && { url }) }, signal);
+    return undefined;
+  },
+});
+
+const moveOp = (status: StatusId): JiraOp => ({
+  verb: `moved to ${status}`,
+  may: 'move this issue',
+  allow: 'status changes',
+  call: async (t, key, signal) => {
+    const r = await t.callTool('moveJiraIssueToStatus', { issueKey: key, status }, signal);
+    const text = (r as { content?: Array<{ text?: string }> }).content?.[0]?.text;
+    const answer = (text ? JSON.parse(text) : { moved: true }) as JiraMoveResult;
+    if ('targets' in answer) {
+      // Jira owns its workflow: a Jira admin adds each board status there by hand, with the same name (Task Types And Statuses).
+      return `its workflow has no move to a status named ${status}${answer.targets.length ? ` (it can move to ${answer.targets.join(', ')})` : ''}; a Jira admin adds the board's statuses in Jira`;
+    }
+    return undefined;
+  },
+});
+
 /**
- * Adds `text` (then `url`, as a link, when given) as a comment on each Jira issue of `cards`; the notes of the
- * comments that could not be made. A card imported from another Jira site than the current connection's is skipped:
- * the same key there is another issue. A card imported before sites were recorded has none, and is commented on.
+ * What a card's status change or its work's end does to its Jira issue: moves it to the status of the same name, then
+ * comments `comment` on it. Returns the notes of what was not done; never throws. A card imported from another Jira
+ * site than the current connection's is skipped: the same key there is another issue. A card imported before sites
+ * were recorded has none, and is updated.
  */
-export async function commentOnJira(dataDir: string, cards: TaskRow[], text: string, url?: string, deps: CommentDeps = {}): Promise<string[]> {
+export async function updateJira(dataDir: string, cards: TaskRow[], what: { status?: StatusId; comment?: { text: string; url?: string } }, deps: CommentDeps = {}): Promise<string[]> {
+  const ops = [...(what.status !== undefined ? [moveOp(what.status)] : []), ...(what.comment ? [commentOp(what.comment.text, what.comment.url)] : [])];
   const found = targets(cards);
-  if (found.length === 0) return [];
+  if (found.length === 0 || ops.length === 0) return [];
   const settings = readJiraSettings(dataDir);
   const secrets: Array<string | undefined> = [resolveClientSecret(settings), ...(settings.credential ? collectJiraTokens(settings.credential) : [])];
-  const note = (key: string, why: string, may = false) => printableLine(`Jira ${key} ${may ? 'may not have been' : 'was not'} commented on: ${redactJiraTokens(why, ...secrets).slice(0, 200)}`);
-  if (settings.credential === undefined) return found.map((t) => note(t.key, 'Jira is not connected'));
+  const note = (key: string, verb: string, why: string, may = false) => printableLine(`Jira ${key} ${may ? 'may not have been' : 'was not'} ${verb}: ${redactJiraTokens(why, ...secrets).slice(0, 300)}`);
+  const all = ops.map((o) => o.verb).join(' or ');
+  if (settings.credential === undefined) return found.map((t) => note(t.key, all, 'Jira is not connected'));
 
   const here = siteOf(settings.credential);
   const notes: string[] = [];
   const send = found.filter((t) => {
     if (t.site === undefined || t.site === here) return true;
-    notes.push(note(t.key, 'it was imported from another Jira site'));
+    notes.push(note(t.key, all, 'it was imported from another Jira site'));
     return false;
   });
   if (send.length === 0) return notes;
@@ -68,7 +108,7 @@ export async function commentOnJira(dataDir: string, cards: TaskRow[], text: str
       // Atlassian's answer is never quoted: it can echo what was sent, the client secret included.
       const status = /status (\d+)/.exec((e as Error).message)?.[1];
       const hint = oauthSecretMissing(settings) ? "; the OAuth client secret is not saved: save it on the app's Jira page" : '';
-      throw new Error(`the Jira sign-in could not be refreshed${status ? ` (status ${status})` : ''}; connect Jira again${hint}`);
+      throw Object.assign(new Error(`the Jira sign-in could not be refreshed${status ? ` (status ${status})` : ''}; connect Jira again${hint}`), { refresh: true });
     }
     secrets.push(...collectJiraTokens(fresh.cred));
     return (deps.transport ?? buildJiraTransport)(fresh.cred);
@@ -76,19 +116,29 @@ export async function commentOnJira(dataDir: string, cards: TaskRow[], text: str
   transport.catch(() => {}); // each key below reports it; this stops it counting as unhandled when the timeout wins
   const sent = await Promise.all(
     send.map(async ({ key }) => {
-      try {
-        await Promise.race([timedOut, transport.then((t) => t.callTool('addCommentToJiraIssue', { issueKey: key, text, ...(url !== undefined && { url }) }, signal))]);
-        return undefined;
-      } catch (e) {
-        if (e === late) return note(key, late.message, true); // the comment may have reached Jira
-        const status = (e as { status?: number }).status;
-        if (status === 401 || status === 403) {
-          if (kind === 'atlassian_oauth') return note(key, `Jira refused (${status}). Connect Jira again to allow comments; Lamproom's Atlassian app must allow write:jira-work`);
-          return note(key, status === 401 ? 'Jira refused (401): the API token is wrong or revoked; save the API token again' : 'Jira refused (403): check that the Jira user may comment on this issue');
+      const out: string[] = [];
+      for (const op of ops) {
+        try {
+          const why = await Promise.race([timedOut, transport.then((t) => op.call(t, key, signal))]);
+          if (why !== undefined) out.push(note(key, op.verb, why));
+        } catch (e) {
+          if (e === late) {
+            out.push(note(key, op.verb, late.message, true)); // it may have reached Jira
+            continue;
+          }
+          if ((e as { refresh?: true }).refresh) return [note(key, all, (e as Error).message)]; // one note: nothing was sent
+          const status = (e as { status?: number }).status;
+          if (status === 401 || status === 403) {
+            if (kind === 'atlassian_oauth') out.push(note(key, op.verb, `Jira refused (${status}). Connect Jira again to allow ${op.allow}; Lamproom's Atlassian app must allow write:jira-work`));
+            else out.push(note(key, op.verb, status === 401 ? 'Jira refused (401): the API token is wrong or revoked; save the API token again' : `Jira refused (403): check that the Jira user may ${op.may}`));
+          } else out.push(note(key, op.verb, (e as Error).message));
         }
-        return note(key, (e as Error).message);
       }
+      return out;
     }),
   );
-  return [...notes, ...sent.filter((n): n is string => n !== undefined)];
+  return [...notes, ...sent.flat()];
 }
+
+/** Adds `text` (then `url`, as a link, when given) as a comment on each Jira issue of `cards`; the notes of the comments that could not be made. */
+export const commentOnJira = (dataDir: string, cards: TaskRow[], text: string, url?: string, deps: CommentDeps = {}) => updateJira(dataDir, cards, { comment: { text, url } }, deps);

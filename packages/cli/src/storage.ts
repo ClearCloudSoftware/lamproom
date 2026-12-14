@@ -206,26 +206,30 @@ export function linkTaskRun(
 /**
  * Moves each `in progress` task whose run ended (done, failed, dismissed, or its folder gone) to `ready-for-human`.
  * Each move is its own guarded UPDATE, so a card someone moved, or linked to a newer run, while the status was read is left alone.
- * `runStatus` is `flow-logs.ts`'s, over the runs folder the run was started in.
+ * `runStatus` is `flow-logs.ts`'s, over the runs folder the run was started in. Returns the cards it moved.
  */
 export function settleTaskRuns(
   db: LamproomDb,
   projectId: string,
   runStatus: (run: string) => RunStatus | 'dismissed' | undefined,
-): void {
+): TaskRow[] {
   const rows = db
     .select()
     .from(tasksTable)
     .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.status, 'in progress'), isNotNull(tasksTable.run)))
     .all();
+  const settled: TaskRow[] = [];
   for (const t of rows) {
     const status = runStatus(t.run!);
     if (status !== undefined && status !== 'done' && status !== 'failed' && status !== 'dismissed') continue;
-    db.update(tasksTable)
-      .set({ status: 'ready-for-human', updatedAt: new Date().toISOString() })
+    const set = { status: 'ready-for-human' as const, updatedAt: new Date().toISOString() };
+    const changed = db.update(tasksTable)
+      .set(set)
       .where(and(taskIs(projectId, t.sourceId, t.importKey), eq(tasksTable.status, 'in progress'), eq(tasksTable.run, t.run!)))
-      .run();
+      .run().changes;
+    if (changed > 0) settled.push({ ...t, ...set });
   }
+  return settled;
 }
 
 /** The cards linked to a task workspace, whatever their status or source. */
@@ -243,7 +247,7 @@ export function finishWorkspaceTask(db: LamproomDb, projectId: string, workspace
 }
 
 export type MoveResult =
-  | { ok: true; task: TaskRow }
+  | { ok: true; task: TaskRow; moved: boolean }
   | { ok: false; code: 404 | 409; error: string };
 
 /** Move a card to a board status, if the rules allow it. */
@@ -257,7 +261,7 @@ export function moveTask(
   const t = getTask(db, projectId, sourceId, importKey);
   if (t === undefined) return { ok: false, code: 404, error: `task not found: ${importKey}` };
   const why = canMove(t.type, columnFor(db, t), to);
-  if (why === 'same') return { ok: true, task: t };
+  if (why === 'same') return { ok: true, task: t, moved: false };
   if (why !== '') return { ok: false, code: 409, error: why };
   db.update(tasksTable)
     .set({ status: to, updatedAt: new Date().toISOString() })
@@ -269,7 +273,7 @@ export function moveTask(
       ),
     )
     .run();
-  return { ok: true, task: getTask(db, projectId, sourceId, importKey)! };
+  return { ok: true, task: getTask(db, projectId, sourceId, importKey)!, moved: true };
 }
 
 export function deleteTasks(db: LamproomDb, projectId: string, sourceId: string): number {

@@ -8,6 +8,7 @@ import type { Started, StartInput } from '../../../packages/cli/src/flow-start.t
 import { runStatus } from '../../../packages/cli/src/flow-logs.ts';
 import { getTask, linkTaskRun, openDb, settleTaskRuns } from '../../../packages/cli/src/storage.ts';
 import { dataDir, runsDir } from '../flows/local.ts';
+import { followOnJira } from '../jira/follow.ts';
 
 // ponytail: one app process serves every start, so a set of cards being started is enough; a database claim if that changes.
 const STARTING = new Set<string>();
@@ -25,7 +26,7 @@ export async function startLinked(link: TaskLink, input: StartInput, start: (inp
   if (!readProjects(data).some((p) => p.id === link.project)) return Response.json({ error: `project not found: ${link.project}` }, { status: 404 });
   if (!input.workspace) return Response.json({ error: 'a run for a card needs a workspace' }, { status: 400 });
   const db = openDb(join(data, 'lamproom.db'));
-  settleTaskRuns(db, link.project, (run) => runStatus(runsDir(), run)); // a card whose run just ended can be started again without waiting for the board's next read
+  followOnJira(settleTaskRuns(db, link.project, (run) => runStatus(runsDir(), run)), 'ready-for-human'); // a card whose run just ended can be started again without waiting for the board's next read
   const row = getTask(db, link.project, link.source, link.key);
   if (!row) return Response.json({ error: `The board has no card ${link.key}. Refresh the board.` }, { status: 409 });
   if (!canStart(row.type, row.status)) {
@@ -46,5 +47,6 @@ export async function startLinked(link: TaskLink, input: StartInput, start: (inp
   }
   if (!r.ok) return Response.json({ error: r.error, ...(r.askOver && { askOver: true }) }, { status: 422 });
   const linked = linkTaskRun(db, link.project, link.source, link.key, { workspace: input.workspace, run: r.name }) > 0;
+  if (linked) followOnJira([{ ...row, status: 'in progress' }], 'in progress');
   return Response.json({ name: r.name, linked });
 }

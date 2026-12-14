@@ -51,3 +51,33 @@ test('an issue key cannot change the path: a bad one is refused before any reque
   }
   assert.equal(calls.length, 0);
 });
+
+/** A Jira whose issue is in `now` and can move to `targets`; `post` is the transition's answer. */
+function jira(now: string, targets: string[], post = 204) {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const fetchFn = (async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, method: init.method ?? 'GET', ...(init.body !== undefined && { body: init.body as string }) });
+    if (url.endsWith('/transitions') && init.method === 'POST') return new Response(null, { status: post });
+    if (url.endsWith('/transitions')) return Response.json({ transitions: targets.map((name, i) => ({ id: String(10 + i), name: `to ${name}`, to: { name } })) });
+    return Response.json({ fields: { status: { name: now } } });
+  }) as unknown as typeof fetch;
+  const t = restTransport({ cloudId: CLOUD, authorization: 'Bearer tok', fetchFn });
+  const move = async (status: string) => JSON.parse(((await t.callTool('moveJiraIssueToStatus', { issueKey: 'ABC-1', status })) as { content: Array<{ text: string }> }).content[0]!.text);
+  return { calls, move };
+}
+
+test('moveJiraIssueToStatus takes the transition to the status of the same name, case ignored', async () => {
+  const { calls, move } = jira('Backlog', ['In Progress', 'Ready-For-Human']);
+  assert.deepEqual(await move('ready-for-human'), { moved: true });
+  assert.deepEqual(calls.map((c) => c.method), ['GET', 'POST']);
+  assert.deepEqual(JSON.parse(calls[1]!.body!), { transition: { id: '11' } });
+});
+
+test('a status with no transition is no move: already there, or where the issue can go instead', async () => {
+  assert.deepEqual(await jira('Done', ['Backlog']).move('done'), { moved: false, already: true });
+  assert.deepEqual(await jira('Backlog', ['In Progress', 'Closed']).move('done'), { moved: false, targets: ['In Progress', 'Closed'] });
+});
+
+test('a refused transition throws with the status', async () => {
+  await assert.rejects(jira('Backlog', ['Done'], 403).move('done'), (e: Error & { status?: number }) => e.status === 403);
+});
