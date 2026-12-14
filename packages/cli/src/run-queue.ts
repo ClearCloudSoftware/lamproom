@@ -69,3 +69,27 @@ export function openRunQueue(dataDir: string, self: { pid: number; alive(pid: nu
     releaseAll: () => void db.delete(Q).where(eq(Q.host, host)).run(),
   };
 }
+
+/**
+ * `q`, but a call that throws (`SQLITE_BUSY` after 5 s, a database gone bad mid-run) never crashes the run: `warn` is
+ * told why, once, and the run carries on as if no queue were open, as when it cannot be opened (a claim lets the run go).
+ */
+// ponytail: the cap is not kept while the queue fails; a release that failed leaves its row until this host's pid is gone
+export function guardQueue(q: RunQueue, warn: (why: string) => void): RunQueue {
+  let warned = false;
+  const safe = <T>(call: () => T, instead: T): T => {
+    try {
+      return call();
+    } catch (e) {
+      if (!warned) warn((e instanceof Error ? e.message : String(e)).split('\n')[0]);
+      warned = true;
+      return instead;
+    }
+  };
+  return {
+    enqueue: (e) => safe(() => q.enqueue(e), undefined),
+    claim: (e, cap) => safe(() => q.claim(e, cap), true),
+    release: (e) => safe(() => q.release(e), undefined),
+    releaseAll: () => safe(() => q.releaseAll(), undefined),
+  };
+}

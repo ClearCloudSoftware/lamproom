@@ -201,7 +201,6 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 - **Two readers trust an unsigned `flow.json`.** `runFolders` in `packages/cli/src/workspace-git.ts` reads `config.folder` to decide whether a workspace counts as in use, and `packages/cli/src/flow-logs.ts` reads `pin.artifactsDir`, which decides which folder's `.md` files the artifact route serves. Check the signature there too, or take the values from somewhere a box cannot write.
 - **A box can forge the project lock.** It can write `<folder>/.lamproom/lock` with any `runDir`, and a later run's stale-lock cleanup (`stopLeftovers`) reads pid logs from that folder and can signal a process group. This was true before the signed runs; the lock lives in a folder the box writes.
 - **On a data folder without hard links, two first runs at once can read a half-written `run-key`** and refuse. The refusal is clean and the next run works.
-- **A runs folder that is `--folder` itself** gives the docker box a tmpfs over its whole workspace, and its edits are lost silently. Refuse the run at start.
 - **Env precedence differs between exec hosts.** The docker host lets a variable the caller set win over a profile name; the OpenSandbox relay lets the profile win. Harmless today, since nothing sets both.
 
 ### Saved shell rules and the guard
@@ -227,7 +226,6 @@ From [[Analysis Agent Handoff]]. Decision numbers refer to its *Decisions open t
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **A free or local analysis prints a noise warning,** `defaults.model: names a model directly…`, from the flow check, which the internal flow can't avoid.
 - **No test that the clone route maps the wizard's box** (`analyse`) to `skipAnalysis`.
 
 ### Set aside by the analysis review
@@ -548,9 +546,7 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
 16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
-19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
 20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
-21. **A retry prints "waits its turn" again for each of its runs**.
 23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
 24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
 25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.

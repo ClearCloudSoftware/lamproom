@@ -5,7 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { openRunQueue } from '../src/run-queue.ts';
+import { guardQueue, openRunQueue } from '../src/run-queue.ts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'lr-queue-'));
 const at = (run: number, runDir = '/runs/a') => ({ runDir, run });
@@ -127,4 +127,22 @@ test('two processes claiming the last slot: exactly one gets it', { timeout: 60_
       await Promise.all(hosts.map((h) => h.closed));
     }
   }
+});
+
+test('a queue call that throws mid-run is warned of once and the run carries on: a claim then lets the run go', () => {
+  const busy = () => {
+    throw new Error('database is locked\nmore');
+  };
+  const warned: string[] = [];
+  const q = guardQueue({ enqueue: busy, claim: busy, release: busy, releaseAll: busy }, (why) => warned.push(why));
+  q.enqueue(at(1));
+  assert.equal(q.claim(at(1), 1), true);
+  q.release(at(1));
+  q.releaseAll();
+  assert.deepEqual(warned, ['database is locked']);
+  // a queue that works is passed through
+  const real = guardQueue(openRunQueue(dir(), { pid: 1, ...up }), () => assert.fail('no warning'));
+  real.enqueue(at(1));
+  real.enqueue(at(2));
+  assert.deepEqual([real.claim(at(1), 1), real.claim(at(2), 1)], [true, false]);
 });

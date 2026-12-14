@@ -134,6 +134,9 @@ const FlowSchema = z.strictObject({
 });
 
 /** True when `p` is `dir` or below it. */
+/** The warning for a model named outside a class; Lamproom's own flows do it on purpose, and lr-run-flow leaves it out for them. */
+export const DIRECT_MODEL = 'names a model directly; class: lets the profile in use pick it';
+
 export const inside = (dir: string, p: string) => {
   const rel = relative(dir, p);
   return !isAbsolute(rel) && rel.split(sep)[0] !== '..';
@@ -340,7 +343,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
       launchKeys.effort = st.effort ?? (level === st ? undefined : y.defaults?.effort) ?? cell.effort;
       resolved = { class: cls, profile: cell.profile };
     } else if (level.model !== undefined && models?.resolveClass) {
-      const direct = `${level === st ? at : 'defaults'}.model: names a model directly; class: lets the profile in use pick it`;
+      const direct = `${level === st ? at : 'defaults'}.model: ${DIRECT_MODEL}`;
       if (!warnings.includes(direct)) warnings.push(direct); // a model in defaults is said once
     }
     // An effort the model does not take is refused, a named model's too, wherever its CLI's list knows the model.

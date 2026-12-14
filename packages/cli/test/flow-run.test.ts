@@ -2012,6 +2012,14 @@ test('a docker flow with checks only opens no proxy', async (t) => {
   assert.deepEqual(s.proxy.calls, []);
 });
 
+test('a docker run whose runs folder is --folder is refused: its boxes would get the runs folder hidden over their whole workspace', async (t) => {
+  const s = normalSetup(t, SHELL_ONLY);
+  withEnv(t, 'LAMPROOM_RUNS_DIR', join(s.base, 'proj'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2, s.out.join('\n'));
+  assert.match(s.err.join('\n'), /runs: the runs folder .* is --folder or holds it/);
+  assert.deepEqual(readdirSync(join(s.base, 'proj')).filter((n) => n !== '.lamproom' && n !== '.git'), []); // no run folder left behind
+});
+
 test("a docker flow in its own image with checks only needs no lamproom:cli", async (t) => {
   const s = normalSetup(t, SHELL_ONLY.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`));
   const asked: string[] = [];
@@ -3444,6 +3452,16 @@ test("memory: Lamproom's own runs neither recall nor save", { timeout: 10_000 },
   assert.deepEqual(listVersions(s.data, join(s.base, 'data/internal/x/flow.yaml')), [], 'an internal flow is no version of anything a person edits');
 });
 
+test("Lamproom's own flows name their model on purpose: no names-a-model warning, which a person's flow still gets", { timeout: 10_000 }, async () => {
+  const direct = (out: string[]) => out.some((l) => l.includes('defaults.model: names a model directly'));
+  const own = memorySetup(false, {}, MEMO, { 'data/internal/x/flow.yaml': MEMO, 'data/internal/x/prompts/plan.md': 'plan', 'data/internal/x/prompts/review.md': VITEST });
+  assert.equal(await runFlow([...RUN, 'data/internal/x/flow.yaml'], own.deps), 0, own.err.join('\n'));
+  assert.equal(direct(own.out), false, own.out.join('\n'));
+  const theirs = memorySetup(false, {}, MEMO);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], theirs.deps), 0, theirs.err.join('\n'));
+  assert.equal(direct(theirs.out), true, theirs.out.join('\n'));
+});
+
 const SKIP = '-- project budget: this run spends nothing; the cap is not checked';
 
 test('a draft run, which spends nothing, passes a spent cap, at the start and on resume (DM-08)', { timeout: 10_000 }, async () => {
@@ -3573,6 +3591,24 @@ test("with Runs at once at 1, two flows' runs take turns on this machine", async
   assert.deepEqual(await Promise.all([run('a'), run('b')]), [0, 0], out.join('\n'));
   assert.equal(script.maxLive, 1);
   assert.equal(out.filter((l) => l === '-- build waits its turn: this machine runs 1 at once (Settings → General → Runs at once)').length, 1);
+});
+
+test('a retry that waits for a slot again does not say "waits its turn" again', { timeout: 15_000 }, async () => {
+  const { out, deps, script } = setup(ONE_BUILD, { build: ['busy', 'pass'] });
+  updateAppSettings(deps.dataDir!, { maxRuns: 1 });
+  deps.queuePollMs = 20;
+  deps.infraBackoffMs = [300, 300, 300];
+  // another host's run, which holds the one slot at the start and takes it again before the retry is due
+  const other = openRunQueue(deps.dataDir!);
+  const theirs = { runDir: '/elsewhere', run: 1 };
+  const hold = () => (other.enqueue(theirs), other.claim(theirs, 1));
+  assert.ok(hold());
+  const waits = () => out.filter((l) => l.startsWith('-- build waits its turn')).length;
+  when(() => waits() === 1, () => other.release(theirs));
+  when(() => script.timeline.includes('end:build') && hold(), () => setTimeout(() => other.release(theirs), 700));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes('-- build: retrying in 0 s (1 of 3)'), out.join('\n'));
+  assert.equal(waits(), 1, out.join('\n'));
 });
 
 const FAN_AFTER = `${HEAD}steps:

@@ -16,7 +16,7 @@ import { appPidOf, either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
 import { shown as arg } from './page-shared.ts';
 import { isDir, isFile, toAbs } from './config.ts';
-import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
+import { agentNeeds, DIRECT_MODEL, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepRun } from './flow-exec.ts';
@@ -31,7 +31,7 @@ import { addMemories, choicesOf, readMemories, recall, RUN_MAX, runNotes } from 
 import type { Choice } from './memory.ts';
 import { recordVersion } from './flow-versions.ts';
 import type { FlowVersion } from './flow-versions.ts';
-import { openRunQueue, type RunQueue } from './run-queue.ts';
+import { guardQueue, openRunQueue, type RunQueue } from './run-queue.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
 import { CLAUDE_PRICES } from './live-cost.ts';
@@ -217,7 +217,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     toMermaid(config.flow, config.steps).split('\n').forEach((l) => print(l));
     return 0;
   }
-  config.warnings.forEach((w) => print(`-- warning: ${w}`));
+  // Lamproom's own flows (the analysis on a free or local model) name their model on purpose: that hint is not for them.
+  const internal = inside(join(dataDir, 'internal'), config.yamlPath);
+  config.warnings.filter((w) => !(internal && w.endsWith(DIRECT_MODEL))).forEach((w) => print(`-- warning: ${w}`));
   if (v.check) {
     print(`-- flow ok: ${plural(config.flow.steps.length, 'step')}, starting at ${entries(config.flow)[0]}`);
     return 0;
@@ -309,6 +311,13 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       rmSync(runDir, { recursive: true, force: true });
       return 2;
     }
+    // A docker box gets the runs folder hidden under an empty one (`sandboxFor`): one that is --folder, or holds it, would
+    // hide the box's whole workspace, and its edits would be lost without a word.
+    if (config.sandbox?.runtime === 'docker' && inside(dirname(realRun), config.folder)) {
+      printErr(`${yaml}: runs: the runs folder ${dirname(realRun)} is --folder or holds it, and a Docker box never sees the runs folder, so it would work in an empty folder; start lr-run-flow from another folder, or set LAMPROOM_RUNS_DIR elsewhere`);
+      rmSync(runDir, { recursive: true, force: true });
+      return 2;
+    }
     // The whole runs folder, other runs' too: their state.json is what a project's monthly cap adds up. A runs folder
     // that is --folder itself would deny every file, so then only this run's.
     const runsIn = inFolder === undefined ? undefined : dirname(inFolder) === '.' ? inFolder : dirname(inFolder);
@@ -330,7 +339,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
     }
     // Lamproom's own flows (the repo analyst, knowledge builds) change with each build: not versions of anything a person edits.
-    const version = recipe === undefined || inside(join(dataDir, 'internal'), config.yamlPath) ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
+    const version = recipe === undefined || internal ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
     const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null, ...(version && { recipe: { version: version.version, hash: version.hash } }) }, null, 2) + '\n';
     try {
       writePin(dataDir, runDir, pinned);
@@ -1154,9 +1163,9 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   /** Runs waiting to launch; `due` is when, in ms since the epoch (0: now), later for an automatic retry's wait. */
   const queued: { cmd: RunCommand; due: number }[] = [];
   const place = (c: RunCommand) => ({ runDir: d.runDir, run: c.run });
-  /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the runs that said so. */
+  /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the step attempts that said so. */
   let slotWait = false;
-  const told = new Set<number>();
+  const told = new Set<string>(); // by step and attempt: a retry, the same attempt, has said so already
   /** Manual runs a Pause ended: interrupted, not failed, so --resume asks them again. */
   const pausedManual = new Set<number>();
   /** What host.json says: a due run waits for a slot and none of this flow's runs is going. */
@@ -1209,7 +1218,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   /** This machine's line for run slots, shared by every lr-run-flow (Settings → General → Runs at once). */
   let slots: RunQueue;
   try {
-    slots = openRunQueue(d.dataDir);
+    slots = guardQueue(openRunQueue(d.dataDir), (why) => show(`-- warning: run queue: ${why}; this run carries on without waiting its turn`));
   } catch (e) {
     // ponytail: a database that cannot be opened must not stop a run (memory does the same); the cap is not kept then
     show(`-- run queue: not opened: ${why(e)}; this run starts without waiting its turn`);
@@ -1558,8 +1567,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         slots.enqueue(place(cmd));
         if (!slots.claim(place(cmd), atOnce)) {
           slotWait = true;
-          if (!told.has(cmd.run)) {
-            told.add(cmd.run);
+          if (!told.has(`${cmd.step}#${cmd.attempt}`)) {
+            told.add(`${cmd.step}#${cmd.attempt}`);
             show(`-- ${cmd.step} waits its turn: this machine runs ${atOnce} at once (Settings → General → Runs at once)`);
           }
           i++;
