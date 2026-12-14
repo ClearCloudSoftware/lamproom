@@ -13,7 +13,7 @@ pnpm -s lr-doctor --json   # the same report as JSON (-s: without pnpm's own ban
 
 ```bash
 pnpm lr-doctor [--json]                          # check your machine (above)
-pnpm lr-project list | add <repo folder> | set <project> … | memory <project> | forget <project> <memory id> | remove <project> --yes
+pnpm lr-project list | add <repo folder> | set <project> … | memory <project> | forget <project> <memory id> | remove <project> --yes [--purge]
 pnpm lr-runs list | show <run> | stop <run> | pause <run> | answer <run> [<ask id>] | dismiss <run>
 pnpm lr-inbox                                    # what waits on you, each with the command that answers it
 pnpm lr-workspace list | diff <id> | update <id> | land <id> --strategy merge|squash|ff | clean <id>   # task workspaces

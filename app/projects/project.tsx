@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Play, Trash2 } from 'lucide-react';
+import { Play, Trash2, TriangleAlert } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,6 +18,9 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { LIVE, runsQuery } from '../runs/api.ts';
 import type { RunStatus } from '../runs/api.ts';
 import { budgetState } from '../../packages/cli/src/budget.ts';
@@ -24,10 +28,9 @@ import { PROJECT_TYPES } from '../../packages/cli/src/settings.ts';
 import { inProject, newRunHref, projectsQuery, removeProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
 import { Analysis } from './analysis.tsx';
-import { ImportFromJira } from './import-jira.tsx';
-import { ImportMarkdown } from './import-markdown.tsx';
 import { Knowledge } from './knowledge.tsx';
 import { Memory } from './memory.tsx';
+import { ProjectNotices } from './notices.tsx';
 import { Figures } from './list.tsx';
 import { Topbar } from './topbar.tsx';
 import { Loader } from '@/components/loader';
@@ -50,18 +53,42 @@ export function Problems({ p }: { p: ProjectView }) {
   );
 }
 
-function Remove({ p, live }: { p: ProjectView; live: number }) {
+/** A list under a small heading in the Remove dialog. */
+function Fate({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1">
+      <h3 className="text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{title}</h3>
+      <ul className="grid list-disc gap-0.5 pl-4 text-xs">{children}</ul>
+    </div>
+  );
+}
+
+/** Asks for the project's name before forgetting it; its runs and knowledge assets go too only when ticked. */
+function Remove({ p, live, runs }: { p: ProjectView; live: number; runs: { spentUsd: number }[] }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [typed, setTyped] = useState('');
+  const [purge, setPurge] = useState(false);
   const remove = useMutation({
-    mutationFn: () => removeProject(p.id),
+    mutationFn: () => removeProject(p.id, purge),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      void queryClient.invalidateQueries({ queryKey: ['runs'] });
       router.push('/');
     },
   });
+  const named = typed.trim() === p.name;
+  const spent = runs.reduce((n, r) => n + r.spentUsd, 0);
+  const runsLine = `its ${runs.length} run${runs.length === 1 ? '' : 's'} (logs, artifacts, ${usd(spent)} of costs)`;
   return (
-    <AlertDialog>
+    <AlertDialog
+      onOpenChange={(open) => {
+        if (open) return;
+        setTyped('');
+        setPurge(false);
+        remove.reset();
+      }}
+    >
       <AlertDialogTrigger asChild>
         <Button variant="outline" size="sm" className="hover:border-fail hover:bg-[var(--fail-soft)] hover:text-fail" disabled={live > 0} title={live ? 'A run of it is still going' : undefined}>
           <Trash2 aria-hidden /> Remove
@@ -70,10 +97,36 @@ function Remove({ p, live }: { p: ProjectView; live: number }) {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="font-sans">Remove {p.name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Lamproom forgets the project. The repo at <code className="break-all">{p.repoPath}</code>, its <code>.lamproom.yaml</code> and its runs stay where they are; adding the repo again brings the runs back. Its memory, imported tasks and import history are forgotten.
-          </AlertDialogDescription>
+          <AlertDialogDescription>Lamproom forgets this project. This cannot be undone.</AlertDialogDescription>
         </AlertDialogHeader>
+        <div className="grid gap-3">
+          <Fate title="Deleted">
+            <li>its memory, imported tasks and import history</li>
+            {purge && <li>{runsLine} and its knowledge assets</li>}
+          </Fate>
+          <Fate title="Kept">
+            <li>
+              the repo at <code className="break-all">{p.repoPath}</code> and its <code>.lamproom.yaml</code>
+            </li>
+            {!purge && <li>{runsLine}; adding the repo again brings them back</li>}
+          </Fate>
+          <Label className="flex items-start gap-2 text-xs font-normal">
+            <Checkbox checked={purge} onCheckedChange={(v) => setPurge(v === true)} className="mt-0.5" />
+            Also delete its runs and knowledge assets
+          </Label>
+          {purge && (
+            <p role="alert" className="flex items-start gap-2 border-l-2 border-fail bg-[var(--fail-soft)] px-2 py-1 text-xs text-fail">
+              <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              The usage reports lose this project&rsquo;s history: {usd(spent)} of spend disappears from the cost page, and its run logs are gone for good.
+            </p>
+          )}
+          <div className="grid gap-1.5">
+            <Label htmlFor="remove-name" className="text-xs font-normal">
+              Type <b className="font-semibold">{p.name}</b> to confirm
+            </Label>
+            <Input id="remove-name" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+          </div>
+        </div>
         {remove.error && (
           <p role="alert" className="text-xs text-fail">
             {remove.error.message}
@@ -87,9 +140,9 @@ function Remove({ p, live }: { p: ProjectView; live: number }) {
               e.preventDefault(); // stay open until the server says yes, so a refusal can be read
               remove.mutate();
             }}
-            disabled={remove.isPending}
+            disabled={!named || remove.isPending}
           >
-            Remove project
+            {purge ? 'Remove project and runs' : 'Remove project'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -110,9 +163,7 @@ export function ProjectPage() {
       <Topbar slug={slug}>
         {p && (
           <>
-            <Remove p={p} live={live} />
-            <ImportMarkdown projectId={p.id} />
-            <ImportFromJira projectId={p.id} />
+            <Remove p={p} live={live} runs={mine} />
             <Button size="sm" asChild>
               <Link href={newRunHref(p)}>
                 <Play aria-hidden /> New run
@@ -157,6 +208,7 @@ export function ProjectPage() {
                 )}
               </span>
             </div>
+            <ProjectNotices project={p} where="project" />
             <Problems p={p} />
             <section className="flex min-w-0 flex-col gap-3" aria-labelledby="runs-h">
               <Figures runs={p.runs} />

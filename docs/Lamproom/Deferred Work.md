@@ -26,6 +26,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Machine doctor]]
 - [[#Markdown backlog import]]
 - [[#Desktop app]]
+- [[#Task source]]
 - [[#Desktop app on Windows]]
 - [[#License]]
 - [[#Model classes]]
@@ -323,6 +324,35 @@ What `feature/deferred-answers` (2026-12-09) left for later in the desktop app: 
   - in `packages/cli/src/`: `clone.ts:101`, `flow-files.ts:273`, `:274` and `:282` (two), `library.ts:189`, and `workspace-git.ts:113`, `:208` and `:214`.
 
   A build of 34296f3, where the branch started, printed the same 14 at older line numbers; the branch rewrote the call at `worktree.ts:55`. Nothing reads the traces today: `next.config.ts` sets no `output: 'standalone'`, and the app runs `next start` in the repo. A packaged app may copy the files the traces list, and then each of these warnings pulls in the whole project. Fix it then, for example with `outputFileTracingExcludes` in `next.config.ts`.
+## Task source
+
+Built on `feature/wizard-task-provider` (2026-12-14): a Tasks step in the new project wizard, and a Task source page in the project's settings; the mockup is `docs/mockups/new-project-task-source.html`. Left open:
+
+1. **The repo file list shows sizes, not each file's task count.** The mockup shows counts; that needs one GitHub call per file.
+2. **The Jira project list shows no open-issue count per project, and lists at most 100 projects.** The mockup shows the count.
+3. **A notice is only raised for Markdown imports from a named file.** Jira imports raise none.
+4. **The Jira-connected parts were never looked at in a browser.** Jira is not connected on the build machine, so the wizard's Tasks step and the Task source page (project list, JQL count, sync choices, `Save and sync now`, `Sync now`) were only tested in code.
+5. **A Markdown source imported from a file on this machine reopens as a repo path.** In Settings → Task source, `taskDraftOf` knows only the label, so the page shows it as not in the repo.
+6. **The Task source page's repo file list comes from the checkout's tracked files but is labelled with the base branch.**
+7. **The wizard's repo file list ignores GitHub's `truncated: true`,** so a very large repo can hide `BACKLOG.md` from the list (`ghMarkdownFiles`, `packages/cli/src/github.ts`).
+8. **When the repo file list fails or is still loading, the Tasks step lets Continue pass;** the clone log then says `-- import not started: … no such file`.
+9. **A branch GitHub does not know gives 502 from `/api/github/files`, not 404.**
+10. **`MD_PATH` only treats `/` as a separator,** so `..\x.md` passes the client check; the server's real-path check in `textOf` still refuses it (Windows).
+11. **The backlog preview cache key in the Tasks step leaves out the repo owner.**
+12. **`/api/jira/count` and `/api/jira/projects` read Jira settings before their `try`,** so a settings read error is not redacted or handled.
+13. **`/api/import/markdown` and `/api/import/jira` have no UI caller any more;** kept as API entry points.
+14. **A backlog import that gives up holds the folder.** The importer's run is not stopped when it passes its 10 minutes or waits at a gate, so after a clone the knowledge build and the analysis waiting for it are refused (`startBacklogImport`, `packages/cli/src/backlog-import.ts`).
+
+### Task source rulings to review
+
+What Claude decided on Alex's behalf while building and reviewing `feature/wizard-task-provider`, in the order made: what was decided, why, and what it costs if wrong. Remove an item once it is reviewed.
+
+1. **Browser code imports values only from Node-free modules.** The shared task-source values (`EVERY`, `MD_PATH`, `MAX_BACKLOG_BYTES`, `TaskChoiceSchema`, `describeChoice`) moved into a new `packages/cli/src/task-source-rules.ts`, which `task-sources.ts` re-exports, because the plan had the wizard import them from modules that open the database. If wrong: one extra small file.
+2. **The unseen Jira-connected screens count as a check Alex owes, not a code gap** (item 4 above). The reviewer checked their copy word for word against the plan, and connecting Jira needs Alex's own account. If wrong: a layout fix later.
+3. **Settings → Task source drops the wizard's "after the clone" wording.** The sync note there says "The first sync runs when you save.", and the "import right after the clone" checkbox is hidden, because *Save and sync now* and *Sync now* cover it. If wrong: two copy edits.
+4. **The settings page's Markdown preview adds "imported when you press Import"**, for the same reason as ruling 3. If wrong: one copy edit.
+5. **Saving a task source still resets "last synced"**, as the plan says (`setTaskSource`). If wrong: re-saving an unchanged by-hand Jira source shows "never".
+6. **A backlog import that gives up holding the folder was recorded, not fixed** (item 14 above). The final review's one fix wave made the build wait for the import and for the lock, which covers every import that finishes; the cheap fix for the rest is to stop the importer's run when it passes its 10 minutes or waits at a gate. If wrong: now and then a new project gets no analysis.
 
 ## Desktop app on Windows
 
@@ -556,7 +586,6 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 - **Slack escalation has never run against a real workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
 - **The two Slack tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive. A real workspace is needed to confirm which field names the bot's app; then the check is code.
 - **The importer agent hasn't run with a real `claude`.** It is the main import path, but it is tested only with a stand-in `startRun` and run output (`packages/cli/src/backlog-import.ts`, `internal/backlog-importer/SKILL.md`). Import a real backlog once and check the tasks it makes.
-- **No import has been started from the *Import markdown* dialog in a browser.** The route was checked with `curl` against a dev server (parser path, note saved, project page 200). The 2026-12-10 browser pass opened both import dialogs and saw the file picker, the paste box and Cancel, but pressed Import in neither, so the progress toast hasn't been seen (`app/projects/import-markdown.tsx`).
 - **The importer's credentials depend on the project's tier.** A Trusted project runs the importer on this machine with the `claude` login. A Normal or Untrusted project runs it in a container, which needs `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) set where Lamproom runs; without it the run never starts and the parser reads every backlog, and the note says so. Draft mode or an OpenCode importer in a container needs the OpenRouter key instead (on a Trusted project OpenCode's own login works on the host). Check each once.
 
 ## Inbox
@@ -811,7 +840,6 @@ Each says what was decided, why, and what it costs if wrong, in the order they w
 
 - **The real `gh` ran once during the browser checks**, because the stand-in wasn't executable: `gh repo clone acme/widgets`, a repo that doesn't exist, so it only looked it up and failed. The same checks fetched OpenRouter's public model list, with no key, and stopped their knowledge-build runs before any AI step.
 - **Bugs older than the branch were recorded, not fixed**: the entries listed under [[Deferred Fixes Handoff#Left for later]], an unreadable prompt file emptying the flow library among them.
-- **The local triage note** (`docs/Lamproom/Deferred Work Triage.md`, uncommitted) still lists batches 1–3 as to do.
 - **The build's working folder is gone.** Its log, briefs and reports were deleted at the finish, as the process requires; the rulings above are the complete list from that log.
 
 ## Deferred answers review

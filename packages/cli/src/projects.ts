@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { absolutePath, excludeLamproom, hostGit } from '@lamproom/adapters';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
@@ -21,6 +21,9 @@ import { forgetProjectRows } from './storage.ts';
 import { projectSlug } from './slug.ts';
 import { type AnalysisView, HOST, MAX_HOSTS } from './analysis.ts';
 import type { KnowledgeView } from './knowledge.ts';
+import type { Notice } from './notices.ts';
+import type { ImportRow } from './schema.ts';
+import type { TaskSource } from './task-source-rules.ts';
 import type { RunStatus, RunSummary } from './flow-logs.ts';
 import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
@@ -340,13 +343,21 @@ const LIVE = new Set<RunStatus>(['starting', 'running', 'queued', 'waiting']);
  * has a live run in its repo; its repo, runs and `.lamproom.yaml` stay where they are. The rows go first, in one
  * transaction: a store that cannot be written throws and leaves the project in place with all of them, not its notes
  * or tasks orphaned. The caller lists the runs (listRuns), as for projectSpendUsd.
+ *
+ * With `purge`, its run folders in `purge.runsDir` (logs, artifacts and the costs the cost page reads) and its knowledge
+ * assets go too, before the rows: a folder that cannot be deleted throws with the project still there, and removing it
+ * again finishes the job. A run in a repo nested inside this one belongs to that project and stays.
  */
-export function removeProject(dataDir: string, id: string, runs: RunSummary[]): Result<Project> {
+export function removeProject(dataDir: string, id: string, runs: RunSummary[], purge?: { runsDir: string }): Result<Project> {
   const projects = readProjects(dataDir);
   const p = projects.find((x) => x.id === id);
   if (!p) return fail(404, 'no such project');
   const live = runs.filter((r) => LIVE.has(r.status) && owns(p, r.folder)).length;
   if (live) return fail(409, `${live} of its runs ${live === 1 ? 'is' : 'are'} still going; stop ${live === 1 ? 'it' : 'them'} first`);
+  if (purge) {
+    for (const r of runs) if (ownerOf(projects, r.folder) === p) rmSync(join(purge.runsDir, r.name), { recursive: true, force: true });
+    rmSync(join(dataDir, 'internal', 'knowledge', id), { recursive: true, force: true });
+  }
   forgetAll(dataDir, id, (db) => forgetProjectRows(db, id));
   writeProjects(dataDir, projects.filter((x) => x !== p));
   return { ok: true, value: p };
@@ -369,6 +380,12 @@ export interface ProjectView extends Project {
   analysed: AnalysisView | null;
   /** Where its knowledge assets stand, read from `knowledgeBuild` and its base branch (`knowledge.ts`). */
   knowledge: KnowledgeView;
+  /** What it says until the user dismisses it, oldest first (`notices.ts`). */
+  notices: Notice[];
+  /** Where its tasks come from (`task-sources.ts`), or null: made by hand. */
+  taskSource: (TaskSource & { lastSyncAt: string | null }) | null;
+  /** Its newest import, or null when it has had none (`listImports`). */
+  lastImport: Pick<ImportRow, 'state' | 'created' | 'updated' | 'error' | 'startedAt'> | null;
 }
 
 /** Until a caller passes `analysisView`: `projects.ts` cannot import it, as it reads runs (see `viewProjects`). */
@@ -438,11 +455,12 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
 
 /**
  * The pages' view of each project. `analysisOf` reads a repo analysis from its run (`analysisView`) and `knowledgeOf`
- * a knowledge build (`knowledgeView`): they are passed in, because importing them here would loop back through
+ * a knowledge build (`knowledgeView`), `noticesOf` a project's notices (`listNotices`), `taskSourceOf` its task source
+ * (`readTaskSource`) and `lastImportOf` its newest import (`listImports`): they are passed in, because importing them here would loop back through
  * `flow-logs.ts` and `isolation.ts` to this module.
  */
 // ponytail: "this week" is the last seven calendar days, as on the Cost page, and each step run's cost counts on the day it was spent
-export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt): ProjectView[] {
+export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt, noticesOf: (id: string) => Notice[] = () => [], taskSourceOf: (id: string) => ProjectView['taskSource'] = () => null, lastImportOf: (id: string) => ProjectView['lastImport'] = () => null): ProjectView[] {
   const week = windowDays(7, now);
   return projects.map((p) => {
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
@@ -476,6 +494,9 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       monthSpendUsd,
       analysed: p.analysis ? analysisOf(p.analysis.run) : null,
       knowledge: knowledgeOf(p, resolved.knowledge.value),
+      notices: noticesOf(p.id),
+      taskSource: taskSourceOf(p.id),
+      lastImport: lastImportOf(p.id),
     };
   });
 }

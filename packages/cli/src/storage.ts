@@ -22,6 +22,8 @@ import type { RunStatus } from './flow-logs.ts';
 import { alive } from './lock.ts';
 import {
   importsTable,
+  projectNoticesTable,
+  taskSourcesTable,
   tasksTable,
   type ImportRow,
   type ImportState,
@@ -282,6 +284,8 @@ export function deleteTasks(db: LamproomDb, projectId: string, sourceId: string)
 export function forgetProjectRows(db: LamproomDb, projectId: string): void {
   db.delete(tasksTable).where(eq(tasksTable.projectId, projectId)).run();
   db.delete(importsTable).where(eq(importsTable.projectId, projectId)).run();
+  db.delete(taskSourcesTable).where(eq(taskSourcesTable.projectId, projectId)).run();
+  db.delete(projectNoticesTable).where(eq(projectNoticesTable.projectId, projectId)).run();
 }
 
 // ---------------------------------------------------------------------------

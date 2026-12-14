@@ -7,6 +7,8 @@ import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { REPO } from './clone.ts';
+import { MAX_BACKLOG_BYTES, MD_PATH } from './task-source-rules.ts';
 
 export type GhStatus =
   | { state: 'connected'; login: string; accounts: string[] }
@@ -32,7 +34,7 @@ type Ran = { status: number | null; stdout: string; stderr: string; error?: Erro
 /** Runs `gh` without blocking the server: a non-zero exit is a status, not an error. */
 const runAsync = (gh: string, args: string[], timeout = 30_000, cwd?: string): Promise<Ran> =>
   new Promise((done) =>
-    execFile(gh, args, { encoding: 'utf8', timeout, env: GH_ENV(), windowsHide: true, cwd }, (err, stdout, stderr) => {
+    execFile(gh, args, { encoding: 'utf8', timeout, maxBuffer: 32 * 1024 * 1024, env: GH_ENV(), windowsHide: true, cwd }, (err, stdout, stderr) => {
       const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
       if (!e) return done({ status: 0, stdout, stderr });
       if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${timeout / 1000} s`) });
@@ -168,4 +170,37 @@ export async function ghPrCreate(a: { slug: string; base: string; head: string; 
       // a folder Windows will not let go of must not replace what gh did; the system's temp cleanup gets it
     }
   }
+}
+
+/** A branch name gh may be asked about: no shell here, but no `..` or odd characters in a URL either. */
+const branchOk = (branch: string) => /^[A-Za-z0-9._/-]+$/.test(branch) && !branch.includes('..');
+const badInput = (repo: string, branch: string) => (REPO.test(repo) ? (branchOk(branch) ? null : `not a branch name: ${branch}`) : `not a GitHub repository: ${repo}`);
+
+/** The repo's Markdown files on a branch, `BACKLOG.md` at the root first, then by path. */
+// ponytail: the first 500 by that order; a repo with more needs a search box
+export async function ghMarkdownFiles(repo: string, branch: string, gh = 'gh'): Promise<{ ok: true; files: { path: string; sizeKb: number }[] } | { ok: false; error: string }> {
+  const bad = badInput(repo, branch);
+  if (bad) return { ok: false, error: bad };
+  const r = await runAsync(gh, ['api', `repos/${repo}/git/trees/${branch}?recursive=1`]);
+  if (r.error || r.status !== 0) return { ok: false, error: why(r) };
+  try {
+    const tree = (JSON.parse(r.stdout) as { tree: { path: string; type: string; size?: number }[] }).tree;
+    const files = tree
+      .filter((e) => e.type === 'blob' && /\.(md|markdown)$/i.test(e.path))
+      .map((e) => ({ path: e.path, sizeKb: Math.max(1, Math.round((e.size ?? 0) / 1024)) }))
+      .sort((a, b) => Number(b.path === 'BACKLOG.md') - Number(a.path === 'BACKLOG.md') || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return { ok: true, files: files.slice(0, 500) };
+  } catch {
+    return { ok: false, error: 'GitHub sent a file list Lamproom could not read' };
+  }
+}
+
+/** One Markdown file's text on a branch. `notFound`: GitHub has no such file. */
+export async function ghFileText(repo: string, branch: string, path: string, gh = 'gh'): Promise<{ ok: true; text: string } | { ok: false; error: string; notFound?: true }> {
+  const bad = badInput(repo, branch) ?? (MD_PATH.test(path) ? null : `not a Markdown file path: ${path}`);
+  if (bad) return { ok: false, error: bad };
+  const r = await runAsync(gh, ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${branch}`]);
+  if (r.error || r.status !== 0) return { ok: false, error: why(r), ...(/HTTP 404/.test(r.stderr) && { notFound: true as const }) };
+  if (Buffer.byteLength(r.stdout) > MAX_BACKLOG_BYTES) return { ok: false, error: `${path} is larger than 256 KB` };
+  return { ok: true, text: r.stdout };
 }

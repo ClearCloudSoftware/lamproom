@@ -1,0 +1,391 @@
+'use client';
+/**
+ * Where a project's tasks come from (`docs/mockups/new-project-task-source.html`): Jira when it is connected in app
+ * settings, a Markdown backlog in the repo or on this machine, or none yet. The wizard's Tasks step, and the project
+ * settings' Task source page (`mode: 'settings'`).
+ */
+import { useDebouncedValue } from '@tanstack/react-pacer';
+import { useQuery } from '@tanstack/react-query';
+import { ExternalLink } from 'lucide-react';
+import { type ReactNode, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Loader } from '@/components/loader';
+import { EVERY, type Every, MAX_BACKLOG_BYTES } from '../../../packages/cli/src/task-source-rules.ts';
+import { jiraCountQuery, jiraProjectsQuery, jiraStatusQuery, previewBacklog } from '../api.ts';
+import { defaultJql, jiraGuess, type JqlState, mdPathProblem, type TaskDraft } from './tasks-model.ts';
+
+/** The repo the backlog would be in: its Markdown files (once GitHub listed them) and how to preview one. `branch` null: an empty repo. */
+export interface RepoFiles {
+  name: string;
+  branch: string | null;
+  files?: { path: string; sizeKb: number }[];
+  preview: (path: string) => Promise<{ tasks: number; titles: string[] }>;
+}
+
+const lbl = 'text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase';
+const cfg = 'grid gap-2.5 border-b border-border bg-card py-2.5 pr-3.5 pb-3 pl-[52px]';
+const note = 'm-0 font-sans text-xs text-muted-foreground';
+const count = 'text-xs text-[var(--ink-2)] [&_b]:font-medium [&_b]:text-foreground';
+/** A pick in a short list (Jira projects, Markdown files), dark when picked. */
+const pickCls = 'group grid w-full items-baseline gap-2.5 border-b border-border px-2.5 py-[5px] text-left text-xs last:border-b-0 hover:bg-secondary aria-pressed:bg-foreground aria-pressed:text-background';
+/** A segmented choice, dark when picked, as the mockup's. */
+const seg = 'text-xs data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground';
+const soonCls = 'border border-dashed border-input px-1.5 text-[10px] tracking-[0.08em] whitespace-nowrap text-muted-foreground uppercase';
+
+/** The wizard's heading for the step; the settings page has its own. */
+export const tasksHead = (
+  <>
+    <h2>Where do this project’s tasks come from?</h2>
+    <p>Pick one to start with. Only the ones set up in app settings can be picked. Later, the project’s settings → Task source imports again or from another source; tasks already on the board stay until you delete them.</p>
+  </>
+);
+
+/** What Jira says of the picked query, asked 600 ms after the last keystroke. */
+function useJiraCount(d: TaskDraft, connected: boolean) {
+  const jql = d.kind === 'jira' && d.jira.key && connected ? d.jira.jql.trim() : '';
+  const [asked] = useDebouncedValue(jql, { wait: 600 });
+  const q = useQuery({ ...jiraCountQuery(asked), enabled: asked !== '' && asked === jql });
+  const state: JqlState = jql === '' ? 'ok' : asked !== jql || q.isPending ? 'checking' : q.isError ? 'bad' : q.data.count === 0 ? 'empty' : 'ok';
+  return { state, n: q.data?.count, error: q.error?.message };
+}
+
+/** `tasksProblem`'s inputs, for the wizard's footer and the settings page's button. */
+export function useTasksFacts(draft: TaskDraft, repo: RepoFiles): { jiraConnected: boolean; repoFiles?: string[]; jql: JqlState } {
+  const jira = useQuery(jiraStatusQuery);
+  const jiraConnected = jira.data?.connected === true;
+  const { state } = useJiraCount(draft, jiraConnected);
+  return { jiraConnected, repoFiles: repo.branch === null ? [] : repo.files?.map((f) => f.path), jql: state };
+}
+
+function Radio({ on }: { on: boolean }) {
+  return <span aria-hidden className={`row-span-2 size-3.5 justify-self-center border ${on ? 'border-run bg-run shadow-[inset_0_0_0_3px_var(--card)]' : 'border-input bg-card'}`} />;
+}
+
+const row = 'grid w-full grid-cols-[28px_1fr_auto] items-center gap-x-2.5 gap-y-0.5 border-b border-border px-3.5 py-[11px] text-left';
+function Pick({ on, name, state, text, onPick }: { on: boolean; name: string; state: ReactNode; text: string; onPick: () => void }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onPick} className={`${row} hover:bg-secondary aria-pressed:bg-[var(--run-soft)] aria-pressed:shadow-[inset_3px_0_0_var(--run)]`}>
+      <Radio on={on} />
+      <b>{name}</b>
+      {state}
+      <small className="col-start-2 font-sans text-xs text-[var(--ink-2)]">{text}</small>
+    </button>
+  );
+}
+
+const JIRA_TEXT = 'A Jira project’s issues, as tasks on the board.';
+
+export function TasksStep({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; repo: RepoFiles; mode: 'wizard' | 'settings' }) {
+  const jira = useQuery(jiraStatusQuery);
+  const connected = jira.data?.connected === true;
+  const projects = useQuery({ ...jiraProjectsQuery, enabled: connected });
+  const guess = projects.data && jiraGuess(projects.data.projects, repo.name);
+  const pick = (kind: TaskDraft['kind']) =>
+    onChange(kind === 'jira' && !draft.jira.key && guess ? { ...draft, kind, jira: { ...draft.jira, key: guess.key, jql: defaultJql(guess.key) } } : { ...draft, kind });
+  const j = jira.data;
+  const site = j && (j.siteName || (j.baseUrl && URL.canParse(j.baseUrl) ? new URL(j.baseUrl).host : j.email));
+
+  let jiraRow: ReactNode;
+  if (connected) {
+    jiraRow = (
+      <>
+        <Pick on={draft.kind === 'jira'} name="Jira" text={JIRA_TEXT} onPick={() => pick('jira')} state={<span className={`${lbl} text-run`}>connected{site && ` · ${site}`}</span>} />
+        {draft.kind === 'jira' && <JiraPanel draft={draft} onChange={onChange} guess={guess?.key} projects={projects} mode={mode} />}
+      </>
+    );
+  } else {
+    // Not set up in app settings: shown, so you know it exists, but it can't be picked until it is.
+    const lost = draft.kind === 'jira';
+    jiraRow = (
+      <>
+        <div
+          aria-disabled
+          className={`${row} text-muted-foreground ${lost ? 'bg-[var(--wait-soft)] shadow-[inset_3px_0_0_var(--wait)]' : 'bg-[repeating-linear-gradient(135deg,transparent_0_6px,var(--secondary)_6px_7px)]'}`}
+        >
+          <span aria-hidden className="row-span-2 size-3.5 justify-self-center border border-dashed border-input bg-card" />
+          <b>Jira</b>
+          <span className={`${lbl} text-wait`}>{j ? (lost ? 'disconnected' : 'not set up') : ''}</span>
+          <small className="col-start-2 font-sans text-xs">{JIRA_TEXT}</small>
+        </div>
+        {j && (
+          <div className="grid gap-2 border-b border-border py-2.5 pr-3.5 pb-3 pl-[52px] font-sans text-xs text-[var(--ink-2)]">
+            <span>
+              {lost ? (
+                'Jira stopped accepting Lamproom’s connection. Reconnect it in app settings, or pick another source.'
+              ) : (
+                <>
+                  Connect Jira in <b>app settings → Connections → Task providers</b>, with OAuth or an API token. It opens in a new tab; what you picked here stays.
+                </>
+              )}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" asChild>
+                <a href="/settings/connections/tasks/jira" target="_blank" rel="noreferrer">
+                  Open Jira settings <ExternalLink aria-hidden />
+                </a>
+              </Button>
+              <Button size="sm" variant="outline" disabled={jira.isFetching} onClick={() => void jira.refetch()}>
+                {jira.isFetching ? 'Checking…' : 'Check again'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="mb-3.5 border border-border">
+      {jiraRow}
+      <Pick
+        on={draft.kind === 'markdown'}
+        name="Markdown backlog"
+        text="A backlog file, in this repository or on this machine. Importing again updates the tasks instead of adding copies."
+        onPick={() => pick('markdown')}
+        state={<span className={lbl}>nothing to set up</span>}
+      />
+      {draft.kind === 'markdown' && <MdPanel draft={draft} onChange={onChange} repo={repo} mode={mode} />}
+      <Pick
+        on={draft.kind === 'later'}
+        name="Define the task source later"
+        text="Start with tasks you make by hand on the board; pick a source in the project’s settings when you are ready."
+        onPick={() => pick('later')}
+        state={<span />}
+      />
+      <div className="flex flex-wrap items-center gap-2 px-3.5 py-[9px] text-xs text-muted-foreground">
+        <span className={soonCls}>coming soon</span>GitHub Issues, Linear, Webhook
+      </div>
+    </div>
+  );
+}
+
+function JiraPanel({ draft, onChange, guess, projects, mode }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; guess?: string; projects: { data?: { projects: { key: string; name: string }[] }; isPending: boolean; error: Error | null }; mode: 'wizard' | 'settings' }) {
+  const c = useJiraCount(draft, true);
+  const set = (p: Partial<TaskDraft['jira']>) => onChange({ ...draft, jira: { ...draft.jira, ...p } });
+  const list = projects.data?.projects ?? [];
+  const ordered = [...list.filter((p) => p.key === guess), ...list.filter((p) => p.key !== guess)];
+  const { key, jql, sync, everyMin, importNow } = draft.jira;
+  return (
+    <div className={cfg}>
+      <div className="grid gap-1">
+        <span className={lbl}>Jira project</span>
+        {projects.isPending ? (
+          <Loader label="Asking Jira for its projects…" />
+        ) : projects.error ? (
+          <p className="m-0 text-xs text-fail">{projects.error.message}</p>
+        ) : (
+          <div role="group" aria-label="Jira project" className="max-h-[168px] overflow-auto border border-input bg-card">
+            {ordered.map((p) => (
+              <button key={p.key} type="button" aria-pressed={key === p.key} onClick={() => set({ key: p.key, jql: defaultJql(p.key) })} className={`${pickCls} grid-cols-[48px_minmax(0,1fr)]`}>
+                <b className="font-semibold">{p.key}</b>
+                <span className="truncate font-sans text-[var(--ink-2)] group-aria-pressed:text-background">
+                  {p.name}
+                  {p.key === guess && <em className="ml-1.5 text-[10px] tracking-[0.08em] text-run uppercase not-italic group-aria-pressed:text-[var(--wait-ink)]">matches the repo</em>}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {key && (
+        <>
+          <div className="grid gap-1">
+            <span className={lbl}>which issues · JQL</span>
+            <Input value={jql} onChange={(e) => set({ jql: e.target.value })} spellCheck={false} aria-label="JQL query" aria-invalid={c.state === 'bad' || !jql.trim() ? true : undefined} className="font-mono text-xs" />
+            <span className={count}>
+              {c.state === 'checking' ? (
+                'asking Jira…'
+              ) : c.state === 'bad' ? (
+                <span className="text-fail">{c.error || 'Jira can’t read this query. Check the field names and the quotes.'}</span>
+              ) : c.state === 'empty' ? (
+                <span className="text-wait">matches no issues in {key}: the board starts empty</span>
+              ) : (
+                c.n !== undefined && (
+                  <>
+                    <b>{c.n} issues</b> match
+                  </>
+                )
+              )}
+            </span>
+          </div>
+          <div className="grid gap-1">
+            <span className={lbl}>sync</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <ToggleGroup type="single" size="sm" variant="outline" spacing={0} aria-label="Sync" value={sync} onValueChange={(v) => v && set({ sync: v as 'auto' | 'manual' })}>
+                <ToggleGroupItem value="auto" className={seg}>
+                  automatically
+                </ToggleGroupItem>
+                <ToggleGroupItem value="manual" className={seg}>
+                  by hand
+                </ToggleGroupItem>
+              </ToggleGroup>
+              {sync === 'auto' && (
+                <ToggleGroup type="single" size="sm" variant="outline" spacing={0} aria-label="How often" value={String(everyMin)} onValueChange={(v) => v && set({ everyMin: Number(v) as Every })}>
+                  {Object.entries(EVERY).map(([m, l]) => (
+                    <ToggleGroupItem key={m} value={m} className={seg}>
+                      {l}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              )}
+            </div>
+            {sync === 'auto' ? (
+              <span className={note}>{mode === 'wizard' ? 'The first sync runs right after the clone.' : 'The first sync runs when you save.'} Each sync brings in new issues and updates changed ones; tasks are never deleted because an issue left the query.</span>
+            ) : (
+              // In settings, the page's Sync now button does this.
+              mode === 'wizard' && (
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ink-2)]">
+                  <Checkbox checked={importNow} onCheckedChange={(v) => set({ importNow: v === true })} />
+                  import them right after the clone; after that, sync from the project’s settings → Task source
+                </label>
+              )
+            )}
+          </div>
+        </>
+      )}
+      <p className={note}>Jira statuses are matched to the board’s by name; the project’s Types page flags the ones Jira is missing.</p>
+    </div>
+  );
+}
+
+function MdPanel({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: (d: TaskDraft) => void; repo: RepoFiles; mode: 'wizard' | 'settings' }) {
+  const set = (p: Partial<TaskDraft['md']>) => onChange({ ...draft, md: { ...draft.md, ...p } });
+  const { where, path, file } = draft.md;
+  const bad = mdPathProblem(path);
+  const found = repo.branch !== null && !!repo.files?.some((f) => f.path === path);
+  const missing = repo.branch === null || (!!repo.files && !found);
+  const preview = useQuery({ queryKey: ['backlog-preview', repo.name, repo.branch, path], queryFn: () => repo.preview(path), enabled: where === 'repo' && !bad && found, retry: false, staleTime: 60_000 });
+  const chooser = useRef<HTMLInputElement>(null);
+  const [reading, setReading] = useState(false);
+  const [fileError, setFileError] = useState('');
+  const choose = async (f: File) => {
+    setFileError('');
+    if (f.size > MAX_BACKLOG_BYTES) return setFileError(`${f.name} is larger than ${MAX_BACKLOG_BYTES / 1024} KB`);
+    setReading(true);
+    try {
+      const content = await f.text();
+      set({ file: { name: f.name, content, ...(await previewBacklog({ content })) } });
+    } catch (e) {
+      setFileError((e as Error).message);
+    } finally {
+      setReading(false);
+    }
+  };
+  const tail = `${mode === 'wizard' ? 'Imported once, right after the clone, and never synced.' : 'Imported once, now, and never synced.'} Once it is imported, delete the file yourself: from then on the board is the only list of tasks.${mode === 'wizard' ? ' To import again, or from another file, use the project’s settings → Task source.' : ''}`;
+  const fail = (text: string) => <span className="text-xs text-fail">{text}</span>;
+
+  return (
+    <div className={cfg}>
+      <div className="grid gap-1">
+        <span className={lbl}>the file is</span>
+        <ToggleGroup type="single" size="sm" variant="outline" spacing={0} aria-label="Where the file is" value={where} onValueChange={(v) => v && set({ where: v as 'repo' | 'machine' })} className="w-fit">
+          <ToggleGroupItem value="repo" className={seg}>
+            in {repo.name}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="machine" className={seg}>
+            on this machine
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+      {where === 'machine' ? (
+        <>
+          <div className="grid gap-1">
+            <span className={lbl}>markdown file</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" disabled={reading} onClick={() => chooser.current?.click()}>
+                {file ? 'Choose another file…' : 'Choose a file…'}
+              </Button>
+              <input
+                ref={chooser}
+                type="file"
+                accept=".md,.markdown,text/markdown"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = ''; // the same file again is a new choice
+                  if (f) void choose(f);
+                }}
+              />
+              {file ? (
+                <span className={count}>
+                  <b>{file.name}</b> · {Math.max(0.1, new TextEncoder().encode(file.content).length / 1024).toFixed(1)} KB
+                </span>
+              ) : (
+                <span className={count}>any .md file: a plan, an export, notes</span>
+              )}
+            </div>
+            {fileError
+              ? fail(fileError)
+              : file && (
+                  <span className={count}>
+                    {file.tasks ? (
+                      <>
+                        <b>{file.tasks} tasks</b>: {file.titles.join(' · ')}
+                        {file.tasks > file.titles.length && ' …'}
+                      </>
+                    ) : (
+                      <>
+                        <b>no headings or lists the parser reads</b> · the importer agent reads it, a few cents on haiku
+                      </>
+                    )}
+                  </span>
+                )}
+          </div>
+          <p className={note}>{tail}</p>
+        </>
+      ) : (
+        <>
+          <div className="grid gap-1">
+            <span className={lbl}>backlog file, in {repo.name}</span>
+            <Input value={path} onChange={(e) => set({ path: e.target.value })} spellCheck={false} aria-label="Backlog file" placeholder="BACKLOG.md" aria-invalid={bad || missing ? true : undefined} className="font-mono" />
+            {bad
+              ? fail(bad)
+              : missing
+                ? fail(`not on ${repo.branch ?? 'the default branch'}, so there is nothing to import: pick one of its files below, or a file on this machine`)
+                : preview.error
+                  ? fail(preview.error.message)
+                  : preview.data && (
+                      <span className={count}>
+                        <b>{preview.data.tasks ? `${preview.data.tasks} tasks` : 'no headings or lists the parser reads'}</b> ·{' '}
+                        {preview.data.tasks ? `imported ${mode === 'wizard' ? 'right after the clone' : 'when you press Import'}` : `the importer agent reads it${mode === 'wizard' ? ' after the clone' : ''}, a few cents on haiku`}
+                      </span>
+                    )}
+          </div>
+          {repo.branch !== null &&
+            repo.files &&
+            (repo.files.length ? (
+              <div className="grid gap-1">
+                <span className={lbl}>
+                  markdown files on {repo.branch} · {repo.files.length}
+                </span>
+                <div role="group" aria-label="Markdown files in the repository" className="max-h-[168px] overflow-auto border border-input bg-card">
+                  {repo.files.map((f) => {
+                    const cut = f.path.lastIndexOf('/') + 1;
+                    return (
+                      <button key={f.path} type="button" aria-pressed={path === f.path} onClick={() => set({ path: f.path })} className={`${pickCls} grid-cols-[minmax(0,1fr)_64px]`}>
+                        <b className="truncate font-medium">
+                          <span className="font-mono text-muted-foreground group-aria-pressed:text-[var(--done)]">{f.path.slice(0, cut)}</span>
+                          {f.path.slice(cut)}
+                        </b>
+                        <small className="text-right text-[11px] text-muted-foreground group-aria-pressed:text-background">{f.sizeKb} KB</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <p className={note}>
+                {repo.name} has no markdown files on {repo.branch} yet.
+              </p>
+            ))}
+          <p className={note}>
+            Each <code>##</code> heading or list item becomes a task; <code>{'{#id .story parent=…}'}</code> after it sets its key, type and parent. {tail}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

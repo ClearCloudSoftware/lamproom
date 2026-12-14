@@ -11,7 +11,7 @@ import { cliKit, type Io, parse } from './cli-kit.ts';
 import { listRuns } from './flow-logs.ts';
 import { forgetAll, forgetMemory, readMemories } from './memory.ts';
 import { projectSettings } from './project.ts';
-import { createProject, projectByRef, readProjects, removeProject, repoProblems, repoRoot, updateProject } from './projects.ts';
+import { createProject, ownerOf, projectByRef, readProjects, removeProject, repoProblems, repoRoot, updateProject } from './projects.ts';
 import { buildEdit, FROM, parseFlags, SET_FLAGS, SET_OPTIONS, trustLine } from './project-set.ts';
 import { budgetText, resolveSettings, TRUST, type Trust } from './settings.ts';
 
@@ -30,13 +30,14 @@ const USAGE = `usage: pnpm lr-project list [--json]
             [--allow-edits] [--revoke-edits] [--allow-shell <prefix>]... [--revoke-shell <prefix>]... [--clear-approvals]
        pnpm lr-project memory <project> [--json]
        pnpm lr-project forget <project> <memory id> | --all --yes
-       pnpm lr-project remove <project> --yes
+       pnpm lr-project remove <project> --yes [--purge]
 <project>: its slug or id. An empty --check-command removes it. inherit drops the project's own value; a setting of
 several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.
 --memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
 --drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files
 or run commands starting with <prefix> without asking; --revoke-edits, --revoke-shell and --clear-approvals take them
-away. --clear-approvals cannot go with another approvals flag.
+away. --clear-approvals cannot go with another approvals flag. remove --purge deletes the project's runs and knowledge
+assets too.
 memory lists what runs saved about a project, newest first. forget takes one memory by its id or the first 8 or more
 characters of it, or every memory with --all --yes, which cannot be undone.`;
 /** The fewest characters of a memory id that `forget` takes. */
@@ -48,7 +49,7 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   set: SET_OPTIONS,
   memory: { json: { type: 'boolean' } },
   forget: { all: { type: 'boolean' }, yes: { type: 'boolean' } },
-  remove: { yes: { type: 'boolean' } },
+  remove: { yes: { type: 'boolean' }, purge: { type: 'boolean' } },
 };
 
 export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
@@ -93,10 +94,16 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
     const p = projectByRef(deps.dataDir, pos[0]);
     if (!p) return refused(`no project ${pos[0]}; pnpm lr-project list names them`);
     if (cmd === 'remove') {
-      if (!v.yes) return refused(`removing ${p.name} forgets its memory, imported tasks and import history; its repo, runs and .lamproom.yaml stay. Add --yes to remove it`);
-      const r = removeProject(deps.dataDir, p.id, listRuns(deps.runsDir));
+      const runs = listRuns(deps.runsDir);
+      const projects = readProjects(deps.dataDir);
+      const mine = runs.filter((r) => ownerOf(projects, r.folder)?.id === p.id);
+      const theirs = `its ${mine.length} run${mine.length === 1 ? '' : 's'}`;
+      const spent = mine.reduce((n, r) => n + r.spentUsd, 0).toFixed(2);
+      if (!v.yes && !v.purge) return refused(`removing ${p.name} forgets its memory, imported tasks and import history; its repo, runs and .lamproom.yaml stay. Add --yes to remove it, with --purge to delete its runs too`);
+      if (!v.yes) return refused(`removing ${p.name} with --purge forgets its memory, imported tasks and import history, and deletes ${theirs} and its knowledge assets for good: the cost page loses its $${spent} of spend. Its repo and .lamproom.yaml stay. Add --yes to remove it`);
+      const r = removeProject(deps.dataDir, p.id, runs, v.purge ? { runsDir: deps.runsDir } : undefined);
       if (!r.ok) return refused(r.error);
-      out(`-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
+      out(v.purge ? `-- removed ${p.name} and deleted ${theirs}; its repo and .lamproom.yaml stay` : `-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
       return 0;
     }
     if (cmd === 'memory' || cmd === 'forget') {

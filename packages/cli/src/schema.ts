@@ -1,9 +1,10 @@
 /**
  * Lamproom's SQLite schema.
  *
- * Six tables: `tasks` (imported tickets), `imports` (history of import
+ * Eight tables: `tasks` (imported tickets), `imports` (history of import
  * runs, counters, state), `memories` (project memory, memory.ts), `run_queue` (run-queue.ts), `flow_versions` (flow-versions.ts)
- * and `plugins` (the skills library, library.ts). Everything else in Lamproom still lives in
+ * `plugins` (the skills library, library.ts), `task_sources` (a project's one task source, task-sources.ts)
+ * and `project_notices` (things to tell the user about a project, notices.ts). Everything else in Lamproom still lives in
  * JSON (projects.json, settings.json, flow YAMLs, runs/ folders).
  *
  * Primary key on tasks is `(project_id, source_id, import_key)` — matches
@@ -126,6 +127,33 @@ export const pluginsTable = sqliteTable('plugins', {
   latest: text('latest'), // the remote's HEAD at the last Check for updates; null until then
   checkedAt: text('checked_at'),
 });
+
+/** A project's one task source (task-sources.ts): where its tasks come from; no row means it has none yet. */
+export const taskSourcesTable = sqliteTable('task_sources', {
+  projectId: text('project_id').primaryKey(),
+  kind: text('kind', { enum: ['markdown', 'jira'] }).notNull(),
+  label: text('label').notNull(), // what the project shows: a path, a file name, a Jira key
+  jql: text('jql'), // Jira only
+  sync: text('sync', { enum: ['auto', 'manual'] }), // Jira only
+  everyMin: integer('every_min'), // Jira only: minutes between automatic syncs
+  lastSyncAt: text('last_sync_at'),
+  setAt: text('set_at').notNull(),
+});
+
+/** Notes a project shows until dismissed (notices.ts), e.g. the backlog file it can now delete. */
+export const projectNoticesTable = sqliteTable(
+  'project_notices',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    kind: text('kind', { enum: ['delete-backlog'] }).notNull(),
+    file: text('file').notNull(),
+    location: text('location', { enum: ['repo', 'machine'] }).notNull(),
+    tasks: integer('tasks').notNull(),
+    at: text('at').notNull(),
+  },
+  (t) => [index('notices_by_project').on(t.projectId)],
+);
 
 export type TaskRow = typeof tasksTable.$inferSelect;
 export type NewTaskRow = typeof tasksTable.$inferInsert;

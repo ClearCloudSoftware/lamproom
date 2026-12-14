@@ -1,24 +1,29 @@
 /**
- * The Jira helpers the app's routes (/api/jira/preview, /api/import/jira) and `lr-import jira` share: which transport
+ * The Jira helpers the app's routes (/api/jira/*, /api/import/jira) and `lr-import jira` share: which transport
  * to use (REST today), which fields of a credential are secrets to redact, and how to refresh an OAuth credential and
  * save the result to `jira.json` in `dataDir`.
  */
-import { ATLASSIAN_CLIENT_ID, JiraTaskSource, McpClient, redactJiraTokens, refreshIfNeeded, restTransport, type McpTransport } from '@lamproom/adapters';
+import { ATLASSIAN_CLIENT_ID, JiraTaskSource, McpClient, redactJiraTokens, refreshIfNeeded, restTransport, type McpTransport, type RestTransportOptions } from '@lamproom/adapters';
 import { jiraSiteUrl, readJira, writeJira, type JiraCredential, type JiraSettings } from './jira.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function buildJiraTransport(cred: JiraCredential): McpTransport {
+/** Where a credential's requests go and how they sign in; a saved address that is not Atlassian's is refused, never used. */
+export function restOptionsOf(cred: JiraCredential): RestTransportOptions {
   if (cred.kind === 'atlassian_oauth') {
     // restTransport takes a cloudId that is not a UUID for a host, so a hand-edited jira.json could send the bearer there.
     if (!UUID.test(cred.cloudId)) throw new Error('the saved Jira cloud id is not an Atlassian site id; connect Jira again');
-    return restTransport({ cloudId: cred.cloudId, authorization: `Bearer ${cred.accessToken}` });
+    return { cloudId: cred.cloudId, authorization: `Bearer ${cred.accessToken}` };
   }
   // The token is sent to this address, so a saved one that is not https://<site>.atlassian.net is refused, not used.
   const site = jiraSiteUrl(cred.baseUrl);
   if (site === undefined) throw new Error('the saved Jira address is not https://<site>.atlassian.net; save the credentials again');
   const basic = Buffer.from(`${cred.email}:${cred.token}`).toString('base64');
-  return restTransport({ cloudId: site, authorization: `Basic ${basic}` });
+  return { cloudId: site, authorization: `Basic ${basic}` };
+}
+
+export function buildJiraTransport(cred: JiraCredential): McpTransport {
+  return restTransport(restOptionsOf(cred));
 }
 
 /**

@@ -28,6 +28,7 @@ import { projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
 import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, prUrl, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters } from './board-model.ts';
 import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
 import { NewRun } from '../runs/new-run.tsx';
+import { ProjectNotices } from './notices.tsx';
 import { shownKey, sourceBadge, statusName, TaskSheet } from './task-sheet.tsx';
 
 const ALL_EPICS = 'all'; // a Select item can't have an empty value
@@ -123,6 +124,7 @@ export function TasksBoard() {
                 Back to overview
               </Link>
             </header>
+            <ProjectNotices project={p} where="project" />
 
             {tasks.isPending && <Loader />}
             {tasks.isError && (
@@ -130,7 +132,7 @@ export function TasksBoard() {
                 {tasks.error.message}
               </p>
             )}
-            {tasks.data && tasks.data.tasks.length === 0 && <EmptyState />}
+            {tasks.data && tasks.data.tasks.length === 0 && <EmptyState slug={slug} />}
             {tasks.data && tasks.data.tasks.length > 0 && (
               <div className="flex min-h-[60dvh] overflow-x-auto border-y border-border">
                 {STATUSES.filter((s) => agents || s.owner !== 'agent').map((s) => (
@@ -319,11 +321,17 @@ function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: strin
   );
 }
 
-function EmptyState() {
+function EmptyState({ slug }: { slug: string }) {
   return (
     <div className="grid gap-2 border border-dashed border-input px-5 py-10 text-center text-muted-foreground">
       <p className="m-0 font-sans text-base font-semibold text-foreground">No tasks yet</p>
-      <p className="m-0 text-xs">Click <b>Import from Jira</b> on the project overview to pull your tickets in.</p>
+      <p className="m-0 text-xs">
+        Choose where they come from, a backlog file or Jira, in the project’s{' '}
+        <Link href={`/p/${encodeURIComponent(slug)}/settings/tasks`} className="text-run underline underline-offset-4">
+          Settings → Task source
+        </Link>
+        .
+      </p>
       <p className="m-0 text-xs">
         <Link href="../" className="text-run underline underline-offset-4 inline-flex items-center gap-1">
           Back to overview <ExternalLink aria-hidden className="size-3" />

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { listRuns } from '../src/flow-logs.ts';
@@ -233,6 +233,19 @@ test('after a clone the maps are built first, and the analyst starts once the bu
   order.length = 0;
   const skipped = await buildThenAnalyse(data, runs, p, () => {}, { build, analyse, pollMs: 20, skipAnalysis: true });
   assert.deepEqual([order, skipped], [['build'], { ok: false, error: 'unticked in the wizard' }]);
+});
+
+test('the maps and the analyst wait for a run that still holds the folder to let go of it', async () => {
+  const { data, p } = project('normal', { graphify: false, serena: false, rebuild: 'manual' });
+  mkdirSync(join(p.repoPath, '.lamproom'));
+  writeFileSync(join(p.repoPath, '.lamproom', 'lock'), '{}');
+  let analysed = false;
+  const done = buildThenAnalyse(data, temp(), p, () => {}, { analyse: async () => ((analysed = true), { ok: true as const, run: 'a-run' }), pollMs: 10 });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(analysed, false);
+  rmSync(join(p.repoPath, '.lamproom', 'lock'));
+  await done;
+  assert.equal(analysed, true);
 });
 
 test('which builds are due: by hand never; daily a day after the last; push when the checked-out base has moved on', () => {

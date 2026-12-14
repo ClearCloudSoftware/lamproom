@@ -11,11 +11,13 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { PROJECT_TYPES, type ProjectTypeId, resolveSettings } from '../../../packages/cli/src/settings.ts';
 import { projectSlug } from '../../../packages/cli/src/slug.ts';
-import { appSettingsQuery, type GhRepo, githubQuery, projectsQuery } from '../api.ts';
+import { appSettingsQuery, type GhRepo, githubQuery, previewBacklog, projectsQuery, repoMarkdownFilesQuery } from '../api.ts';
 import { type Ctx, type Draft, newProjectDraft, note, problems, SETTING_PAGES } from '../settings-model.ts';
 import { MARK, pageState, SettingPage } from '../settings-pages.tsx';
 import { Finish } from './finish.tsx';
 import { ConnectBox, RepoStep } from './repo-step.tsx';
+import { freshTaskDraft, railText, type TaskDraft, tasksProblem } from './tasks-model.ts';
+import { type RepoFiles, TasksStep, tasksHead, useTasksFacts } from './tasks-step.tsx';
 import { Loader } from '@/components/loader';
 
 const ICON = { software: Code, research: BookOpen, writing: PenLine, data: Database };
@@ -26,9 +28,12 @@ export const SOURCES = [
   { id: 'azure', name: 'Azure Repos', text: 'Azure DevOps', soon: true },
   { id: 'local', name: 'A folder on this machine', text: 'a git repository you already cloned', soon: true },
 ];
-const STEPS = ['Type', 'Source', 'Repository', 'Settings', 'Clone'];
+const STEPS = ['Type', 'Source', 'Repository', 'Tasks', 'Settings', 'Clone'];
+export const TASKS = 3,
+  SETTINGS = 4,
+  CLONE = 5;
 
-/** `sub`: the settings page shown; `job`: the clone, once started. */
+/** `sub`: the settings page shown; `tasks`: where the project's tasks come from; `job`: the clone, once started. */
 export interface WizardState {
   step: number;
   reached: number;
@@ -37,6 +42,7 @@ export interface WizardState {
   owner?: string;
   repo?: GhRepo;
   sub: number;
+  tasks: TaskDraft;
   draft?: Draft;
   dest: 'default' | 'custom';
   custom: string;
@@ -45,7 +51,7 @@ export interface WizardState {
   analyse: boolean;
   job?: string;
 }
-const FRESH: WizardState = { step: 0, reached: 0, sub: 0, dest: 'default', custom: '', makeDefault: false, analyse: true };
+const FRESH: WizardState = { step: 0, reached: 0, sub: 0, tasks: freshTaskDraft(), dest: 'default', custom: '', makeDefault: false, analyse: true };
 // ponytail: the wizard's state outlives the dialog in this module, so a clone in flight is there when it reopens; a reload forgets it
 let kept: WizardState | undefined;
 
@@ -75,14 +81,23 @@ export function Wizard({ onClose }: { onClose: () => void }) {
   const pr = draft && ctx ? problems(draft, ctx) : undefined;
   const slug = st.repo ? projectSlug(projects.data ?? [], st.repo.name, st.repo.owner) : '';
   const parent = st.dest === 'default' ? (app.data?.app.projectsFolder ?? app.data?.defaultFolder ?? '') : st.custom.trim().replace(/\/+$/, '');
-  const canLeave = [!!st.type, !!st.source, !!st.repo && connected, !!pr?.ok, connected][st.step];
+  const branch = st.repo?.defaultBranch ?? null;
+  const mdFiles = useQuery({ ...repoMarkdownFilesQuery(st.repo ? `${st.repo.owner}/${st.repo.name}` : '', branch ?? ''), enabled: !!st.repo && !!branch && st.step >= TASKS });
+  const repoFiles: RepoFiles = {
+    name: st.repo?.name ?? '',
+    branch,
+    files: mdFiles.data?.files,
+    preview: (path) => previewBacklog({ repo: `${st.repo!.owner}/${st.repo!.name}`, branch: branch!, path }),
+  };
+  const tasksHint = tasksProblem(st.tasks, useTasksFacts(st.tasks, repoFiles));
+  const canLeave = [!!st.type, !!st.source, !!st.repo && connected, tasksHint === '', !!pr?.ok, connected][st.step];
   const overrides = draft ? Object.values(draft.ov).filter(Boolean).length : 0;
 
   /** Into Settings: the page asked for, else the first going forward and the last coming back from Review. */
   const go = (step: number, sub?: number) =>
-    setSt((s) => ({ ...s, step, reached: Math.max(s.reached, step), sub: step === 3 ? (sub ?? (s.step === 3 ? s.sub : s.step > 3 ? SETTING_PAGES.length - 1 : 0)) : s.sub }));
-  const next = () => (st.step === 3 && st.sub < SETTING_PAGES.length - 1 ? set({ sub: st.sub + 1 }) : go(st.step + 1));
-  const back = () => (st.step === 3 && st.sub > 0 ? set({ sub: st.sub - 1 }) : go(st.step - 1));
+    setSt((s) => ({ ...s, step, reached: Math.max(s.reached, step), sub: step === SETTINGS ? (sub ?? (s.step === SETTINGS ? s.sub : s.step > SETTINGS ? SETTING_PAGES.length - 1 : 0)) : s.sub }));
+  const next = () => (st.step === SETTINGS && st.sub < SETTING_PAGES.length - 1 ? set({ sub: st.sub + 1 }) : go(st.step + 1));
+  const back = () => (st.step === SETTINGS && st.sub > 0 ? set({ sub: st.sub - 1 }) : go(st.step - 1));
   const cloning = !!st.job;
 
   /** Enter continues, unless it is pressing a button or ticking a box. */
@@ -95,7 +110,7 @@ export function Wizard({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const railSub = [type?.name, st.source && 'GitHub', st.repo && `${st.repo.owner}/${st.repo.name}`, st.repo && (overrides ? `${overrides} override${overrides === 1 ? '' : 's'}` : 'all inherited'), st.repo && parent];
+  const railSub = [type?.name, st.source && 'GitHub', st.repo && `${st.repo.owner}/${st.repo.name}`, st.tasks.kind && railText(st.tasks), st.repo && (overrides ? `${overrides} override${overrides === 1 ? '' : 's'}` : 'all inherited'), st.repo && parent];
   const primary = (label: ReactNode, ok = canLeave, onClick = next) => (
     <Button size="sm" data-primary disabled={!ok} onClick={onClick}>
       {label}
@@ -185,8 +200,8 @@ export function Wizard({ onClose }: { onClose: () => void }) {
         // another account has other owners and repositories: the old picks are not its
         onSwitched={() => setSt((s) => ({ ...s, owner: undefined, repo: undefined, reached: Math.min(s.reached, 2) }))}
         picked={st.repo}
-        // a different repo is a different project, so its settings are looked at again
-        onPick={(r) => setSt((s) => (s.repo?.owner === r.owner && s.repo.name === r.name ? s : { ...s, repo: r, reached: Math.min(s.reached, 3) }))}
+        // a different repo is a different project, so its tasks and settings are looked at again
+        onPick={(r) => setSt((s) => (s.repo?.owner === r.owner && s.repo.name === r.name ? s : { ...s, repo: r, tasks: freshTaskDraft(), reached: Math.min(s.reached, TASKS) }))}
       />
     ) : (
       <ConnectBox gh={gh.data!} onCheck={() => void gh.refetch()} checking={gh.isFetching} />
@@ -199,7 +214,17 @@ export function Wizard({ onClose }: { onClose: () => void }) {
         {primary('Continue')}
       </>
     );
-  } else if (st.step === 3 && draft && ctx && st.repo && type) {
+  } else if (st.step === TASKS && st.repo) {
+    head = tasksHead;
+    body = <TasksStep draft={st.tasks} onChange={(tasks) => set({ tasks })} repo={repoFiles} mode="wizard" />;
+    foot = (
+      <>
+        {backBtn}
+        <span className={`flex-1 text-[11px] ${tasksHint === 'Jira is not connected any more' ? 'text-wait' : 'text-muted-foreground'}`}>{tasksHint || 'switch or import again later in the project’s settings → Task source'}</span>
+        {primary('Continue')}
+      </>
+    );
+  } else if (st.step === SETTINGS && draft && ctx && st.repo && type) {
     const page = SETTING_PAGES[st.sub];
     const last = st.sub === SETTING_PAGES.length - 1;
     const p = { draft, onChange: (d: Draft) => set({ draft: d }), ctx, mode: 'project' as const };
@@ -218,7 +243,7 @@ export function Wizard({ onClose }: { onClose: () => void }) {
     body = (
       <SettingPage
         page={page.id}
-        onPage={(id) => go(3, SETTING_PAGES.findIndex((x) => x.id === id))}
+        onPage={(id) => go(SETTINGS, SETTING_PAGES.findIndex((x) => x.id === id))}
         facts={
           <div aria-label="Fixed by the repository" className="mb-3 flex flex-wrap gap-x-[18px] gap-y-1 border border-border bg-secondary px-3 py-2.5 text-xs text-muted-foreground">
             {fact('name', st.repo.name)}
@@ -243,7 +268,7 @@ export function Wizard({ onClose }: { onClose: () => void }) {
         {primary(last ? 'Review' : `Next: ${SETTING_PAGES[st.sub + 1].title}`, last ? !!pr?.ok : !pageBad)}
       </>
     );
-  } else if (st.step === 4 && draft && ctx && st.repo && type && app.data) {
+  } else if (st.step === CLONE && draft && ctx && st.repo && type && app.data) {
     finish = (
       <Finish
         st={st}
@@ -255,6 +280,7 @@ export function Wizard({ onClose }: { onClose: () => void }) {
         parent={parent}
         app={app.data}
         connected={connected}
+        tasksProblem={tasksHint}
         onGo={go}
         // Kept here as well as in state: the dialog may have closed before the clone's start came back.
         onStarted={(job) => {
@@ -295,7 +321,7 @@ export function Wizard({ onClose }: { onClose: () => void }) {
           <DialogTitle className="mx-[18px] mb-4 hidden font-sans text-[15px] font-semibold md:block">New project</DialogTitle>
           <DialogDescription className="sr-only">Pick a repository, set the project&apos;s settings, then clone it.</DialogDescription>
           {STEPS.map((name, i) => {
-            const bad = (i === 3 && st.reached >= 3 && !!pr && !pr.ok) || (i === 2 && gh.data?.status.state === 'rejected');
+            const bad = (i === SETTINGS && st.reached >= SETTINGS && !!pr && !pr.ok) || (i === TASKS && st.reached > TASKS && tasksHint !== '') || (i === 2 && gh.data?.status.state === 'rejected');
             const on = i === st.step;
             const done = !on && !bad && i < st.reached;
             return (
@@ -315,17 +341,17 @@ export function Wizard({ onClose }: { onClose: () => void }) {
                   <span>{name}</span>
                   <small className="hidden truncate text-[11px] text-muted-foreground md:block">{i <= st.reached ? (railSub[i] ?? '') : ''}</small>
                 </button>
-                {i === 3 && st.reached >= 3 && draft && ctx && (
+                {i === SETTINGS && st.reached >= SETTINGS && draft && ctx && (
                   <div role="group" aria-label="Settings" className="flex md:grid md:pt-0.5 md:pb-1.5">
                     {SETTING_PAGES.map((x, j) => {
-                      const here = st.step === 3 && st.sub === j;
+                      const here = st.step === SETTINGS && st.sub === j;
                       return (
                         <button
                           key={x.id}
                           type="button"
                           disabled={cloning}
                           aria-current={here ? 'page' : undefined}
-                          onClick={() => go(3, j)}
+                          onClick={() => go(SETTINGS, j)}
                           className={`grid w-auto grid-cols-[7px_minmax(0,1fr)_auto] items-center gap-2 border-l-0 px-2.5 py-2 text-left text-xs whitespace-nowrap md:w-full md:border-l-[3px] md:py-1 md:pr-3.5 md:pl-11 ${here ? 'border-run bg-card font-medium text-foreground' : 'border-transparent text-muted-foreground enabled:hover:text-foreground'}`}
                         >
                           <i aria-hidden className={`size-[7px] border ${MARK[pageState({ draft, ctx, mode: 'project', onChange: () => {} }, x.id)]}`} />
@@ -355,7 +381,8 @@ export function Frame({ step, sub, head, body, foot }: { step: number; sub: numb
     <section className="flex min-w-0 flex-col">
       <div className="px-[22px] pt-[18px] pb-1.5 [&_h2]:mt-0.5 [&_h2]:mb-1 [&_h2]:font-sans [&_h2]:text-[17px] [&_h2]:font-semibold [&_p]:m-0 [&_p]:max-w-[64ch] [&_p]:font-sans [&_p]:text-[var(--ink-2)]">
         <span className={lblCls}>
-          step {step + 1} of 5{step === 3 && ` · settings · ${sub + 1} of ${SETTING_PAGES.length}`}
+          {`step ${step + 1} of ${STEPS.length}`}
+          {step === SETTINGS && ` · settings · ${sub + 1} of ${SETTING_PAGES.length}`}
         </span>
         {head}
       </div>
