@@ -137,7 +137,8 @@ async function main() {
   // Off Windows a watchdog in that group ends it too, within a second, when this process is gone without having stopped
   // it (SIGKILL, a crash, the host's crash recovery): the group is a session of its own, out of reach of whoever stopped us.
   // The command goes through the environment, so no quoting reaches it. Its stdio is /dev/null: it holds no pipe of the step.
-  const watchdog = `( while kill -0 ${process.pid} 2>/dev/null; do sleep 1; done; kill -KILL 0 ) </dev/null >/dev/null 2>&1 & exec sh -c "$LAMPROOM_APP_COMMAND"`;
+  // It ignores SIGTERM: the check's own stop sends one to the group, and a check killed during that stop still needs it.
+  const watchdog = `( trap '' TERM; while kill -0 ${process.pid} 2>/dev/null; do sleep 1; done; kill -KILL 0 ) </dev/null >/dev/null 2>&1 & exec sh -c "$LAMPROOM_APP_COMMAND"`;
   // ponytail: no watchdog on Windows (no groups, no `kill -0`); there a killed check leaves the app running
   const child = spawn(shell, ['-c', win ? app.command : watchdog], {
     env: { ...process.env, PORT: String(port), LAMPROOM_APP_COMMAND: app.command },
