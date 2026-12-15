@@ -11,8 +11,6 @@
  *   - migrations under packages/cli/drizzle/ are applied
  *   - both run once more if the first pass lost a race with another process
  *     opening it; a handle that still fails is closed
- *
- * See docs/superpowers/plans/2026-11-19-task-storage-and-intake.md Task 3.
  */
 
 import Database from 'better-sqlite3';

@@ -337,6 +337,3 @@ Named for the follow-up plans:
 * **Project-scoped credentials** — one file per project rather than one per
   installation.
 * **The intake API** — `POST /api/import/backlog`, the upsert loop.
-
-See `docs/superpowers/plans/2026-11-17-task-source-jira-mcp.md` for the
-"What this plan does not finish" section.

@@ -25,8 +25,7 @@
  * runs deriveImportKey against the per-source UpstreamKeyPolicy. This is the
  * rule the v1 duplicate-import bug exists for.
  *
- * See docs/Lamproom/Intake And Import/TaskSource Port.md,
- *     docs/superpowers/specs/2026-11-14-task-source-port-design.md.
+ * See docs/Lamproom/Intake And Import/TaskSource Port.md.
  */
 
 import type { TaskType } from '../board.ts';

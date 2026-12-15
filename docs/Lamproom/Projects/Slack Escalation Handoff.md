@@ -16,8 +16,6 @@ This note is the state of branch `feature/slack-escalation` on 2026-11-15: cut f
 - [[#Left for later]]: what is left unfixed.
 - [[#Review]]: what the whole-branch review found, what was fixed, and what it left to judgement.
 
-The plan is `docs/superpowers/plans/2026-11-15-slack-escalation.md`.
-
 ## How it works
 
 - **The Next server runs it.** `instrumentation.ts` calls `startEscalation` (`packages/cli/src/escalation.ts`) beside phase 5's knowledge scheduler, once per server process (a `globalThis` guard). It keeps a Socket Mode connection to Slack open while both tokens are saved, and runs `escalationTick` every 15 seconds. lr-run-flow is unchanged. No server, no escalation.

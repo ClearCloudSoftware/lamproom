@@ -483,7 +483,7 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 
 ## Draft mode
 
-Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers/specs/2026-11-30-draft-mode-free-router-design.md`. Left open:
+Built on `feature/draft-mode-free` (2026-11-30). Left open:
 
 1. **A testing aid, kept until Alex says it ends** (D-12, answered 2026-12-09). Draft mode runs everything on OpenRouter's free router while Lamproom is being built. When Alex ends it, it is removed or given back its PRD meaning, the cheapest paid models; that choice is made then.
 2. **The router is a black box.** Accepted with approach C, which chose the free router knowing this. OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, the run doesn't say which model answered, and OpenCode's catalogue caps its output at 8k tokens.
@@ -498,7 +498,7 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 
 ## Artifacts page
 
-Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-artifacts-design.md`. Left open:
+Built on `feature/artifacts` (2026-12-06). Left open:
 
 2. **Compare has no diff.** Two runs' plans are read side by side, not diffed.
 3. **No type filter.**
@@ -509,7 +509,7 @@ Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs
 
 ## Skills library
 
-Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-skills-library-design.md`, and the page is under *Capability Library* in [[Running Agent Work]]. Left open:
+Built on `feature/skills-library` (2026-12-06); the page is under *Capability Library* in [[Running Agent Work]]. Left open:
 
 2. **The URL takes no branch, tag or subfolder.** Install takes the remote's default branch. A repository whose only skill is a `SKILL.md` at its root doesn't install (`packages/cli/src/library.ts`, `library-git.ts`).
 3. **Skills only (S1).** No agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt` ([[Capability Library Decisions]]).
@@ -557,7 +557,7 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 
 ## Inbox
 
-`/inbox`, built 2026-12-06 on `feature/inbox` from the plan `docs/superpowers/plans/2026-12-06-inbox.md`. These are Claude's calls from that plan, settling questions in [[Human In The Loop Open Questions]], and are open to Alex's review.
+`/inbox`, built 2026-12-06 on `feature/inbox`. These are Claude's calls from its plan, settling questions in [[Human In The Loop Open Questions]], and are open to Alex's review.
 
 1. **The inbox stores nothing.** It reads the asks the run hosts already write and answers through the run's answer route. There's no `questions` table: the SQLite rule covers project data, and the inbox keeps none.
 2. **Five card kinds, one card per ask** (OQ #1, #3): `question`, `batch`, `gate` (a verdict gate), `failure` (an `escalation` or `run_failed` gate) and `paused` (a gate in a run whose host is gone, which opens the run page).
@@ -602,7 +602,7 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Pat
 
 ## Cost page
 
-Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/specs/2026-12-06-costs-page-design.md`. Left open:
+Built on `feature/costs-page` (2026-12-08). Left open:
 
 3. **Claude's prices are a hand-kept list.** `CLAUDE_PRICES` (`packages/cli/src/live-cost.ts`) holds Anthropic's list prices of November 2026 for each Claude model it serves, by the model's whole id, cache reads included. The run page, the burn rate and the Docker proxy all price Claude from it. A new model or a price change needs an entry there. Until then, an id the list doesn't hold counts at the newest price of the family it names (`haiku`, `sonnet`, `opus`, `fable` or `mythos`). An id that names none has no price: no live estimate, and a Docker run refuses its calls. Some calls count low, and the CLI's own figure sets the step's cost right when it ends:
    - A one-hour cache write costs twice the input price, but counts at the five-minute price, a quarter more than input. The meter reads only the total of cache writes.
@@ -640,7 +640,7 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 ## Command line
 
-The `lr-*` terminal commands, and what is left of them. A review of the app's 59 API routes on 2026-12-08 found what the app could do that the commands couldn't. Every route wraps a function in `packages/cli/src/`. `lr-project`, `lr-runs` and `lr-inbox` were built on `feature/cli-projects-and-runs` (plan: `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md`). Alex said yes to the rest on 2026-12-09, and it is built: `lr-workspace`, `lr-library`, `lr-settings`, `lr-import`, `lr-runs dismiss`, and `lr-project set`, `memory` and `forget`. Every command is in [[Running Agent Work#Command line]]. Below are the decisions made while building, the known problems, and what stays in the app.
+The `lr-*` terminal commands, and what is left of them. A review of the app's 59 API routes on 2026-12-08 found what the app could do that the commands couldn't. Every route wraps a function in `packages/cli/src/`. `lr-project`, `lr-runs` and `lr-inbox` were built on `feature/cli-projects-and-runs`. Alex said yes to the rest on 2026-12-09, and it is built: `lr-workspace`, `lr-library`, `lr-settings`, `lr-import`, `lr-runs dismiss`, and `lr-project set`, `memory` and `forget`. Every command is in [[Running Agent Work#Command line]]. Below are the decisions made while building, the known problems, and what stays in the app.
 
 ### Decisions in lr-project, lr-runs and lr-inbox
 

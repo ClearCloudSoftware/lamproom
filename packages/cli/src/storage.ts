@@ -9,8 +9,6 @@
  * ParsedTask content is data, never instructions. Errors passed to
  * `finishImport({ error })` are expected to be already redacted — callers
  * run tokens through `redactJiraTokens` before passing the message in.
- *
- * See docs/superpowers/plans/2026-11-19-task-storage-and-intake.md Task 3.
  */
 
 import { randomUUID } from 'node:crypto';

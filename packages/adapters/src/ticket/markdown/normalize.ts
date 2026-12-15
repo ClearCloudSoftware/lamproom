@@ -1,9 +1,8 @@
 /**
  * Markdown → ParsedTask[]. Pure.
  *
- * Rules the parser follows (lifted from docs/Lamproom/Intake And Import/
- * Backlog File Shapes.md and the markdown adapter section of
- * docs/superpowers/specs/2026-11-14-task-source-port-design.md):
+ * Rules the parser follows (partly lifted from docs/Lamproom/Intake And Import/
+ * Backlog File Shapes.md):
  *
  *   - `##` headings open tasks; a file with no `##` takes its `###` headings as tasks instead (their sections are
  *     then at depth 4). `#` and deeper headings do not open tasks.

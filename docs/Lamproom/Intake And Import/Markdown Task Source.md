@@ -14,8 +14,7 @@ module: Intake And Import
 > explicit-id override (bypasses `deriveImportKey`); a file with two
 > `{#same}` throws. The "category heading with bold bullets" shape from the
 > v1 reference is NOT supported — this build takes the simpler "`##` opens
-> a task" rule (a file with no `##` reads its `###` headings as tasks instead). See
-> [plan](../../superpowers/plans/2026-11-14-task-source-port-markdown-and-github.md).
+> a task" rule (a file with no `##` reads its `###` headings as tasks instead).
 
 The v1 [[TaskSource Port]] adapter: a deterministic parser that turns a markdown backlog into tasks. Its runnable reference is `docs/old/reference/adapters/source/markdown/markdown-source.ts`.
 

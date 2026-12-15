@@ -65,11 +65,6 @@ Since 2026-10-18. Paths below are under `packages/` unless they start with `docs
 | `cli/src/` | `pnpm lr-run-agent`: the YAML loader (`config.ts`), the run and its log (`run.ts`), the terminal broker (`ask/`) |
 | `*/test/` | The free suite and the live tests. Fixtures: `claude-hello.jsonl` (the same bytes as `docs/old/stream-sample.jsonl`), `opencode-read.jsonl` (a recorded OpenCode stream), small fake `claude` scripts, and a fake `opencode serve` |
 | `@anthropic-ai/claude-agent-sdk` 0.3.302 (for Claude Code 2.1.302), `@opencode-ai/sdk` 1.19.3 | The SDKs the adapters are built on; the documentation read is listed in [[Provider SDK Fit Analysis]] |
-| `docs/superpowers/plans/2026-10-18-agent-providers-claude-code.md` | The plan for the port, Replay, the host `ExecHost` and the Claude Code provider |
-| `docs/superpowers/plans/2026-10-18-agent-providers-opencode.md` | The plan for the OpenCode provider |
-| `docs/superpowers/specs/2026-10-18-yaml-run-config-design.md`, `docs/superpowers/plans/2026-10-18-yaml-run-config.md` | The design and plan for the YAML run config and `lr-run-agent` |
-| `docs/superpowers/specs/2026-10-18-terminal-ask-user-design.md`, `docs/superpowers/plans/2026-10-18-terminal-ask-user.md` | The design and plan for answering ask_user in the terminal, and for `skills:` folders |
-| `docs/superpowers/plans/2026-10-18-deferred-group-1.md` | The plan for eight deferred fixes |
 | [[Agent Providers Docs Audit]] (2026-10-21) | Every note checked against the code. Its section 2 lists the code problems fixed on 2026-10-22 |
 
 ## Not found

@@ -11,8 +11,6 @@
  *     McpCallError, so the client code sees a stable shape.
  *   - mapMcpError turns those into RetryableError (from @lamproom/core) when
  *     the HTTP status is one the caller should back off from.
- *
- * See docs/superpowers/specs/2026-11-17-task-source-jira-mcp-design.md.
  */
 
 import { RetryableError } from '@lamproom/core';

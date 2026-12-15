@@ -14,8 +14,6 @@
  * before stopping, so `maxTasks` of 100 may land 110 if the last page has
  * 10. Rationale: the alternative — dropping already-fetched rows — spends
  * API quota we're not using. Keep what we pulled.
- *
- * See docs/superpowers/plans/2026-11-19-task-storage-and-intake.md Task 4.
  */
 
 import type { SourceInput, SourceResult, TaskSource } from '@lamproom/core';

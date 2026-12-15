@@ -7,7 +7,7 @@ module: Board
 
 The project board now knows task types, epics and stories. Cards sit in columns by their Lamproom status, are grouped epic, then story, then task, and move between your statuses from the card's sheet. Before this branch the board's columns came from each provider's status category, and a task had no type or parent.
 
-This note is the state of branch `feature/board-task-types` on 2026-11-27: cut from `dev` at `b728382`, the commits after `b728382` on `feature/board-task-types`, not merged or pushed. The plan is `docs/superpowers/plans/2026-11-27-board-task-types.md`. The design is [[Task Types And Statuses]]. It records:
+This note is the state of branch `feature/board-task-types` on 2026-11-27: cut from `dev` at `b728382`, the commits after `b728382` on `feature/board-task-types`, not merged or pushed. The design is [[Task Types And Statuses]]. It records:
 
 - [[#What is built]].
 - [[#Decisions open to your review]].

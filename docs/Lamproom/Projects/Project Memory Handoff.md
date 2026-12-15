@@ -16,8 +16,6 @@ This note is the state of branch `feature/project-memory` on 2026-11-15: cut fro
 - [[#Left for later]]: what is left unfixed.
 - [[#Review]]: what the review found, and what was fixed.
 
-The plan is `docs/superpowers/plans/2026-11-15-project-memory.md`.
-
 ## How it works
 
 - **The store** (`packages/cli/src/memory.ts`): the `memories` table in `<data>/lamproom.db` (Drizzle; columns `id`, `project_id`, `text`, `source` as JSON `{ run, step, artifact | ask, trust }`, `at`), each write one immediate transaction, so two runs ending together keep all their notes and a **Forget** racing a commit stays forgotten. Until 2026-12-02 it was `<data>/memory/<project id>.json`: the first read of a project imports that file in one transaction and only then renames it `<id>.json.imported`; a file that doesn't parse is renamed `<id>.json.corrupt`, logged, and imports nothing. **Forget all** removes all three files too. It's in the data folder, which no box can write (an agent on this machine can); never in the repo or a run folder. At most 500 characters a note and 500 notes a project, the oldest dropped. A repeat (same text, ignoring case and spacing) replaces the older copy, so it carries the newest run and time.
