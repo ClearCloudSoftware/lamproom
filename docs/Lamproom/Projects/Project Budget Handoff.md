@@ -14,7 +14,7 @@ This note is the state of branch `feature/project-budget` on 2026-11-13: cut fro
 - [[#Rulings made on your behalf]]: every smaller decision taken while building, with what it costs if wrong.
 - [[#Left for later]]: what the review set aside for you, and minor problems left unfixed.
 
-The behaviour in full is in [[Run Flow Reference#Stopping and resuming]]. The plan is `docs/superpowers/plans/2026-11-13-project-budget.md`.
+The behaviour in full is in [[Run Flow Reference#Stopping and resuming]].
 
 ## How the cap works
 

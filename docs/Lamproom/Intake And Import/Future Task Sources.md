@@ -12,8 +12,7 @@ module: Intake And Import
 > PKCE, API-token fallback, token refresh, Retry-After compliance and
 > token redaction. The settings page and preview panel are at
 > `/settings/connections/tasks/jira`. Still pending: Jira Server/DC,
-> multi-site picker, OS keychain. See the
-> [plan](../../superpowers/plans/2026-11-17-task-source-jira-mcp.md).
+> multi-site picker, OS keychain.
 
 > [!success] 2026-12-14 — Jira write-back
 > A Jira card's status changes go back to its issue: a move on the board,
@@ -31,8 +30,7 @@ module: Intake And Import
 > It lives at `packages/adapters/src/ticket/github/` with
 > PAT auth, pagination, rate-limit handling, retry with `Retry-After`
 > support and token redaction. Still pending for Linear, webhooks and
-> OAuth — see the "What this plan does not finish" section of the
-> [plan](../../superpowers/plans/2026-11-14-task-source-port-markdown-and-github.md).
+> OAuth.
 
 > [!success] 2026-12-14 — GitHub Issues in the app
 > A project cloned from GitHub can take its repo's open issues as its task

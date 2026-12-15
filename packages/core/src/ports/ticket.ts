@@ -10,8 +10,7 @@
  * requests and rate-limit headroom. A source that bills per call (rare) reports
  * `costUsd`; most set it to zero (undefined) and the ledger counts nothing.
  *
- * See docs/Lamproom/Intake And Import/TaskSource Port.md and
- * docs/superpowers/specs/2026-11-14-task-source-port-design.md.
+ * See docs/Lamproom/Intake And Import/TaskSource Port.md.
  */
 
 /**

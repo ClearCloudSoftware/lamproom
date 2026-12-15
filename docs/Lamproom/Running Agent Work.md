@@ -144,7 +144,6 @@ To check from the app, open **Settings → System status**. The page runs the ch
 
 - [[Machine Doctor Handoff|What was built and the calls made]]
 - [[Deferred Work#Machine doctor|What's left for later]]
-- The design: `docs/superpowers/specs/2026-11-17-lr-doctor-design.md` and `docs/superpowers/specs/2026-11-17-doctor-page-design.md`
 
 ## Flow Design
 
@@ -816,7 +815,6 @@ The page refreshes every 10 seconds. `GET /api/costs?days=7|30|90&project=<slug>
 - [[Wasted Spend|What counts as wasted]]
 - [[Live Cost|Pricing a run before its result]]
 - [[Spend Rollups|The rollups still to build]]
-- The design: `docs/superpowers/specs/2026-12-06-costs-page-design.md`
 
 ## Command line
 

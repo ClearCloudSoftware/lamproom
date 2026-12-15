@@ -1,0 +1,63 @@
+# One feature or change, from triage to a reviewed branch you land.
+# Triage, a spec only when the task needs one, implement, the project's check and app, then a code and security
+# review on another model. You confirm triage's call and review any spec; a failed check, app or review goes back
+# to implement. Run it in a task workspace. A bug goes to bugfix.yaml instead, and work too big for one branch to
+# plan.yaml. Each agent step loads skills from skills/, merged from the skill repos NOTICE names.
+budget_usd: 5                      # the most one task may spend, every rework included; 0 for no ceiling
+defaults: { adapter: claude-code, class: standard, limits: { max_turns: 40 } }   # the profile in use picks the model
+steps:
+  triage:                          # decides Implement, Spec, Split or On hold, and may ask you what the task leaves out
+    skill: /triage
+    skills: [skills/triage]
+    produces: [triage]
+    gate: approval                 # Approve: implement now. Reject: write a spec first. Fail the flow: split it (plan.yaml), reproduce it (bugfix.yaml) or hold it
+    write_roots: []                # it edits nothing but its output file
+    permissions: { allow: [Read, Grep, Glob, Write], deny: [Bash, WebFetch, WebSearch] }
+    limits: { max_turns: 25 }
+  spec:                            # specs/<slug>/PRODUCT.md, then TECH.md, committed with the code
+    skill: /product-spec
+    skills: [skills/product-spec, skills/tech-spec]
+    prompt: prompts/feature-spec.md
+    requires: [triage]
+    produces: [spec]
+    gate: approval                 # Approve: implement it. Reject with a note: the spec is written again
+    write_roots: [specs]
+    permissions: { deny: [Bash, WebFetch, WebSearch] }
+  implement:                       # on rework it reads the failed check, app report or review first
+    skill: /implement
+    skills: [skills/implement, skills/test-first]
+    requires: [triage, spec]       # spec is missing when triage sent the task straight here
+    produces: [notes]
+    # pnpm only: a project on another package manager adds its own pattern. git push is refused whatever this says.
+    permissions:
+      allow: ["Bash(pnpm:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"]
+      deny: [WebFetch, WebSearch]
+  check:
+    shell:                         # empty: the project's check_command, from .lamproom.yaml
+    produces: [check_output]
+  run_app:                         # starts the project's app and fetches its pages; passes at once with no app: in .lamproom.yaml
+    app: true
+    produces: [app_output]
+  review:                          # reads the branch's diff; of the implementer's notes, only why a finding was left
+    class: deep                    # another model than implement's
+    skill: /code-review
+    skills: [skills/code-review, skills/security-review]
+    prompt: prompts/branch-review.md  # which branch to diff against, and how to read the app report
+    requires: [triage, spec, notes, check_output, app_output]
+    produces: [review]
+    write_roots: []
+    permissions:
+      allow: [Read, Grep, Glob, Write, "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git rev-parse:*)"]
+      deny: [WebFetch, WebSearch]
+    limits: { max_turns: 30 }
+edges:
+  - { from: triage, to: implement, condition: on_pass }
+  - { from: triage, to: spec, condition: on_fail }
+  - { from: spec, to: implement, condition: on_pass }
+  - { from: spec, to: spec, condition: on_fail }          # rework: a Reject's note gets the spec written again
+  - { from: implement, to: check, condition: on_pass }    # a fail (it stopped early) waits for you: Approve, Retry with a note, or Fail
+  - { from: check, to: run_app, condition: on_pass }
+  - { from: check, to: implement, condition: on_fail }    # rework: implement reads check_output
+  - { from: run_app, to: review, condition: on_pass }
+  - { from: run_app, to: implement, condition: on_fail }  # rework: implement reads app_output
+  - { from: review, to: implement, condition: on_fail }   # rework: implement reads the review

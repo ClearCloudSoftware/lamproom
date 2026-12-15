@@ -69,7 +69,7 @@ The drawio *Harness architecture* draws the sandboxed form: *"claude -p … --ou
 | *"`--strict-mcp-config` is important: it stops my personal MCP config leaking into runs and keeps them reproducible."* | PRD §7 | Done: `strictMcpConfig: true` |
 | Mount only the plugins the step names, at the commit in `tasks.capability_pins` | PRD §7 | Not in the adapter. It mounts the `plugin_dir` packs the caller passes; pinning a commit needs the capability registry and the runner, which are not built |
 | Invoke skills fully qualified, `/<plugin>:<slug>` | PRD §7 | Not in the adapter. It passes `invocation` as given, moved first. `lr-run-agent` qualifies a `skills:` folder's `/name` as `/local:name` ([[Run Agent CLI Decisions]] R26) |
-| Snapshot the final args to `data/runs/<id>/args.json` | PRD §7 | Not built. The plan left it to the runner (`docs/superpowers/plans/2026-10-18-agent-providers-claude-code.md`, *Skipped on purpose*) |
+| Snapshot the final args to `data/runs/<id>/args.json` | PRD §7 | Not built. The plan left it to the runner |
 
 ## In-agent hooks
 

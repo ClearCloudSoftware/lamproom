@@ -10,9 +10,6 @@
  * The body comes back as GitHub-flavoured markdown and lands on
  * ParsedTask.body verbatim. GitHub-specific fields (number, url, createdAt,
  * updatedAt) land in `extras` for later rendering.
- *
- * See docs/superpowers/specs/2026-11-14-task-source-port-design.md,
- *     section "Import-key policy".
  */
 
 import {

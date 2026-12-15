@@ -13,8 +13,6 @@
  * Validation:
  *   - defaultJql or input.query must be non-empty (one of the two).
  *   - pageSize, if given, must be a positive integer.
- *
- * See docs/superpowers/specs/2026-11-17-task-source-jira-mcp-design.md.
  */
 
 import type { SourceInput } from '@lamproom/core';

@@ -7,7 +7,7 @@ decided: 2026-10-15
 # Capability Library Decisions
 
 > [!check] As built, 2026-12-06
-> A skills-only slice was built, and Alex settled three changes that day. Spec: `docs/superpowers/specs/2026-12-06-skills-library-design.md`. Plan: `docs/superpowers/plans/2026-12-06-skills-library.md`.
+> A skills-only slice was built, and Alex settled three changes that day.
 >
 > - **S1, skills only.** No agents (D20, D21), no seed set (D6, D12, D22, D25–D31), and no bundle or provider packs (D1–D3 stay deferred). Replaces the v1 scope in [[Capability Library Roadmap]].
 > - **S2, one app-wide library** in the data folder, `<data>/skills/`, at `/library` in the app-wide rail. Flows are app-wide recipes, so the skills they name are app-wide too. Replaces D5 (a store per project) and `/p/[slug]/library`.

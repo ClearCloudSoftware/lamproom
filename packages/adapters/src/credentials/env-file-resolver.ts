@@ -22,9 +22,6 @@
  *
  * Errors mention the file path and the reason. They NEVER include a token
  * or any part of the file's contents.
- *
- * See docs/superpowers/specs/2026-11-14-task-source-port-design.md, section
- * "Credentials".
  */
 
 import { readFile, stat } from 'node:fs/promises';

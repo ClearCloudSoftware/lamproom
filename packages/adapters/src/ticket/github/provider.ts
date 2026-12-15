@@ -21,9 +21,6 @@
  * `nextCursor`; the caller re-calls until `nextCursor` is undefined.
  *
  * ingest() is not implemented — webhooks are a later plan.
- *
- * See docs/superpowers/plans/2026-11-14-task-source-port-markdown-and-github.md,
- *     Task 8.
  */
 
 import { graphql as octokitGraphql } from '@octokit/graphql';

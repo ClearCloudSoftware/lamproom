@@ -5,7 +5,7 @@ module: Deferred Work
 
 # Deferred Answers Handoff
 
-What `feature/deferred-answers` built, cut from dev 34296f3 on 2026-12-09. It builds Alex's answers to the 22 questions in [[Deferred Work#Questions for Alex]], and three of the four feature groups he said yes to: more terminal commands, counting spend at the sandbox's proxy, and the SDLC flow after his trial. The fourth, answers only through Lamproom, wasn't built: see the note under the table below. The plan was `docs/superpowers/plans/2026-12-09-deferred-answers.md`, in six parts:
+What `feature/deferred-answers` built, cut from dev 34296f3 on 2026-12-09. It builds Alex's answers to the 22 questions in [[Deferred Work#Questions for Alex]], and three of the four feature groups he said yes to: more terminal commands, counting spend at the sandbox's proxy, and the SDLC flow after his trial. The fourth, answers only through Lamproom, wasn't built: see the note under the table below. The plan had six parts:
 - A: the address, git hooks and the quit dialog;
 - B: projects and the wizard;
 - C: runs;

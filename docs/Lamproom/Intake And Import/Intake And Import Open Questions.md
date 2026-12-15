@@ -26,9 +26,6 @@ module: Intake And Import
 > `imports.error` is run through `redactJiraTokens` (or the per-source
 > equivalent) before it is written. The trust-boundary from the TaskSource
 > spec carries all the way through to the import history.
->
-> See [plan](../../superpowers/plans/2026-11-19-task-storage-and-intake.md)
-> and [spec](../../superpowers/specs/2026-11-19-task-storage-and-intake-design.md).
 
 > [!success] 2026-11-17 — port + markdown + GitHub plan resolved several
 > * **#1 explicit id syntax** — `{#slug}` per task becomes the `importKey`
@@ -49,9 +46,6 @@ module: Intake And Import
 > * **#25 (parts)** — push vs pull: `ingest()` is on the port interface;
 >   credentials + egress: `SourceCredentialResolver` port + env-file
 >   resolver. Webhook ingest implementations and OAuth are deferred.
->
-> See [plan](../../superpowers/plans/2026-11-14-task-source-port-markdown-and-github.md)
-> and [spec](../../superpowers/specs/2026-11-14-task-source-port-design.md).
 
 Every place the sources disagree or leave a gap. Proposals are marked; none is in a source. Rows marked *observed* were found by running the reference code (`markdown-source.ts`, Node 24.11), not stated in a source. Some questions are shared with [[Execution Open Questions]], [[Flow Design Open Questions]], [[Monitor Open Questions]], [[Task Detail Open Questions]], [[Projects Open Questions]], [[Workspaces Open Questions]], [[Agent Providers Open Questions]] and [[Settings And Plumbing Open Questions]]; those are linked rather than repeated.
 

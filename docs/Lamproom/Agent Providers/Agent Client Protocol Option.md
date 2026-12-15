@@ -33,7 +33,7 @@ Before the port was built, the sources asked whether it should be a standard pro
 
 ## Status
 
-Deferred, not chosen. [[Provider SDK Fit Analysis]] (2026-10-18) found that the Claude Agent SDK and the OpenCode SDK give typed access to every need in the table above, so the hand-written port stays viable. The branch then built that port, with the [[Claude Code Adapter]] and the [[OpenCode Adapter]] behind it. The OpenCode plan lists ACP as out of scope (`docs/superpowers/plans/2026-10-18-agent-providers-opencode.md`). No ACP spike is recorded, so neither is what ACP lacks, which the quote above asks for. Whether to revisit or drop it is open: [[Agent Providers Open Questions]] #18.
+Deferred, not chosen. [[Provider SDK Fit Analysis]] (2026-10-18) found that the Claude Agent SDK and the OpenCode SDK give typed access to every need in the table above, so the hand-written port stays viable. The branch then built that port, with the [[Claude Code Adapter]] and the [[OpenCode Adapter]] behind it. The OpenCode plan listed ACP as out of scope. No ACP spike is recorded, so neither is what ACP lacks, which the quote above asks for. Whether to revisit or drop it is open: [[Agent Providers Open Questions]] #18.
 
 ## Related
 

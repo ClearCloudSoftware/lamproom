@@ -484,7 +484,7 @@ Built on `feature/model-classes` (2026-11-27); the design is [[Model Catalogue]]
 
 ## Draft mode
 
-Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers/specs/2026-11-30-draft-mode-free-router-design.md`. Left open:
+Built on `feature/draft-mode-free` (2026-11-30). Left open:
 
 1. **A testing aid, kept until Alex says it ends** (D-12, answered 2026-12-09). Draft mode runs everything on OpenRouter's free router while Lamproom is being built. When Alex ends it, it is removed or given back its PRD meaning, the cheapest paid models; that choice is made then.
 2. **The router is a black box.** Accepted with approach C, which chose the free router knowing this. OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, the run doesn't say which model answered, and OpenCode's catalogue caps its output at 8k tokens.
@@ -499,7 +499,7 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 
 ## Artifacts page
 
-Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-artifacts-design.md`. Left open:
+Built on `feature/artifacts` (2026-12-06). Left open:
 
 2. **Compare has no diff.** Two runs' plans are read side by side, not diffed.
 3. **No type filter.**
@@ -510,7 +510,7 @@ Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs
 
 ## Skills library
 
-Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-skills-library-design.md`, and the page is under *Capability Library* in [[Running Agent Work]]. Left open:
+Built on `feature/skills-library` (2026-12-06); the page is under *Capability Library* in [[Running Agent Work]]. Left open:
 
 2. **The URL takes no branch, tag or subfolder.** Install takes the remote's default branch. A repository whose only skill is a `SKILL.md` at its root doesn't install (`packages/cli/src/library.ts`, `library-git.ts`).
 3. **Skills only (S1).** No agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt` ([[Capability Library Decisions]]).
@@ -558,7 +558,7 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 
 ## Inbox
 
-`/inbox`, built 2026-12-06 on `feature/inbox` from the plan `docs/superpowers/plans/2026-12-06-inbox.md`. These are Claude's calls from that plan, settling questions in [[Human In The Loop Open Questions]], and are open to Alex's review.
+`/inbox`, built 2026-12-06 on `feature/inbox`. These are Claude's calls from its plan, settling questions in [[Human In The Loop Open Questions]], and are open to Alex's review.
 
 1. **The inbox stores nothing.** It reads the asks the run hosts already write and answers through the run's answer route. There's no `questions` table: the SQLite rule covers project data, and the inbox keeps none.
 2. **Five card kinds, one card per ask** (OQ #1, #3): `question`, `batch`, `gate` (a verdict gate), `failure` (an `escalation` or `run_failed` gate) and `paused` (a gate in a run whose host is gone, which opens the run page).
@@ -603,7 +603,7 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Pat
 
 ## Cost page
 
-Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/specs/2026-12-06-costs-page-design.md`. Left open:
+Built on `feature/costs-page` (2026-12-08). Left open:
 
 3. **Claude's prices are a hand-kept list.** `CLAUDE_PRICES` (`packages/cli/src/live-cost.ts`) holds Anthropic's list prices of November 2026 for each Claude model it serves, by the model's whole id, cache reads included. The run page, the burn rate and the Docker proxy all price Claude from it. A new model or a price change needs an entry there. Until then, an id the list doesn't hold counts at the newest price of the family it names (`haiku`, `sonnet`, `opus`, `fable` or `mythos`). An id that names none has no price: no live estimate, and a Docker run refuses its calls. Some calls count low, and the CLI's own figure sets the step's cost right when it ends:
    - A one-hour cache write costs twice the input price, but counts at the five-minute price, a quarter more than input. The meter reads only the total of cache writes.
@@ -621,7 +621,7 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
 
 What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [[SDLC Flow]].
 
-4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow. Alex wants the flow to build more than Node apps; which kinds, and the commands each needs, is a discussion item in [[#Questions for Alex]].
+4. **`implement` may run only `pnpm`**, and so may `implement`, `fix` and `reproduce` in `feature.yaml` and `bugfix.yaml` ([[Software Delivery Flows]]). A project on npm or yarn needs its own `Bash(...)` pattern in the flow. Alex wants the flow to build more than Node apps; which kinds, and the commands each needs, is a discussion item in [[#Questions for Alex]].
 7. **OpenSandbox runs' work is not committed per step.** Lamproom commits an agent step's work in a task workspace on the host, but an OpenSandbox run's work comes back as `changes.patch` when the run ends, so nothing is committed for it (`packages/cli/src/flow-run.ts`, `drive`).
 8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
 9. **A run started by hand isn't linked to its card.** A run started from **New run** in a task's workspace is not linked to the task, so the card doesn't follow it. Only Start on the card links.
@@ -632,6 +632,10 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 14. **Update can't follow a rewritten parent once git forgets its old tips.** Git keeps a branch's old tips for 30 days by default. After that, if the first task was rewritten (amended or rebased) since the second was cut from it, Update refuses and prints the `rebase --onto` command to run by hand, followed by `branch --unset-upstream` once the first task has landed. A first task that only gained commits is refused too, because the two cases look the same without the old tips.
 16. **The app step can't prepare what the app needs.** In a box the step is offline, and in any case it installs nothing: it uses the dependencies `implement` was told to install in the task's workspace. The demo app's check is only lint and a typecheck, so the app step is where a trial sees whether it starts. An app that can't start without something else (a font or remote config fetched at start, a database or other service, a download) fails, and the report shows it. Nothing in the flow starts a service or lets the step reach the network. The way out today is an app that starts without them. A fix would be a step before it that prepares the app, or a project's allowed hosts for this step.
 17. **A task's commits take whatever a check or app step wrote that `.gitignore` misses.** After each AI step in a task workspace, Lamproom commits everything but its own `.lamproom` folder. A build folder, log or database file that the check or the app wrote, and the project's `.gitignore` doesn't list, is therefore committed onto the task's branch by the next AI step (the review, or `implement` on a rework). Whether Lamproom should drop or list such files is question 24 in [[#Questions for Alex]].
+18. **The `feature`, `bugfix` and `plan` flows and their skills haven't run against a real model** (2026-12-15). Only `lr-run-flow --check` and the flow-loading test ran. The first real runs: a feature and a bug on the demo app, and a small plan.
+19. **A bug card starts the project's default flow.** **Start** fills in one flow for every card, so a bug needs `bugfix` picked by hand in **New run**. A flow for each task type is the proposal in [[Task Types And Statuses]].
+20. **`plan`'s task list is imported by hand.** After the run, you land its branch and import `specs/<slug>/TASKS.md`. A story's flow ending in its tasks, as [[Task Types And Statuses]] proposes, would do it.
+21. **Nothing keeps a spec current.** A change to a feature that has a spec gets a spec of its own that names the rules it replaces; the old spec isn't updated.
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
@@ -641,7 +645,7 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 ## Command line
 
-The `lr-*` terminal commands, and what is left of them. A review of the app's 59 API routes on 2026-12-08 found what the app could do that the commands couldn't. Every route wraps a function in `packages/cli/src/`. `lr-project`, `lr-runs` and `lr-inbox` were built on `feature/cli-projects-and-runs` (plan: `docs/superpowers/plans/2026-12-08-cli-projects-and-runs.md`). Alex said yes to the rest on 2026-12-09, and it is built: `lr-workspace`, `lr-library`, `lr-settings`, `lr-import`, `lr-runs dismiss`, and `lr-project set`, `memory` and `forget`. Every command is in [[Running Agent Work#Command line]]. Below are the decisions made while building, the known problems, and what stays in the app.
+The `lr-*` terminal commands, and what is left of them. A review of the app's 59 API routes on 2026-12-08 found what the app could do that the commands couldn't. Every route wraps a function in `packages/cli/src/`. `lr-project`, `lr-runs` and `lr-inbox` were built on `feature/cli-projects-and-runs`. Alex said yes to the rest on 2026-12-09, and it is built: `lr-workspace`, `lr-library`, `lr-settings`, `lr-import`, `lr-runs dismiss`, and `lr-project set`, `memory` and `forget`. Every command is in [[Running Agent Work#Command line]]. Below are the decisions made while building, the known problems, and what stays in the app.
 
 ### Decisions in lr-project, lr-runs and lr-inbox
 

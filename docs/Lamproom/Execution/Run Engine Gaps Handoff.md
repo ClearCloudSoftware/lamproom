@@ -15,7 +15,7 @@ This note is the state of branch `feature/run-engine-gaps` on 2026-12-07: cut fr
 - [[#Fixed after the second review]]: six bugs found on 2026-12-07.
 - [[#Left for later]] and [[#Merging]].
 
-The rules in full are in [[Run Flow Reference]]. The plan is `docs/superpowers/plans/2026-12-06-run-engine-gaps.md`.
+The rules in full are in [[Run Flow Reference]].
 
 ## What was built
 

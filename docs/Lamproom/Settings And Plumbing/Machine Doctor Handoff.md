@@ -18,9 +18,6 @@ This note is the state of branch `feature/lr-doctor` on 2026-11-17: cut from `de
 - [[#Calls made without asking]]: the decisions taken while designing and building, each with what it costs if wrong.
 - [[#Left for later]]: the next steps, the minor problems the final review left unfixed, and two things found along the way.
 
-The design is `docs/superpowers/specs/2026-11-17-lr-doctor-design.md` and the plan is
-`docs/superpowers/plans/2026-11-17-lr-doctor.md`.
-
 ## How it works
 
 | File (in `packages/cli/src/`) | What it does |

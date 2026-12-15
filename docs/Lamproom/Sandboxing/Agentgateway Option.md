@@ -115,7 +115,7 @@ agentgateway's per-key budgets can't be Lamproom's ledger ([per-key budgets](htt
 - A window is rolling (`1h`, `24h`, `30d`) or never resets. There is no calendar month, and the project cap counts calendar months in local time (`packages/cli/src/budget.ts:2-3`).
 - A budget needs the gateway's own database and a price for every model. A model without a price costs 0 and never blocks, the same blind spot the OpenCode adapter has ([[Spend Caps And Limits]]).
 - Cost is charged after the response, so the request that crosses the limit completes.
-- A second ledger is what the costs page design turned down (`docs/superpowers/specs/2026-12-06-costs-page-design.md`, approach B).
+- A second ledger is what the costs page design turned down.
 
 What it could add: a key per run, with a budget of what is left of the flow's `budget_usd`, would stop parallel runs together, at the network. Lamproom's own proxy now does that for Docker runs (not for Trusted runs, OpenSandbox runs, Ollama or a box with a real key of its own): it counts each step run's spend, and the host stops the flow when the sum passes the ceiling ([[Docker Egress Proxy Handoff]]). The gateway would cover only traffic through it, which means OpenRouter calls from boxes.
 

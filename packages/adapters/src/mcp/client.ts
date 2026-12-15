@@ -12,8 +12,6 @@
  * The McpTransport interface is Lamproom's abstraction over the SDK's
  * Transport type — adapters consume McpTransport, test code implements it,
  * and the real httpTransport factory (in transport.ts) bridges to the SDK.
- *
- * See docs/superpowers/specs/2026-11-17-task-source-jira-mcp-design.md.
  */
 
 import { mapMcpError } from './errors.ts';

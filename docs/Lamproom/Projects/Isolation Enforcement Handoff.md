@@ -16,7 +16,7 @@ This work was built on branch `feature/isolation-enforcement` (cut from `dev` at
 - [[#Rulings made on your behalf]]: every decision taken while building, with what it costs if wrong.
 - [[#Left for later]].
 
-The design and the code-level details are in [[Repository Trust And Sandboxing#Built]]. The plan is `docs/superpowers/plans/2026-11-13-isolation-enforcement.md`.
+The design and the code-level details are in [[Repository Trust And Sandboxing#Built]].
 
 ## Merged into dev
 

@@ -8,7 +8,7 @@ date: 2026-10-18
 
 The calls made while building `pnpm lr-run-agent <task.yaml>` on 2026-10-18, and the review findings left for later. The command reads one YAML file, launches the [[Claude Code Adapter]] or the [[OpenCode Adapter]] in the folder it names, prints the events live and appends them to `runs/<YYYY-MM-DDTHH-MM-SS>-<adapter>.jsonl`. It replaces the old `packages/adapters/try.ts` driver.
 
-Code: `packages/cli/src/` (`config.ts`, `run.ts`, `main.ts`, `ask/`), built on branch `feature/agent-providers` and merged into `dev` on 2026-10-19. Built from `docs/superpowers/specs/2026-10-18-yaml-run-config-design.md` and `docs/superpowers/plans/2026-10-18-yaml-run-config.md`, then checked by an independent review. The review's two important findings were fixed test-first before this note was written. The provider decisions are in [[Provider Implementation Decisions]].
+Code: `packages/cli/src/` (`config.ts`, `run.ts`, `main.ts`, `ask/`), built on branch `feature/agent-providers` and merged into `dev` on 2026-10-19. Built from a design and a plan, then checked by an independent review. The review's two important findings were fixed test-first before this note was written. The provider decisions are in [[Provider Implementation Decisions]].
 
 > [!check] Changed 2026-10-22
 > R35 to R39 are Claude's decisions of 2026-10-22, taken while fixing a docs-and-code audit; Alex has not reviewed them. The same day, rows that no longer matched the code were corrected (R2, R3, R4, R7, R10, R14, R22, R25, R26, R33) and the deferred issues updated.

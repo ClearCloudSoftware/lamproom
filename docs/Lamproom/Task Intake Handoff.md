@@ -244,16 +244,10 @@ Imported task content is **data**, not instructions.
   `redactJiraTokens(message, accessToken, refreshToken, apiToken)` before
   it leaves the server. The `imports.error` column is already redacted.
 
-The TaskSource design doc has the full rule set:
-`docs/superpowers/specs/2026-11-14-task-source-port-design.md § Trust boundary`.
-
 ## Where to look in the design docs
 
 | If you need to understand… | Read |
 |---|---|
-| The port, data model, idempotency | `docs/superpowers/specs/2026-11-14-task-source-port-design.md` |
-| How Jira was implemented | `docs/superpowers/specs/2026-11-17-task-source-jira-mcp-design.md` and `.../plans/2026-11-17-task-source-jira-mcp.md` |
-| Storage + intake | `docs/superpowers/specs/2026-11-19-task-storage-and-intake-design.md` and `.../plans/2026-11-19-task-storage-and-intake.md` |
 | Everything Intake-and-Import touches | `docs/Lamproom/Intake And Import/Intake And Import Index.md` |
 | Open questions / decided vs still open | `docs/Lamproom/Intake And Import/Intake And Import Open Questions.md` (banners at the top summarise what's resolved) |
 | What's left for later across the whole app | `docs/Lamproom/Deferred Work.md` |

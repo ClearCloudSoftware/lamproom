@@ -119,7 +119,7 @@ OpenCode, not Codex, was built second. See #38.
 ### 18. ACP or a hand-written port?
 Open decision 2 in the architecture README. → [[Agent Client Protocol Option]]
 
-**Overtaken 2026-10-18** ([[Provider SDK Fit Analysis]]): both SDKs give typed access to every need ACP was meant to cover, so the hand-written port stays viable, and the branch built it with the Claude Code and OpenCode adapters. ACP is deferred, not chosen. No ACP code or spike exists, and the OpenCode plan lists ACP as out of scope (`docs/superpowers/plans/2026-10-18-agent-providers-opencode.md`). Whether to revisit or drop it is not decided.
+**Overtaken 2026-10-18** ([[Provider SDK Fit Analysis]]): both SDKs give typed access to every need ACP was meant to cover, so the hand-written port stays viable, and the branch built it with the Claude Code and OpenCode adapters. ACP is deferred, not chosen. No ACP code or spike exists, and the OpenCode plan listed ACP as out of scope. Whether to revisit or drop it is not decided.
 
 ### 19. The Codex spike's risk points
 Unresolved: (a) resume semantics, (b) cost, (c) MCP injection. `04` §9 already states *"Claude *and* Codex speak MCP"*, which (c) asks to confirm. → [[Codex Adapter]]

@@ -14,7 +14,7 @@ This note is the state of branch `feature/docker-egress-proxy` on 2026-12-06: cu
 - [[#Decisions open to your review]]: the choices that shape it.
 - [[#Left for later]].
 
-The plan is `docs/superpowers/plans/2026-12-06-docker-egress-proxy.md`. The design it builds on is [[Egress Allowlist]], [[Credential Injecting Proxy]] and [[Agentgateway Option]].
+The design it builds on is [[Egress Allowlist]], [[Credential Injecting Proxy]] and [[Agentgateway Option]].
 
 ## What was built
 

@@ -1,5 +1,5 @@
 /**
- * The Cost page's numbers, added up from the run folders (`docs/superpowers/specs/2026-12-06-costs-page-design.md`).
+ * The Cost page's numbers, added up from the run folders.
  * A step run's cost counts on the local day it was spent (`costTime`), as the budget counts it in its month; a record
  * with no time counts on its run's start day. Every cost goes through
  * `countedCost`: an agent on a Trusted project can write `state.json`.

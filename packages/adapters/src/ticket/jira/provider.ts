@@ -27,9 +27,6 @@
  *   - nowFn (tests inject to make the refresh window deterministic;
  *     production defaults to () => new Date())
  *   - retryPolicy (tests shrink to near-zero timing)
- *
- * See docs/superpowers/specs/2026-11-17-task-source-jira-mcp-design.md
- * and docs/superpowers/plans/2026-11-17-task-source-jira-mcp.md Task 4.
  */
 
 import {

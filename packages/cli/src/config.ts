@@ -1,6 +1,6 @@
 /**
  * One YAML file -> one validated RunSpec. See
- * docs/superpowers/specs/2026-10-18-yaml-run-config-design.md.
+ * docs/Lamproom/Agent Providers/Run Config Reference.md.
  */
 import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';

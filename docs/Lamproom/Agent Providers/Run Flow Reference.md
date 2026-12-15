@@ -399,7 +399,7 @@ The terminal shows, in order:
 
 ## Rules this command settles
 
-The open questions in the Execution and Flow Design notes that `lr-run-flow` answers. Numbers are those notes' open-question numbers; § numbers are the [[Multi-Agent Orchestration Analysis]]'s. Unmarked rules are the lr-run-flow plan's (`docs/superpowers/plans/2026-10-19-run-flow-orchestration.md`), and *(Alex, …)* marks Alex's. Rules marked *(Claude's call, 2026-10-23, open to Alex's review)* were taken by Claude when Alex asked for every finding of the [[Flow Orchestration Conformance Audit]] to be fixed, or when building his three answers of the same day.
+The open questions in the Execution and Flow Design notes that `lr-run-flow` answers. Numbers are those notes' open-question numbers; § numbers are the [[Multi-Agent Orchestration Analysis]]'s. Unmarked rules are the lr-run-flow plan's, and *(Alex, …)* marks Alex's. Rules marked *(Claude's call, 2026-10-23, open to Alex's review)* were taken by Claude when Alex asked for every finding of the [[Flow Orchestration Conformance Audit]] to be fixed, or when building his three answers of the same day.
 
 | Question | Rule |
 |---|---|

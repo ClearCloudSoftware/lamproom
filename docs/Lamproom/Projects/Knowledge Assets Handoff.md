@@ -14,8 +14,6 @@ This note is the state of branch `feature/knowledge-assets` on 2026-11-15: cut f
 - [[#Rulings made on your behalf]]: the smaller decisions taken while building, with what each costs if wrong.
 - [[#Left for later]]: what is left unfixed.
 
-The plan is `docs/superpowers/plans/2026-11-15-knowledge-assets.md`.
-
 ## How it works
 
 - **A build is an ordinary run of the project.** `startKnowledgeBuild` in `packages/cli/src/knowledge-run.ts` writes a one-step flow, a single shell step whose script `buildCommand` (`knowledge.ts`) makes from the settings, into `<data>/internal/knowledge/<project id>/knowledge-build.yaml`, and starts it with `startRun`. So it gets the project's isolation tier, takes the folder lock, shows in the runs list as `knowledge-build`, and counts toward the monthly cap at $0. A cloned repo can't make it run on this machine.

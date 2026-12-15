@@ -14,8 +14,6 @@ This note is the state of branch `feature/analysis-agent` on 2026-11-13: cut fro
 - [[#Rulings made on your behalf]]: the smaller decisions taken while building, with what each costs if wrong.
 - [[#Left for later]]: what the final review declined to judge, and the minor problems left unfixed.
 
-The plan is `docs/superpowers/plans/2026-11-13-analysis-agent.md`.
-
 ## How it works
 
 - **It is an ordinary run of the project.** `startAnalysis` in `packages/cli/src/analysis-run.ts` writes `<dataDir>/internal/repo-analyst.yaml` from the app-wide setting (Sonnet, $0.50 by default) and starts it like any flow. So it runs in the project's sandbox, counts toward the project's monthly cap, and shows in the runs list. This answers the project budget's open question of whether the analyst's cost counts: it does.

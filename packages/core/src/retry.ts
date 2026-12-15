@@ -14,9 +14,6 @@
  * `retryAfterMs`, that value wins over the exponential schedule — because the
  * source has told us exactly when to try again and guessing differently is a
  * recipe for secondary rate-limiting.
- *
- * See docs/superpowers/specs/2026-11-14-task-source-port-design.md,
- *     section "Rate limits and pagination".
  */
 
 /**

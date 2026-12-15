@@ -15,8 +15,6 @@
  * JSON columns (`labels`, `assignees`, `extras`, `acceptance`, `non_goals`,
  * `hint`) use Drizzle's `text({ mode: 'json' })` which serialises/deserialises
  * for us on write/read.
- *
- * See docs/superpowers/specs/2026-11-19-task-storage-and-intake-design.md.
  */
 
 import { TASK_TYPES, type StatusId } from '@lamproom/core';

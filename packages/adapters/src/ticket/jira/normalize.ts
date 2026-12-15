@@ -12,8 +12,6 @@
  * Extras: Jira-specific fields the port chose not to standardise (issueKey,
  * statusName, priorityName, parentKey, issueTypeName, components,
  * fixVersions). UI code may render known keys per source.
- *
- * See docs/superpowers/specs/2026-11-17-task-source-jira-mcp-design.md.
  */
 
 import {

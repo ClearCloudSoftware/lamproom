@@ -8,8 +8,7 @@
  * between runs is the root cause of "re-import made 42 duplicates" and is
  * not a scenario this module ever allows.
  *
- * See docs/Lamproom/Intake And Import/Import Key.md and the "Import-key
- * policy" section of docs/superpowers/specs/2026-11-14-task-source-port-design.md.
+ * See docs/Lamproom/Intake And Import/Import Key.md.
  */
 
 import type { ImportKeyHint } from './ports/task-source.ts';

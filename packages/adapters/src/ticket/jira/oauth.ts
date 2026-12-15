@@ -23,8 +23,6 @@
  *
  * Every function that touches network accepts an optional `fetchFn` for
  * tests to inject a fake. The real fetch is the global `fetch`.
- *
- * See docs/superpowers/specs/2026-11-17-task-source-jira-mcp-design.md.
  */
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';

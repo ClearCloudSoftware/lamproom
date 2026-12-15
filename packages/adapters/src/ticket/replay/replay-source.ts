@@ -12,8 +12,6 @@
  * Uses: engine tests that need a source but don't care which; integration
  * tests that exercise the upsert + rate-limit loop against a scripted stream;
  * UI tests of the import progress view against a known pagination length.
- *
- * See docs/superpowers/specs/2026-11-14-task-source-port-design.md.
  */
 
 import type {
