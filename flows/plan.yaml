@@ -1,0 +1,49 @@
+# Work too big for one branch, planned into tasks you import onto the board.
+# A product spec you approve, a technical design, a review of both on another model with a threat model of the
+# design, which you approve, then a task list. It lands as specs/<slug>/ (PRODUCT.md, TECH.md, TASKS.md): import
+# TASKS.md onto the board and run each task with feature.yaml. Run it in a task workspace. Each agent step loads
+# skills from skills/, merged from the skill repos NOTICE names.
+entry: product                     # its rework loops back to itself, so every step has a route into it
+budget_usd: 5                      # the most one plan may spend, every rework included; 0 for no ceiling
+defaults: { adapter: claude-code, class: standard, limits: { max_turns: 40 } }   # the profile in use picks the model
+steps:
+  product:                         # specs/<slug>/PRODUCT.md, what and why; it may ask you what only you know
+    skill: /product-spec
+    skills: [skills/product-spec]
+    produces: [product]
+    gate: approval                 # Approve: design it. Reject with a note: written again. Fail the flow: not worth doing
+    write_roots: [specs]
+    permissions: { deny: [Bash, WebFetch, WebSearch] }
+  design:                          # specs/<slug>/TECH.md, how; on rework it answers the review
+    skill: /tech-spec
+    skills: [skills/tech-spec]
+    requires: [product]
+    produces: [design]
+    write_roots: [specs]
+    permissions: { deny: [Bash, WebFetch, WebSearch] }
+  spec_review:                     # both files against the code, with a threat model of the design
+    class: deep                    # another model than the writers'
+    skill: /spec-review
+    skills: [skills/spec-review]
+    requires: [product, design]
+    produces: [review]
+    gate: approval                 # Approve: plan the tasks. Reject with a note: the design is done again. Fail the flow: drop it
+    write_roots: []                # it edits nothing but its output file
+    permissions: { allow: [Read, Grep, Glob, Write], deny: [Bash, WebFetch, WebSearch] }
+    limits: { max_turns: 30 }
+  breakdown:                       # specs/<slug>/TASKS.md, in a shape Lamproom's backlog import reads
+    skill: /task-breakdown
+    skills: [skills/task-breakdown]
+    prompt: prompts/plan-breakdown.md
+    requires: [product, design, review]
+    produces: [tasks]
+    gate: approval                 # Approve: import TASKS.md onto the board. Reject with a note: broken down again
+    write_roots: [specs]
+    permissions: { deny: [Bash, WebFetch, WebSearch] }
+edges:
+  - { from: product, to: design, condition: on_pass }
+  - { from: product, to: product, condition: on_fail }      # rework: a Reject's note gets it written again
+  - { from: design, to: spec_review }
+  - { from: spec_review, to: breakdown, condition: on_pass }
+  - { from: spec_review, to: design, condition: on_fail }   # rework: the design answers the review
+  - { from: breakdown, to: breakdown, condition: on_fail }  # rework: a Reject's note gets the tasks broken down again

@@ -1,13 +1,21 @@
 Lamproom
 Copyright 2026 Clear Cloud Software
 
-The step prompts of flows/sdlc.yaml (flows/prompts/sdlc-*.md) are adapted from
-oz-software-factory-template, https://github.com/warpdotdev-demos/oz-software-factory-template,
-under the MIT License:
+The step prompts of flows/sdlc.yaml (flows/prompts/sdlc-*.md) and the step skills
+in flows/skills/ are adapted from these projects, each under the MIT License below:
+
+- oz-software-factory-template, https://github.com/warpdotdev-demos/oz-software-factory-template
+  Copyright (c) 2026 Warp
+- agent-skills, https://github.com/addyosmani/agent-skills
+  Copyright (c) 2025 Addy Osmani
+- gstack, https://github.com/garrytan/gstack
+  Copyright (c) 2026 Garry Tan
+- awesome-copilot, https://github.com/github/awesome-copilot
+  Copyright GitHub, Inc.
+- cleo, https://github.com/kryptobaseddev/cleo
+  Copyright (c) 2026 CLEO Contributors
 
   MIT License
-
-  Copyright (c) 2026 Warp
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -26,3 +34,8 @@ under the MIT License:
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+The skills in flows/skills/ also take ideas, but no text, from
+awesome-claude-code-toolkit (https://github.com/rohitg00/awesome-claude-code-toolkit,
+Apache-2.0), adk-recipes (https://github.com/google/adk-recipes, Apache-2.0,
+Copyright 2026 Google LLC) and pro-workflow (https://github.com/rohitg00/pro-workflow).

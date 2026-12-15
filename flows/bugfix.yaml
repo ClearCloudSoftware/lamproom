@@ -1,0 +1,53 @@
+# One bug, from a reproduction you approve to a reviewed branch you land.
+# The first step proves the bug with a failing regression test and finds its root cause, without fixing it; you
+# approve its diagnosis before any fix. Then the fix, the project's check and app, and a code and security review on
+# another model; a failed check, app or review goes back to the fix. Run it in a task workspace. Each agent step
+# loads skills from skills/, merged from the skill repos NOTICE names.
+entry: reproduce                   # its rework loops back to itself, so every step has a route into it
+budget_usd: 5                      # the most one bug may spend, every rework included; 0 for no ceiling
+defaults: { adapter: claude-code, class: standard, limits: { max_turns: 40 } }   # the profile in use picks the model
+steps:
+  reproduce:                       # a failing regression test and a diagnosis; it may ask you how to reproduce the bug
+    skill: /reproduce-bug
+    skills: [skills/reproduce-bug, skills/test-first]
+    produces: [diagnosis]
+    gate: approval                 # Approve: fix it. Reject with a note: reproduce it again. Fail the flow: not a bug, or not reproducible
+    # pnpm only, as in feature.yaml: it runs the tests to watch the new one fail. git push is refused whatever this says.
+    permissions:
+      allow: ["Bash(pnpm:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"]
+      deny: [WebFetch, WebSearch]
+  fix:                             # makes the regression test pass at the root cause; on rework it reads what failed first
+    skill: /implement
+    skills: [skills/implement, skills/test-first]
+    requires: [diagnosis]
+    produces: [notes]
+    permissions:
+      allow: ["Bash(pnpm:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"]
+      deny: [WebFetch, WebSearch]
+  check:
+    shell:                         # empty: the project's check_command, from .lamproom.yaml
+    produces: [check_output]
+  run_app:                         # starts the project's app and fetches its pages; passes at once with no app: in .lamproom.yaml
+    app: true
+    produces: [app_output]
+  review:                          # reads the branch's diff; of the fixer's notes, only why a finding was left
+    class: deep                    # another model than the fix's
+    skill: /code-review
+    skills: [skills/code-review, skills/security-review]
+    prompt: prompts/branch-review.md  # which branch to diff against, and how to read the app report
+    requires: [diagnosis, notes, check_output, app_output]
+    produces: [review]
+    write_roots: []
+    permissions:
+      allow: [Read, Grep, Glob, Write, "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git rev-parse:*)"]
+      deny: [WebFetch, WebSearch]
+    limits: { max_turns: 30 }
+edges:
+  - { from: reproduce, to: fix, condition: on_pass }
+  - { from: reproduce, to: reproduce, condition: on_fail }  # rework: a Reject's note gets the bug reproduced again
+  - { from: fix, to: check, condition: on_pass }            # a fail (it stopped early) waits for you: Approve, Retry with a note, or Fail
+  - { from: check, to: run_app, condition: on_pass }
+  - { from: check, to: fix, condition: on_fail }            # rework: the fix reads check_output
+  - { from: run_app, to: review, condition: on_pass }
+  - { from: run_app, to: fix, condition: on_fail }          # rework: the fix reads app_output
+  - { from: review, to: fix, condition: on_fail }           # rework: the fix reads the review
