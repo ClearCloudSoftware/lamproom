@@ -346,6 +346,23 @@ browser, or run `python3 -m http.server` in this folder.
   Keys: `1` to `4` switch types, `n` adds a status, `f` toggles free moves,
   `Esc` closes.
 
+- **[`ready-for-agent.html`](./ready-for-agent.html)**: a proposal for what
+  happens when you move a card to `ready-for-agent`; the plan is
+  [Ready For Agent Plan](../Lamproom/Board/Ready%20For%20Agent%20Plan.md). A
+  readiness strip over the board names the flow each type runs and how cards
+  start; it turns ochre, with one fix, when the column can't do what it says.
+  Each `ready-for-agent` card carries one reason and one action (*Won't run: no
+  flow · Pick a flow*, *Waits for Start*, *Queued · next*, *Held: budget spent*).
+  The task sheet says what a move will do before you make it. Cards drag between
+  columns (native drag events), and `in progress` refuses a drop. **Flows &
+  starting** (`f`) picks a flow per type and the start mode, with a run cap. A
+  small engine runs `delivery`'s real steps: a dispatcher claims the oldest card
+  while a slot is free, each run stops at the plan gate for *Approve plan*, then
+  goes on to `ready-for-human` with *Land*. The mockup control switches between
+  *No flow (today)*, *Wait for Start* and *Starts by itself*, and can spend the
+  budget. `?s=auto` opens on the dispatcher.
+  Keys: `f` flows, `[`/`]` move the open card, `Esc` closes.
+
 ## Conventions
 
 Run `/mockup` and these are applied for you — the skill carries the tokens, a skeleton, the

@@ -11,7 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { canMove, canStart, STATUSES, type StatusId } from '../../packages/core/src/board.ts';
 import { moveTaskMutation, type TaskRow } from './api.ts';
-import { parentOf, prUrl, runLine, taskId, type BoardIndex } from './board-model.ts';
+import { flowFix, parentOf, prUrl, readyLine, runLine, taskId, type BoardIndex, type FlowReady } from './board-model.ts';
 
 export function statusName(t: TaskRow): string | undefined {
   const raw = t.extras['statusName'];
@@ -39,6 +39,8 @@ const label = 'text-[10px] font-medium tracking-[0.1em] text-muted-foreground up
 export function TaskSheet({
   projectId,
   repoPath,
+  slug,
+  ready,
   row,
   ix,
   onStart,
@@ -46,6 +48,9 @@ export function TaskSheet({
 }: {
   projectId: string;
   repoPath: string;
+  slug: string;
+  /** The project's flow, or why it has none: what ready-for-agent will do with this card. */
+  ready: FlowReady;
   row: TaskRow | undefined;
   ix: BoardIndex;
   /** Start was pressed: the board closes this sheet and opens New run for the task. */
@@ -81,7 +86,7 @@ export function TaskSheet({
             </SheetHeader>
             <div className="grid gap-4 overflow-y-auto px-4 pb-4 text-[13px]">
               {/* Keyed so a move's error belongs to the task it was made on. */}
-              <Placement key={taskId(row)} projectId={projectId} repoPath={repoPath} row={row} ix={ix} onStart={onStart} />
+              <Placement key={taskId(row)} projectId={projectId} repoPath={repoPath} slug={slug} ready={ready} row={row} ix={ix} onStart={onStart} />
               {row.labels.length > 0 && (
                 <section className="grid gap-1.5">
                   <h4 className={label}>labels</h4>
@@ -144,7 +149,7 @@ export function TaskSheet({
 }
 
 /** Where the task sits and where it can go. */
-function Placement({ projectId, repoPath, row, ix, onStart }: { projectId: string; repoPath: string; row: TaskRow; ix: BoardIndex; onStart: (t: TaskRow) => void }) {
+function Placement({ projectId, repoPath, slug, ready, row, ix, onStart }: { projectId: string; repoPath: string; slug: string; ready: FlowReady; row: TaskRow; ix: BoardIndex; onStart: (t: TaskRow) => void }) {
   const move = useMutation(moveTaskMutation(projectId, useQueryClient()));
   // A task gone after a refetch keeps its last status, so the sheet can still say why the move failed.
   const column: StatusId = ix.column.get(taskId(row)) ?? row.status;
@@ -152,6 +157,8 @@ function Placement({ projectId, repoPath, row, ix, onStart }: { projectId: strin
   const parent = parentOf(row, ix.byId);
   const run = runLine(row, repoPath);
   const pr = prUrl(row);
+  // Said before the move, not after: what ready-for-agent will do with this card, here or once it is moved there.
+  const line = column === 'ready-for-agent' || canMove(row.type, column, 'ready-for-agent') === '' ? readyLine(row.type, ready) : undefined;
   return (
     <section className="grid gap-2">
       <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-2 gap-y-1 text-xs">
@@ -191,6 +198,20 @@ function Placement({ projectId, repoPath, row, ix, onStart }: { projectId: strin
           <Play aria-hidden />
           Start
         </Button>
+      )}
+      {line && (
+        <p className={`m-0 border-l-2 px-3 py-2 text-xs ${line.wants ? 'border-wait bg-[var(--wait-soft)] text-wait' : 'border-border bg-secondary text-[var(--ink-2)]'}`}>
+          {column === 'ready-for-agent' ? '' : 'In ready-for-agent: '}
+          {line.text}.
+          {line.fix === 'flow' && (
+            <>
+              {' '}
+              <Link href={flowFix(ready, slug).href} className="underline underline-offset-4">
+                {flowFix(ready, slug).text}
+              </Link>
+            </>
+          )}
+        </p>
       )}
       <h4 className={label}>Move to</h4>
       {/* The statuses you own, plus where the card sits now (as in the mockup); a refused one carries its reason in a tooltip. */}

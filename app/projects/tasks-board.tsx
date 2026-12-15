@@ -5,7 +5,7 @@
  * Reads tasks from `/api/projects/<id>/tasks` (TanStack Query, 10s poll) and lays them out in
  * Lamproom's own status columns (`STATUSES`), each holding epic groups, then story groups, then
  * loose cards (`groupColumn` in `board-model.ts`). The agents' columns stay hidden until asked
- * for. A card moves from its sheet's "Move to" row; there is no drag-and-drop yet.
+ * for. A card moves by dragging it to another column, or from its sheet's "Move to" row.
  *
  * Trust boundary carries forward: a card renders title, labels, body, etc.
  * from source data. We show it as content inside <b>, <p>, <span> — never
@@ -16,16 +16,18 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bug, CircleAlert, Clock, ExternalLink, GitMerge, GitPullRequest, Hand, Layers, Lock, type LucideIcon, Pause, Play, SquareCheck, Users } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Bug, CircleAlert, CircleDashed, Clock, ExternalLink, GitMerge, GitPullRequest, Hand, Layers, Lock, type LucideIcon, Pause, Play, SquareCheck, TriangleAlert, Users } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/loader';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { STATUSES, TASK_TYPES, type StatusDef, type TaskType } from '../../packages/core/src/board.ts';
+import { canMove, canStart, STATUSES, TASK_TYPES, type StatusDef, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
+import { libraryQuery } from '../flows/api.ts';
 import { Topbar } from './topbar.tsx';
-import { projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, prUrl, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters } from './board-model.ts';
+import { moveTaskMutation, projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
+import { countedKids, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, prUrl, readyLine, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters, type FlowReady } from './board-model.ts';
 import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
 import { NewRun } from '../runs/new-run.tsx';
 import { ProjectNotices } from './notices.tsx';
@@ -46,6 +48,11 @@ export function TasksBoard() {
   const [filters, setFilters] = useState<Filters>({ type: 'all', epic: '' });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [agents, setAgents] = useState(false);
+  const library = useQuery(libraryQuery);
+  const ready = flowReady(p?.defaultFlow ?? null, library.data?.flows, p?.checkCommand ?? null);
+  // A drop moves the card as its sheet's Move to does; the sheet keeps its own mutation for its own error.
+  const move = useMutation(moveTaskMutation(p?.id ?? '', queryClient));
+  const [drag, setDrag] = useState<{ row: TaskRow; over?: StatusId } | undefined>(undefined);
 
   const ix = useMemo(() => indexTasks(tasks.data?.tasks ?? []), [tasks.data]);
   const epics = useMemo(() => [...ix.byId.values()].filter((t) => t.type === 'epic').toSorted(byKey), [ix]);
@@ -125,6 +132,17 @@ export function TasksBoard() {
               </Link>
             </header>
             <ProjectNotices project={p} where="project" />
+            {tasks.data && tasks.data.tasks.length > 0 && <ReadyStrip slug={p.slug} ready={ready} />}
+            {move.isError && (
+              <p role="alert" className="m-0 border-l-2 border-fail bg-[var(--fail-soft)] px-3 py-2 text-xs text-fail">
+                {move.error.message}
+              </p>
+            )}
+            {move.data?.notes.map((n) => (
+              <p key={n} role="status" className="m-0 border-l-2 border-wait bg-[var(--wait-soft)] px-3 py-2 text-xs text-[var(--ink-2)]">
+                {n}
+              </p>
+            ))}
 
             {tasks.isPending && <Loader />}
             {tasks.isError && (
@@ -136,7 +154,28 @@ export function TasksBoard() {
             {tasks.data && tasks.data.tasks.length > 0 && (
               <div className="flex min-h-[60dvh] overflow-x-auto border-y border-border">
                 {STATUSES.filter((s) => agents || s.owner !== 'agent').map((s) => (
-                  <BoardColumn key={s.id} status={s} repoPath={p.repoPath} ix={ix} filters={filters} expanded={expanded} onFold={fold} onOpen={setOpen} />
+                  <BoardColumn
+                    key={s.id}
+                    status={s}
+                    repoPath={p.repoPath}
+                    ix={ix}
+                    filters={filters}
+                    expanded={expanded}
+                    onFold={fold}
+                    onOpen={setOpen}
+                    card={{ slug: p.slug, ready, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
+                    drop={
+                      drag && {
+                        over: drag.over === s.id,
+                        allowed: canMove(drag.row.type, ix.column.get(taskId(drag.row)) ?? drag.row.status, s.id) === '',
+                        onOver: () => { if (drag.over !== s.id) setDrag({ ...drag, over: s.id }); },
+                        onDrop: () => {
+                          setDrag(undefined);
+                          move.mutate({ sourceId: drag.row.sourceId, importKey: drag.row.importKey, to: s.id });
+                        },
+                      }
+                    }
+                  />
                 ))}
               </div>
             )}
@@ -147,6 +186,8 @@ export function TasksBoard() {
         <TaskSheet
           projectId={p.id}
           repoPath={p.repoPath}
+          slug={p.slug}
+          ready={ready}
           row={openRow}
           ix={ix}
           onStart={(t) => {
@@ -185,6 +226,8 @@ function BoardColumn({
   expanded,
   onFold,
   onOpen,
+  card: cardProps,
+  drop,
 }: {
   status: StatusDef;
   repoPath: string;
@@ -193,16 +236,30 @@ function BoardColumn({
   expanded: ReadonlySet<string>;
   onFold: (key: string) => void;
   onOpen: (t: TaskRow) => void;
+  card: CardExtras;
+  /** Set while a card is dragged: whether it may land here, and what to do when it does. */
+  drop: { over: boolean; allowed: boolean; onOver: () => void; onDrop: () => void } | undefined;
 }) {
   const g = groupColumn(status.id, ix, filters, expanded);
   const agent = status.owner === 'agent';
-  const card = (t: TaskRow) => <TaskCard key={taskId(t)} row={t} repoPath={repoPath} ix={ix} onOpen={onOpen} />;
+  const card = (t: TaskRow) => <TaskCard key={taskId(t)} row={t} repoPath={repoPath} ix={ix} onOpen={onOpen} {...cardProps} />;
   const group = { column: status.id, ix, onFold, onOpen };
   const empty = g.epics.length + g.stories.length + g.loose.length === 0;
   return (
     <section
       aria-label={status.id}
-      className={`flex min-w-[176px] max-w-[360px] flex-[1_1_176px] flex-col border-r border-border ${agent ? 'bg-[var(--surface-2)]' : ''}`}
+      // canMove decides the targets: a column that refuses the card never calls preventDefault, so the browser shows no drop.
+      onDragOver={(e) => {
+        if (!drop?.allowed) return;
+        e.preventDefault();
+        drop.onOver();
+      }}
+      onDrop={(e) => {
+        if (!drop?.allowed) return;
+        e.preventDefault();
+        drop.onDrop();
+      }}
+      className={`flex min-w-[176px] max-w-[360px] flex-[1_1_176px] flex-col border-r border-border transition-colors ${drop?.over ? 'bg-[var(--run-soft)]' : agent ? 'bg-[var(--surface-2)]' : ''}`}
     >
       <header className="border-b border-border px-3 pt-3 pb-2">
         <h2 className="m-0 flex items-center gap-1.5 text-[12.5px] font-semibold">
@@ -253,7 +310,19 @@ const RUN_ICONS: Record<NonNullable<TaskRow['runStatus']>, LucideIcon> = {
   dismissed: CircleAlert,
 };
 
-function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void }) {
+/** What every card needs from the board beyond its row: the project's flow, Start, and drag. */
+interface CardExtras {
+  slug: string;
+  ready: FlowReady;
+  onStart: (t: TaskRow) => void;
+  onDrag: (t: TaskRow | undefined) => void;
+}
+
+function TaskCard({ row, repoPath, ix, onOpen, slug, ready, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
+  const column = ix.column.get(taskId(row)) ?? row.status;
+  // A run owns an in-progress card, and a container in tasks moves with its children: neither drags.
+  const draggable = column !== 'in progress' && column !== 'in tasks';
+  const line = column === 'ready-for-agent' ? readyLine(row.type, ready) : undefined;
   const status = statusName(row);
   const labels = row.labels.slice(0, 3);
   const extraLabels = row.labels.length - labels.length;
@@ -270,7 +339,16 @@ function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: strin
   const pr = prUrl(row);
   // The run line is a link, and a link cannot sit inside the card's button: the box is a div, the button fills it, the line sits below.
   return (
-    <div className={`border border-border hover:border-[var(--line-2)] ${look}`}>
+    <div
+      draggable={draggable}
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', taskId(row));
+        e.dataTransfer.effectAllowed = 'move';
+        onDrag(row);
+      }}
+      onDragEnd={() => onDrag(undefined)}
+      className={`border border-border hover:border-[var(--line-2)] ${draggable ? 'cursor-grab active:cursor-grabbing' : ''} ${line?.wants ? 'border-l-[3px] border-l-wait' : ''} ${look}`}
+    >
       <button type="button" onClick={() => onOpen(row)} className="grid w-full grid-cols-[minmax(0,1fr)] gap-[5px] px-2.5 pt-2 pb-[9px] text-left">
         <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           {row.type === 'story' || row.type === 'epic' ? (
@@ -318,6 +396,24 @@ function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: strin
           </span>
         )}
       </button>
+      {line && (
+        <div className={`flex flex-wrap items-center gap-1.5 px-2.5 pb-2 text-[11px] ${line.wants ? 'text-wait' : 'text-[var(--ink-2)]'}`}>
+          {line.wants ? <TriangleAlert aria-hidden className="size-3" /> : <CircleDashed aria-hidden className="size-3" />}
+          {/* Wide enough to read as a line: in a narrow column the button wraps below it. */}
+          <span className="min-w-0 flex-[1_1_8rem]">{line.text}</span>
+          {line.fix === 'start' && canStart(row.type, column) && (
+            <Button size="xs" variant="outline" onClick={() => onStart(row)}>
+              <Play aria-hidden />
+              Start
+            </Button>
+          )}
+          {line.fix === 'flow' && (
+            <Link href={flowFix(ready, slug).href} className="underline underline-offset-4">
+              {flowFix(ready, slug).text}
+            </Link>
+          )}
+        </div>
+      )}
       {run && (
         <Link href={run.href} className="flex items-center gap-1.5 px-2.5 pb-2 text-[11px] text-[var(--ink-2)] underline-offset-4 hover:underline">
           <RunIcon aria-hidden className="size-3" />
@@ -330,6 +426,41 @@ function TaskCard({ row, repoPath, ix, onOpen }: { row: TaskRow; repoPath: strin
           pull request
         </a>
       )}
+    </div>
+  );
+}
+
+/**
+ * What `ready-for-agent` does in this project, above the board. Quiet when the project has a flow; an ochre bar with
+ * the one fix when it hasn't, since then nothing moved there can run.
+ */
+function ReadyStrip({ slug, ready }: { slug: string; ready: FlowReady }) {
+  const settings = `/p/${encodeURIComponent(slug)}/settings`;
+  const fix = flowFix(ready, slug);
+  if (!ready.ok)
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-wait px-3 py-2 text-[var(--wait-ink)]">
+        <TriangleAlert aria-hidden className="size-4" />
+        <p className="m-0 min-w-0 flex-1 font-sans text-[13px] font-semibold">
+          Nothing in ready-for-agent can run: {ready.why}.
+        </p>
+        <Button asChild size="sm" variant="outline" className="border-[var(--wait-ink)] bg-transparent text-[var(--wait-ink)] hover:bg-[var(--wait-ink)] hover:text-wait">
+          <Link href={fix.href}>{fix.text}</Link>
+        </Button>
+      </div>
+    );
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-border px-3 py-1.5 text-xs text-[var(--ink-2)]">
+      <span className="text-[10px] tracking-[0.12em] text-muted-foreground uppercase">ready-for-agent</span>
+      <span>
+        tasks and bugs run <b className="text-foreground">{ready.flow}</b>
+        <span className="px-[0.45em] text-input">·</span>
+        each card waits for you to press <b className="text-foreground">Start</b>
+      </span>
+      <span className="flex-1" />
+      <Link href={settings} className="underline underline-offset-4">
+        Change
+      </Link>
     </div>
   );
 }

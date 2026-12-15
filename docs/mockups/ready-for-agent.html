@@ -1,0 +1,501 @@
+<meta charset="utf-8">
+<title>Ready For Agent</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  color-scheme:light;
+  --paper:#FBFAF7; --surface:#FFFFFF; --surface-2:#F4F2EC; --surface-3:#EDEAE1;
+  --line:#E4E1D8; --line-2:#CFCBBE;
+  --ink:#17171C; --ink-2:#55535C; --ink-3:#7A7880;
+  --run:#0E6E74;  --run-soft:#0E6E7414;
+  --wait:#A35A00; --wait-soft:#A35A0014; --wait-wash:#F7EAD3; --wait-edge:#DCC49A;
+  --wait-ink:#FDF6EA; --wait-ink-2:#F8E8D0;
+  --fail:#B0231B; --fail-soft:#B0231B12; --fail-edge:#EBD0CC;
+  --done:#B8B4A8; --pend:#EAE7DE;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Helvetica,sans-serif;
+  --t:150ms cubic-bezier(.4,0,.2,1);
+}
+*{box-sizing:border-box;border-radius:0}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--mono);font-size:13px;line-height:1.45;
+  -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer}
+:focus-visible{outline:2px solid var(--run);outline-offset:-2px}
+.lbl{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);font-weight:500}
+.sans{font-family:var(--sans)}
+.sep{color:var(--line-2);padding:0 .45em}
+.mut{color:var(--ink-3)}
+
+.app{height:100dvh;display:flex;flex-direction:column}
+.topbar{flex-shrink:0;display:flex;align-items:center;gap:18px;padding:11px 18px;background:var(--surface);border-bottom:1px solid var(--line)}
+.brand{font-weight:600;white-space:nowrap}
+.brand em{font-style:normal;color:var(--line-2);padding:0 .35em}
+.brand span{color:var(--ink-2);font-weight:400}
+.sp{flex:1}
+.statusbar{flex-shrink:0;display:flex;align-items:center;gap:4px;padding:6px 18px;background:var(--surface-2);border-top:1px solid var(--line);color:var(--ink-3);font-size:11px}
+.statusbar b{color:var(--ink-2);font-weight:500}
+
+/* readiness strip: quiet when all is well, ochre bar when the column can't do what it says */
+.ready{flex-shrink:0;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:9px 18px;background:var(--surface);border-bottom:1px solid var(--line-2)}
+.ready.hot{background:var(--wait);color:var(--wait-ink)}
+.ready.hot .lbl{color:var(--wait-ink-2)}
+.ready .what{font-family:var(--sans);font-size:13.5px}
+.ready.hot .what{font-weight:600}
+.ready .fact{font-size:12px;color:var(--ink-2)}
+.ready .fact b{color:var(--ink);font-weight:600}
+
+.act{border:1px solid var(--line-2);padding:3px 10px;font-size:12px;white-space:nowrap;transition:background var(--t),border-color var(--t),color var(--t)}
+.act:hover{background:var(--surface-2);border-color:var(--ink-3)}
+.act.primary{border-color:var(--run);color:var(--run);background:var(--run-soft);font-weight:500}
+.act.primary:hover{background:var(--run);color:#fff}
+.act.want{border-color:var(--wait);color:var(--wait);background:var(--wait-soft);font-weight:500}
+.act.want:hover{background:var(--wait);color:var(--wait-ink)}
+.act.sm{padding:1px 7px;font-size:11px}
+.act[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+.act[aria-current="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.ready.hot .act{border-color:var(--wait-ink-2);color:var(--wait-ink)}
+.ready.hot .act:hover{background:var(--wait-ink);color:var(--wait)}
+
+/* board */
+.board{flex:1;min-height:0;display:flex;overflow:auto;border-top:0}
+.col{flex:1 1 210px;min-width:210px;max-width:340px;display:flex;flex-direction:column;border-right:1px solid var(--line);transition:background var(--t)}
+.col.over{background:var(--run-soft)}
+.col.refuse{background:var(--fail-soft)}
+.colhead{flex-shrink:0;padding:11px 12px 8px;border-bottom:1px solid var(--line)}
+.colhead h2{margin:0;font-size:12.5px;font-weight:600;display:flex;gap:6px;align-items:baseline}
+.colhead h2 span{font-weight:400;color:var(--ink-3)}
+.colhead p{margin:3px 0 0;font-family:var(--sans);font-size:11.5px;color:var(--ink-3);line-height:1.35}
+.colhead .rule{margin-top:6px;font-family:var(--mono);font-size:11px;color:var(--ink-2);border-left:2px solid var(--line-2);padding-left:7px}
+.colhead .rule.hot{border-left-color:var(--wait);color:var(--wait)}
+.cards{display:flex;flex-direction:column;gap:7px;padding:8px 8px 40px}
+.empty{border:1px dashed var(--line-2);color:var(--ink-3);font-size:11px;text-align:center;padding:10px 4px}
+
+.tc{background:var(--surface);border:1px solid var(--line);transition:border-color var(--t),opacity var(--t)}
+.tc:hover{border-color:var(--line-2)}
+.tc[draggable="true"]{cursor:grab}
+.tc.dragging{opacity:.4}
+.tc.is-done{color:var(--ink-3)}
+.tc.wants{border-left:3px solid var(--wait);border-color:var(--wait-edge)}
+.tc.alive{border-left:3px solid var(--run)}
+.tc.queued{box-shadow:inset 0 0 0 1px var(--surface),inset 0 0 0 2px var(--pend)}
+.tc .open{display:grid;gap:4px;width:100%;padding:8px 10px 8px}
+.tc .meta{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3)}
+.tc .title{font-family:var(--sans);font-size:13px;font-weight:500;line-height:1.3}
+.tc.is-done .title{font-weight:400}
+.tc .line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 10px 8px;font-size:11px;color:var(--ink-2)}
+.tc .line.want{color:var(--wait)}
+.tc .line.run{color:var(--run)}
+.tc .line svg{flex:0 0 auto}
+
+.pbar{display:flex;gap:3px;align-items:center}
+.cell{width:22px;height:9px;position:relative;overflow:hidden;flex:0 0 auto}
+.s-done{background:var(--done)}
+.s-running{background:var(--run)}
+.s-running::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.6),transparent);transform:translateX(-100%);animation:sweep 1.9s cubic-bezier(.4,0,.2,1) infinite}
+.s-hold{background:repeating-linear-gradient(45deg,var(--wait) 0 1.5px,transparent 1.5px 5px);box-shadow:inset 0 0 0 1px var(--wait)}
+.s-pending{background:var(--pend)}
+@keyframes sweep{to{transform:translateX(100%)}}
+
+/* sheets: one at a time, from the right */
+.scrim{position:fixed;inset:0;background:#17171C22;opacity:0;pointer-events:none;transition:opacity var(--t)}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(520px,100vw);background:var(--surface);border-left:1px solid var(--line-2);
+  transform:translateX(100%);transition:transform var(--t);display:flex;flex-direction:column}
+.sheet.on{transform:none}
+.sh-head{flex-shrink:0;padding:16px 20px 12px;border-bottom:1px solid var(--line)}
+.sh-head h3{margin:6px 0 0;font-family:var(--sans);font-size:16px;font-weight:600;line-height:1.3}
+.sh-body{flex:1;min-height:0;overflow:auto;padding:14px 20px 24px;display:grid;gap:16px;align-content:start}
+.sh-foot{flex-shrink:0;display:flex;gap:8px;justify-content:flex-end;padding:10px 20px;border-top:1px solid var(--line);background:var(--surface-2)}
+.dl{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin:0;font-size:12px}
+.dl dt{color:var(--ink-3)} .dl dd{margin:0}
+.moves{display:flex;flex-wrap:wrap;gap:4px}
+.note{margin:0;padding:8px 12px;font-size:12px;border-left:2px solid var(--line-2);background:var(--surface-2);color:var(--ink-2)}
+.note.want{border-left-color:var(--wait);background:var(--wait-soft);color:var(--ink)}
+.note.run{border-left-color:var(--run);background:var(--run-soft);color:var(--ink)}
+.note.fail{border-left-color:var(--fail);background:var(--fail-soft);color:var(--fail)}
+.note .sans{font-size:12.5px}
+.steps{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:11.5px;color:var(--ink-2)}
+.steps i{font-style:normal;color:var(--line-2)}
+.steps .g{color:var(--wait)}
+
+/* flows sheet */
+.tt{width:100%;border-collapse:collapse;font-size:12px}
+.tt th{text-align:left;font-weight:500;color:var(--ink-3);font-size:10px;letter-spacing:.12em;text-transform:uppercase;padding:0 0 6px;border-bottom:1px solid var(--line)}
+.tt td{padding:8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.tt td:first-child{width:80px}
+select,input[type=number]{border:1px solid var(--line-2);background:var(--surface);padding:3px 6px;font-size:12px}
+select.bad{border-color:var(--wait);color:var(--wait)}
+.radio{display:grid;gap:6px}
+.radio label{display:grid;grid-template-columns:18px 1fr;gap:2px 6px;padding:8px 10px;border:1px solid var(--line);cursor:pointer}
+.radio label:has(input:checked){border-color:var(--ink);box-shadow:inset 2px 0 0 var(--ink)}
+.radio label span.sans{grid-column:2;font-size:12px;color:var(--ink-2)}
+.radio input{margin:2px 0 0;accent-color:var(--ink)}
+
+/* the mockup's own controls: not part of the screen */
+.mock{position:fixed;left:12px;bottom:34px;background:var(--ink);color:#EDEAE1;padding:8px 10px;display:grid;gap:6px;font-size:11px;z-index:5;max-width:300px}
+.mock .lbl{color:#A9A6AD}
+.mock .row{display:flex;gap:4px;flex-wrap:wrap}
+.mock button{border:1px solid #55535C;padding:1px 7px}
+.mock button[aria-pressed="true"]{background:#EDEAE1;color:var(--ink);border-color:#EDEAE1}
+.toast{position:fixed;left:50%;bottom:40px;transform:translate(-50%,8px);opacity:0;background:var(--ink);color:var(--surface);padding:7px 14px;font-size:12px;transition:opacity var(--t),transform var(--t);pointer-events:none;max-width:80vw}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::after,*::before{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+}
+</style>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand">lamproom<em>/</em><span>todo-app</span><em>/</em><span>board</span></div>
+    <span class="sp"></span>
+    <span class="mut" style="font-size:11px">Markdown · BACKLOG.md</span>
+    <button class="act" id="openFlows"><kbd style="font-size:10px;color:var(--ink-3);border:1px solid var(--line);padding:0 3px;margin-right:6px">f</kbd>Flows &amp; starting</button>
+  </header>
+
+  <section class="ready" id="ready" aria-live="polite"></section>
+
+  <main class="board" id="board"></main>
+
+  <footer class="statusbar" id="statusbar"></footer>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shTitle"></aside>
+<div class="toast" id="toast" role="status"></div>
+
+<div class="mock" aria-label="Mockup controls">
+  <span class="lbl">mockup · the project as it is now</span>
+  <div class="row" id="scen">
+    <button data-s="none">No flow (today)</button>
+    <button data-s="wait">Wait for Start</button>
+    <button data-s="auto">Starts by itself</button>
+  </div>
+  <div class="row"><button id="budget" aria-pressed="false">Budget spent</button></div>
+</div>
+
+<script>
+const ICON = {
+  run : '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.1" fill="currentColor"/><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.3" opacity=".3"/></svg>',
+  gate: '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="4.4" y="3.2" width="2.4" height="9.6" fill="currentColor"/><rect x="9.2" y="3.2" width="2.4" height="9.6" fill="currentColor"/></svg>',
+  done: '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 8.3l3.1 3.1 6.1-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  idle: '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2.6"/></svg>',
+  warn: '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l6.2 11H1.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4v3.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".9" fill="currentColor"/></svg>',
+  play: '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></svg>',
+  task: '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.2 8.2l2 2 3.8-4.3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  bug : '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="4.5" width="6" height="9" rx="0" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7H2.5M13.5 7H11M5 10.5H2.5M13.5 10.5H11M6.5 4.5L5.5 2.5M9.5 4.5l1-2" stroke="currentColor" stroke-width="1.2"/></svg>',
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+
+/* Lamproom's own columns, the ones you manage plus in progress (agent statuses hidden, as on the real board). */
+const COLS = [
+  { id:'backlog', who:'you manage', means:'Parked. Nothing runs and nothing is spent until you move it on.' },
+  { id:'ready-for-agent', who:'you manage → the run', means:'You want an agent on it. Moving a card here is the instruction.' },
+  { id:'in progress', who:'the run', means:'A run is working through the flow. Cards come and go with the run.' },
+  { id:'ready-for-human', who:'you manage', means:'The run ended. Read what it did, then land it or send it back.' },
+  { id:'done', who:'you, or a landed run', means:'Finished.' },
+];
+const MINE = ['backlog','ready-for-agent','ready-for-human','done'];
+/* delivery.yaml's real steps: plan waits for approval, implement and tests run side by side. */
+const STEPS = [ { n:'plan', d:3, gate:true }, { n:'implement + tests', d:5 }, { n:'check', d:2 }, { n:'review', d:3 } ];
+const FLOWS = ['delivery', 'review-loop', 'sdlc'];
+
+let S, seq = 0;
+function seed(scen) {
+  const flow = scen === 'none' ? null : 'delivery';
+  const t = (key, title, type, col, extra = {}) => ({ key, title, type, col, run:null, queuedAt:0, ...extra });
+  S = {
+    scen, flow, bugFlow: flow, start: scen === 'auto' ? 'auto' : 'wait', cap: 2, budget: S?.budget ?? false, paused:false,
+    open: null, sheet: null,
+    tasks: [
+      t('add-todo', 'Add a todo', 'task', 'done', { landed:!!flow }),
+      t('list-todos', 'List todos', 'task', flow ? 'ready-for-human' : 'done', flow ? { run:{ step:4, t:0, outcome:'done', cost:0.41 } } : {}),
+      t('complete-todo', 'Complete a todo', 'task', flow ? 'in progress' : 'backlog', flow ? { run:{ step:2, t:1, approved:true, cost:0.12 } } : {}),
+      t('persist-todos', 'Persist todos to localStorage', 'task', scen === 'none' ? 'ready-for-agent' : 'backlog', { queuedAt: ++seq }),
+      t('delete-todo', 'Delete a todo', 'task', 'backlog'),
+      t('empty-state', 'Empty state says “Nothing to do”', 'task', 'backlog'),
+      t('blank-input', 'Whitespace-only input adds an empty todo', 'bug', scen === 'none' ? 'ready-for-agent' : 'backlog', { queuedAt: ++seq }),
+      t('edit-todo', 'Edit a todo inline', 'task', 'backlog'),
+      t('filter', 'Filter: All, Active, Done', 'task', 'backlog'),
+      t('remaining', 'Remaining count: “3 items left”', 'task', 'backlog'),
+    ],
+  };
+  render();
+}
+
+const flowFor = (x) => (x.type === 'bug' ? S.bugFlow : S.flow);
+const running = () => S.tasks.filter((x) => x.col === 'in progress').length;
+const queue = () => S.tasks.filter((x) => x.col === 'ready-for-agent' && flowFor(x)).sort((a, b) => a.queuedAt - b.queuedAt);
+const startable = (x) => (x.type === 'task' || x.type === 'bug') && ['backlog','ready-for-agent','ready-for-human'].includes(x.col);
+
+/* What a card in ready-for-agent is waiting on, in the order the dispatcher checks. One reason, never two. */
+function why(x) {
+  if (!flowFor(x)) return { k:'want', icon:'warn', text:`Won’t run: no flow for ${x.type}s`, fix:'Pick a flow' };
+  if (S.start === 'wait') return { k:'idle', icon:'idle', text:`Waits for Start · runs ${flowFor(x)}`, fix:'Start' };
+  if (S.budget) return { k:'want', icon:'warn', text:'Held: December budget spent ($40.00 of $40)', fix:'Raise cap' };
+  if (S.paused) return { k:'idle', icon:'gate', text:'Held: starting is paused for this project', fix:'Resume' };
+  const n = queue().indexOf(x) + 1;
+  return { k:'idle', icon:'idle', text:`Queued · ${n === 1 ? 'next' : '#' + n} · ${running()} of ${S.cap} running`, fix:'Start now' };
+}
+
+/* ── the engine: one tick moves runs on, then the dispatcher claims what fits ── */
+function tick() {
+  for (const x of S.tasks) {
+    const r = x.run;
+    if (x.col !== 'in progress' || !r || r.wait) continue;
+    r.cost = +(((r.cost ?? 0) + 0.03)).toFixed(2);
+    if (++r.t < STEPS[r.step].d) continue;
+    if (STEPS[r.step].gate && !r.approved) { r.wait = true; continue; }
+    r.step++; r.t = 0;
+    if (r.step === STEPS.length) { r.outcome = 'done'; x.col = 'ready-for-human'; toast(`${x.key}: run done → ready-for-human`); }
+  }
+  dispatch();
+  if (!dragKey) render(); // redrawing the board mid-drag would drop the card being dragged
+}
+function dispatch() {
+  if (S.start !== 'auto' || S.budget || S.paused) return;
+  // ponytail: in the real thing this is one conditional UPDATE … WHERE status='ready-for-agent' AND run IS NULL: the claim.
+  for (const x of queue()) {
+    if (running() >= S.cap) break;
+    claim(x);
+  }
+}
+function claim(x) { x.col = 'in progress'; x.run = { step:0, t:0, cost:0 }; }
+
+/* ── moves: the same rules as canMove in packages/core/src/board.ts ── */
+function refuse(x, to) {
+  if (x.col === to) return 'same';
+  if (x.col === 'in progress') return 'A run owns this card. It moves on when the run does.';
+  if (to === 'in progress') return 'Only a run puts a card in progress. Move it to ready-for-agent, or press Start.';
+  return '';
+}
+function move(x, to) {
+  const no = refuse(x, to);
+  if (no) { if (no !== 'same') toast(no); return; }
+  x.col = to;
+  if (to === 'ready-for-agent') {
+    x.queuedAt = ++seq; x.run = null;
+    dispatch();
+    const w = x.col === 'in progress' ? null : why(x);
+    toast(w ? `${x.key} → ready-for-agent. ${w.text}.` : `${x.key} → ready-for-agent → ${flowFor(x)} started`);
+  } else if (to === 'done') x.landed = x.run?.outcome === 'done';
+  render();
+}
+
+/* ── render ── */
+function cardLine(x) {
+  if (x.col === 'ready-for-agent') {
+    const w = why(x);
+    const fixAct = w.fix === 'Pick a flow' ? 'flows' : w.fix === 'Raise cap' ? 'budget' : w.fix === 'Resume' ? 'resume' : 'start';
+    return `<div class="line ${w.k === 'want' ? 'want' : ''}">${ICON[w.icon]}<span>${esc(w.text)}</span><span class="sp"></span>
+      <button class="act sm ${w.k === 'want' ? 'want' : w.fix === 'Start' ? 'primary' : ''}" data-act="${fixAct}" data-key="${x.key}">${w.fix === 'Start' || w.fix === 'Start now' ? ICON.play + ' ' : ''}${w.fix}</button></div>`;
+  }
+  if (x.col === 'in progress' && x.run) {
+    const r = x.run;
+    const bar = STEPS.map((s, i) => `<span class="cell ${i < r.step ? 's-done' : i > r.step ? 's-pending' : r.wait ? 's-hold' : 's-running'}"></span>`).join('');
+    if (r.wait) return `<div class="line want"><span class="pbar">${bar}</span><span>${ICON.gate} plan waits for you</span><span class="sp"></span><button class="act sm want" data-act="approve" data-key="${x.key}">Approve plan</button></div>`;
+    return `<div class="line run"><span class="pbar">${bar}</span><span>${ICON.run} ${STEPS[r.step].n}</span><span class="sp"></span><span class="mut">$${(r.cost ?? 0).toFixed(2)}</span></div>`;
+  }
+  if (x.col === 'ready-for-human' && x.run?.outcome) return `<div class="line">${ICON.done}<span>run done · ${flowFor(x)} · $${(x.run.cost ?? 0).toFixed(2)}</span><span class="sp"></span><button class="act sm" data-act="land" data-key="${x.key}">Land</button></div>`;
+  if (x.col === 'done' && x.landed) return `<div class="line mut">${ICON.done}<span>landed</span></div>`;
+  return '';
+}
+function card(x) {
+  const r = x.col === 'ready-for-agent' ? why(x) : null;
+  const look = (r && r.k === 'want') || x.run?.wait ? 'wants' : x.col === 'in progress' ? 'alive' : r ? 'queued' : x.col === 'done' ? 'is-done' : '';
+  return `<div class="tc ${look}" draggable="${x.col !== 'in progress'}" data-key="${x.key}">
+    <button class="open" data-act="open" data-key="${x.key}">
+      <span class="meta">${ICON[x.type]}<span>${x.key}</span><span class="sp"></span><span style="border:1px dashed var(--line-2);padding:0 4px">Markdown</span></span>
+      <span class="title">${esc(x.title)}</span>
+    </button>${cardLine(x)}</div>`;
+}
+function colRule(c) {
+  if (c.id !== 'ready-for-agent') return '';
+  if (!S.flow) return `<div class="rule hot">nothing starts: no flow</div>`;
+  if (S.start === 'wait') return `<div class="rule">runs ${S.flow} · you press Start</div>`;
+  if (S.budget || S.paused) return `<div class="rule hot">held · ${S.budget ? 'budget spent' : 'paused'}</div>`;
+  return `<div class="rule">runs ${S.flow} · starts by itself, ${S.cap} at a time</div>`;
+}
+function render() {
+  const b = document.getElementById('board');
+  b.innerHTML = COLS.map((c) => {
+    const xs = S.tasks.filter((x) => x.col === c.id);
+    return `<section class="col" data-col="${c.id}" aria-label="${c.id}">
+      <header class="colhead"><h2>${c.id} <span>${xs.length}</span></h2><p>${c.means}</p>${colRule(c)}</header>
+      <div class="cards">${xs.map(card).join('') || '<div class="empty">nothing here</div>'}</div></section>`;
+  }).join('');
+  renderReady();
+  const q = S.tasks.filter((x) => x.col === 'ready-for-agent').length, w = S.tasks.filter((x) => x.run?.wait).length;
+  const spent = S.tasks.reduce((a, x) => a + (x.run?.cost ?? 0), 0);
+  document.getElementById('statusbar').innerHTML = `<b>${running()}</b>&nbsp;running<span class="sep">·</span><b>${q}</b>&nbsp;in ready-for-agent<span class="sep">·</span><b>${w}</b>&nbsp;waiting on you<span class="sep">·</span>today <b>$${spent.toFixed(2)}</b><span class="sp"></span>drag a card, or open it and use Move to · <b>f</b> flows · <b>Esc</b> closes`;
+  if (S.sheet === 'task') renderTask();
+}
+function renderReady() {
+  const el = document.getElementById('ready');
+  const stuck = S.tasks.filter((x) => x.col === 'ready-for-agent' && !flowFor(x)).length;
+  let hot = false, html;
+  if (!S.flow) {
+    hot = true;
+    html = `<span class="lbl">ready-for-agent</span><span class="what">This project has no flow, so nothing you move to ready-for-agent will run.</span>
+      <span class="fact" style="color:var(--wait-ink-2)">${stuck} card${stuck === 1 ? '' : 's'} waiting</span><span class="sp"></span>
+      <button class="act" data-act="flows">Pick a flow</button>`;
+  } else if (S.start === 'auto' && S.budget) {
+    hot = true;
+    html = `<span class="lbl">held</span><span class="what">December’s budget is spent ($40.00 of $40). Queued cards wait; running ones finish.</span><span class="sp"></span>
+      <button class="act" data-act="budget">Raise the cap</button>`;
+  } else {
+    const mode = S.start === 'auto' ? `start by themselves, <b>${S.cap}</b> at a time` : `wait for you to press <b>Start</b>`;
+    html = `<span class="lbl">ready-for-agent</span>
+      <span class="fact">tasks run <b>${S.flow}</b>${S.bugFlow && S.bugFlow !== S.flow ? `, bugs run <b>${S.bugFlow}</b>` : ''}<span class="sep">·</span>cards ${mode}</span>
+      ${S.start === 'auto' ? `<span class="fact"><span class="sep">·</span><b>${running()}</b> running<span class="sep">·</span><b>${queue().length}</b> queued</span>` : ''}
+      <span class="sp"></span>
+      ${S.start === 'auto' ? `<button class="act" data-act="${S.paused ? 'resume' : 'pause'}">${S.paused ? 'Resume starting' : 'Pause starting'}</button>` : ''}
+      <button class="act" data-act="flows">Change</button>`;
+  }
+  el.className = 'ready' + (hot ? ' hot' : '');
+  el.innerHTML = html;
+}
+
+/* ── sheets ── */
+const sheet = document.getElementById('sheet'), scrim = document.getElementById('scrim');
+function openSheet(kind, key) { S.sheet = kind; S.open = key; kind === 'task' ? renderTask() : renderFlows(); sheet.classList.add('on'); scrim.classList.add('on'); sheet.focus(); }
+function closeSheet() { S.sheet = null; sheet.classList.remove('on'); scrim.classList.remove('on'); }
+sheet.tabIndex = -1;
+
+function stepsLine(flow) {
+  if (flow !== 'delivery') return `<span class="steps">${flow}</span>`;
+  return `<span class="steps"><span class="g">plan ${ICON.gate}</span><i>→</i>implement + tests<i>→</i>check<i>→</i>review</span>`;
+}
+function renderTask() {
+  const x = S.tasks.find((t) => t.key === S.open); if (!x) return;
+  const f = flowFor(x);
+  let what = '';
+  if (x.col === 'ready-for-agent') {
+    const w = why(x);
+    what = w.k === 'want'
+      ? `<p class="note want"><span class="sans">${esc(w.text)}. Pick the flow ${x.type}s run in this project, and every card here starts.</span></p>`
+      : `<p class="note"><span class="sans">${esc(w.text)}.</span></p>`;
+  } else if (x.col === 'in progress') what = `<p class="note run"><span class="sans">${x.run.wait ? 'The plan is written and waits for your approval.' : `Running <b>${STEPS[x.run.step].n}</b>.`} Open the run for its log.</span></p>`;
+  else if (startable(x) && x.col !== 'ready-for-human') {
+    // What moving it would do, said before the move: the column's promise, per card.
+    const next = !f ? `won’t run: this project has no flow for ${x.type}s`
+      : S.start === 'wait' ? `waits there for you to press Start`
+      : S.budget ? `waits: the budget is spent`
+      : running() < S.cap ? `starts ${f} right away` : `queues behind ${queue().length} card${queue().length === 1 ? '' : 's'}; ${S.cap} run at a time`;
+    what = `<p class="note"><span class="sans">Move to <b>ready-for-agent</b> and it ${next}.</span></p>`;
+  }
+  const moves = MINE.concat(x.col === 'in progress' ? ['in progress'] : []).map((to) => {
+    const no = refuse(x, to);
+    if (no === 'same') return `<button class="act sm" aria-current="true" disabled>${to}</button>`;
+    if (no) return `<button class="act sm" aria-disabled="true" title="${esc(no)}">${to}</button>`;
+    return `<button class="act sm" data-act="move" data-to="${to}" data-key="${x.key}">${to}</button>`;
+  }).join('');
+  sheet.innerHTML = `
+    <header class="sh-head"><span class="lbl">${x.key} · ${x.type} · Markdown</span><h3 id="shTitle">${esc(x.title)}</h3></header>
+    <div class="sh-body">
+      <dl class="dl"><dt>status</dt><dd><b>${x.col}</b></dd>
+        <dt>flow</dt><dd>${f ? `${f} <span class="mut">· from project settings</span><br>${stepsLine(f)}` : `<span style="color:var(--wait)">none set for ${x.type}s</span> <button class="act sm want" data-act="flows">Pick a flow</button>`}</dd>
+        ${x.run ? `<dt>run</dt><dd>${x.run.outcome ? 'done' : x.run.wait ? 'waiting on you' : 'running'} · $${(x.run.cost ?? 0).toFixed(2)} <span class="mut">· workspace task-${x.key}</span></dd>` : ''}
+      </dl>
+      ${what}
+      <div><div class="lbl" style="margin-bottom:6px">Move to</div><div class="moves">${moves}</div></div>
+      ${startable(x) && f ? `<div><button class="act primary" data-act="start" data-key="${x.key}">${ICON.play} Start now</button> <span class="mut" style="font-size:11px">skips the queue and the cap</span></div>` : ''}
+    </div>`;
+}
+function renderFlows() {
+  const opt = (v) => `<option value="">— none</option>` + FLOWS.map((f) => `<option ${f === v ? 'selected' : ''}>${f}</option>`).join('');
+  sheet.innerHTML = `
+    <header class="sh-head"><span class="lbl">todo-app · settings</span><h3 id="shTitle">Flows &amp; starting</h3></header>
+    <div class="sh-body">
+      <div>
+        <div class="lbl" style="margin-bottom:6px">Which flow each type runs</div>
+        <table class="tt"><thead><tr><th>type</th><th>flow</th></tr></thead><tbody>
+          <tr><td>task</td><td><select id="fTask" class="${S.flow ? '' : 'bad'}">${opt(S.flow)}</select><div style="margin-top:6px">${stepsLine(S.flow ?? 'delivery')}</div></td></tr>
+          <tr><td>bug</td><td><select id="fBug" class="${S.bugFlow ? '' : 'bad'}">${opt(S.bugFlow)}</select> <span class="mut" style="font-size:11px">bugfix (reproduce first) is proposed</span></td></tr>
+          <tr><td>story</td><td class="mut">soon: split into tasks with story-breakdown</td></tr>
+          <tr><td>epic</td><td class="mut">runs no flow; it groups stories</td></tr>
+        </tbody></table>
+        <p class="mut sans" style="font-size:11.5px;margin:6px 0 0">Flows come from the library (<code>flows/</code>). <a href="#" style="color:var(--run)">Open the flow designer ↗</a></p>
+      </div>
+      <div>
+        <div class="lbl" style="margin-bottom:6px">When you move a card to ready-for-agent</div>
+        <div class="radio">
+          <label><input type="radio" name="start" value="auto" ${S.start === 'auto' ? 'checked' : ''}><b>Start it by myself</b><span class="sans">Lamproom claims the oldest card and starts its flow as soon as a slot is free.</span></label>
+          <label><input type="radio" name="start" value="wait" ${S.start === 'wait' ? 'checked' : ''}><b>Wait for me to press Start</b><span class="sans">The column is a list of what’s next. Nothing is spent until you press Start.</span></label>
+        </div>
+        <p style="margin:10px 0 0;font-size:12px">At most <input type="number" id="cap" min="1" max="8" value="${S.cap}" style="width:48px"> runs at once in this project <span class="mut">· 4 on this machine (app setting)</span></p>
+        <p class="note" style="margin-top:10px"><span class="sans">Starting always checks the project’s budget and that Docker is up (the checks <code>lr-doctor</code> makes). A card that can’t start says why on the card.</span></p>
+      </div>
+    </div>
+    <footer class="sh-foot"><button class="act" data-act="close">Cancel</button><button class="act primary" data-act="saveFlows">Save</button></footer>`;
+}
+
+/* ── wiring ── */
+let toastT;
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const x = S.tasks.find((t) => t.key === el.dataset.key);
+  switch (el.dataset.act) {
+    case 'open': openSheet('task', x.key); break;
+    case 'flows': openSheet('flows'); break;
+    case 'close': closeSheet(); break;
+    case 'move': move(x, el.dataset.to); break;
+    case 'start': claim(x); toast(`${x.key}: ${flowFor(x)} started`); if (S.sheet === 'task') closeSheet(); render(); break;
+    case 'approve': x.run.wait = false; x.run.approved = true; render(); break;
+    case 'land': x.col = 'done'; x.landed = true; render(); break;
+    case 'budget': S.budget = false; syncMock(); dispatch(); render(); toast('Cap raised to $60 · queued cards start'); break;
+    case 'pause': S.paused = true; render(); break;
+    case 'resume': S.paused = false; dispatch(); render(); break;
+    case 'saveFlows': {
+      S.flow = document.getElementById('fTask').value || null;
+      S.bugFlow = document.getElementById('fBug').value || null;
+      S.start = sheet.querySelector('input[name=start]:checked').value;
+      S.cap = Math.max(1, Math.min(8, +document.getElementById('cap').value || 1));
+      closeSheet(); dispatch(); render();
+      toast(S.flow ? `Saved · ${S.start === 'auto' ? 'ready cards start now' : 'press Start on a ready card'}` : 'Saved · tasks still have no flow');
+      break;
+    }
+  }
+});
+scrim.addEventListener('click', closeSheet);
+document.getElementById('openFlows').addEventListener('click', () => openSheet('flows'));
+
+/* Native drag and drop: no library. */
+let dragKey = null;
+const board = document.getElementById('board');
+board.addEventListener('dragstart', (e) => { const c = e.target.closest('.tc'); if (!c) return; dragKey = c.dataset.key; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+board.addEventListener('dragend', () => { dragKey = null; board.querySelectorAll('.over,.refuse,.dragging').forEach((n) => n.classList.remove('over', 'refuse', 'dragging')); });
+board.addEventListener('dragover', (e) => {
+  const col = e.target.closest('.col'); if (!col || !dragKey) return;
+  const no = refuse(S.tasks.find((t) => t.key === dragKey), col.dataset.col);
+  board.querySelectorAll('.over,.refuse').forEach((n) => n !== col && n.classList.remove('over', 'refuse'));
+  col.classList.toggle('over', !no); col.classList.toggle('refuse', !!no && no !== 'same');
+  if (!no) e.preventDefault();
+});
+board.addEventListener('drop', (e) => { const col = e.target.closest('.col'); e.preventDefault(); if (col && dragKey) move(S.tasks.find((t) => t.key === dragKey), col.dataset.col); });
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches('input,select')) return;
+  if (e.key === 'Escape') closeSheet();
+  else if (e.key === 'f') openSheet('flows');
+  else if ((e.key === ']' || e.key === '[') && S.sheet === 'task') {
+    const x = S.tasks.find((t) => t.key === S.open), i = MINE.indexOf(x.col);
+    if (i >= 0) { const to = MINE[i + (e.key === ']' ? 1 : -1)]; if (to) move(x, to); }
+  }
+});
+
+function syncMock() {
+  document.querySelectorAll('#scen button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.s === S.scen)));
+  document.getElementById('budget').setAttribute('aria-pressed', String(S.budget));
+}
+document.getElementById('scen').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; closeSheet(); seed(b.dataset.s); syncMock(); });
+document.getElementById('budget').addEventListener('click', () => { S.budget = !S.budget; syncMock(); dispatch(); render(); });
+
+seed(new URLSearchParams(location.search).get('s') || 'none');
+syncMock();
+setInterval(tick, 800);
+</script>

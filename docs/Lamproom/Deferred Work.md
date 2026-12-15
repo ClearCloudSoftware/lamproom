@@ -52,6 +52,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Batch 6 review]]
 - [[#Batch 8 review]]
 - [[#Batch 7 review]]
+- [[#Ready for agent]]
 
 ## Questions for Alex
 
@@ -1144,3 +1145,11 @@ What Alex should look at from `fix/deferred-b7-tests` (2026-12-15, cut from `int
 
 - **Test counts at the finish:** `pnpm test:packages` 1868 tests, 1860 pass, 0 fail, 8 skipped (Docker up); `pnpm test:app` 221 pass. `typecheck:packages`, `typecheck:app`, `lint` and `pnpm build` clean (the build's 17 file-tracing warnings name none of the files changed).
 - **No code review yet:** the coordinating session runs it.
+
+## Ready for agent
+
+Left over from stage 1 of [[Ready For Agent Plan]] (2026-12-15).
+
+1. **The project page and the projects list warn only when there's no flow.** A flow that's missing from the library, or that fails its check, still reads "starts on delivery" there. The board says why it won't run.
+2. **Every card in `ready-for-agent` repeats the strip's reason** when the project has no flow. With many cards that's noisy. A shorter line (*Won't run*), with the full reason only in the strip, may read better.
+3. **Drag and drop has no keyboard path.** The sheet's Move to row is the accessible way to move a card, as before.

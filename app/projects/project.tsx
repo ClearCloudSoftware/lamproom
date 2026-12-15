@@ -195,7 +195,13 @@ export function ProjectPage() {
                 {PROJECT_TYPES[p.type]?.name ?? p.type}
                 {p.source.kind === 'github' && <> · github.com/{p.source.repo}</>}
                 <span className="px-[0.45em] text-input">·</span>
-                {p.defaultFlow ? `starts on ${p.defaultFlow}` : 'no default flow'}
+                {p.defaultFlow ? (
+                  `starts on ${p.defaultFlow}`
+                ) : (
+                  <Link href={`/p/${encodeURIComponent(p.slug)}/settings`} className="text-wait underline underline-offset-4">
+                    no flow: its tasks can’t run
+                  </Link>
+                )}
                 <span className="px-[0.45em] text-input">·</span>
                 {usd(p.weekSpendUsd)} in the last 7 days
                 {p.settings.budget.value.capUsd && (
