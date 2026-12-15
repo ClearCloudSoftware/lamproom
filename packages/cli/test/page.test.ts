@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Question } from '../../core/src/hitl/question.ts';
-import { either, pageAnswerer, watchStop } from '../src/ask/page.ts';
+import { clearStops, either, pageAnswerer, watchStop } from '../src/ask/page.ts';
 
 const qs: Question[] = [
   { id: 'decision', kind: 'single_select', prompt: 'review: approval needed', options: [{ value: 'approve', label: 'Approve' }] },
@@ -40,6 +40,20 @@ test('the first answer wins and withdraws the other; an abort withdraws both', a
   const asked = either(never, pageAnswerer(dir))(qs, ab.signal);
   ab.abort(new Error('stopping'));
   await assert.rejects(asked, /stopping/);
+});
+
+test('an answer the page wrote just before the question is taken down is handed on, not dropped; a half one is not', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  for (const [text, kept] of [[JSON.stringify({ decision: 'approve', note: null }), true], ['{"decision":', false]] as const) {
+    const ab = new AbortController();
+    const asked = pageAnswerer(dir)(qs, ab.signal);
+    const [file] = readdirSync(join(dir, 'asks'));
+    writeFileSync(join(dir, 'answers', file), text); // before the page answerer's next look
+    ab.abort(new Error('parked'));
+    if (kept) assert.deepEqual(await asked, { decision: 'approve', note: null });
+    else await assert.rejects(asked, /parked/);
+    assert.deepEqual([readdirSync(join(dir, 'asks')), readdirSync(join(dir, 'answers'))], [[], []]);
+  }
 });
 
 test('a stop file from the page stops the flow once', async () => {
@@ -90,4 +104,57 @@ test('a pause file calls on.pause once', async () => {
   unwatch();
   assert.equal(pauses, 1);
   assert.equal(existsSync(join(dir, 'pause')), false);
+});
+
+test("a file call the watch can't make is tried again at the next poll, and never crashes the host", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  let pauses = 0;
+  const runs: number[] = [];
+  // a `pause` that can't be removed (a folder here; on Windows, a file a scan holds) and a `stops` that can't be read
+  mkdirSync(join(dir, 'pause'));
+  writeFileSync(join(dir, 'pause', 'x'), '');
+  writeFileSync(join(dir, 'stops'), '');
+  const unwatch = watchStop(dir, { stop: () => assert.fail('no stop'), pause: () => pauses++, run: (id) => runs.push(id) });
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(pauses, 0, 'a pause it could not take is not acted on, or it would be again at every poll');
+  rmSync(join(dir, 'pause'), { recursive: true });
+  rmSync(join(dir, 'stops'));
+  writeFileSync(join(dir, 'pause'), '');
+  await until(() => pauses > 0);
+  unwatch();
+  assert.equal(pauses, 1);
+});
+
+test('the watch leaves files the page wrote before it started; clearStops removes what a crashed host left', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  writeFileSync(join(dir, 'pause'), ''); // a Pause clicked as soon as host.json appeared, before the watch began
+  let pauses = 0;
+  const unwatch = watchStop(dir, { stop: () => assert.fail('no stop'), pause: () => pauses++ });
+  await until(() => pauses > 0);
+  unwatch();
+  for (const f of ['pause', 'stop']) writeFileSync(join(dir, f), '');
+  mkdirSync(join(dir, 'stops'));
+  writeFileSync(join(dir, 'stops', '1'), '');
+  clearStops(dir);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('a callback that throws is reported to warn, and the watch goes on: the host does not die in its timer', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-page-'));
+  const warned: string[] = [];
+  let stops = 0;
+  const unwatch = watchStop(dir, {
+    stop: () => stops++,
+    pause: () => {
+      throw new Error('EPERM: rename host.json');
+    },
+    warn: (e) => warned.push(String((e as Error).message)),
+  });
+  writeFileSync(join(dir, 'pause'), '');
+  await until(() => warned.length > 0);
+  writeFileSync(join(dir, 'stop'), '');
+  await until(() => stops > 0);
+  unwatch();
+  assert.deepEqual(warned, ['EPERM: rename host.json']);
+  assert.equal(stops, 1);
 });

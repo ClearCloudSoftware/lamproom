@@ -16,7 +16,7 @@ test('runs are listed newest first, and each step log is read line by line, a ha
   }
   mkdirSync(join(runs, 'not-a-run'));
   assert.deepEqual(listRuns(runs), [
-    { name: '2026-10-27T11-00-00-delivery', flow: 'delivery', status: 'paused', folder: '/repo', spentUsd: 0, spentByDay: {}, inbox: 0 }, // no state, no host: it never got going
+    { name: '2026-10-27T11-00-00-delivery', flow: 'delivery', status: 'failed', folder: '/repo', spentUsd: 0, spentByDay: {}, inbox: 0 }, // no state, no host: it died before its first state.json, as a card reads it
     { name: '2026-10-27T10-00-00-delivery', flow: 'delivery', status: 'done', folder: '/repo', spentUsd: 0.75, spentByDay: { '2026-10-27': 0.75 }, inbox: 0 }, // a run with no reported cost adds nothing
   ]);
 
@@ -76,7 +76,7 @@ test('a run as the page shows it: steps with their state, spend and waste, artif
   assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'paused');
 });
 
-test('a run with a live host and no state yet is starting', () => {
+test('a run with a live host and no state yet is starting; with its host gone, failed', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const dir = join(runs, '2026-10-27T10-00-00-delivery');
   mkdirSync(dir, { recursive: true });
@@ -84,7 +84,9 @@ test('a run with a live host and no state yet is starting', () => {
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: process.pid }));
   assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'starting');
   writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: 999999 }));
-  assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'paused');
+  assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'failed'); // its host died before the first state.json
+  writeFileSync(join(dir, 'state.json'), '{oops');
+  assert.equal(readRun(runs, '2026-10-27T10-00-00-delivery')!.status, 'paused'); // a state.json it can't read
 });
 
 test("the page's answer is written only when it fits the open question", () => {
@@ -734,7 +736,7 @@ test('listRuns: a cost with no day (no costAt, a folder name with no time) stays
   assert.equal(run.spentUsd, 3);
 });
 
-test('runStatus: the run as statusOf reads it, dismissed once dismissed, undefined for a folder that is gone', () => {
+test('runStatus: the run as statusOf reads it (the runs page too), dismissed once dismissed, undefined for a folder that is gone', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
   const dir = join(runs, 'r1');
   mkdirSync(dir);

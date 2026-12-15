@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { checkFlow, createFlow, draftFlow, listFlows, readFlow, readPrompt, saveFlow, toYaml, unrecorded, writePrompt } from '../src/flow-files.ts';
 import { listVersions } from '../src/flow-versions.ts';
+import { modelRules } from '../src/models.ts';
 import { DELIVERY, flowProject } from './fixtures/flow.ts';
 
 /** A recipe written by hand: aligned comments, flow style, a comment on its own line. */
@@ -89,6 +90,19 @@ test('a folder of recipes: listed with what the library shows, each checked as -
     errors: ['steps.review: requires "summary", and no step before it produces that'],
     warnings: [],
   });
+});
+
+const unreadable = process.platform === 'win32' || process.getuid?.() === 0 ? 'no file mode refuses a read here' : false;
+test('an unreadable prompt file is a problem of its own flow, not a failure of the whole list', { skip: unreadable }, () => {
+  const dir = flowProject(DELIVERY, { 'two.yaml': 'budget_usd: 1\nsteps:\n  a: { shell: "true" }\n' });
+  const path = join(dir, 'prompts', 'plan.md');
+  chmodSync(path, 0o000);
+  try {
+    assert.deepEqual(listFlows(dir).map((f) => [f.name, f.errors]), [['flow', 1], ['two', 0]]);
+    assert.match(readFlow(dir, 'flow')!.check.errors[0], new RegExp(`^steps\\.plan\\.prompt: can't read ${path}: EACCES`));
+  } finally {
+    chmodSync(path, 0o644);
+  }
 });
 
 test('a new recipe is created with its budget only, and never over an existing one', () => {
@@ -300,4 +314,22 @@ test('a recipe with no version reads as not versioned yet, one edited by hand as
   const edited = readFlow(dir, 'b', undefined, data)!;
   assert.deepEqual([edited.saved, edited.versioned], [null, true]);
   assert.deepEqual(readFlow(dir, 'b', undefined, join(data, 'lamproom.db'))!.saved, null); // a data "folder" that is a file: the database cannot open
+});
+
+test('a recipe that uses a library skill still saves when the database will not open: the file is written, with the two warnings', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-flows-'));
+  const recipe = 'budget_usd: 1\ndefaults: { adapter: claude-code, model: sonnet }\nsteps:\n  scan: { skill: /audit:lint }\n';
+  writeFileSync(join(dir, 'a.yaml'), recipe);
+  const broken = mkdtempSync(join(tmpdir(), 'lr-data-'));
+  mkdirSync(join(broken, 'lamproom.db')); // a folder where the database file goes
+  const rules = modelRules(broken);
+  const opened = readFlow(dir, 'a', rules, broken)!;
+  assert.deepEqual(opened.check.errors, []);
+  const saved = saveFlow(dir, 'a', { ...parse(recipe), budget_usd: 2 }, opened.version, rules, broken);
+  assert.ok(saved.ok, JSON.stringify(saved));
+  assert.match(readFileSync(join(dir, 'a.yaml'), 'utf8'), /^budget_usd: 2$/m);
+  assert.ok(saved.file.check.warnings.some((w) => w.startsWith('skill: the skills library could not be read, so library skills were not checked: ')), JSON.stringify(saved.file.check));
+  assert.match(saved.file.warning ?? '', /^saved, but no version was recorded: /);
+  // with the database working, a plugin the library lacks is still an error
+  assert.deepEqual(checkFlow(dir, 'a', recipe, modelRules(mkdtempSync(join(tmpdir(), 'lr-data-')))).errors, ['steps.scan.skill: no plugin "audit" in plugins: or in the library; install it on the Library page']);
 });

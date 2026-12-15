@@ -61,8 +61,17 @@ test('non-goal globs ignore case where the disk does', { skip: !['darwin', 'win3
   assert.equal(checkToolCall({ writeRoots: ['/repo/wt'], denyPaths: ['.GitHub/**'] }, 'Write', { file_path: '.github/x' }, cwd), 'Path is a non-goal: .GitHub/**');
 });
 
-test('a write to ~ is a write to the home folder', () => {
+test('a write to ~ is a write to the home folder, with either slash after it', () => {
   assert.equal(checkToolCall(rules, 'Write', { file_path: '~/.bashrc' }, cwd), `Write outside the worktree: ${join(homedir(), '.bashrc')}`);
+  // Windows' ~\x: read as cwd\~\x it would land inside the worktree
+  assert.equal(checkToolCall(rules, 'Write', { file_path: '~\\.bashrc' }, cwd), `Write outside the worktree: ${join(homedir(), '.bashrc')}`);
+  assert.equal(checkToolCall(rules, 'Write', { file_path: '~' }, cwd), `Write outside the worktree: ${homedir()}`);
+});
+
+test("a tool named like an object's own key (constructor, __proto__) is no write tool", () => {
+  for (const tool of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    assert.equal(checkToolCall(rules, tool, { '[object Object]': '/etc/x', 'function Object() { [native code] }': '/etc/x' }, cwd), undefined, tool);
+  }
 });
 
 test('denies destructive commands', () => {

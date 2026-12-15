@@ -1,5 +1,6 @@
 /** What the flows routes share: where the recipes are, and who may reach them. */
 import { join, resolve } from 'node:path';
+import { defaultRunsDir } from '../../../packages/cli/src/app-settings.ts';
 import { FLOW_NAME } from '../../../packages/cli/src/flow-files.ts';
 import { isKey } from './key.ts';
 
@@ -8,8 +9,8 @@ export { dataDir } from './key.ts';
 /** `LAMPROOM_FLOWS_DIR`, else `flows/` in the app's folder. */
 export const flowsDir = () => (process.env.LAMPROOM_FLOWS_DIR ? resolve(process.env.LAMPROOM_FLOWS_DIR) : join(process.cwd(), 'flows'));
 
-/** `LAMPROOM_RUNS_DIR`, else `runs/` in the app's folder, where `pnpm lr-run-flow` run there puts its run folders. */
-export const runsDir = () => (process.env.LAMPROOM_RUNS_DIR ? resolve(process.env.LAMPROOM_RUNS_DIR) : join(process.cwd(), 'runs'));
+/** The folder the commands read too: `LAMPROOM_RUNS_DIR`, else `runs/` in Lamproom's own folder, wherever the server starts. */
+export const runsDir = () => defaultRunsDir(process.cwd());
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 

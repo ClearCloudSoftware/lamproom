@@ -11,7 +11,7 @@ import { afterLand, afterPullRequest, tickBacklog } from '../src/backlog-tick.ts
 import { commitRepoFile } from '../src/projects.ts';
 import { getTask, linkTaskRun, openDb, tasksOfWorkspace, upsertTasks } from '../src/storage.ts';
 import { fakeGh } from './fake-gh.ts';
-import { commitStep, diffOf, dryRun, githubSlug, land, listWorkspaces, openPullRequest, openRepo, preview, removeWorkspace, review, snapshot, updateFromBase } from '../src/workspace-git.ts';
+import { commitStep, diffOf, dryRun, githubSlug, land, listWorkspaces, openPullRequest, openRepo, preview, removeWorkspace, review, snapshot, sshProgram, updateFromBase } from '../src/workspace-git.ts';
 import type { Repo } from '../src/workspace-git.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -546,6 +546,21 @@ test('open PR refuses a branch that changes .github/ until the caller allows it,
   assert.ok(many.githubFiles?.every((f) => !/[\x00-\x1f]/.test(f)), 'the list is clean too');
 });
 
+test('open PR still asks about .github/ when a tag is named like the branch or the base: the gate reads the branch it pushes', unix, async (t) => {
+  const s = await prSetup();
+  t.after(() => cleanup(s));
+  const clean = git(s.root, 'rev-parse', 'HEAD').trim(); // the base's tip: no .github/ change
+  mkdirSync(join(s.wt, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(s.wt, '.github', 'workflows', 'ci.yml'), 'on: push\n');
+  git(s.wt, 'add', '.');
+  git(s.wt, 'commit', '-qm', 'ci');
+  git(s.root, 'tag', 'lr/task-t1', clean); // a step's tag at an innocent commit
+  git(s.root, 'tag', 'main', s.tip().trim()); // and one at the branch's tip, where a merge-base with it finds nothing
+  const refused = await s.open();
+  assert.ok(!refused.ok && refused.githubFiles?.includes('.github/workflows/ci.yml'), JSON.stringify(refused));
+  assert.equal(s.remoteRef(), '', 'nothing was pushed');
+});
+
 test('open PR counts a deleted workflow, a file moved out of .github/ and a submodule under .github/ as changes there', unix, async (t) => {
   const s = await prSetup();
   t.after(() => cleanup(s));
@@ -650,6 +665,18 @@ test('open PR refuses a push address on GitHub that is not the project\'s repo, 
   assert.deepEqual(await s.open({}, '/nonexistent/gh'), mismatch, 'gh was never reached');
 });
 
+test("sshProgram reads an ssh command's program as the shell git hands it to does, on Windows too (Git for Windows runs it through sh)", () => {
+  const win32 = 'C:\\Program Files\\Git\\usr\\bin\\ssh.exe';
+  assert.equal(sshProgram(`"${win32}" -i key`), win32, 'double quotes keep a \\ that escapes nothing');
+  assert.equal(sshProgram(`'${win32}' -i key`), win32);
+  assert.equal(sshProgram('C:/Program\\ Files/Git/usr/bin/ssh.exe -i key'), 'C:/Program Files/Git/usr/bin/ssh.exe', 'an escaped space');
+  assert.equal(sshProgram('  C:/Windows/System32/OpenSSH/ssh.exe -o X'), 'C:/Windows/System32/OpenSSH/ssh.exe');
+  assert.equal(sshProgram('"C:\\a "\'b c\'/ssh.exe -v'), 'C:\\a b c/ssh.exe', 'quoted parts join into one word');
+  // Unquoted, sh reads `\` as an escape and the space as the end of the word: git itself can't run this one either.
+  assert.equal(sshProgram(`${win32} -i key`), 'C:Program');
+  assert.equal(sshProgram('ssh'), 'ssh');
+});
+
 /** A command that records its arguments in `log`, says `say` and fails, as an ssh no one can answer. */
 function stubScript(dir: string, name: string, log: string, say = '') {
   mkdirSync(dir, { recursive: true });
@@ -676,6 +703,9 @@ test('open PR keeps its ssh from asking for a password or hanging, and keeps the
   const kept = await run({ GIT_SSH_COMMAND: `${own} -i /keys/mine` });
   assert.match(kept, /-i \/keys\/mine -o BatchMode=yes -o ConnectTimeout=30 /, 'GIT_SSH_COMMAND kept, the options added after theirs');
   assert.match(await run({ GIT_SSH_COMMAND: `"${own}" -i /keys/quoted` }), /-i \/keys\/quoted -o BatchMode=yes /, 'a quoted program');
+  const spaced = stubScript(join(s.base, 'my ssh'), 'ssh', log); // in a folder with a space, as C:\Program Files is
+  assert.match(await run({ GIT_SSH_COMMAND: `${spaced.replace(/ /g, '\\ ')} -i /keys/escaped` }), /-i \/keys\/escaped -o BatchMode=yes /, 'a space escaped with \\');
+  assert.match(await run({ GIT_SSH_COMMAND: `'${spaced}' -i /keys/single` }), /-i \/keys\/single -o BatchMode=yes /, 'a single-quoted program');
   git(s.root, 'config', 'core.sshCommand', `${own} -i /keys/repo`);
   assert.match(await run({}), /-i \/keys\/repo -o BatchMode=yes /, 'core.sshCommand kept, the options added');
   // an ssh that is not OpenSSH is left exactly as it is: no -o for plink to choke on
@@ -1206,6 +1236,36 @@ for (const [why, stored, fromEnv] of [['saved in jira.json', 'CLIENT-SECRET-XYZ'
   });
 }
 
+test('a failed move and comment on a new pull request are notes; the pull request stands', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  const db = jiraCard(s);
+  const notes = await withEnv(NO_GLOBAL_GIT, async () => afterPullRequest(s.data, s.root, 't1', 'https://github.com/o/r/pull/7', false, commenter({ status: 403 }).jira));
+  assert.deepEqual(notes, [
+    'Jira KAN-7 was not moved to done: Jira refused (403): check that the Jira user may move this issue',
+    'Jira KAN-7 was not commented on: Jira refused (403): check that the Jira user may comment on this issue',
+  ]);
+  assert.equal(getTask(db, 'p', 'jira', 'kan-7')?.status, 'done');
+});
+
+test('a refreshed sign-in that cannot be saved says so, not "connect Jira again"; one Atlassian could not be reached says why', async (t) => {
+  const s = await landSetup();
+  t.after(() => cleanup(s));
+  jiraCard(s, { ...OAUTH, expiresAt: '2000-01-01T00:00:00.000Z' }, undefined, 'CLIENT-SECRET-XYZ');
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  const pr = () => withEnv(NO_GLOBAL_GIT, async () => afterPullRequest(s.data, s.root, 't1', 'https://github.com/o/r/pull/7', false, commenter().jira));
+  globalThis.fetch = (async () => new Response(JSON.stringify({ access_token: 'ACCESS-2', refresh_token: 'REFRESH-2', expires_in: 3600 }))) as typeof fetch;
+  mkdirSync(join(s.data, `jira.json.${process.pid}.tmp`)); // the save's temporary file can't be written
+  assert.deepEqual(await pr(), ['Jira KAN-7 was not moved to done or commented on: the refreshed Jira sign-in could not be saved (EISDIR); check that Lamproom may write jira.json in its data folder']);
+  globalThis.fetch = (async () => {
+    throw new TypeError('fetch failed');
+  }) as typeof fetch;
+  assert.deepEqual(await pr(), ['Jira KAN-7 was not moved to done or commented on: the Jira sign-in could not be refreshed: fetch failed']);
+});
+
 /** Stacked tasks: `a` has a commit, `b` is cut from it (so it tracks lr/task-a) with one of its own. Git config is the test's own. */
 async function stack(t: { after: (fn: () => void) => void }, name?: string) {
   const before = Object.fromEntries(Object.keys(NO_GLOBAL_GIT).map((k) => [k, process.env[k]]));
@@ -1549,4 +1609,37 @@ test('a Jira issue whose workflow has no status named like the card’s is a not
     "Jira KAN-7 was not moved to done: its workflow has no move to a status named done (it can move to In Review, Closed); a Jira admin adds the board's statuses in Jira",
   ]);
   assert.deepEqual(await afterPullRequest(s.data, s.root, 't1', url, false, answering({ moved: false, already: true })), []);
+});
+
+test("a stacked task's commit list and diff compare with the branch it builds on until that lands, then with main", async (t) => {
+  const s = await stack(t);
+  const r = review(s.root, 'b', s.runs, s.data);
+  assert.ok(!('error' in r));
+  assert.equal(r.against, 'lr/task-a');
+  assert.deepEqual(r.commits.map((c) => c.subject), ['b one'], "a's commit is not b's");
+  const diff = diffOf(s.root, 'b', s.data);
+  assert.ok(Array.isArray(diff));
+  assert.deepEqual(diff.map((f) => f.path), ['b.txt']);
+  assert.ok(land(s.root, 'a', 'merge', 'Land a', s.runs, s.data).ok);
+  const after = review(s.root, 'b', s.runs, s.data);
+  assert.ok(!('error' in after));
+  assert.equal(after.against, 'main');
+});
+
+test('a tag named like a task branch changes nothing: the counts, the diff, the dry run and the land use the branch', async () => {
+  const s = setup();
+  await worktreeWorkspace(s.root).create({ id: 't1' });
+  const wt = join(s.root, '.lamproom', 'worktrees', 'task-t1');
+  s.commit(wt, 'b.txt', 'b\n', 'add b');
+  git(s.root, 'tag', 'lr/task-t1', 'main'); // a tag on main, named like the branch: git takes it first for the short name
+  const row = listWorkspaces(s.repo(), s.runs).find((r) => r.id === 't1')!;
+  assert.equal(row.ahead, 1);
+  assert.equal(row.lastCommit?.subject, 'add b');
+  const r = review(s.root, 't1', s.runs, s.data);
+  assert.ok(!('error' in r));
+  assert.deepEqual(r.commits.map((c) => c.subject), ['add b']);
+  assert.deepEqual((diffOf(s.root, 't1', s.data) as { path: string }[]).map((f) => f.path), ['b.txt']);
+  assert.equal(dryRun(s.root, 't1', s.runs, s.data).ok, true);
+  assert.ok(land(s.root, 't1', 'merge', 'Land t1', s.runs, s.data).ok);
+  assert.equal(existsSync(join(s.root, 'b.txt')), true, "the branch's commit landed, not the tag's");
 });

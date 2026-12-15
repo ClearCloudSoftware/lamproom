@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isMap, isScalar, parseDocument } from 'yaml';
 import { z } from 'zod';
-import { DEFAULT_MAX_ATTEMPTS, isRework, validateFlow } from '@lamproom/core';
+import { DEFAULT_MAX_ATTEMPTS, isEgressHost, isRework, validateFlow } from '@lamproom/core';
 import type { FlowDef } from '@lamproom/core';
 import { CLOSING, configFromObject, isDir, isFile, issueLines, readPlugin, readYaml, RunSchema, SKILLS_PLUGIN, toAbs } from './config.ts';
 import type { ModelRules, RunConfig } from './config.ts';
@@ -64,7 +64,8 @@ export type FlowLoadResult = { ok: true; config: FlowConfig } | { ok: false; err
  * `budgetUsd` replaces the recipe's `budget_usd` for this run. `draft`: the run's project is in draft mode, so every AI
  * step runs on OpenCode and `DRAFT_MODEL`.
  */
-export interface RunInputs { folder: string; task: string; budgetUsd?: number; draft?: boolean }
+/** `projectFile`: `.lamproom.yaml`'s text to read in place of the folder's, null for none (`projectSettings`). */
+export interface RunInputs { folder: string; task: string; budgetUsd?: number; draft?: boolean; projectFile?: string | null }
 
 const SHELL_TIMEOUT_MINUTES = 30;
 /** The limit a draft run gives an AI step that sets no `timeout_minutes`: on free models a step still going after this is almost always retrying 429s. */
@@ -117,7 +118,7 @@ const FlowSchema = z.strictObject({
       runtime: z.enum(['docker', 'opensandbox']).default('docker'),
       image: z.string().min(1),
       env: z.array(VAR).optional(),
-      egress: z.array(z.string().regex(/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'a host name or *.domain; IP addresses are not supported').refine((h) => !/^[\d.]+$/.test(h), 'a host name or *.domain; IP addresses are not supported')).optional(),
+      egress: z.array(z.string().refine(isEgressHost, 'a host name or *.domain; IP addresses are not supported')).optional(),
       credentials: z.array(VAR).optional(),
     })
     .optional(),
@@ -134,6 +135,9 @@ const FlowSchema = z.strictObject({
 });
 
 /** True when `p` is `dir` or below it. */
+/** The warning for a model named outside a class; Lamproom's own flows do it on purpose, and lr-run-flow leaves it out for them. */
+export const DIRECT_MODEL = 'names a model directly; class: lets the profile in use pick it';
+
 export const inside = (dir: string, p: string) => {
   const rel = relative(dir, p);
   return !isAbsolute(rel) && rel.split(sep)[0] !== '..';
@@ -261,7 +265,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
           steps[name] = { kind: 'shell', command: '', timeoutMinutes, app: true }; // a recipe alone has no project
           if (!run) warnings.push(`${at}.app: runs the app: in ${PROJECT_FILE} of the folder it runs in; a run where none is set skips it`);
         } else {
-          const project = projectSettings(folder);
+          const project = projectSettings(folder, run.projectFile);
           if (!project.ok) project.errors.forEach((l) => err(4, `${at}.app: ${l}`));
           else if (!project.settings.app) {
             steps[name] = { kind: 'shell', command: `echo ${q(NO_APP)}`, timeoutMinutes };
@@ -278,7 +282,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
         if (!run) warnings.push(`${at}.shell: empty, so it runs the check_command in ${PROJECT_FILE} of the folder it runs in; a run where none is set is refused`);
       }
       else {
-        const project = projectSettings(folder);
+        const project = projectSettings(folder, run.projectFile);
         if (!project.ok) project.errors.forEach((l) => err(4, `${at}.shell: ${l}`));
         else if (!project.settings.checkCommand) err(4, `${at}.shell: empty, so it runs the project's check_command, and ${join(folder, PROJECT_FILE)} sets none`);
         else steps[name] = { kind: 'shell', command: project.settings.checkCommand, timeoutMinutes, fromProject: true };
@@ -295,9 +299,13 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
       const path = toAbs(merged.prompt, recipeDir);
       if (!isFile(path)) err(2, `${at}.prompt: not a file: ${path}`);
       else {
-        template = readFileSync(path, 'utf8');
-        if (!template.trim()) err(2, `${at}.prompt: file is empty`);
-        if (PLACEHOLDER.test(template)) warnings.push(`${at}.prompt: {{…}} is not filled in; the agent reads it as written`);
+        try {
+          template = readFileSync(path, 'utf8');
+        } catch (e) {
+          err(2, `${at}.prompt: can't read ${path}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`);
+        }
+        if (template !== undefined && !template.trim()) err(2, `${at}.prompt: file is empty`);
+        if (template !== undefined && PLACEHOLDER.test(template)) warnings.push(`${at}.prompt: {{…}} is not filled in; the agent reads it as written`);
       }
     } else if (merged.skill === undefined && merged.system_prompt === undefined) {
       err(3, `${at}: an ai step needs prompt, skill or system_prompt; set one on the step or in defaults`);
@@ -340,7 +348,7 @@ export function loadFlow(yamlPath: string, baseDir: string, run?: RunInputs, tex
       launchKeys.effort = st.effort ?? (level === st ? undefined : y.defaults?.effort) ?? cell.effort;
       resolved = { class: cls, profile: cell.profile };
     } else if (level.model !== undefined && models?.resolveClass) {
-      const direct = `${level === st ? at : 'defaults'}.model: names a model directly; class: lets the profile in use pick it`;
+      const direct = `${level === st ? at : 'defaults'}.model: ${DIRECT_MODEL}`;
       if (!warnings.includes(direct)) warnings.push(direct); // a model in defaults is said once
     }
     // An effort the model does not take is refused, a named model's too, wherever its CLI's list knows the model.

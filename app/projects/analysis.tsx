@@ -44,29 +44,26 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
     onSuccess: refresh,
   });
   const p = projects.data?.find((x) => x.id === projectId);
-  // The wizard's done card points at Analyse before the projects list has the new project: the button shows, waiting.
+  // A click during the knowledge build is refused by the folder lock (422), so the button waits it out.
+  const building = p?.knowledge.status === 'building';
+  // The wizard's done card points at Analyse before the projects list has the new project: the button waits, and says why.
+  const unseen = p ? undefined : projects.isError ? `can't read the projects: ${projects.error.message}` : 'waiting for the projects list to show the new project';
+  const again = (label: string) => (
+    <>
+      <Button size="sm" variant="outline" disabled={!p || start.isPending || building || hold} onClick={() => start.mutate()}>
+        {start.isPending ? 'Starting…' : label}
+      </Button>
+      {unseen ? <span className={small}>{unseen}</span> : building && <span className={small}>after the knowledge build{auto ? '; starts on its own' : ''}</span>}
+    </>
+  );
   if (!p)
     return mode === 'wizard' ? (
       <section className="grid gap-2" aria-label="analysis">
         <div className={head}>the analysis agent</div>
-        <div>
-          <Button size="sm" variant="outline" disabled>
-            Analyse
-          </Button>
-        </div>
+        <div className="flex flex-wrap items-center gap-3">{again('Analyse')}</div>
       </section>
     ) : null;
   const a = p.analysed;
-  // A click during the knowledge build is refused by the folder lock (422), so the button waits it out.
-  const building = p.knowledge.status === 'building';
-  const again = (label: string) => (
-    <>
-      <Button size="sm" variant="outline" disabled={start.isPending || building || hold} onClick={() => start.mutate()}>
-        {start.isPending ? 'Starting…' : label}
-      </Button>
-      {building && <span className={small}>after the knowledge build{auto ? '; starts on its own' : ''}</span>}
-    </>
-  );
   const errors = [start.error, accept.error].filter(Boolean).map((e) => (
     <pre key={e!.message} role="alert" className="m-0 border-l-2 border-fail bg-[var(--fail-soft)] px-3 py-2 text-xs whitespace-pre-wrap text-fail">
       {e!.message}

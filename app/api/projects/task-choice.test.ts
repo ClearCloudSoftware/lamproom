@@ -7,7 +7,8 @@ import type { ImportInput } from '../../../packages/cli/src/backlog-import.ts';
 import { openDb } from '../../../packages/cli/src/db.ts';
 import type { Project } from '../../../packages/cli/src/projects.ts';
 import { readTaskSource, setTaskSource } from '../../../packages/cli/src/task-sources.ts';
-import { applyTaskChoice, applyThenAnalyse, type TaskChoiceDeps } from './task-choice.ts';
+import { applyTaskChoice, applyThenAnalyse, cloneFollowUp, type TaskChoiceDeps } from './task-choice.ts';
+import type { buildThenAnalyse } from '../../../packages/cli/src/knowledge-run.ts';
 
 const project = { id: 'p1', source: { kind: 'github', repo: 'acme/shop' } } as Project;
 const now = new Date('2026-12-14T10:00:00Z');
@@ -40,7 +41,7 @@ test('a file on this machine is imported from its content with its name', async 
   const r = await applyTaskChoice(project, { kind: 'markdown', fileName: 'ingest-q1-plan.md', content: '- [ ] a task' }, say, deps);
   assert.equal(r.importId, 'imp-1');
   assert.deepEqual(calls.markdown, [{ content: '- [ ] a task', fileName: 'ingest-q1-plan.md' }]);
-  assert.deepEqual(readTaskSource(db, project.id), { kind: 'markdown', label: 'ingest-q1-plan.md', lastSyncAt: null });
+  assert.deepEqual(readTaskSource(db, project.id), { kind: 'markdown', label: 'ingest-q1-plan.md', fromMachine: true, lastSyncAt: null });
   assert.deepEqual(lines, ['-- import started: ingest-q1-plan.md (import imp-1)']);
 });
 
@@ -138,4 +139,13 @@ test('GitHub issues for a project whose repo is not on GitHub: nothing saved, an
   assert.equal(readTaskSource(db, 'p1'), undefined);
   assert.deepEqual(calls.github, []);
   assert.deepEqual(lines, ["-- import not started: this project's repo is not on GitHub, so it has no GitHub issues to import"]);
+});
+
+test("a clone's follow-up passes the wizard's analyse box on: unticked skips the analysis, ticked runs it", async () => {
+  const { deps, say } = setup();
+  const skips: (boolean | undefined)[] = [];
+  const then: typeof buildThenAnalyse = async (_data, _runs, _p, _say, o) => (skips.push(o?.skipAnalysis), { ok: true, run: 'r' });
+  assert.deepEqual(await cloneFollowUp({ kind: 'later' }, true, deps, then)(project, say), { ok: true, run: 'r' });
+  await cloneFollowUp({ kind: 'later' }, false, deps, then)(project, say);
+  assert.deepEqual(skips, [false, true]);
 });

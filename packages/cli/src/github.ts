@@ -187,20 +187,28 @@ export async function ghPrCreate(a: { slug: string; base: string; head: string; 
 const branchOk = (branch: string) => /^[A-Za-z0-9._/-]+$/.test(branch) && !branch.includes('..');
 const badInput = (repo: string, branch: string) => (REPO.test(repo) ? (branchOk(branch) ? null : `not a branch name: ${branch}`) : `not a GitHub repository: ${repo}`);
 
-/** The repo's Markdown files on a branch, `BACKLOG.md` at the root first, then by path. */
+/**
+ * The repo's Markdown files on a branch, `BACKLOG.md` at the root first, then by path. `truncated`: the list is not
+ * all of them, because GitHub cut a very large tree short or there were more than 500. `notFound`: GitHub knows no such
+ * repo or branch.
+ */
 // ponytail: the first 500 by that order; a repo with more needs a search box
-export async function ghMarkdownFiles(repo: string, branch: string, gh = 'gh'): Promise<{ ok: true; files: { path: string; sizeKb: number }[] } | { ok: false; error: string }> {
+export async function ghMarkdownFiles(
+  repo: string,
+  branch: string,
+  gh = 'gh',
+): Promise<{ ok: true; files: { path: string; sizeKb: number }[]; truncated?: true } | { ok: false; error: string; notFound?: true }> {
   const bad = badInput(repo, branch);
   if (bad) return { ok: false, error: bad };
   const r = await runAsync(gh, ['api', `repos/${repo}/git/trees/${branch}?recursive=1`]);
-  if (r.error || r.status !== 0) return { ok: false, error: why(r) };
+  if (r.error || r.status !== 0) return { ok: false, error: why(r), ...(/HTTP 404/.test(r.stderr) && { notFound: true as const }) };
   try {
-    const tree = (JSON.parse(r.stdout) as { tree: { path: string; type: string; size?: number }[] }).tree;
+    const { tree, truncated } = JSON.parse(r.stdout) as { tree: { path: string; type: string; size?: number }[]; truncated?: boolean };
     const files = tree
       .filter((e) => e.type === 'blob' && /\.(md|markdown)$/i.test(e.path))
       .map((e) => ({ path: e.path, sizeKb: Math.max(1, Math.round((e.size ?? 0) / 1024)) }))
       .sort((a, b) => Number(b.path === 'BACKLOG.md') - Number(a.path === 'BACKLOG.md') || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    return { ok: true, files: files.slice(0, 500) };
+    return { ok: true, files: files.slice(0, 500), ...((truncated === true || files.length > 500) && { truncated: true as const }) };
   } catch {
     return { ok: false, error: 'GitHub sent a file list Lamproom could not read' };
   }

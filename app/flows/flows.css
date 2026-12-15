@@ -999,8 +999,9 @@
       min-height: 420px;
     }
   }
-  /* the runs screen: the run list, then the picked run's log */
-  .body:has(> .rn-list) {
+  /* the runs screen (the run list, then the picked run's log) and the skills library (plugins, then the picked one) */
+  .body:has(> .rn-list),
+  .body:has(> .lib-list) {
     grid-template-columns: 300px 1fr;
   }
   .rn-row {
@@ -1029,17 +1030,20 @@
   }
   .lg-h {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 0 10px;
     padding: 0 12px;
     min-height: 32px;
     border-bottom: 1px solid var(--line);
     font-size: 12px;
   }
+  /* the tabs keep their full width and wrap; the filter chips move to a line of their own first */
   .lg-tabs {
     display: flex;
+    flex-wrap: wrap;
     align-self: stretch;
-    overflow-x: auto;
+    min-height: 32px;
   }
   .lg-tabs button {
     border: 0;

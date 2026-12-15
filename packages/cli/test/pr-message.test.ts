@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prMessage } from '../src/land-message.ts';
+import { BODY_MAX, prMessage } from '../src/land-message.ts';
 
 const r = { row: { id: 't1' }, commits: [{ subject: 'second' }, { subject: 'first' }] } as Parameters<typeof prMessage>[0];
 
@@ -22,4 +22,13 @@ test('prMessage: a long review is cut so the whole stays under the route limit',
   const m = prMessage(r, { text: 'x'.repeat(70_000), cut: false });
   assert.ok(m.length < 60_000 && m.includes('(the review is cut here)'));
   assert.ok(prMessage(r, { text: 'short', cut: true }).includes('(the review is cut here)'));
+});
+
+test('prMessage: long commit subjects and a long review are cut to the route limit, with a note, and the trailer kept', () => {
+  const long = { row: { id: 't1' }, commits: Array.from({ length: 200 }, (_, i) => ({ subject: `${i} ${'s'.repeat(300)}` })) } as Parameters<typeof prMessage>[0];
+  const m = prMessage(long, { text: 'x'.repeat(50_000), cut: false });
+  const body = m.split('\n').slice(1).join('\n').trim(); // as the page splits it
+  assert.ok(body.length <= BODY_MAX, `${body.length}`);
+  assert.ok(m.endsWith('\n(the description is cut here)\n\nLamproom-Task: t1'));
+  assert.ok(!prMessage(r, { text: 'short', cut: false }).includes('description is cut'));
 });

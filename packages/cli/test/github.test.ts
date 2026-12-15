@@ -187,6 +187,15 @@ test('ghMarkdownFiles lists the markdown blobs, BACKLOG.md first', async () => {
   const r = await ghMarkdownFiles('clearcloud-labs/ingest-pipeline', 'develop', gh);
   assert.deepEqual(r.ok && r.files.map((f) => f.path), ['BACKLOG.md', 'README.md', 'docs/roadmap.md', 'notes/Plan.MARKDOWN']);
 });
+test('ghMarkdownFiles says when GitHub cut the tree short, and flags a branch it does not know', async () => {
+  const cut = JSON.stringify({ truncated: true, tree: [{ path: 'README.md', type: 'blob', size: 10 }] });
+  const gh = fakeGh({
+    'api repos/a/b/git/trees/main?recursive=1': `echo '${cut}'`,
+    'api repos/a/b/git/trees/nope?recursive=1': 'echo "gh: Not Found (HTTP 404)" >&2; exit 1',
+  });
+  assert.deepEqual(await ghMarkdownFiles('a/b', 'main', gh), { ok: true, files: [{ path: 'README.md', sizeKb: 1 }], truncated: true });
+  assert.deepEqual(await ghMarkdownFiles('a/b', 'nope', gh), { ok: false, error: 'gh: Not Found (HTTP 404)', notFound: true });
+});
 test('ghFileText refuses paths outside the repo and bad branches before calling gh', async () => {
   for (const path of ['../secrets.md', '/etc/x.md', '~/x.md', 'docs/../../x.md', 'notes.txt']) assert.equal((await ghFileText('a/b', 'main', path, 'false')).ok, false);
   assert.equal((await ghFileText('a/b', 'main..x', 'BACKLOG.md', 'false')).ok, false);

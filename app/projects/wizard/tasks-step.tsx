@@ -15,17 +15,21 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Loader } from '@/components/loader';
 import { EVERY, type Every, MAX_BACKLOG_BYTES } from '../../../packages/cli/src/task-source-rules.ts';
 import { type GitHubView, githubQuery, jiraCountQuery, jiraProjectsQuery, jiraStatusQuery, previewBacklog } from '../api.ts';
-import { defaultJql, type GithubState, jiraGuess, type JqlState, mdPathProblem, type TaskDraft } from './tasks-model.ts';
+import { defaultJql, type GithubState, jiraGuess, type JqlState, mdPathProblem, type TaskDraft, type tasksProblem } from './tasks-model.ts';
 
 /**
- * The repo the backlog would be in: its Markdown files (once GitHub listed them) and how to preview one. `branch` null:
- * an empty repo. `github`: its `owner/repo` when it is on GitHub, where its issues are.
+ * The repo the backlog would be in: its Markdown files (once listed) and how to preview one. `branch` null: an empty
+ * repo. `github`: its `owner/repo` when it is on GitHub, where its issues are. `truncated`: the list is not all of
+ * them; `filesFailed`: listing them failed. `listed`: where the list comes from, `on <branch>` unless said.
  */
 export interface RepoFiles {
   name: string;
   github?: string;
   branch: string | null;
   files?: { path: string; sizeKb: number }[];
+  truncated?: boolean;
+  filesFailed?: boolean;
+  listed?: string;
   preview: (path: string) => Promise<{ tasks: number; titles: string[] }>;
 }
 
@@ -59,12 +63,19 @@ function useJiraCount(d: TaskDraft, connected: boolean) {
 const githubState = (gh: GitHubView | undefined, repo: RepoFiles): GithubState => (!repo.github ? 'local' : gh?.status.state === 'connected' ? 'ok' : 'signed-out');
 
 /** `tasksProblem`'s inputs, for the wizard's footer and the settings page's button. */
-export function useTasksFacts(draft: TaskDraft, repo: RepoFiles): { jiraConnected: boolean; repoFiles?: string[]; jql: JqlState; github: GithubState } {
+export function useTasksFacts(draft: TaskDraft, repo: RepoFiles): Parameters<typeof tasksProblem>[1] {
   const jira = useQuery(jiraStatusQuery);
   const gh = useQuery(githubQuery);
   const jiraConnected = jira.data?.connected === true;
   const { state } = useJiraCount(draft, jiraConnected);
-  return { jiraConnected, repoFiles: repo.branch === null ? [] : repo.files?.map((f) => f.path), jql: state, github: githubState(gh.data, repo) };
+  return {
+    jiraConnected,
+    repoFiles: repo.branch === null ? [] : repo.files?.map((f) => f.path),
+    repoFilesFailed: repo.filesFailed,
+    repoFilesPartial: repo.truncated,
+    jql: state,
+    github: githubState(gh.data, repo),
+  };
 }
 
 function Radio({ on }: { on: boolean }) {
@@ -319,9 +330,11 @@ function MdPanel({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: 
   const set = (p: Partial<TaskDraft['md']>) => onChange({ ...draft, md: { ...draft.md, ...p } });
   const { where, path, file } = draft.md;
   const bad = mdPathProblem(path);
-  const found = repo.branch !== null && !!repo.files?.some((f) => f.path === path);
+  // A list cut short may not hold the file: then the preview says whether it is there.
+  const found = repo.branch !== null && (!!repo.files?.some((f) => f.path === path) || (!!repo.files && !!repo.truncated));
   const missing = repo.branch === null || (!!repo.files && !found);
-  const preview = useQuery({ queryKey: ['backlog-preview', repo.name, repo.branch, path], queryFn: () => repo.preview(path), enabled: where === 'repo' && !bad && found, retry: false, staleTime: 60_000 });
+  const listed = repo.listed ?? `on ${repo.branch ?? 'the default branch'}`;
+  const preview = useQuery({ queryKey: ['backlog-preview', repo.github ?? repo.name, repo.branch, path], queryFn: () => repo.preview(path), enabled: where === 'repo' && !bad && found, retry: false, staleTime: 60_000 });
   const chooser = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   const [fileError, setFileError] = useState('');
@@ -408,7 +421,9 @@ function MdPanel({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: 
             {bad
               ? fail(bad)
               : missing
-                ? fail(`not on ${repo.branch ?? 'the default branch'}, so there is nothing to import: pick one of its files below, or a file on this machine`)
+                ? fail(`not ${listed}, so there is nothing to import: pick one of its files below, or a file on this machine`)
+                : repo.filesFailed && !repo.files
+                  ? fail(`the repo’s files could not be listed: pick a file on this machine`)
                 : preview.error
                   ? fail(preview.error.message)
                   : preview.data && (
@@ -423,7 +438,7 @@ function MdPanel({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: 
             (repo.files.length ? (
               <div className="grid gap-1">
                 <span className={lbl}>
-                  markdown files on {repo.branch} · {repo.files.length}
+                  markdown files {listed} · {repo.truncated ? `the first ${repo.files.length}; type a path for another` : repo.files.length}
                 </span>
                 <div role="group" aria-label="Markdown files in the repository" className="max-h-[168px] overflow-auto border border-input bg-card">
                   {repo.files.map((f) => {
@@ -442,7 +457,7 @@ function MdPanel({ draft, onChange, repo, mode }: { draft: TaskDraft; onChange: 
               </div>
             ) : (
               <p className={note}>
-                {repo.name} has no markdown files on {repo.branch} yet.
+                {repo.name} has no markdown files {listed} yet.
               </p>
             ))}
           <p className={note}>

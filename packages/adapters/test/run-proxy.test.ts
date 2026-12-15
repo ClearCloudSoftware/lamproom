@@ -73,8 +73,11 @@ test('the main process says ready, answers each op with its id, and exits 0 when
   p.send({ id: 1, op: 'allow', hosts: ['x.test'] });
   p.send({ id: 2, op: 'forward', port });
   p.send({ id: 3, op: 'unforward', port });
-  for (const id of [1, 2, 3]) assert.deepEqual(await p.reply(id), { id, ok: true });
-  assert.equal(p.lines.length, 4, 'ready and three replies');
+  p.send({ id: 4, op: 'disallow', hosts: ['x.test'] });
+  p.send({ id: 5, op: 'disallow', hosts: 'x.test' });
+  for (const id of [1, 2, 3, 4]) assert.deepEqual(await p.reply(id), { id, ok: true });
+  assert.equal((await p.reply(5)).ok, false);
+  assert.equal(p.lines.length, 6, 'ready and five replies');
   p.child.stdin.end();
   assert.equal(await p.exited, 0);
 });
@@ -309,7 +312,12 @@ test("a call through routesFor(run)'s prefix reaches the proxy under the key ope
   const saved = { ...process.env };
   Object.assign(process.env, { D6_LOG: join(dir, 'log'), D6_PRELOAD: join(dir, 'preload.mjs'), D6_UPSTREAM: String(await listen(upstream)), D6_ROUTE_PORT: String(routePort), CLAUDE_CODE_OAUTH_TOKEN: 'real-probe-value' });
   const events: ProxyEvent[] = [];
-  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: ['CLAUDE_CODE_OAUTH_TOKEN'], models: {}, claudePrices: { families: [['claude-sonnet', { in: 3, out: 15 }]] }, forwards: [], onEvent: (e) => events.push(e) });
+  // A caller whose onEvent throws must not end lr-run-flow: run-proxy.ts calls it from its line handler.
+  const onEvent = (e: ProxyEvent) => {
+    events.push(e);
+    throw new Error('the caller failed');
+  };
+  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: ['CLAUDE_CODE_OAUTH_TOKEN'], models: {}, claudePrices: { families: [['claude-sonnet', { in: 3, out: 15 }]] }, forwards: [], onEvent });
   t.after(async () => {
     await rp.close();
     upstream.close();
@@ -357,6 +365,7 @@ import { createInterface } from 'node:readline';
 const args = process.argv.slice(2);
 if (args[0] === 'port') console.log('127.0.0.1:9000');
 if (args[0] !== 'run') process.exit(0);
+appendFileSync(process.argv[1] + '.config', process.env.LAMPROOM_PROXY_CONFIG);
 console.log(JSON.stringify({ kind: 'ready' }));
 createInterface({ input: process.stdin }).on('line', (l) => {
   appendFileSync(process.argv[1] + '.lines', l + '\\n');
@@ -370,7 +379,12 @@ test("a proxy that is up but silent holds a call 5 s at most (spent, end, flush 
   const fake = join(dir, 'docker');
   writeFileSync(fake, SILENT_DOCKER, { mode: 0o755 });
   const silent: string[] = [];
-  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: [], models: {}, claudePrices: {}, forwards: [], onEvent() {}, onSilent: (op) => silent.push(op) });
+  // onSilent runs from a timer: its throw must not end lr-run-flow either.
+  const onSilent = (op: string) => {
+    silent.push(op);
+    throw new Error('the caller failed');
+  };
+  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: [], models: {}, claudePrices: {}, forwards: [], onEvent() {}, onSilent });
   t.after(async () => {
     await rp.close();
     rmSync(dir, { recursive: true, force: true });
@@ -388,8 +402,27 @@ test("a proxy that is up but silent holds a call 5 s at most (spent, end, flush 
   assert.deepEqual(silent, ops);
   // The proxy carries a forward out whenever it reads the line, and no one holds it then: an unforward follows it on the wire.
   await rp.close(); // the stand-in has written down every line once it exits
-  const sent = readFileSync(`${fake}.lines`, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { op: string; port?: number });
+  const sent = readFileSync(`${fake}.lines`, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { op: string; port?: number; hosts?: string[] });
   assert.deepEqual(sent.filter((m) => m.port === 4322).map((m) => m.op), ['forward', 'unforward']);
+  // ... and so does an allow: a disallow takes back the host the run never pinned.
+  assert.deepEqual(sent.filter((m) => m.hosts).map((m) => [m.op, m.hosts]), [['allow', ['x.test']], ['disallow', ['x.test']]]);
+});
+
+test("each route is priced from its own table: OpenRouter's by the approved ids, Anthropic's by the Claude table", { skip: process.platform === 'win32' && 'the stand-in for docker is a shell script' }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-silent-docker-'));
+  const fake = join(dir, 'docker');
+  writeFileSync(fake, SILENT_DOCKER, { mode: 0o755 });
+  const models = { 'a/x': { in: 1.5, out: 3 }, 'a/free': { in: 0, out: 0 } };
+  const claudePrices = { families: [['claude-sonnet', { in: 3, out: 15 }]] as [string, { in: number; out: number }][] };
+  const rp = await openRunProxy({ docker: fake, image: 'x', packagesDir: PACKAGES, egress: [], credentials: ['CLAUDE_CODE_OAUTH_TOKEN', 'OPENROUTER_API_KEY'], models, claudePrices, forwards: [], onEvent() {} });
+  t.after(async () => {
+    await rp.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const config = JSON.parse(readFileSync(`${fake}.config`, 'utf8')) as { routes: { credential: string; models?: string[]; prices?: unknown }[] };
+  const route = (c: string) => config.routes.find((x) => x.credential === c)!;
+  assert.deepEqual([route('OPENROUTER_API_KEY').models, route('OPENROUTER_API_KEY').prices], [['a/x', 'a/free'], { ids: models }]);
+  assert.deepEqual([route('CLAUDE_CODE_OAUTH_TOKEN').models, route('CLAUDE_CODE_OAUTH_TOKEN').prices], [undefined, claudePrices]);
 });
 
 test("a step run's env and routes carry its tag, no env or argument of the proxy container is the key the tag is made with, and spent(), flush() and end() are answered", { skip: noDocker }, async (t) => {

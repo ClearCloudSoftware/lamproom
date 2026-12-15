@@ -454,14 +454,6 @@ function findRunningImports(db: LamproomDb, projectId: string, sourceId: string)
     .all();
 }
 
-export function findRunningImport(
-  db: LamproomDb,
-  projectId: string,
-  sourceId: string,
-): ImportRow | undefined {
-  return findRunningImports(db, projectId, sourceId)[0];
-}
-
 /** The running import of `sourceId` in `projectId` whose owner is alive, if any: what a second start would reuse. */
 export function findLiveImport(db: LamproomDb, projectId: string, sourceId: string): ImportRow | undefined {
   return findRunningImports(db, projectId, sourceId).find((r) => !ownerGone(r));

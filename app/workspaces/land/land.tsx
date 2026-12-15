@@ -189,10 +189,10 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
           The branch <span className="lbl plain">what landing would bring into {r.repo.base}</span>
         </h2>
         <p className="ln-cmp">
-          {r.row.branch} is {r.commits.length} commit{r.commits.length === 1 ? '' : 's'} ahead of {r.repo.base} · cut from {r.cut}
+          {r.row.branch} is {r.commits.length} commit{r.commits.length === 1 ? '' : 's'} ahead of {r.against} · cut from {r.cut}
         </p>
         <div className="ln-list">{r.commits.map(commitRow)}</div>
-        {r.commits.length === 0 && <p className="in-empty">Nothing to land: the branch has no commits {r.repo.base} lacks.</p>}
+        {r.commits.length === 0 && <p className="in-empty">Nothing to land: the branch has no commits {r.against} lacks.</p>}
         <p className="lbl plain">pick a commit to see only what it changed</p>
         <code className="ws-cmd">$ git -C {shown(r.repo.root)} log --oneline {shown(r.repo.base)}..{shown(r.row.branch)}</code>
         {r.baseCommits.length > 0 && (
@@ -236,7 +236,7 @@ function ReviewStage({ r, folder, onLand, onSkip }: { r: Review; folder: string;
             <>
               <span>All changes</span>
               <span className="lbl plain">
-                {r.repo.base}...{r.row.branch} · {r.commits.length} commit{r.commits.length === 1 ? '' : 's'}
+                {r.against}...{r.row.branch} · {r.commits.length} commit{r.commits.length === 1 ? '' : 's'}
               </span>
             </>
           )}
@@ -329,6 +329,8 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
   // Follows the review as it is refetched (after Update the task's own commits are fewer) until the person edits it.
   const [edited, setEdited] = useState<string | undefined>();
   const message = edited ?? landMessage(r);
+  // The pull request's text lives here, not in its form, so switching the way away and back keeps it.
+  const [prEdited, setPrEdited] = useState<string | undefined>();
   const [dry, setDry] = useState<DryRun | undefined>();
   const [busy, setBusy] = useState<'' | 'dry' | 'update' | 'land'>('');
   const [result, setResult] = useState<ActResult | undefined>();
@@ -399,7 +401,7 @@ function LandStage({ r, folder, onLanded, onUpdated, onOpened, onNext }: { r: Re
         </div>
         {way === 'pr' ? prCommands(r).map((c) => <code key={c} className="ws-cmd">$ {c}</code>) : <code className="ws-cmd">$ {STRATS[way].cmd(r.repo.root, r.repo.base, r.row.branch, r.row.path)}</code>}
       </section>
-      {way === 'pr' && <PullRequest r={r} folder={folder} onOpened={onOpened} onUpdated={onUpdated} onNext={onNext} />}
+      {way === 'pr' && <PullRequest r={r} folder={folder} edited={prEdited} setEdited={setPrEdited} onOpened={onOpened} onUpdated={onUpdated} onNext={onNext} />}
       {way !== 'pr' && way !== 'ff' && (
         <section className="ln-sec">
           <h2>
@@ -549,26 +551,28 @@ function CleanStage({ r, folder, landed, opened }: { r: Review; folder: string; 
       )}
       {!keep && (
         <>
-          <section className="ln-sec">
-            <h2>What clean up does</h2>
-            <div className="ln-ledger">
-              <div>
-                <span className="lbl">goes</span>
-                <p>
-                  <b>{r.row.path}</b> the folder, with the artifacts in its .lamproom/ (brief, plan, review); they were never committed; the run keeps a copy of its artifacts in runs/
-                </p>
-                <p>
-                  <b>{r.row.branch}</b>{' '}
-                  {merged ? 'the branch: it is merged now' : `only if merged; ${landed ? 'a squash is not a merge to git, so it stays' : `its ${r.commits.length} commit(s) are not, so it stays`}`}
-                </p>
+          {!res?.ok && (
+            <section className="ln-sec">
+              <h2>What clean up does</h2>
+              <div className="ln-ledger">
+                <div>
+                  <span className="lbl">goes</span>
+                  <p>
+                    <b>{r.row.path}</b> the folder, with the artifacts in its .lamproom/ (brief, plan, review); they were never committed; the run keeps a copy of its artifacts in runs/
+                  </p>
+                  <p>
+                    <b>{r.row.branch}</b>{' '}
+                    {merged ? 'the branch: it is merged now' : `only if merged; ${landed ? 'a squash is not a merge to git, so it stays' : `its ${r.commits.length} commit(s) are not, so it stays`}`}
+                  </p>
+                </div>
+                <div>
+                  <span className="lbl">stays</span>
+                  <p>the run logs in runs/</p>
+                  {landed && <p>the commits on {r.repo.base}</p>}
+                </div>
               </div>
-              <div>
-                <span className="lbl">stays</span>
-                <p>the run logs in runs/</p>
-                {landed && <p>the commits on {r.repo.base}</p>}
-              </div>
-            </div>
-          </section>
+            </section>
+          )}
           {!res?.ok && (
             <div className="ln-ask">
               <div className="ln-ask-h">

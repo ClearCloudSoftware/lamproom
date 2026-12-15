@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Prompts } from '../src/ask/terminal.ts';
@@ -108,7 +108,7 @@ test('a plugin with hooks needs --allow-hooks as well as --yes', async () => {
   const refused = await cli(['add', r.url, '--yes'], deps(s));
   assert.equal(refused.code, 2);
   assert.match(refused.err, /--allow-hooks/);
-  assert.match(refused.out, /-- ships hooks\/: commands Claude Code runs by itself in every step that mounts this plugin/);
+  assert.match(refused.out, /-- ships hooks or LSP servers: commands Claude Code runs by itself in every step that mounts this plugin/);
   assert.deepEqual(listPlugins(s.data, s.flows), []);
   assert.deepEqual(s.staging(), []);
   const done = await cli(['add', r.url, '--yes', '--allow-hooks'], deps(s));
@@ -204,4 +204,47 @@ test('--help prints the usage; a missing argument is a usage error', async () =>
   assert.equal((await cli(['add'], deps(s))).code, 2);
   assert.equal((await cli(['remove'], deps(s))).code, 2);
   assert.equal((await cli([], deps(s))).code, 2);
+});
+
+test('--yes at a terminal installs without asking', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { 'skills/a/SKILL.md': skill('a') });
+  const c = confirming(false);
+  const out = await cli(['add', r.url, '--yes'], deps(s, { tty: true, prompts: c.prompts }));
+  assert.equal(out.code, 0, out.err);
+  assert.deepEqual(c.asked, []);
+  assert.equal(listPlugins(s.data, s.flows).length, 1);
+});
+
+test('an install refused after yes says why and exits 1, leaving nothing fetched', async () => {
+  const s = setup();
+  const r = s.repo('lr-audit', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  const other = s.repo('fork', { '.claude-plugin/plugin.json': '{"name":"audit"}', 'skills/a/SKILL.md': skill('a') });
+  // While the question waits, another repo is installed under the same name.
+  const prompts = { confirm: async () => (await cli(['add', other.url, '--yes'], deps(s))).code === 0 } as unknown as Prompts;
+  const out = await cli(['add', r.url], deps(s, { tty: true, prompts }));
+  assert.equal(out.code, 1);
+  assert.match(out.err, new RegExp(`^lr-library: a plugin named "audit" is installed from ${escaped(other.url)}; remove it first$`, 'm'));
+  assert.equal(listPlugins(s.data, s.flows)[0].url, other.url);
+  assert.deepEqual(s.staging(), []);
+});
+
+test('a clean-up that fails after a no or Ctrl+C is said, and keeps the exit code', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const s = setup();
+  const r = s.repo('lr-audit', { 'skills/a/SKILL.md': skill('a') });
+  const staging = join(s.data, 'skills', '_staging');
+  t.after(() => chmodSync(staging, 0o755));
+  for (const [answer, code] of [[false, 0], [ctrlC, 130]] as const) {
+    const prompts = {
+      confirm: async () => {
+        chmodSync(staging, 0o555); // the fetched folder can't be deleted now, as when a scanner holds it on Windows
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    } as unknown as Prompts;
+    const out = await cli(['add', r.url], deps(s, { tty: true, prompts }));
+    chmodSync(staging, 0o755);
+    assert.equal(out.code, code, out.err);
+    assert.match(out.err, /^-- warning: the fetched files stay until a fetch an hour from now clears them: /m);
+  }
 });

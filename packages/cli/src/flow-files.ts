@@ -60,7 +60,30 @@ const parsed = (text: string): unknown => {
  * version (flow-versions.ts). Without it nothing is recorded.
  */
 export function checkFlow(dir: string, name: string, text: string, models?: ModelRules): FlowCheck {
-  const r = loadFlow(`${name}.yaml`, dir, undefined, text, models);
+  // A library that can't be read (its database won't open) leaves library skills unchecked, with a warning, so the
+  // recipe still saves: a broken database costs a check, never the edit. A run still refuses such a step.
+  let unread: Error | undefined;
+  const ask = models?.libraryPlugin;
+  const watched = ask && {
+    ...models,
+    libraryPlugin: (plugin: string) => {
+      try {
+        return ask(plugin);
+      } catch (e) {
+        unread ??= e as Error;
+        throw e;
+      }
+    },
+  };
+  let r: ReturnType<typeof loadFlow>;
+  try {
+    r = loadFlow(`${name}.yaml`, dir, undefined, text, watched || models);
+  } catch (e) {
+    if (!unread) throw e;
+    r = loadFlow(`${name}.yaml`, dir, undefined, text, { ...models!, libraryPlugin: undefined });
+    const why = `skill: the skills library could not be read, so library skills were not checked: ${unread.message.split('\n')[0]}`;
+    if (r.ok) r.config.warnings.push(why);
+  }
   if (r.ok) return { errors: [], warnings: r.config.warnings };
   const prefix = `${name}.yaml: `;
   return { errors: r.errors.map((l) => (l.startsWith(prefix) ? l.slice(prefix.length) : l)), warnings: [] };

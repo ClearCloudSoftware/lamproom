@@ -4,14 +4,18 @@
  * (core.fsmonitor, hooks, filters, diff.external…). So the git dir is found here without running git, only the
  * repo's own (mounted read-only in a box) or a worktree git made in it is accepted, and git is told which.
  */
-import { execFile, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { absolutePath } from '../exec/host.ts';
+import { absolutePath, hostCommand } from '../exec/host.ts';
+import { endWithProcess, killTree } from '../exec/terminate.ts';
 
 export type GitDirs = { gitDir: string; workTree: string } | { error: string; noRepo?: true };
+
+/** Why Lamproom refuses the `.git` in `dir` (a real path), one git did not make for the repo at `root`. */
+const plantedError = (dir: string, root: string) => `${join(dir, '.git')} was not made by git for ${root}; a sandboxed step may have written it. Remove it and check the repo.`;
 
 const exists = (p: string) => {
   try {
@@ -38,7 +42,7 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   // The first .git up from cwd, as git would find it.
   let w = here;
   while (w !== root && !exists(join(w, '.git'))) w = dirname(w);
-  const planted = { error: `${join(w, '.git')} was not made by git for ${root}; a sandboxed step may have written it. Remove it and check the repo.` };
+  const planted = { error: plantedError(w, root) };
   const top = join(root, '.git');
   if (!exists(join(w, '.git'))) return { error: `${root} is not a git repository`, noRepo: true };
   if (!exists(top)) return planted;
@@ -69,6 +73,45 @@ export function repoGitDirs(repoRoot: string, cwd: string): GitDirs {
   }
 }
 
+/** Whether the `.git` in `dir` is a submodule's: a gitfile naming a folder in `<repo>/.git/modules/`, whose config the box could not write. */
+function submodule(repoRoot: string, dir: string): boolean {
+  try {
+    const to = /^gitdir: (.+?)\s*$/.exec(readFileSync(join(dir, '.git'), 'utf8'))?.[1];
+    return !!to && realpathSync(resolve(dir, to)).startsWith(join(realpathSync(repoRoot), '.git', 'modules') + sep);
+  } catch {
+    return false; // a folder, or a gitfile pointing nowhere
+  }
+}
+
+/**
+ * Why each `.git` under `folder` (in the repo at `repoRoot`) is one Lamproom would refuse (`repoGitDirs`): one a box
+ * planted or rewrote, which git a person runs there would use, config and all. Empty when all are git's own. A
+ * submodule's is git's own; a nested clone is named, as Lamproom cannot tell it from a planted one.
+ */
+// ponytail: node_modules is not looked into (it can hold 100,000 files, and an IDE skips it too), nor a link to a folder.
+export function plantedGits(repoRoot: string, folder: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return; // gone, or not readable: nothing git would find there either
+    }
+    for (const e of entries) {
+      if (e.name === '.git') {
+        if (submodule(repoRoot, dir)) continue;
+        const r = repoGitDirs(repoRoot, dir);
+        if (!('error' in r) || r.noRepo) continue;
+        const root = realpathSync(repoRoot);
+        found.push(r.error === plantedError(realpathSync(dir), root) ? `${join(dir, '.git')} was not made by git for ${root}: a sandboxed step may have written it, or it is a repo of its own; check it before you trust the repo, as git run there uses its config` : r.error);
+      } else if (e.isDirectory() && e.name !== 'node_modules') walk(join(dir, e.name));
+    }
+  };
+  walk(folder);
+  return found;
+}
+
 /** Where git looks for hooks: nowhere. `-c` outranks the repo's own `core.hooksPath`. */
 // ponytail: a folder never created, so no hook file is there; a same-user process could create it. Plain /dev/null on win32 would rely on how Git for Windows reads it.
 const NO_HOOKS = process.platform === 'win32' ? join(tmpdir(), 'lamproom-no-hooks') : '/dev/null';
@@ -91,8 +134,23 @@ export function hostGitCommand(repoRoot: string, cwd: string, args: string[], en
     // ponytail: F1 takes "resolve from PATH's absolute entries only", through the env: Node finds a bare `git` in the env's PATH,
     // and the programs git itself starts (a filter a box's .gitattributes asks for, a credential helper, ssh, gpg) inherit it.
     // An absolute git alone, or `-C <folder>`, would still let git find those in the folder, its cwd either way.
-    env: absolutePath({ ...process.env, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }),
+    // An inherited GIT_INDEX_FILE (Lamproom started from a git hook, say) would point every call at another index; a
+    // caller's own still counts (the snapshot's).
+    env: absolutePath({ ...process.env, GIT_INDEX_FILE: undefined, ...env, GIT_DIR: dirs.gitDir, GIT_WORK_TREE: dirs.workTree }, [repoRoot, dirs.workTree]),
   };
+}
+
+/**
+ * The git to spawn, by its path in the call's PATH (`hostCommand`): spawned by name on Windows, git would be looked up in
+ * `cwd` first, a worktree a box may have planted a `git.exe` in. `error`: on Windows, none on PATH.
+ */
+function gitProgram(c: { argv: string[]; env: NodeJS.ProcessEnv }): { command: string; args: string[]; verbatim: { windowsVerbatimArguments?: true } } | { error: Error } {
+  try {
+    const { command, args, ...verbatim } = hostCommand('git', c.argv, process.platform, c.env);
+    return { command, args, verbatim };
+  } catch (e) {
+    return { error: e as Error };
+  }
 }
 
 /**
@@ -110,7 +168,13 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
 export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { maxBuffer?: number; env?: Record<string, string>; buffer?: true } = {}): SpawnSyncReturns<string | Buffer> | { refused: string } {
   const c = hostGitCommand(repoRoot, cwd, args, opts.env);
   if ('refused' in c) return c;
-  return spawnSync('git', c.argv, {
+  const git = gitProgram(c);
+  if ('error' in git) {
+    const none = opts.buffer ? Buffer.alloc(0) : '';
+    return { pid: 0, output: [null, none, none], stdout: none, stderr: none, status: null, signal: null, error: git.error };
+  }
+  return spawnSync(git.command, git.args, {
+    ...git.verbatim,
     cwd,
     env: c.env,
     encoding: opts.buffer ? 'buffer' : 'utf8',
@@ -121,20 +185,41 @@ export function hostGit(repoRoot: string, cwd: string, args: string[], opts: { m
 
 /**
  * `hostGit` without blocking the server, for a call that waits on the network (a push). `timeoutMs` ends the wait: `error`
- * then says so. Only git is signalled: a transport it started (ssh, git-remote-http) can outlive the call, so the caller
- * bounds those itself (ssh `ConnectTimeout`, `ServerAliveInterval`; `http.lowSpeedTime`). A non-zero exit is a `status`, not an `error`; `error` is only for git not running or not finishing.
+ * then says so. Git leads a process group of its own (on Windows, a tree), and the time limit ends the whole of it, so
+ * a transport git started (ssh, git-remote-http) that ignores the signal goes too; what git leaves when it exits goes
+ * with it, and so does the group when this process ends. A non-zero exit is a `status`, not an `error`; `error` is only
+ * for git not running or not finishing.
  */
 export function hostGitAsync(repoRoot: string, cwd: string, args: string[], opts: { timeoutMs: number; env?: Record<string, string>; maxBuffer?: number }): Promise<{ status: number | null; stdout: string; stderr: string; error?: Error } | { refused: string }> {
   const c = hostGitCommand(repoRoot, cwd, args, opts.env);
   if ('refused' in c) return Promise.resolve(c);
-  return new Promise((done) =>
-    execFile('git', c.argv, { cwd, env: c.env, encoding: 'utf8', timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string }) | null;
-      if (!e) return done({ status: 0, stdout, stderr });
-      if (e.killed) return done({ status: null, stdout, stderr, error: new Error(`timed out after ${opts.timeoutMs / 1000} s`) });
-      if (typeof e.code === 'number') return done({ status: e.code, stdout, stderr });
-      if (e.signal) return done({ status: null, stdout, stderr }); // a death by a signal is a null status, as in spawnSync
-      done({ status: null, stdout, stderr, error: e });
-    }),
-  );
+  const git = gitProgram(c);
+  if ('error' in git) return Promise.resolve({ status: null, stdout: '', stderr: '', error: git.error });
+  return new Promise((done) => {
+    let late = false;
+    // spawn, not execFile, which doesn't pass `detached` on. `maxBuffer` caps what is kept of each stream.
+    const child = spawn(git.command, git.args, { ...git.verbatim, cwd, env: c.env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    endWithProcess(child);
+    const max = opts.maxBuffer ?? 16 * 1024 * 1024;
+    const out = { stdout: '', stderr: '' };
+    for (const k of ['stdout', 'stderr'] as const) {
+      child[k].setEncoding('utf8');
+      child[k].on('data', (d: string) => {
+        if (out[k].length < max) out[k] += d.slice(0, max - out[k].length);
+      });
+    }
+    const timer = setTimeout(() => {
+      late = true;
+      if (child.pid) killTree(child.pid, 'SIGKILL', true);
+    }, opts.timeoutMs);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      done({ status: null, ...out, error: e });
+    });
+    child.on('exit', () => clearTimeout(timer)); // the streams can close later, once what git left in its group is gone
+    child.on('close', (code, signal) => {
+      if (late) return done({ status: null, ...out, error: new Error(`timed out after ${opts.timeoutMs / 1000} s`) });
+      done({ status: signal ? null : code, ...out }); // a death by a signal is a null status, as in spawnSync
+    });
+  });
 }

@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 5267",
     "lint": "eslint",
-    "test:packages": "node --test \"packages/*/test/!(*-live).test.ts\"",
+    "test:packages": "node --import ./scripts/test-temp.mjs --test \"packages/*/test/!(*-live).test.ts\"",
     "typecheck:packages": "tsc -p packages",
     "typecheck:app": "next typegen && tsc --noEmit -p .",
     "db:generate": "pnpm --filter @lamproom/cli exec drizzle-kit generate",
@@ -25,7 +25,7 @@
     "lr-import": "node packages/cli/src/import-main.ts",
     "lr-settings": "node packages/cli/src/settings-main.ts",
     "lr-library": "node packages/cli/src/library-main.ts",
-    "test:app": "node --test \"app/**/*.test.ts\" \"electron/*.test.js\"",
+    "test:app": "node --import ./scripts/test-temp.mjs --test \"app/**/*.test.ts\" \"electron/*.test.js\"",
     "electron": "electron .",
     "electron:dev": "electron . --dev"
   },

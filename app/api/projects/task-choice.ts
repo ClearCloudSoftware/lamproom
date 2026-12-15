@@ -53,7 +53,7 @@ async function apply(p: Project, c: TaskChoice, say: (line: string) => void, dep
   if (c.kind === 'markdown') {
     const path = 'path' in c;
     what = path ? c.path : c.fileName;
-    setTaskSource(db, p.id, { kind: 'markdown', label: what }, now);
+    setTaskSource(db, p.id, { kind: 'markdown', label: what, ...(!path && { fromMachine: true as const }) }, now);
     start = () => deps.markdown(p, path ? { path: c.path } : { content: c.content, fileName: c.fileName });
   } else if (c.kind === 'github') {
     // The project's own repo; one cloned from GitHub knows it, a local one does not.
@@ -95,3 +95,9 @@ export async function applyThenAnalyse(
   await (await applyTaskChoice(p, c, say, deps)).finished;
   return analyse(p, say);
 }
+
+/** What a clone starts once its project is registered. `analyse`: the wizard's box; unticked, the maps are still built but the analyst is not started. */
+export const cloneFollowUp =
+  (c: TaskChoice, analyse: boolean, deps: TaskChoiceDeps, then = buildThenAnalyse) =>
+  (p: Project, say: (line: string) => void) =>
+    applyThenAnalyse(p, c, say, deps, (p, say) => then(dataDir(), runsDir(), p, say, { skipAnalysis: !analyse }));

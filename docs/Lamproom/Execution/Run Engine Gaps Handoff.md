@@ -67,9 +67,11 @@ Taken while building, in the order they were made. Each is Claude's call, open t
 
 ## Tests and what was not checked
 
+The counts are the branch's on 2026-12-07, kept as its record; the suites have grown since, and each later handoff gives its own.
+
 - `pnpm test:packages` (2026-12-07, after the second review's fixes): 1143 tests, 1135 pass, 0 fail, 8 skipped. *Cleans up the config dir on failure* (`packages/adapters/test/opencode-provider.test.ts`), which failed on 2026-12-06 as it did before this branch, passed.
-- `pnpm test:app`: 66 tests, 66 pass.
-- `pnpm typecheck:packages` and `pnpm typecheck:app` were clean at the last task; lint holds the base's 77 problems, with none added in the files touched.
+- `pnpm test:app` (2026-12-07): 66 tests, 66 pass.
+- `pnpm typecheck:packages` and `pnpm typecheck:app` were clean at the last task; lint held the base's 77 problems then, with none added in the files touched.
 - No test spends money: `pnpm test:live` was not run.
 
 Not checked, and each needs a run of its own:

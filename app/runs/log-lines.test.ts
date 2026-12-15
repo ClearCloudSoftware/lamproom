@@ -16,10 +16,17 @@ test('each kind of log line reads as one line of the drawer', () => {
   assert.deepEqual(lineOf({ kind: 'result', at, result: { outcome: 'pass', exitCode: 0, usage: { costUsd: 0.04 } } }), { at: local, type: '✓ end', text: 'pass · exit 0 · $0.04', tone: 'ok' });
   assert.deepEqual(lineOf({ kind: 'event', at, event: { type: 'warning', message: 'm has no low variant' } }), { at: local, type: 'warning', text: 'm has no low variant' });
   assert.equal(lineOf({ kind: 'mystery', at })?.type, 'mystery');
+  assert.deepEqual(lineOf({ kind: 'output', at, text: 'ok 1 a\nok 2 b\n' }), { at: local, type: 'output', text: 'ok 1 a ok 2 b' });
   assert.equal(lineOf({ kind: 'result', at, result: { outcome: 'pass', exitCode: 0, usage: { costUsd: 0.0043 } } })?.text, 'pass · exit 0 · $0.004');
 });
 
 const ev = (event: object) => ({ kind: 'event', at, event });
+test("a manual step's Not done ends its log in a failure, with the person's note", () => {
+  const notDone = { kind: 'result', at, costUsd: 0, outcome: 'fail', reason: 'The build log is empty.', output: 'The build log is empty.' };
+  assert.deepEqual(lineOf(notDone), { at: local, type: '✗ end', text: 'fail · The build log is empty.', tone: 'bad' });
+  assert.deepEqual(lineOf({ kind: 'result', at, costUsd: 0, outcome: 'pass', reason: 'Looked fine.', output: 'Looked fine.' }), { at: local, type: '✓ end', text: 'pass', tone: 'ok' });
+});
+
 test('tool calls pair with their results, and a run of them folds into one entry', () => {
   const tool = (n: number) => [ev({ type: 'tool_use', name: 'Read', input: { n }, summary: `Read f${n}` }), ev({ type: 'tool_result', ok: true, output: `${n}` })];
   const e = entriesOf([ev({ type: 'assistant_text', text: 'hi' }), ...tool(1), ...tool(2), ev({ type: 'thinking', text: 'hm' }), ...[1, 2, 3, 4].flatMap(tool)]);

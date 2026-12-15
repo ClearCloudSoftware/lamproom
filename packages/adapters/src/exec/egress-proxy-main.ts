@@ -2,7 +2,7 @@
  * The egress proxy container's entry process. It runs from the read-only `packages` folder, so it imports
  * only files beside it. Env: LAMPROOM_PROXY_CONFIG (a ProxyConfig),
  * LAMPROOM_PROXY_TOKEN, and the credentials by name.
- * stdin lines: {"id":1,"op":"allow","hosts":["x"]} | {"id":2,"op":"forward","port":51234} | {"id":3,"op":"unforward","port":51234}
+ * stdin lines: {"id":1,"op":"allow","hosts":["x"]} | {"id":8,"op":"disallow","hosts":["x"]} (takes that allow back) | {"id":2,"op":"forward","port":51234} | {"id":3,"op":"unforward","port":51234}
  * | {"id":4,"op":"key","key":"…"} (the key the tags are made with, once, kept in memory only: it is on no env or command line)
  * | {"id":5,"op":"spent"} (the budget is spent: priced calls get 402) | {"id":6,"op":"flush"} (its reply follows every event line written before it)
  * | {"id":7,"op":"end","run":3} (step run 3's box is done: its tag is refused from now on).
@@ -48,7 +48,7 @@ async function handle(line: string) {
   }
   const { id, op, hosts, port, key, run } = msg;
   try {
-    if (op === 'allow' && Array.isArray(hosts) && hosts.every((h) => typeof h === 'string')) proxy.allow(hosts);
+    if ((op === 'allow' || op === 'disallow') && Array.isArray(hosts) && hosts.every((h) => typeof h === 'string')) proxy[op](hosts);
     else if (op === 'key' && typeof key === 'string' && key) proxy.key(key);
     else if (op === 'spent') proxy.spent();
     else if (op === 'end' && Number.isInteger(run)) proxy.end(run as number);

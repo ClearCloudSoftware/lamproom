@@ -28,7 +28,8 @@ export function taskDraftOf(s: TaskSource | null): TaskDraft {
   const d = freshTaskDraft();
   if (s?.kind === 'jira') return { ...d, kind: 'jira', jira: { key: s.label, jql: s.jql, sync: s.sync, everyMin: s.everyMin, importNow: false } };
   if (s?.kind === 'github') return { ...d, kind: 'github', github: { sync: s.sync, everyMin: s.everyMin, importNow: false } };
-  if (s?.kind === 'markdown') return { ...d, kind: 'markdown', md: { where: 'repo', path: s.label } };
+  // A file from this machine can't be read again from here: the page asks for it, and its line names it.
+  if (s?.kind === 'markdown') return { ...d, kind: 'markdown', md: s.fromMachine ? { ...d.md, where: 'machine' } : { where: 'repo', path: s.label } };
   return { ...d, kind: 'later' };
 }
 
@@ -46,8 +47,14 @@ export type JqlState = 'ok' | 'checking' | 'bad' | 'empty';
 /** Whether the repo's GitHub issues can be read: `ok`, gh is not logged in (`signed-out`), or the repo is not on GitHub (`local`). */
 export type GithubState = 'ok' | 'signed-out' | 'local';
 
-/** Why Continue waits (the footer hint), or `''` when it may go. */
-export function tasksProblem(d: TaskDraft, x: { jiraConnected: boolean; repoFiles?: string[]; jql: JqlState; github?: GithubState }): string {
+/**
+ * Why Continue waits (the footer hint), or `''` when it may go. `repoFiles` undefined: the repo's file list is still
+ * loading, or failed (`repoFilesFailed`); `repoFilesPartial`: GitHub cut it short, so a path not in it may still be there.
+ */
+export function tasksProblem(
+  d: TaskDraft,
+  x: { jiraConnected: boolean; repoFiles?: string[]; repoFilesFailed?: boolean; repoFilesPartial?: boolean; jql: JqlState; github?: GithubState },
+): string {
   if (!d.kind) return 'pick one';
   if (d.kind === 'github' && x.github !== 'ok') return x.github === 'local' ? 'this repo is not on GitHub' : 'the GitHub CLI is not logged in';
   if (d.kind === 'jira') {
@@ -58,7 +65,9 @@ export function tasksProblem(d: TaskDraft, x: { jiraConnected: boolean; repoFile
   }
   if (d.kind === 'markdown') {
     if (d.md.where === 'repo') {
-      if (mdPathProblem(d.md.path) || (x.repoFiles && !x.repoFiles.includes(d.md.path))) return 'pick a file that is in the repo';
+      if (mdPathProblem(d.md.path)) return 'pick a file that is in the repo';
+      if (!x.repoFiles) return x.repoFilesFailed ? 'the repo’s files could not be listed: pick a file on this machine' : 'listing the repo’s files…';
+      if (!x.repoFiles.includes(d.md.path) && !x.repoFilesPartial) return 'pick a file that is in the repo';
     } else if (!d.md.file) return 'choose a file';
   }
   return '';

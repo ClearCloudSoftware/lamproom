@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
-import { DOCKER_HOST_NAME, killTree, posixShell } from '@lamproom/adapters';
+import { DOCKER_HOST_NAME, endWithProcess, killTree, posixShell } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, AnswerValue, Answers, ApprovalCall, ExecHost, Outcome, Parked, PromptParts, Question, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
@@ -24,6 +24,8 @@ import { DRAFT_MODEL, isLocal } from './settings.ts';
 
 /** How much of a shell step's output its artifact keeps: the end, where failures are. */
 export const OUTPUT_TAIL = 20_000;
+/** How much of a check's output its run log keeps as `output` lines (characters): every page poll reads the whole log. */
+export const OUTPUT_LOGGED = 1_000_000;
 const KILL_AFTER_MS = 2000;
 /** How long a check's output may still arrive after its shell exits. */
 const DRAIN_MS = 200;
@@ -41,7 +43,9 @@ export const isTransient = (error: string): boolean => TRANSIENT.test(error);
  * `kill()`: SIGKILL now, for a host that must exit before the run ends.
  * `park()`: true when an agent's question was open and the run now saves its place and ends parked; false otherwise.
  */
-export interface StepRun { ended: Promise<RunEnd>; stop(reason?: string): void; kill(): void; park(): boolean }
+export interface StepRun { ended: Promise<StepEnd>; stop(reason?: string): void; kill(): void; park(): boolean }
+/** A run's end; a parked one may carry `answers`, given for its question as it parked, which the host resumes it with. */
+export type StepEnd = RunEnd & { answers?: Answers };
 
 /** How long an agent's question waits for an answer before the run is parked. */
 export const PARK_AFTER_MS = 20 * 60_000;
@@ -91,8 +95,10 @@ export interface ExecContext {
   temps?: Set<string>;
   /** The choices a person made, and a manual step's note: Lamproom's own record of them, which memory is written from. Absent: none kept. */
   keep?(choices: Choice[]): void;
-  /** The project's recalled memory for an attempt of `step` (prompt part 7), from its task and prompt; absent when memory is off. */
+  /** The project's recalled memory for an attempt of `step` (prompt part 7), from its task and prompt; undefined when memory is off. */
   recall?(step: string, query: string): string | undefined;
+  /** Whether the project's memory is on now, so a done run saves its notes. Absent: it is not. */
+  remembers?(): boolean;
   /** OpenCode config a step's model needs beyond the step's own (`models.ts`), for where the step runs and its proxy's routes; absent: none. */
   opencodeConfig?(model: string, hostName?: string, routes?: Readonly<Record<string, string>>): Record<string, unknown> | undefined;
 }
@@ -202,6 +208,9 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
     ? exec.spawn(sh, ['-c', command], { cwd: folder, env })
     : spawn(sh, ['-c', command], { cwd: folder, env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdin?.end();
+  // What the check leaves running in its group ends with it: SIGTERM at its shell's exit, SIGKILL after a grace, or at
+  // once if this host exits first.
+  if (!exec && process.platform !== 'win32') endWithProcess(child);
   try {
     // The group to stop, should this host die with the check still running; `started` tells it from a later one.
     // ponytail: a sandboxed check is not logged: its docker client is no group, and --rm ends the container when the client goes
@@ -209,17 +218,29 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   } catch {
     // best effort, like the result line
   }
-  let tail = '';
-  for (const s of [child.stdout, child.stderr]) {
-    s.setEncoding('utf8');
-    s.on('data', (d: string) => (tail = (tail + d).slice(-OUTPUT_TAIL)));
-  }
-
   let stopReason: string | undefined;
   let killer: NodeJS.Timeout | undefined;
   let settle!: (end: RunEnd) => void;
   const ended = new Promise<RunEnd>((resolve) => (settle = resolve));
   let done = false;
+  let tail = '';
+  let logged = 0;
+  for (const s of [child.stdout, child.stderr]) {
+    s.setEncoding('utf8');
+    s.on('data', (d: string) => {
+      tail = (tail + d).slice(-OUTPUT_TAIL);
+      // The live log, a line per chunk as it arrives, up to OUTPUT_LOGGED; the result line still keeps the tail.
+      if (done || logged > OUTPUT_LOGGED) return;
+      const text = d.slice(0, OUTPUT_LOGGED - logged);
+      logged += d.length > text.length ? OUTPUT_LOGGED + 1 : text.length;
+      try {
+        if (text) log('output', { text });
+        if (logged > OUTPUT_LOGGED) log('output', { text: `-- the rest of the output is left out of this log, past ${OUTPUT_LOGGED} characters; its last ${OUTPUT_TAIL} are in the result\n` });
+      } catch {
+        // best effort, like the result line
+      }
+    });
+  }
   const finish = (end: RunEnd, exitCode: number | null) => {
     if (done) return;
     done = true;
@@ -237,8 +258,6 @@ export function execShell(command: string, folder: string, run: RunCommand, prod
   /** The shell has exited: stop what it left running, save its output and report its verdict. */
   const over = (code: number | null, sig: NodeJS.Signals | null) => {
     if (done) return;
-    // Whatever is left in the group was started in the background and outlived its shell: it ends with the check.
-    if (signal('SIGTERM')) setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS).unref();
     let unsaved: string | undefined;
     if (produces[0]) {
       try {
@@ -310,7 +329,13 @@ export function execManual(step: ManualStep, run: RunCommand, produces: string[]
       ...(help && { help }),
       options: [{ value: 'pass', label: 'Done' }, { value: 'fail', label: 'Not done' }],
     },
-    { id: 'note', kind: 'text', prompt: produces[0] ? `What you did, saved as ${produces[0]}` : 'Note for the next step (optional)', required: produces.length > 0 },
+    {
+      id: 'note',
+      kind: 'text',
+      // a done run saves the note to memory (`runNotes`) while the project's memory is on
+      prompt: (produces[0] ? `What you did, saved as ${produces[0]}` : 'Note for the next step (optional)') + (ctx.remembers?.() ? "; once the run is done, the project's memory keeps it for later runs" : ''),
+      required: produces.length > 0,
+    },
   ];
   const asking = new AbortController();
   let settle!: (end: RunEnd) => void;
@@ -382,7 +407,7 @@ function writtenSince(path: string, since: number): boolean {
  * `snapshot`: the git tree taken of the folder before this run, noted on its `start` line;
  * `capUsd`: the most this run may spend, what the flow's budget has left; the step's own `budget_usd` if lower.
  * A question left unanswered for `parkAfterMs` parks the run: the agent writes notes and ends its turn, and the run ends
- * `parked`; `onPark` is told when it starts saving its place. `resume`: this run picks a parked one up with its answers,
+ * `parked`, or at once while `parkNow()` holds (the flow is pausing); `onPark` is told when it starts saving its place. `resume`: this run picks a parked one up with its answers,
  * in a fork of its session where that survives and the provider can fork, else (`replay`, or no session) afresh with its notes.
  */
 export function execAi(
@@ -390,7 +415,7 @@ export function execAi(
   run: RunCommand,
   produces: string[],
   ctx: ExecContext,
-  opts: { verdict?: boolean; capUsd?: number; snapshot?: string; parkAfterMs?: number; parkGraceMs?: number; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
+  opts: { verdict?: boolean; capUsd?: number; snapshot?: string; parkAfterMs?: number; parkGraceMs?: number; parkNow?: () => boolean; onPark?: () => void; resume?: { parked: Parked; answers: Answers; replay: boolean } } = {},
 ): StepRun {
   const verdict = opts.verdict ?? true;
   let stopReason: string | undefined;
@@ -415,8 +440,10 @@ export function execAi(
     } catch {
       // the agent makes it, or says it could not write there
     }
-    parkedQs = broker.park({ status: 'no_answer_yet', instruction: `No answer yet. Write what you have done and what is left to ${notes}, then end your turn. You will be resumed with the answers.` });
-    if (!parkedQs) return false; // ponytail: unreachable while `open` is kept right; a batch arriving later still gets the reply
+    // `open` holds a batch exactly while the broker does: onQuestion adds it as the broker queues it and puts the first
+    // in line on screen, in the same tick, and every way out (answered, withdrawn, parked, failed) closes it before the
+    // next takes its turn. So with one open the broker has a batch on screen, and park() returns its questions.
+    parkedQs = broker.park({ status: 'no_answer_yet', instruction: `No answer yet. Write what you have done and what is left to ${notes}, then end your turn. You will be resumed with the answers.` })!;
     grace = setTimeout(() => {
       graceStopped = true;
       agent?.stop();
@@ -431,7 +458,8 @@ export function execAi(
   };
   /** Withdraws the owner's open approval questions once the run is stopped or over. */
   const approving = new AbortController();
-  const ended = (async (): Promise<RunEnd> => {
+  let late: Answers | undefined;
+  const ended = (async (): Promise<StepEnd> => {
     let logger: ReturnType<typeof runLog> | undefined;
     const log: Log = (kind, body) => logger?.log(kind, body);
     // The broker calls these from its own code, where a throw would go unhandled: they log best effort.
@@ -470,7 +498,8 @@ export function execAi(
           onQuestion: (questions, batch) => {
             quietly('question', { batch, questions });
             asked.set(batch, questions);
-            open.set(batch, setTimeout(park, opts.parkAfterMs ?? PARK_AFTER_MS));
+            // While the flow pauses no one waits on its runs: a question asked then parks at once (next tick, once the broker holds it).
+            open.set(batch, setTimeout(park, opts.parkNow?.() ? 0 : (opts.parkAfterMs ?? PARK_AFTER_MS)));
           },
           onAnswer: (answers, batch) => {
             const qs = asked.get(batch) ?? [];
@@ -483,9 +512,15 @@ export function execAi(
             quietly('withdrawn', { batch });
             ctx.show(shown ? WITHDRAWN : WITHDRAWN_QUEUED);
           },
-          onParked: (batch) => {
+          onParked: (batch, answers) => {
+            const qs = asked.get(batch);
             closed(batch);
             quietly('parked', { batch, notes });
+            // Answered as it parked: kept when that batch is all the run parked on, else asked again with the rest.
+            if (answers && qs?.length === parkedQs?.length) {
+              late = answers;
+              quietly('answer', { batch, answers });
+            }
           },
           onFailed: closed, // nothing waits on it any more: its park time must not run on
           onDone: () => {},
@@ -571,7 +606,8 @@ export function execAi(
       const firstError = result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
       const spentNothing = !result.usage.costUsd && !(result.usage.input + result.usage.output + result.usage.cacheRead + result.usage.cacheWrite);
       if (opts.resume && spec.resume?.fork && !sessionId && !stopReason && firstError && !isTransient(firstError) && spentNothing) {
-        ctx.show(`-- ${run.step}: its earlier session is gone; it starts over with your answers`);
+        // Gone, or never started (no CLI, a server that failed): the error says which, so the line names it instead of guessing.
+        ctx.show(`-- ${run.step}: it could not start on its earlier session (${firstError.split('\n')[0].slice(0, 200)}); it starts over with your answers`);
         log('replay', { error: firstError });
         const again: RunSpec = { ...spec, prompt: resumePrompt(fresh, opts.resume.parked, opts.resume.answers, false, run.note) };
         delete again.resume;
@@ -590,7 +626,7 @@ export function execAi(
       const costUsd = usage.costUsd ?? (tokens ? null : 0);
       // OpenCode reports 0 for a model it has no price for, so limits.budget_usd can never stop it. A local or :free model is really free; the free router is draft mode's, and the launch line says so.
       const model = config.spec.model;
-      // Behind a docker run's proxy (its routes) the proxy counts each call at the price saved when the model was approved, so a $0 from OpenCode no longer hides spend: nothing to warn of.
+      // Behind a docker run's proxy (its routes) the proxy counts each call at what OpenRouter says it billed, or else at the price saved when the model was approved, so a $0 from OpenCode no longer hides spend: nothing to warn of.
       const metered = !!spec.exec?.routes;
       if (config.adapter === 'opencode' && costUsd === 0 && tokens && model !== DRAFT_MODEL) {
         const line = isLocal(model) ? `-- ${run.step}: ${model} runs locally at $0, so only limits.max_turns or a timeout stops it`
@@ -601,7 +637,7 @@ export function execAi(
       }
       // Parked: no outcome and no missing outputs, since the attempt is not over. Only the grace's own stop is forgiven.
       if (parkedQs && !stopReason && (graceStopped || (!result.error && result.exitCode === 0))) {
-        return { costUsd, parked: { questions: parkedQs, notes, ...(sessionId && { sessionId }) } };
+        return { costUsd, parked: { questions: parkedQs, notes, ...(sessionId && { sessionId }) }, ...(late && { answers: late }) };
       }
       const error = stopReason ?? result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
       if (error) return { costUsd, error, ...(!stopReason && isTransient(error) && { transient: true as const }) };

@@ -8,15 +8,15 @@ import { queryOptions, useQuery } from '@tanstack/react-query';
 import { Activity, ArrowLeft, Blocks, BookOpen, Check, ChevronsUpDown, Coins, Database, FileText, FolderGit2, GitBranch, Inbox, Kanban, LayoutDashboard, LayoutGrid, Settings, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger } from '@/components/ui/sidebar';
-import { inProject, projectsQuery } from './projects/api.ts';
+import { projectsQuery } from './projects/api.ts';
 import { runsQuery } from './runs/api.ts';
 
-const LAST = 'lamproom.project'; // the project whose scope a workspace page belongs to (the last one opened)
+const LAST = 'lamproom.project'; // the project whose scope a workspace page with no ?folder= belongs to (the last one opened)
 const never = () => () => {};
 /* Own keys, not runsQuery's and projectsQuery's: a page's Suspense content hydrates after the rail, and if the rail
    had already filled the shared cache, that page would render data the server's HTML didn't have (a hydration error). */
@@ -29,7 +29,7 @@ const onStorage = (change: () => void) => {
 const enc = encodeURIComponent;
 const label = 'text-[10px] tracking-[0.12em] text-muted-foreground uppercase';
 
-/** `usePathname` suspends under `/p/[slug]`, so the rail renders once with nothing marked, then with the page marked. */
+/** `usePathname` suspends under `/p/[slug]` (and `useSearchParams` in a prerender), so the rail renders once with nothing marked, then with the page marked. */
 export function AppSidebar() {
   return (
     <Suspense fallback={<Rail path="" />}>
@@ -39,7 +39,7 @@ export function AppSidebar() {
 }
 
 function Marked() {
-  return <Rail path={usePathname()} />;
+  return <Rail path={usePathname()} folder={useSearchParams().get('folder')} />;
 }
 
 function Item({ href, icon: Icon, label, active, children }: { href: string; icon: LucideIcon; label: string; active: boolean; children?: ReactNode }) {
@@ -87,7 +87,8 @@ function Counts({ waiting, running }: { waiting: number; running: number }) {
   );
 }
 
-function Rail({ path }: { path: string }) {
+/** `folder`: the page's `?folder=`, which names a workspace page's project. */
+function Rail({ path, folder = null }: { path: string; folder?: string | null }) {
   // The rail hydrates twice (fallback, then marked); both passes must render what the server did: no data yet.
   const hydrated = useSyncExternalStore(never, () => true, () => false);
   const projects = useQuery(railProjects);
@@ -100,10 +101,11 @@ function Rail({ path }: { path: string }) {
   useEffect(() => {
     if (here) localStorage.setItem(LAST, here);
   }, [here]);
-  // ponytail: a workspace page belongs to the last project opened (it is reached from that project's rail); read its ?folder= if one opened from elsewhere lands in the wrong scope
-  const p = list.find((x) => x.slug === (here ?? (path.startsWith('/workspaces') ? stored : null)));
+  // A workspace page belongs to the project whose repo its ?folder= names, else to the last project opened.
+  const workspaces = path.startsWith('/workspaces');
+  const p = here !== null ? list.find((x) => x.slug === here) : workspaces ? (list.find((x) => x.repoPath === folder) ?? list.find((x) => x.slug === stored)) : undefined;
 
-  const scoped = p ? all.filter((r) => inProject(p.repoPath, r.folder)) : all;
+  const scoped = p ? all.filter((r) => r.project === p.id) : all;
   const waiting = scoped.filter((r) => r.status === 'waiting' || r.status === 'paused').length;
   const running = scoped.filter((r) => r.status === 'starting' || r.status === 'running' || r.status === 'queued').length;
   const inbox = all.reduce((n, r) => n + r.inbox, 0) + list.reduce((n, x) => n + x.notices.length, 0);

@@ -48,8 +48,8 @@ const fake = (code: string) => {
   const log = join(dir, 'out.log');
   writeFileSync(script, `import { spawn } from 'node:child_process';\nimport { renameSync, writeFileSync } from 'node:fs';\n${code}\nwriteFileSync('pid.tmp', String(process.pid));\nrenameSync('pid.tmp', 'pid');\n`);
   const pid = () => Number(readFileSync(join(dir, 'pid'), 'utf8'));
-  const start = async (quietMs: number) => {
-    const started = launch([], dir, undefined, log, /^-- run folder (.+)$/m, quietMs, true, script);
+  const start = async (quietMs: number, platform?: NodeJS.Platform) => {
+    const started = launch([], dir, undefined, log, /^-- run folder (.+)$/m, quietMs, true, script, undefined, platform);
     // A busy machine can take seconds to start a process (the whole suite at once does): until the fake is up, the
     // log is kept growing for it, so the quiet limit times the fake, not the machine.
     let settled = false;
@@ -105,6 +105,37 @@ test('a start that goes quiet is stopped, and what it waits on finishes', { time
   assert.ok(pid > 0, `the fake wrote no pid: ${pid}`);
   assert.ok(await until(() => !alive(pid)), `the fake (pid ${pid}) is still running`);
   assert.ok(await until(() => existsSync(join(f.dir, 'done'))), 'what the fake waited on was cut off');
+});
+
+test('on Windows a start that goes quiet is not stopped: it is asked to, and ends itself before its next setup step, so what it waits on is never cut off', { timeout: 30_000 }, async (t) => {
+  // As lr-run-flow between its setup steps: it ends itself once the page has made the start's file.
+  const f = fake(`const file = process.env.LAMPROOM_START_FILE;
+const tick = setInterval(async () => {
+  const { existsSync } = await import('node:fs');
+  if (!existsSync(file)) return;
+  clearInterval(tick);
+  writeFileSync('saw', file);
+  process.exitCode = 3;
+}, 50);`);
+  t.after(f.end);
+  const r = await f.start(300, 'win32');
+  assert.deepEqual(r, { said: `lr-run-flow named no run folder after 0.3 s with no new output, so it was asked to stop before its next setup step; its output is in ${f.log}`, code: null });
+  const pid = f.pid();
+  assert.ok(await until(() => existsSync(join(f.dir, 'saw'))), 'the fake never saw the start file');
+  assert.ok(await until(() => !alive(pid)), `the fake (pid ${pid}) is still running`);
+  assert.equal(readFileSync(join(f.dir, 'saw'), 'utf8'), `${f.log}.start`);
+});
+
+test('a start that took its file first is past giving up on: the page waits for its run folder instead of stopping it', { timeout: 30_000 }, async (t) => {
+  const f = fake(`writeFileSync(process.env.LAMPROOM_START_FILE, String(process.pid), { flag: 'wx' });
+setTimeout(() => console.log('-- run folder late'), 1000);`);
+  t.after(f.end);
+  for (const platform of ['win32', 'darwin'] as const) {
+    rmSync(`${f.log}.start`, { force: true });
+    rmSync(join(f.dir, 'pid'), { force: true });
+    const r = await f.start(300, platform);
+    assert.equal('ready' in r ? r.ready?.[1] : undefined, 'late', `${platform}: ${JSON.stringify(r)}`);
+  }
 });
 
 test('a start whose process cannot be spawned says why at once, without waiting out the quiet limit', { timeout: 30_000 }, async () => {
@@ -209,5 +240,36 @@ test("`from` is passed to lr-run-flow as --from: a new workspace starts at the o
 test('a refusal is shown as the first line that says why, past lr-run-flow\'s own progress lines', () => {
   assert.equal(refusalLine("-- checking Docker\nCLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. more\nsecond"), "CLAUDE_CODE_OAUTH_TOKEN is not set: a container cannot use this machine's login. more");
   assert.equal(refusalLine('the folder has uncommitted changes'), 'the folder has uncommitted changes');
-  assert.equal(refusalLine('-- checking Docker\n-- run folder x'), '-- checking Docker');
+  assert.equal(refusalLine('the folder has uncommitted changes\r\nsecond\r\n'), 'the folder has uncommitted changes');
+  // only progress lines: the reason is the last line, which lr-run-flow writes as it refuses, even one that starts with `-- `
+  assert.equal(refusalLine('-- checking Docker\n-- the reason\n'), '-- the reason');
+  assert.equal(refusalLine(''), 'lr-run-flow gave no reason');
+  assert.equal(refusalLine(' \r\n\n'), 'lr-run-flow gave no reason');
+});
+
+test("a spawn that throws closes the start's log", { skip: !existsSync('/dev/fd') && 'needs /dev/fd' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-start-'));
+  const open = () => readdirSync('/dev/fd').length;
+  const before = open();
+  // a NUL in an argument makes spawn() throw instead of emitting 'error'
+  await assert.rejects(launch(['bad\0arg'], dir, undefined, join(dir, 'x.log'), /never/, 1000));
+  assert.equal(open(), before);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a start passes the runs folder it is given as LAMPROOM_RUNS_DIR, over the server’s own; without one the server’s goes through', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-start-runs-'));
+  const script = join(dir, 'fake.mjs');
+  writeFileSync(script, 'console.log(`-- run folder ${process.env.LAMPROOM_RUNS_DIR ?? "none"}`);\n');
+  const was = process.env.LAMPROOM_RUNS_DIR;
+  process.env.LAMPROOM_RUNS_DIR = '/from/the/server';
+  try {
+    const given = await launch([], dir, undefined, join(dir, 'a.log'), /^-- run folder (.+)$/m, 20_000, true, script, '/given/by/the/page');
+    assert.equal('ready' in given && given.ready?.[1], '/given/by/the/page');
+    const inherited = await launch([], dir, undefined, join(dir, 'b.log'), /^-- run folder (.+)$/m, 20_000, true, script);
+    assert.equal('ready' in inherited && inherited.ready?.[1], '/from/the/server');
+  } finally {
+    if (was === undefined) delete process.env.LAMPROOM_RUNS_DIR;
+    else process.env.LAMPROOM_RUNS_DIR = was;
+  }
 });

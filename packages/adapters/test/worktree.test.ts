@@ -36,6 +36,17 @@ test('create cuts a worktree on lr/task-<id> from HEAD and keeps the repo clean;
   assert.equal((readFileSync(join(r, '.git', 'info', 'exclude'), 'utf8').match(/^\.lamproom\/$/gm) ?? []).length, 1);
 });
 
+test('a worktree git still makes, or one locked with git worktree lock, is refused until it is unlocked', async () => {
+  const r = repo();
+  const ws = worktreeWorkspace(r);
+  const h = await ws.create({ id: 't1' });
+  // git worktree add writes <gitdir>/locked until its checkout is done; `git worktree lock` writes the same file
+  git(r, 'worktree', 'lock', '--reason', 'anything, in any language', h.path);
+  await assert.rejects(ws.create({ id: 't1' }), /is locked: .*git worktree lock.*git worktree unlock/);
+  git(r, 'worktree', 'unlock', h.path);
+  assert.deepEqual(await ws.create({ id: 't1' }), { ...h, reused: true });
+});
+
 test('destroy refuses uncommitted work without force, and removes the folder and a merged branch', async () => {
   const r = repo();
   const ws = worktreeWorkspace(r);
@@ -199,6 +210,29 @@ test('a branch another create made after this one looked is not this one to dele
   assert.equal(git(r, 'rev-parse', 'lr/task-b'), git(a.path, 'rev-parse', 'HEAD'), "the other create's branch is still there");
   assert.equal(existsSync(join(r, '.lamproom', 'worktrees', 'task-b')), false);
   rmSync(r, { recursive: true, force: true });
+});
+
+test("a start whose add fails after another start took up its new branch deletes nothing: git refuses, and the other start's worktree stays", { skip: process.platform === 'win32' }, async (t) => {
+  const r = repo();
+  // A git first on PATH that, at this start's `worktree add`, first runs the same add as the other start, which looked
+  // once this one had cut the branch (so it picked the branch up). This start's add then finds the folder taken.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const bin = realpathSync(mkdtempSync(join(tmpdir(), 'lr-ws-git-')));
+  const mark = join(bin, 'raced');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"worktree add"*) [ -e '${mark}' ] || { : > '${mark}'; '${real}' "$@"; } ;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(r, { recursive: true, force: true });
+  });
+  await assert.rejects(worktreeWorkspace(r).create({ id: 'x' }), /git worktree add: /);
+  process.env.PATH = path;
+  assert.ok(existsSync(mark), 'the other start ran');
+  const wt = join(r, '.lamproom', 'worktrees', 'task-x');
+  assert.equal(git(wt, 'rev-parse', '--abbrev-ref', 'HEAD'), 'lr/task-x', "the other start's worktree is whole, on the branch the failed start did not delete");
+  assert.deepEqual(await worktreeWorkspace(r).create({ id: 'x' }), { path: wt, branch: 'lr/task-x', reused: true });
 });
 
 test('an upstream git cannot record takes back the branch it was for, so the retry tracks the other task', async () => {

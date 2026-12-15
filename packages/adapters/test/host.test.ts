@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { absolutePath, hostCommand, hostExecHost, posixShell } from '../src/exec/host.ts';
@@ -107,15 +107,23 @@ describe('hostCommand', () => {
   test('a relative PATH entry (the cwd\'s) is never searched', () => {
     // `.` joins to a bare `nope.cmd`: a file a worktree could plant, which only the filter keeps out.
     const planted = (p: string) => p === 'nope.cmd';
-    assert.deepEqual(hostCommand('nope', [], 'win32', { ...env, Path: `.;${env.Path}` }, planted), { command: 'nope', args: [] });
+    assert.throws(() => hostCommand('nope', [], 'win32', { ...env, Path: `.;${env.Path}` }, planted), /nope is not installed/);
+  });
+
+  test("git resolves to its path in PATH's absolute entries, never a git.exe planted in the cwd (a worktree)", () => {
+    const GIT = 'C:\\Program Files\\Git\\cmd';
+    const planted = (p: string) => p === 'git.exe' || p === `${GIT}\\git.exe`;
+    assert.deepEqual(hostCommand('git', ['status'], 'win32', { ...env, Path: `.;${GIT}` }, planted), { command: `${GIT}\\git.exe`, args: ['status'] });
   });
 
   test('an .exe on PATH comes back as its path', () => {
     assert.deepEqual(hostCommand('opencode', ['serve'], 'win32', env, isFile), { command: `${OPENCODE}\\opencode.exe`, args: ['serve'] });
   });
 
-  test('a command not on PATH comes back unchanged, so ENOENT stays ENOENT', () => {
-    assert.deepEqual(hostCommand('nope', ['a'], 'win32', env, isFile), { command: 'nope', args: ['a'] });
+  test('on Windows a bare name not on PATH is refused, as ENOENT, with a message that names it: spawned bare, it would be looked up in the cwd first', () => {
+    assert.throws(() => hostCommand('nope', ['a'], 'win32', env, isFile), (e: NodeJS.ErrnoException) => e.code === 'ENOENT' && /^nope is not installed, or not on PATH: install it/.test(e.message));
+    // a path is no bare name: unchanged, so ENOENT stays ENOENT
+    assert.deepEqual(hostCommand('C:\\x\\nope.exe', ['a'], 'win32', env, isFile), { command: 'C:\\x\\nope.exe', args: ['a'] });
   });
 
   test("off Windows a bare name comes back as its path in PATH's first absolute entry that holds it; a relative entry (the cwd's) is never searched", () => {
@@ -129,11 +137,23 @@ describe('hostCommand', () => {
   });
 
   test("absolutePath keeps PATH's absolute entries only; with none left there is no PATH, never an empty one (the cwd); Windows is unchanged", () => {
-    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin::/usr/bin:bin:/bin', HOME: '/h' }, 'darwin'), { PATH: '/usr/bin:/bin', HOME: '/h' });
-    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin', HOME: '/h' }, 'linux'), { HOME: '/h' });
-    assert.deepEqual(absolutePath({ HOME: '/h' }, 'linux'), { HOME: '/h' });
+    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin::/usr/bin:bin:/bin', HOME: '/h' }, [], 'darwin'), { PATH: '/usr/bin:/bin', HOME: '/h' });
+    assert.deepEqual(absolutePath({ PATH: '.:node_modules/.bin', HOME: '/h' }, [], 'linux'), { HOME: '/h' });
+    assert.deepEqual(absolutePath({ HOME: '/h' }, [], 'linux'), { HOME: '/h' });
     const win = { Path: '.;C:\\Windows' };
-    assert.equal(absolutePath(win, 'win32'), win);
+    assert.equal(absolutePath(win, ['C:\\repo'], 'win32'), win);
+  });
+
+  test('absolutePath also drops the absolute entries under a root it is given (direnv\'s PATH_add node_modules/.bin), through a link too', (t) => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'lr-abspath-')));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const repo = join(base, 'repo');
+    mkdirSync(join(repo, 'bin'), { recursive: true });
+    symlinkSync(repo, join(base, 'link'));
+    const PATH = [join(repo, 'node_modules/.bin'), '/usr/bin', join(base, 'link', 'bin'), join(base, 'repo-other'), repo, '/bin'].join(':');
+    assert.deepEqual(absolutePath({ PATH }, [repo], 'darwin'), { PATH: ['/usr/bin', join(base, 'repo-other'), '/bin'].join(':') });
+    // the root reached through the link, and the entry by its real path
+    assert.deepEqual(absolutePath({ PATH: `${join(repo, 'bin')}:/bin` }, [join(base, 'link')], 'linux'), { PATH: '/bin' });
   });
 
   test('a line break in an argument is refused, since cmd would cut the line there', () => {

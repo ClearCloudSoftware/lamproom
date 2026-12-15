@@ -14,7 +14,7 @@ import { CREDENTIALS, DOCKER_HOST_NAME, dockerArgs, hostExecHost, ReplayProvider
 import type { Box, BoxProxy, ProxyEvent, RunProxy, RunProxyOptions } from '@lamproom/adapters';
 import { askBroker } from '@lamproom/ask-user';
 import { LAMPROOM_CODE, processStart } from '../src/flow-exec.ts';
-import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, stopLeftovers } from '../src/flow-run.ts';
+import { DISCARD_COMMANDS, pushable, runFlow, sandboxFor, SNAPSHOT_HINT, stopLeftovers } from '../src/flow-run.ts';
 import { loadFlow } from '../src/flow-config.ts';
 import { versionOf } from '../src/flow-files.ts';
 import { listVersions, recordVersion } from '../src/flow-versions.ts';
@@ -23,7 +23,7 @@ import { CLAUDE_PRICES } from '../src/live-cost.ts';
 import { writePin } from '../src/pin.ts';
 import { openRunQueue } from '../src/run-queue.ts';
 import { KNOWLEDGE_TASK, knowledgeFlowText } from '../src/knowledge-run.ts';
-import { addMemories, forgetAll, readMemories, RECALL_HEAD } from '../src/memory.ts';
+import { addMemories, forgetAll, readMemories, RECALL_HEAD, RUN_MAX } from '../src/memory.ts';
 import { renderPrompt } from '@lamproom/core';
 import { OWN_RUNS } from '../src/run.ts';
 import type { RunDeps } from '../src/run.ts';
@@ -37,7 +37,7 @@ const USAGE = [
   '       pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--page] [--over-project-budget]',
 ];
 
-type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
+type Play = 'pass' | 'fail' | 'none' | 'no-output' | 'error' | 'hang' | 'ask' | 'slow' | 'long' | 'approve' | 'write-own' | 'busy' | 'park' | 'park-slow' | 'park-hang' | 'gone' | 'gone-spent' | 'unspawned' | 'unstarted-busy' | 'unstarted-hang' | 'park-late' | 'choose' | 'choose-slow' | 'park-choose' | 'dear';
 const COLOUR: Question = { id: 'colour', prompt: 'Colour?', kind: 'text' };
 const DATABASE: Question = { id: 'db', prompt: 'Which database?', kind: 'single_select', options: [{ value: 'pg', label: 'Postgres' }] };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -88,8 +88,8 @@ function scripted(plays: Record<string, Play[]>) {
       const stopped = new Promise<void>((r) => (stop = r)).then(() => (halted = true));
       const result = (async (): Promise<RunResult> => {
         const usage = { ...ZERO_USAGE, costUsd: play === 'dear' ? 0.3 : 0.1 };
-        await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : 20); // long enough for parallel runs to overlap
-        if (play === 'hang') await stopped;
+        await delay(play === 'long' ? 1500 : play === 'slow' ? 300 : play === 'park-late' ? 1000 : 20); // long enough for parallel runs to overlap
+        if (play === 'hang' || play === 'unstarted-hang') await stopped;
         if (play === 'ask' && !halted) await askColour(env);
         if (play.startsWith('choose') && !halted) await askColour(env, DATABASE);
         if (play === 'choose-slow') await delay(700); // answered, and still going when a Pause is looked for (every 400 ms)
@@ -104,8 +104,12 @@ function scripted(plays: Record<string, Play[]>) {
         if (play === 'write-own' && !halted) approvals.push(await spec.approve!({ kind: 'edit', tool: 'Write', path: spec.prompt.outputs[0].path }).catch(() => false));
         timeline.push(`end:${step}`);
         live -= 1;
+        // before any session or spend: an overload, and a stop by the host
+        if (play === 'unstarted-busy') return { usage: ZERO_USAGE, exitCode: 1, error: 'API Error: 529 Overloaded' };
+        if (play === 'unstarted-hang') return { usage: ZERO_USAGE, exitCode: 1, error: 'stopped' };
         if (halted) return { usage: { ...ZERO_USAGE, input: 1000 }, exitCode: 1, error: 'stopped' };
         if (play === 'gone') return { usage: ZERO_USAGE, exitCode: 1, error: 'No conversation found with session ID: s-1' };
+        if (play === 'unspawned') return { usage: ZERO_USAGE, exitCode: 1, error: 'spawn claude ENOENT' }; // the CLI never started
         if (play === 'gone-spent') return { usage: { ...ZERO_USAGE, input: 10 }, exitCode: 1, error: 'No conversation found with session ID: s-1' }; // the same error, after spending
         if (play === 'error') return { usage, exitCode: 1, error: 'boom' };
         if (play === 'busy') return { usage, exitCode: 1, error: 'API Error: 529 Overloaded' };
@@ -117,7 +121,7 @@ function scripted(plays: Record<string, Play[]>) {
       async function* events(): AsyncGenerator<NormalizedEvent> {
         await result;
       }
-      return { sessionId: play.startsWith('gone') ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
+      return { sessionId: play.startsWith('gone') || play === 'unspawned' || play.startsWith('unstarted') ? Promise.reject(new Error('no session')) : Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result, stop: () => stop() };
     },
   };
   return {
@@ -614,7 +618,7 @@ test('every agent step in a git repo gets a snapshot: logged, in the launch line
   assert.ok(out.includes('-- check attempt 1 (shell)'), out.join('\n')); // a shell step gets none
   assert.equal(readFileSync(join(runDir, '003-check.jsonl'), 'utf8').includes('snapshot'), false);
   const hint = out.filter((l) => l.startsWith('-- snapshots: '));
-  assert.deepEqual(hint, ["-- snapshots: git restore --source=<snapshot> -- <file> brings a file back as it was before that step; each agent step's line ends with its snapshot"]);
+  assert.deepEqual(hint, [SNAPSHOT_HINT]);
   assert.equal(existsSync(join(runDir, 'snapshot.index')), false);
   assert.equal(execFileSync('git', ['stash', 'list'], { cwd: proj, encoding: 'utf8' }), '');
   assert.equal(out.some((l) => l.includes('no snapshot')), false);
@@ -707,6 +711,43 @@ test('--workspace runs each task in its own worktree, so two tasks run at once i
   assert.equal(out.filter((l) => l.startsWith('-- making the workspace ')).length, 2); // a worktree picked up as it is is not made again
 });
 
+test('a start the runs page gave up on ends between its setup steps: after the catalogue, else before the run folder, and makes neither', async (t) => {
+  const { base, out, err, deps } = setup(SHELL_ONLY);
+  const proj = gitProj(base);
+  const file = join(base, 'start');
+  // runFlow takes the variable out of the environment as it reads it: each start gets it again, as from the page.
+  const start = () => ((process.env.LAMPROOM_START_FILE = file), runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps));
+  t.after(() => delete process.env.LAMPROOM_START_FILE);
+  writeFileSync(file, 'the page');
+  assert.equal(await start(), 2);
+  assert.match(err.join('\n'), /the runs page gave up on this start; stopped before checking the project's isolation/);
+  assert.equal(existsSync(join(proj, '.lamproom', 'worktrees', 'task-t1')), false);
+  // Given up on after the workspace was made: lr-run-flow loses the race for the file, so it names no run folder.
+  err.length = 0;
+  rmSync(file);
+  deps.print = (l) => (out.push(l), l.startsWith('-- workspace ') && writeFileSync(file, 'the page'));
+  assert.equal(await start(), 2);
+  assert.match(err.join('\n'), /the runs page gave up on this start; stopped before making the run folder/);
+  assert.deepEqual(existsSync(join(base, 'runs')) ? readdirSync(join(base, 'runs')) : [], []);
+  assert.equal(existsSync(join(proj, '.lamproom', 'worktrees', 'task-t1', '.lamproom', 'lock')), false, 'the lock is let go');
+  // Not given up on: lr-run-flow makes the file first, so a later give-up finds it taken.
+  rmSync(file);
+  deps.print = (l) => out.push(l);
+  assert.equal(await start(), 0, err.join('\n'));
+  assert.equal(readFileSync(file, 'utf8'), String(process.pid));
+});
+
+test("a page-started run's start file never reaches its steps, so an lr-run-flow a step starts is not refused as given up", async (t) => {
+  const { base, out, err, deps } = setup(SHELL_ONLY.replace("shell: 'exit 0'", 'shell: \'echo "[$LAMPROOM_START_FILE]" > env.txt\''));
+  const proj = gitProj(base);
+  process.env.LAMPROOM_START_FILE = join(base, 'start');
+  t.after(() => delete process.env.LAMPROOM_START_FILE);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, [...out, ...err].join('\n'));
+  assert.equal(readFileSync(join(proj, 'env.txt'), 'utf8'), '[]\n');
+  assert.equal(process.env.LAMPROOM_START_FILE, undefined);
+  assert.equal(readFileSync(join(base, 'start'), 'utf8'), String(process.pid), 'the run still claimed its own start');
+});
+
 /** Commits in `proj` work whatever the machine's git config says: a name, and no signing. */
 const committer = (proj: string) => {
   git(proj, 'config', 'user.name', 't');
@@ -763,6 +804,48 @@ test("a Normal project's --workspace run is committed on the host, though its bo
   writingInFolder(s.deps);
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.deepEqual(log(wsPath(proj, 't1'), 'lr/task-t1').slice(0, -1), [`build: Build it.\n\nLamproom-Run: ${STAMPED}`]);
+});
+
+test("a --workspace run takes .lamproom.yaml's check and limits from the base branch, not from what the task's agents committed", async (t) => {
+  const s = normalSetup(t, `${HEAD}steps:\n  check: { shell: null }\n`);
+  const proj = gitProj(s.base);
+  committer(proj);
+  writeFileSync(join(proj, '.lamproom.yaml'), 'check_command: echo base\nsandbox: { memory_mb: 512 }\n');
+  git(proj, 'add', '.lamproom.yaml');
+  git(proj, 'commit', '-qm', 'settings');
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  // an agent of the task edits the file and commits it on the task's branch
+  const ws = wsPath(proj, 't1');
+  writeFileSync(join(ws, '.lamproom.yaml'), 'check_command: echo agent\nsandbox: { memory_mb: 99999 }\n');
+  git(ws, 'commit', '-qam', 'mine now');
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  const runs = readdirSync(join(s.base, 'runs')).sort();
+  const pinned = JSON.parse(readFileSync(join(s.base, 'runs', runs.at(-1)!, 'flow.json'), 'utf8')).config;
+  assert.deepEqual([pinned.steps.check.command, pinned.sandbox.limits], ['echo base', { memoryMb: 512 }]);
+});
+
+test("after a run with Docker boxes, a .git a box planted in the folder is warned about; one git made (a submodule's) is not", async (t) => {
+  const s = normalSetup(t, ONE_BUILD);
+  const proj = gitProj(s.base);
+  mkdirSync(join(proj, '.git', 'modules', 'lib'), { recursive: true }); // as `git submodule update` makes it
+  mkdirSync(join(proj, 'lib'));
+  writeFileSync(join(proj, 'lib', '.git'), 'gitdir: ../.git/modules/lib\n');
+  const make = s.deps.makeProvider!;
+  s.deps.makeProvider = (id) => {
+    const p = make(id);
+    return {
+      ...p,
+      launch: (spec) => {
+        mkdirSync(join(spec.cwd, 'deep', 'er'), { recursive: true });
+        writeFileSync(join(spec.cwd, 'deep', 'er', '.git'), 'gitdir: /tmp/elsewhere\n');
+        mkdirSync(join(spec.cwd, 'node_modules', 'x', '.git'), { recursive: true }); // not looked into
+        return p.launch(spec);
+      },
+    };
+  };
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  const warned = s.out.filter((l) => l.includes('.git'));
+  assert.deepEqual(warned, [`-- warning: ${join(proj, 'deep', 'er', '.git')} was not made by git for ${proj}: a sandboxed step may have written it, or it is a repo of its own; check it before you trust the repo, as git run there uses its config`]);
 });
 
 test("a stopped step's work is left in the worktree, for its rerun to commit", { timeout: 10_000 }, async () => {
@@ -1128,16 +1211,18 @@ test('a page Pause lets the run going finish, starts nothing new, and exits paus
   assert.equal(await runFlow(['--resume', runDir], deps), 0);
 });
 
-test('a pause file a crashed host left behind does not pause the run that resumes', async () => {
+test('a pause, stop or stops file a crashed host left behind does not reach the run that resumes', async () => {
   const { out, deps, runDir, state } = setup(LINEAR, { plan: ['long'] });
   when(() => existsSync(join(runDir, 'host.json')), () => writeFileSync(join(runDir, 'pause'), ''));
   assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
   writeFileSync(join(runDir, 'pause'), ''); // as left by a host that died before it looked
+  writeFileSync(join(runDir, 'stop'), '');
   mkdirSync(join(runDir, 'stops'));
   writeFileSync(join(runDir, 'stops', '1'), '');
   assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
   assert.equal(state().status, 'done');
   assert.equal(existsSync(join(runDir, 'pause')), false);
+  assert.equal(existsSync(join(runDir, 'stop')), false);
 });
 
 test("an agent's question unanswered past the park time parks the run; the answer resumes its session", async () => {
@@ -1152,6 +1237,18 @@ test("an agent's question unanswered past the park time parks the run; the answe
   assert.deepEqual(script.specs[1].resume, { sessionId: 's-1', fork: true });
   assert.ok(script.specs[1].prompt.preamble.startsWith('Your questions have been answered:\n- Colour?: red'));
   assert.deepEqual(state().runs.map((r) => [r.attempt, r.wasted, !!r.parked, r.resumes]), [[1, false, true, undefined], [1, false, false, 1]]);
+});
+
+test('an answer the page wrote as the run parked is not dropped: the run resumes with it once parked, and asks nothing again', { timeout: 10_000 }, async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'pass'] });
+  deps.parkAfterMs = 150; // the park time runs out before the page's next look (every 400 ms) reads the answer
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  let answered = 0;
+  when(() => open().length > 0, () => (answered++, writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ colour: 'red' }))));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(answered, 1, 'answered once');
+  assert.ok(script.specs[1].prompt.preamble.startsWith('Your questions have been answered:\n- Colour?: red'), script.specs[1].prompt.preamble);
+  assert.deepEqual(state().runs.map((r) => [!!r.parked, r.answers, r.resumes]), [[true, { colour: 'red' }, undefined], [false, undefined, 1]]);
 });
 
 /** Parks the run on its question, answers it when asked again, and takes Retry at the gate that follows. */
@@ -1203,11 +1300,11 @@ test("a transient retry of a parked run's first pick-up forks again; a later pic
 });
 
 test('a resumed run whose session is gone starts over with the answers, in the same run and without a gate', async () => {
-  const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'gone', 'pass'] });
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'gone', 'pass'] });
   deps.parkAfterMs = 50;
   deps.answer = parkThenRetry();
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
-  assert.ok(out.includes('-- build: its earlier session is gone; it starts over with your answers'), out.join('\n'));
+  assert.ok(out.includes('-- build: it could not start on its earlier session (No conversation found with session ID: s-1); it starts over with your answers'), out.join('\n'));
   assert.equal(script.specs.length, 3);
   assert.deepEqual(script.specs[1].resume, { sessionId: 's-1', fork: true }, 'the first spec is not changed in place');
   assert.equal(script.specs[2].resume, undefined);
@@ -1216,6 +1313,43 @@ test('a resumed run whose session is gone starts over with the answers, in the s
   assert.equal(state().status, 'done');
   assert.equal(state().runs.length, 2, 'no new run, no gate');
   assert.equal(state().runs[1].costUsd, 0.1, "the cost is the relaunch's");
+  // the run's log says so between the two launches
+  const kinds = readFileSync(join(runDir, '002-build.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(kinds.find((l) => l.kind === 'replay')?.error, 'No conversation found with session ID: s-1');
+  assert.deepEqual(kinds.map((l) => l.kind).filter((k) => k === 'start' || k === 'replay' || k === 'result'), ['start', 'replay', 'result']);
+});
+
+test('a resumed run that fails before its agent starts on an overload is retried as a fork, not started over', async () => {
+  const { out, deps, state, script } = setup(ONE_BUILD, { build: ['park', 'unstarted-busy', 'pass'] });
+  deps.parkAfterMs = 50;
+  deps.infraBackoffMs = [10, 10, 10];
+  deps.answer = parkThenRetry();
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(!out.some((l) => l.includes('it starts over with your answers')), out.join('\n'));
+  assert.equal(script.specs.length, 3);
+  for (const n of [1, 2]) assert.deepEqual(script.specs[n].resume, { sessionId: 's-1', fork: true }, `run ${n + 1}`);
+  assert.deepEqual(state().runs.map((r) => [r.resumes, r.retry]), [[undefined, undefined], [1, undefined], [1, 1]]);
+});
+
+test('a resumed run the host stops before its agent starts is not started over', { timeout: 20_000 }, async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park', 'unstarted-hang'] });
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => existsSync(join(runDir, 'state.json')) && !!state().runs[0]?.parked && open().length > 0, () => writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ colour: 'red' })));
+  deps.parkAfterMs = 50;
+  when(() => script.specs.length >= 2, () => writeFileSync(join(runDir, 'stop'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 130, out.join('\n'));
+  assert.ok(!out.some((l) => l.includes('it starts over with your answers')), out.join('\n'));
+  assert.equal(script.specs.length, 2);
+});
+
+test("a resumed run whose CLI can't start is not said to have lost its session: the line names what went wrong", async () => {
+  const { out, deps, state } = setup(ONE_BUILD, { build: ['park', 'unspawned', 'pass'] });
+  deps.parkAfterMs = 50;
+  deps.answer = parkThenRetry();
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes('-- build: it could not start on its earlier session (spawn claude ENOENT); it starts over with your answers'), out.join('\n'));
+  assert.ok(!out.some((l) => l.includes('session is gone')), out.join('\n'));
+  assert.equal(state().status, 'done');
 });
 
 test('a resumed run whose session is gone is not started over once it has spent something: it fails, and Retry is a new run', async () => {
@@ -1223,11 +1357,26 @@ test('a resumed run whose session is gone is not started over once it has spent 
   deps.parkAfterMs = 50;
   deps.answer = parkThenRetry();
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
-  assert.ok(!out.includes('-- build: its earlier session is gone; it starts over with your answers'), out.join('\n'));
+  assert.ok(!out.some((l) => l.includes('it starts over with your answers')), out.join('\n'));
   assert.ok(out.some((l) => l.startsWith('-- build attempt 1: failed: No conversation found with session ID: s-1')), out.join('\n'));
   assert.equal(script.specs.length, 3);
   assert.equal(state().runs.length, 3, 'the failed run, then a new one at Retry');
   assert.equal(state().status, 'done');
+});
+
+test("in a flow with two agent steps, each step's parked run is picked up by a fork of its own session, with its own answers", async () => {
+  const { out, deps, state, script } = setup(LINEAR, { plan: ['park', 'pass'], build: ['park', 'pass'] });
+  deps.parkAfterMs = 50;
+  let asked = 0;
+  // each step's first ask waits until it parks; the ask after the park gets that step's answer
+  deps.answer = (qs: Question[], signal: AbortSignal) =>
+    asked++ % 2 === 0 ? new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))) : Promise.resolve({ [qs[0].id]: asked === 2 ? 'red' : 'blue' });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  const ai = state().runs.filter((r) => r.step !== 'check');
+  assert.deepEqual(ai.map((r) => [r.step, !!r.parked, r.resumes]), [['plan', true, undefined], ['plan', false, ai[0].id], ['build', true, undefined], ['build', false, ai[2].id]]);
+  assert.deepEqual([script.specs[1].resume, script.specs[3].resume], [{ sessionId: 's-1', fork: true }, { sessionId: 's-1', fork: true }], 'the first pick-up of each step forks');
+  assert.ok(script.specs[1].prompt.preamble.includes('Colour?: red'), script.specs[1].prompt.preamble);
+  assert.ok(script.specs[3].prompt.preamble.includes('Colour?: blue'), script.specs[3].prompt.preamble);
 });
 
 test('Stop while an agent waits on its question parks it; --resume asks again and resumes the session', { timeout: 20_000 }, async () => {
@@ -1288,6 +1437,15 @@ test('a Pause parks an agent waiting on its question, and the paused end says wh
   assert.ok(out.includes('-- waiting for an answer: build'), out.join('\n'));
 });
 
+test('a question an agent asks once a Pause is under way parks at once, not after the park time', { timeout: 10_000 }, async () => {
+  const { out, deps, runDir, state, script } = setup(ONE_BUILD, { build: ['park-late'] });
+  deps.parkAfterMs = 60_000; // longer than the test may take
+  when(() => script.timeline.includes('start:build'), () => writeFileSync(join(runDir, 'pause'), ''));
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
+  assert.ok(state().runs[0].parked, 'parked');
+  assert.ok(out.includes('-- waiting for an answer: build'), out.join('\n'));
+});
+
 test('a Pause while a manual step waits ends paused, and --resume asks it again', { timeout: 20_000 }, async () => {
   const { out, deps, runDir, state } = setup(MANUAL, { build: ['pass'] });
   const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
@@ -1301,6 +1459,22 @@ test('a Pause while a manual step waits ends paused, and --resume asks it again'
   when(() => open().length > 0, () => writeFileSync(join(runDir, 'answers', open()[0]), JSON.stringify({ done: 'pass', note: 'signed' })));
   assert.equal(await runFlow(['--resume', runDir, '--page'], deps), 0, out.join('\n'));
   assert.equal(state().status, 'done');
+});
+
+test('a Stop of a manual step and a Pause in the same poll: the step stays stopped by you, and --resume opens its gate', { timeout: 20_000 }, async () => {
+  const { out, deps, runDir, state } = setup(MANUAL, { build: ['pass'] });
+  const open = () => (existsSync(join(runDir, 'asks')) ? readdirSync(join(runDir, 'asks')) : []);
+  when(() => open().length > 0, () => {
+    mkdirSync(join(runDir, 'stops'), { recursive: true });
+    writeFileSync(join(runDir, 'stops', String(state().runs.find((r) => r.step === 'sign-off')!.id)), '');
+    writeFileSync(join(runDir, 'pause'), '');
+  });
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], deps), 3, out.join('\n'));
+  assert.equal(state().runs.find((r) => r.step === 'sign-off')!.error, 'stopped by you', 'stopped, not interrupted by the Pause');
+  const d = deciding('fail');
+  deps.answer = d.answer;
+  assert.equal(await runFlow(['--resume', runDir], deps), 1, out.join('\n'));
+  assert.equal(d.gate()?.prompt, 'sign-off: stopped by you', 'the gate, not the step asked again');
 });
 
 test('a rate-limited agent run is retried after the backoff, as the same attempt', async () => {
@@ -1810,6 +1984,21 @@ test('an opensandbox flow opens one box, syncs artifacts around each step and en
   assert.ok(s.out.includes(`-- changes: ${join('runs', STAMPED, 'changes.patch')} (1 file); review it, then: git -C ${join(s.base, 'proj')} apply ${join(s.runDir, 'changes.patch')}`), s.out.join('\n'));
 });
 
+test('a docker agent step gets a snapshot; an opensandbox one gets none, as its box works on its own copy', async (t) => {
+  const docker = normalSetup(t, ONE_BUILD);
+  const proj = gitProj(docker.base);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], docker.deps), 0, docker.out.join('\n'));
+  const { tree } = snapshotOf(docker.runDir, '001-build.jsonl', proj);
+  assert.match(tree ?? '', /^[0-9a-f]{40}$/);
+  assert.ok(docker.out.includes(SNAPSHOT_HINT), docker.out.join('\n'));
+
+  const boxed = setup(BOXED(ONE_BUILD));
+  gitProj(boxed.base);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], { ...boxed.deps, ...fakeBox().deps }), 0, boxed.out.join('\n'));
+  assert.equal(snapshotOf(boxed.runDir, '001-build.jsonl', proj).tree, undefined);
+  assert.equal(boxed.out.some((l) => l.includes('snapshot')), false, boxed.out.join('\n'));
+});
+
 test('a paused opensandbox flow keeps its box and --resume reconnects to it', async () => {
   const s = setup(BOXED(GATE), { review: ['none'] });
   const fb = fakeBox();
@@ -1941,12 +2130,38 @@ test("a docker step that reports $0.10 with $0.30 metered records $0.30; one tha
   assert.equal(await runFlow([...RUN, 'flow.yaml'], low.deps), 0, low.out.join('\n'));
   assert.ok(Math.abs(low.state().runs[0].costUsd! - 0.3) < 1e-9, JSON.stringify(low.state().runs));
   assert.ok(low.out.includes('-- build attempt 1: no outcome, $0.30'), low.out.join('\n'));
-  const high = normalSetup(t, ONE_BUILD, { build: ['dear'] });
-  meterWhenStarted(high, 'build', spendOf(1, 0.1));
+  // The line is in before the step starts, so it is metered, not late, however fast the step ends.
+  const high = normalSetup(t, ONE_BUILD, { build: ['dear'] }, fakeProxy({ events: [spendOf(1, 0.1)] }));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], high.deps), 0, high.out.join('\n'));
   assert.ok(Math.abs(high.state().runs[0].costUsd! - 0.3) < 1e-9, JSON.stringify(high.state().runs));
   assert.ok(high.out.includes('-- build attempt 1: no outcome, $0.30'), high.out.join('\n'));
   assert.equal(high.out.at(-1), '-- flow done: 1 run, $0.30 spent, $0.00 wasted');
+});
+
+test("a spend line that comes after a step's cost was folded is added to that run's recorded cost, as far as it takes the metered total past the CLI's report", async (t) => {
+  const s = normalSetup(t, `${HEAD}steps:\n  plan: { prompt: prompts/plan.md }\n  build: { prompt: prompts/build.md }\nedges:\n  - { from: plan, to: build }\n`, { build: ['slow'] });
+  // plan reported $0.10 and nothing was metered: $0.05 more leaves the report ahead; $0.50 more takes the metered total to $0.55
+  meterWhenStarted(s, 'build', spendOf(1, 0.05), spendOf(1, 0.5));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  const [plan] = s.state().runs;
+  assert.ok(Math.abs(plan.costUsd! - 0.55) < 1e-9, JSON.stringify(s.state().runs));
+  assert.ok(plan.costAt, 'the late cost has its time');
+  const late = readFileSync(join(s.runDir, 'flow.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).event).filter((e) => e.type === 'cost');
+  assert.equal(late.length, 1);
+  assert.ok(Math.abs(late[0].usd - 0.45) < 1e-9, JSON.stringify(late));
+  assert.equal(s.out.at(-1), '-- flow done: 2 runs, $0.65 spent, $0.00 wasted');
+});
+
+test("what a parallel run's box has spent so far comes off the budget the next run may spend", { timeout: 10_000 }, async (t) => {
+  const yaml = `${HEAD.replace('budget_usd: 0', 'budget_usd: 1')}steps:\n  plan: { prompt: prompts/plan.md }\n  a: { prompt: prompts/a.md }\n  b: { prompt: prompts/b.md }\n  c: { prompt: prompts/c.md }\nedges:\n  - { from: plan, to: a }\n  - { from: plan, to: b }\n  - { from: b, to: c }\n`;
+  const s = normalSetup(t, yaml, { a: ['long'], b: ['slow'] });
+  const aRun = () => s.state().runs.find((r) => r.step === 'a')?.id;
+  when(() => s.proxy.opened.length > 0 && s.script.timeline.includes('start:a') && aRun() !== undefined, () => s.proxy.opened[0].onEvent(spendOf(aRun()!, 0.3)));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
+  assert.ok(s.script.timeline.indexOf('start:c') < s.script.timeline.indexOf('end:a'), s.script.timeline.join());
+  // c starts while a is live: 1.00 less plan's 0.10, b's 0.10 and the 0.30 a's box has spent
+  const c = s.script.specs.find((sp) => sp.prompt.template?.trim() === 'c');
+  assert.ok(Math.abs((c?.limits?.maxBudgetUsd ?? 0) - 0.5) < 1e-9, JSON.stringify(c?.limits));
 });
 
 test('a finished docker step ends its tag at the proxy, then flushes, before its cost is folded', async (t) => {
@@ -2010,6 +2225,14 @@ test('a docker flow with checks only opens no proxy', async (t) => {
   const s = normalSetup(t, SHELL_ONLY);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.out.join('\n'));
   assert.deepEqual(s.proxy.calls, []);
+});
+
+test('a docker run whose runs folder is --folder is refused: its boxes would get the runs folder hidden over their whole workspace', async (t) => {
+  const s = normalSetup(t, SHELL_ONLY);
+  withEnv(t, 'LAMPROOM_RUNS_DIR', join(s.base, 'proj'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2, s.out.join('\n'));
+  assert.match(s.err.join('\n'), /runs: the runs folder .* is --folder or holds it/);
+  assert.deepEqual(readdirSync(join(s.base, 'proj')).filter((n) => n !== '.lamproom' && n !== '.git'), []); // no run folder left behind
 });
 
 test("a docker flow in its own image with checks only needs no lamproom:cli", async (t) => {
@@ -2226,12 +2449,16 @@ test('a docker sandbox gives sandbox.env to agents only: a check gets none of it
 });
 
 test('sandboxFor with a proxy: an agent box never names the real credentials; a check box is offline', () => {
-  const proxy: BoxProxy = {
+  const env = { CLAUDE_CODE_OAUTH_TOKEN: CREDENTIALS.CLAUDE_CODE_OAUTH_TOKEN.fake };
+  const routes = { 'api.anthropic.com': 'http://lr-proxy-t:8081' };
+  const proxy: BoxProxy & Pick<RunProxy, 'envFor' | 'routesFor'> = {
     network: 'lr-net-t',
     hostName: 'lr-proxy-t',
     boxPrefix: 'lr-box-t-',
-    env: { CLAUDE_CODE_OAUTH_TOKEN: CREDENTIALS.CLAUDE_CODE_OAUTH_TOKEN.fake },
-    routes: { 'api.anthropic.com': 'http://lr-proxy-t:8081' },
+    env,
+    routes,
+    envFor: () => env,
+    routesFor: () => routes,
     inbound: { url: 'http://127.0.0.1:1', token: 't' },
     forward: async () => async () => {},
   };
@@ -2403,6 +2630,18 @@ test('a named runs folder gets a warning line: the app counts only its own', asy
     delete process.env.LAMPROOM_RUNS_DIR;
   }
   assert.equal(own.out.some((l) => l.startsWith('-- warning: LAMPROOM_RUNS_DIR')), false, own.out.join('\n'));
+  // a link to Lamproom's own runs/ is that folder: no warning
+  const linked = setup(SHELL_ONLY);
+  mkdirSync(OWN_RUNS, { recursive: true });
+  symlinkSync(OWN_RUNS, join(linked.base, 'runs-link'));
+  process.env.LAMPROOM_RUNS_DIR = 'runs-link';
+  try {
+    linked.deps.runsDir = join(linked.base, 'x');
+    assert.equal(await runFlow([...RUN, 'flow.yaml'], linked.deps), 0);
+  } finally {
+    delete process.env.LAMPROOM_RUNS_DIR;
+  }
+  assert.equal(linked.out.some((l) => l.startsWith('-- warning: LAMPROOM_RUNS_DIR')), false, linked.out.join('\n'));
 });
 
 test('printed commands quote a path with a space', async () => {
@@ -3029,6 +3268,16 @@ test('a settings key Lamproom does not know leaves a cap edited mid-run in force
   assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
 });
 
+test('another settings key that falls back leaves a cap edited mid-run in force', { timeout: 10_000 }, async () => {
+  const s = setup(CHAIN('0'), { plan: ['slow'] });
+  assert.ok(updateAppSettings(join(s.base, 'data'), { budget: { capUsd: 10, alertAt: 80, onLimit: 'pause' } }).ok);
+  spentRun(s, '2026-10-01T08-00-00-other', 0.85);
+  const lowered = JSON.stringify({ budget: { capUsd: 1, alertAt: 80, onLimit: 'pause' }, knowledge: 'oops' });
+  when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'settings.json'), lowered));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+});
+
 test('a settings.json that does not parse refuses a start and a resume, naming the file and what to do', { timeout: 10_000 }, async () => {
   const s = setup(CHAIN('0'));
   capProject(s, 1, 'pause');
@@ -3198,20 +3447,22 @@ test("a run in a task's worktree reads the base repo's maps; a subfolder that is
   }
 });
 
-test("a worktree run in a Normal project's box mounts the base repo's maps read-only, and gets graphify's report but not Serena", async (t) => {
+test("a worktree run in a Normal project's box mounts the base repo's maps read-only into its agents' boxes only, and gets graphify's report but not Serena", async (t) => {
   withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'x');
-  const s = setup(ONE_BUILD.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`));
+  const s = setup(`${HEAD}sandbox: { runtime: docker, image: 'other:1' }\nsteps:\n  build: { prompt: prompts/build.md }\n  check: { shell: 'exit 0' }\nedges:\n  - { from: build, to: check }\n`);
   registerProject(s.base, join(s.base, 'proj'), 'normal');
   s.deps.docker = fakeDocker().docker;
   s.deps.dockerMemoryMb = () => undefined;
-  const mounts: unknown[] = [];
-  s.deps.dockerExecHost = (profile) => (mounts.push(profile.mounts), { ...hostExecHost, id: 'container' });
+  const boxes: Array<{ online: boolean; mounts: Array<{ source: string; readOnly?: boolean }> }> = [];
+  s.deps.dockerExecHost = (profile, opts) => (boxes.push({ online: !!opts?.proxy, mounts: profile.mounts ?? [] }), { ...hostExecHost, id: 'container' });
   const proj = gitProj(s.base);
   builtMaps(s.base);
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, true]);
   const maps = join(proj, '.lamproom', 'knowledge');
-  assert.ok(mounts.length > 0 && mounts.every((m) => (m as Array<{ source: string; readOnly?: boolean }>).some((x) => x.source === maps && x.readOnly === true)), JSON.stringify(mounts));
+  const hasMaps = (b: (typeof boxes)[number]) => b.mounts.some((x) => x.source === maps && x.readOnly === true);
+  assert.ok(boxes.some((b) => b.online) && boxes.some((b) => !b.online), JSON.stringify(boxes));
+  assert.deepEqual(boxes.map((b) => [b.online, hasMaps(b)]).filter(([online, has]) => online !== has), [], JSON.stringify(boxes));
 });
 
 test("an app step in a Normal project's box gets Lamproom's code read-only, runs the app check there, and passes", { skip: process.platform === 'win32' }, async () => {
@@ -3233,14 +3484,16 @@ test("a docker box mounts the maps it is given read-only, only while that folder
   const maps = join(dir, 'knowledge');
   mkdirSync(maps);
   const box = sandboxFor({ runtime: 'docker', image: 'x', env: [], egress: [] }, '/art', tmpdir(), '/data', '/runs', undefined, undefined, maps);
-  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }, { source: maps, target: maps, readOnly: true }]);
+  assert.deepEqual(box({ online: true }).profile?.mounts, [{ source: '/art', target: '/art' }, { source: maps, target: maps, readOnly: true }]);
+  // an offline box is a check's: no agent there reads the maps
+  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
   // a rebuild deletes the folder between two steps: docker would make it, root-owned, on a Linux host
   rmSync(maps, { recursive: true });
-  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
+  assert.deepEqual(box({ online: true }).profile?.mounts, [{ source: '/art', target: '/art' }]);
   // a link planted in its place is not followed
   mkdirSync(join(dir, 'other'));
   symlinkSync(join(dir, 'other'), maps);
-  assert.deepEqual(box({}).profile?.mounts, [{ source: '/art', target: '/art' }]);
+  assert.deepEqual(box({ online: true }).profile?.mounts, [{ source: '/art', target: '/art' }]);
 });
 
 test("a worktree run is told the maps are the main checkout's whichever it gets, and gets none through a link", async () => {
@@ -3269,6 +3522,36 @@ test("a worktree run is told the maps are the main checkout's whichever it gets,
   symlinkSync(real, join(proj, '.lamproom', 'knowledge'));
   assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], link.deps), 0, link.err.join('\n'));
   assert.deepEqual([hasSerena(link.script.specs[0]), hasMap(link.script.specs[0])], [false, false]);
+});
+
+test("a run in the repo's own folder gets no maps through a link at .lamproom/knowledge either", async () => {
+  const s = setup(ONE_BUILD);
+  const proj = gitProj(s.base);
+  builtMaps(s.base);
+  const real = join(s.base, 'elsewhere');
+  renameSync(join(proj, '.lamproom', 'knowledge'), real);
+  symlinkSync(real, join(proj, '.lamproom', 'knowledge'));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual([hasSerena(s.script.specs[0]), hasMap(s.script.specs[0])], [false, false]);
+});
+
+test("a resumed worktree run in a Normal project's box mounts the base repo's maps into its agents' boxes again", { timeout: 10_000 }, async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'x');
+  const s = setup(GATE.replace(HEAD, `${HEAD}sandbox: { runtime: docker, image: 'other:1' }\n`), { review: ['none'] });
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  const boxes: Array<{ online: boolean; mounts: Array<{ source: string; readOnly?: boolean }> }> = [];
+  s.deps.dockerExecHost = (profile, opts) => (boxes.push({ online: !!opts?.proxy, mounts: profile.mounts ?? [] }), { ...hostExecHost, id: 'container' });
+  const proj = gitProj(s.base);
+  builtMaps(s.base);
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  boxes.length = 0;
+  s.deps.answer = deciding('approve').answer;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.err.join('\n'));
+  assert.ok(s.script.timeline.includes('start:ship'), s.script.timeline.join(' '));
+  const maps = join(proj, '.lamproom', 'knowledge');
+  assert.ok(boxes.some((b) => b.online && b.mounts.some((x) => x.source === maps && x.readOnly === true)), JSON.stringify(boxes));
 });
 
 // --- project memory
@@ -3351,6 +3634,23 @@ test('memory: a choice answered before a Pause is saved when the resumed run end
   assert.ok(s.memories().some((m) => m.text === PG && m.source.ask === 'db'), JSON.stringify(s.memories()));
 });
 
+test('memory: a run keeps at most RUN_MAX choices, as it reads them back on a resume and as it adds one', { timeout: 20_000 }, async () => {
+  const s = memorySetup(true, { plan: ['choose-slow'], [VITEST]: ['choose'] }); // the review asks after the resume
+  let asked = 0;
+  s.deps.answer = async () => {
+    if (!asked++) writeFileSync(join(s.runDir, 'pause'), ''); // the person answers, then pauses
+    return { db: 'pg' };
+  };
+  assert.equal(await runFlow([...RUN, '--page', 'flow.yaml'], s.deps), 3, s.out.join('\n'));
+  const file = join(s.runDir, 'state.json');
+  const many = Array.from({ length: RUN_MAX + 10 }, (_, i) => ({ step: 'plan', ask: `q${i}`, text: `Q: Question number ${i}? A: yes` }));
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), choices: many }));
+  assert.equal(await runFlow(['--resume', s.runDir], s.deps), 0, s.out.join('\n'));
+  assert.equal(asked, 2, 'the resumed run asked again');
+  // read back: the first RUN_MAX; the resumed run's answer, past the cap, is left out
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).choices, many.slice(0, RUN_MAX));
+});
+
 test("memory: a parked question's choice is saved", { timeout: 20_000 }, async () => {
   const s = memorySetup(true, { plan: ['park-choose', 'pass'] });
   s.deps.parkAfterMs = 50;
@@ -3361,10 +3661,15 @@ test("memory: a parked question's choice is saved", { timeout: 20_000 }, async (
   assert.ok(s.memories().some((m) => m.text === PG && m.source.step === 'plan' && m.source.ask === 'db'), JSON.stringify(s.memories()));
 });
 
-test("memory: a done run with a manual step saves the person's note", { timeout: 10_000 }, async () => {
+test("memory: a done run with a manual step saves the person's note, which its question says; with memory off it says nothing of it", { timeout: 10_000 }, async () => {
+  const asked: string[] = [];
+  const off = memorySetup(false, { build: ['pass'] }, MANUAL);
+  off.deps.answer = async (qs) => (asked.push(qs[1].prompt), { done: 'pass', note: 'The release checklist lives in docs/release.md' });
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], off.deps), 0, off.err.join('\n'));
   const s = memorySetup(true, { build: ['pass'] }, MANUAL);
-  s.deps.answer = async () => ({ done: 'pass', note: 'The release checklist lives in docs/release.md' });
+  s.deps.answer = async (qs) => (asked.push(qs[1].prompt), { done: 'pass', note: 'The release checklist lives in docs/release.md' });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(asked, ['What you did, saved as sign_off', "What you did, saved as sign_off; once the run is done, the project's memory keeps it for later runs"]);
   const ms = s.memories();
   assert.deepEqual(ms.map((m) => m.text), ['The release checklist lives in docs/release.md']);
   assert.deepEqual(ms[0].source, { run: STAMPED, step: 'sign-off', ask: 'note', trust: 'trusted' });
@@ -3442,6 +3747,16 @@ test("memory: Lamproom's own runs neither recall nor save", { timeout: 10_000 },
   assert.deepEqual(s.out.filter((l) => l.includes('memory')), []);
   assert.deepEqual(s.memories(), before);
   assert.deepEqual(listVersions(s.data, join(s.base, 'data/internal/x/flow.yaml')), [], 'an internal flow is no version of anything a person edits');
+});
+
+test("Lamproom's own flows name their model on purpose: no names-a-model warning, which a person's flow still gets", { timeout: 10_000 }, async () => {
+  const direct = (out: string[]) => out.some((l) => l.includes('defaults.model: names a model directly'));
+  const own = memorySetup(false, {}, MEMO, { 'data/internal/x/flow.yaml': MEMO, 'data/internal/x/prompts/plan.md': 'plan', 'data/internal/x/prompts/review.md': VITEST });
+  assert.equal(await runFlow([...RUN, 'data/internal/x/flow.yaml'], own.deps), 0, own.err.join('\n'));
+  assert.equal(direct(own.out), false, own.out.join('\n'));
+  const theirs = memorySetup(false, {}, MEMO);
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], theirs.deps), 0, theirs.err.join('\n'));
+  assert.equal(direct(theirs.out), true, theirs.out.join('\n'));
 });
 
 const SKIP = '-- project budget: this run spends nothing; the cap is not checked';
@@ -3575,6 +3890,40 @@ test("with Runs at once at 1, two flows' runs take turns on this machine", async
   assert.equal(out.filter((l) => l === '-- build waits its turn: this machine runs 1 at once (Settings → General → Runs at once)').length, 1);
 });
 
+test('a retry that waits for a slot again does not say "waits its turn" again', { timeout: 15_000 }, async () => {
+  const { out, deps, script } = setup(ONE_BUILD, { build: ['busy', 'pass'] });
+  updateAppSettings(deps.dataDir!, { maxRuns: 1 });
+  deps.queuePollMs = 20;
+  deps.infraBackoffMs = [300, 300, 300];
+  // another host's run, which holds the one slot at the start and takes it again before the retry is due
+  const other = openRunQueue(deps.dataDir!);
+  const theirs = { runDir: '/elsewhere', run: 1 };
+  const hold = () => (other.enqueue(theirs), other.claim(theirs, 1));
+  assert.ok(hold());
+  const waits = () => out.filter((l) => l.startsWith('-- build waits its turn')).length;
+  when(() => waits() === 1, () => other.release(theirs));
+  when(() => script.timeline.includes('end:build') && hold(), () => setTimeout(() => other.release(theirs), 700));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes('-- build: retrying in 0 s (1 of 3)'), out.join('\n'));
+  assert.equal(waits(), 1, out.join('\n'));
+});
+
+test('a Retry at a gate that waits for a slot says "waits its turn" again: it is your new run, not an automatic retry', { timeout: 15_000 }, async () => {
+  const { out, deps, script } = setup(ONE_BUILD, { build: ['error', 'pass'] });
+  deps.answer = async () => (await delay(300), { decision: 'retry', note: null }); // time for the other host to take the slot back
+  updateAppSettings(deps.dataDir!, { maxRuns: 1 });
+  deps.queuePollMs = 20;
+  const other = openRunQueue(deps.dataDir!);
+  const theirs = { runDir: '/elsewhere', run: 1 };
+  const hold = () => (other.enqueue(theirs), other.claim(theirs, 1));
+  assert.ok(hold());
+  const waits = () => out.filter((l) => l.startsWith('-- build waits its turn')).length;
+  when(() => waits() === 1, () => other.release(theirs));
+  when(() => script.timeline.includes('end:build') && hold(), () => setTimeout(() => other.release(theirs), 700));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(waits(), 2, out.join('\n'));
+});
+
 const FAN_AFTER = `${HEAD}steps:
   plan: { prompt: prompts/plan.md }
   a: { prompt: prompts/a.md }
@@ -3702,4 +4051,16 @@ test('--from needs --workspace: refused with the usage, exit 2', async () => {
     assert.deepEqual(err, USAGE, args.join(' '));
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("every agent step is told the project's base branch, when the project has one", async () => {
+  const s = setup(ONE_BUILD);
+  const projects = JSON.parse(readFileSync(join(s.base, 'data', 'projects.json'), 'utf8'));
+  projects[0].baseBranch = 'release';
+  writeFileSync(join(s.base, 'data', 'projects.json'), JSON.stringify(projects));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.match(s.script.specs[0].prompt.preamble, /\n\nThe project's base branch is release: a task's branch starts from it and lands in it\.$/);
+  const none = setup(ONE_BUILD); // a project from before base branches, or a repo whose HEAD was detached
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], none.deps), 0, none.err.join('\n'));
+  assert.doesNotMatch(none.script.specs[0].prompt.preamble, /base branch/);
 });

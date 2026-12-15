@@ -14,11 +14,11 @@ export const SETTING_PAGES: SettingPageDef[] = [
   { id: 'overview', title: 'Overview', intro: 'What the repository decides, and every setting at a glance. Pick one to change it.', appIntro: 'What every project inherits until its type or the project itself sets otherwise.' },
   { id: 'sandbox', title: 'Sandbox', key: 'trust', errs: ['memMb', 'cpus'], intro: 'How far you trust this repo decides how its steps are boxed in.', appIntro: 'How far you trust the projects that inherit this decides how their steps are boxed in.' },
   { id: 'network', title: 'Network', intro: 'What the sandbox may reach. Nothing else gets out.' },
-  { id: 'budget', title: 'Budget', key: 'budget', errs: ['cap', 'alertAt'], intro: 'A ceiling on what the whole project spends, over every flow and run.' },
+  { id: 'budget', title: 'Budget', key: 'budget', errs: ['cap', 'alertAt'], intro: 'A ceiling on what the whole project spends, over every flow and run.', appIntro: 'A ceiling on what each project that inherits this spends, over every flow and run.' },
   { id: 'escalation', title: 'Escalation', key: 'escalation', errs: ['channel', 'nudge'], intro: 'Where and how soon a question nobody answered in Lamproom is posted to chat.' },
-  { id: 'memory', title: 'Memory', key: 'memory', intro: 'Whether runs remember facts about this codebase between them.' },
-  { id: 'knowledge', title: 'Knowledge', key: 'knowledge', intro: 'Maps of the code that agents query instead of reading every file. Lamproom rebuilds them from the repo; nobody edits them by hand.' },
-  { id: 'draft', title: 'Draft mode', key: 'draft', intro: 'Every AI step runs on OpenCode with OpenRouter’s free router, so trying flows out on this project costs nothing.' },
+  { id: 'memory', title: 'Memory', key: 'memory', intro: 'Whether runs remember facts about this codebase between them.', appIntro: 'Whether runs remember facts about their project’s code between them.' },
+  { id: 'knowledge', title: 'Knowledge', key: 'knowledge', intro: 'Maps of the code that agents query instead of reading every file. Lamproom rebuilds them from the repo; nobody edits them by hand.', appIntro: 'Maps of each project’s code that agents query instead of reading every file. Lamproom rebuilds them from its repo; nobody edits them by hand.' },
+  { id: 'draft', title: 'Draft mode', key: 'draft', intro: 'Every AI step runs on OpenCode with OpenRouter’s free router, so trying flows out on this project costs nothing.', appIntro: 'Every AI step runs on OpenCode with OpenRouter’s free router, so trying flows out costs nothing in the projects that inherit this.' },
 ];
 
 // The words these pages and `lr-project set` share live in settings.ts; the pages import them from here.
@@ -150,7 +150,7 @@ export function describe<K extends SettingKey>(k: K, value: Settings[K]): string
       return `${e.channel}, after ${e.nudgeMin} min`;
     }
     case 'memory':
-      return x ? 'on: remembers facts about this codebase' : 'off: runs start without project memories';
+      return x ? 'on: runs remember facts about their project’s code' : 'off: runs start without project memories';
     case 'knowledge':
       return knowledgeText(x as Knowledge);
     default:

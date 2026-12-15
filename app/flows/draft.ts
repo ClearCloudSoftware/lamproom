@@ -3,6 +3,7 @@
  * Pure functions; `editor.ts` holds the state, and the server's check (`lr-run-flow --check`) is the judge.
  */
 import { DEFAULT_MAX_ATTEMPTS, downstream, entries, isRework } from '../../packages/core/src/flow/flow.ts';
+import { isEgressHost } from '../../packages/core/src/egress.ts';
 import type { EdgeCondition, FlowDef } from '../../packages/core/src/flow/flow.ts';
 
 export type Condition = EdgeCondition;
@@ -39,8 +40,11 @@ export interface Step extends Launch {
   timeout_minutes?: number;
   write_roots?: string[];
 }
-/** The flow's `sandbox:`: docker takes `env`, opensandbox takes `egress` and `credentials`; the loader refuses the other's keys. */
+/** The flow's `sandbox:`: both runtimes take `egress`; docker takes `env`, opensandbox `credentials`; the loader refuses the other's key. */
 export interface Sandbox { runtime?: 'docker' | 'opensandbox'; image?: string; env?: string[]; egress?: string[]; credentials?: string[] }
+/** A YAML mapping: an object that is neither null nor a list. */
+export const isMapping = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 export interface Draft {
   budget_usd?: number;
   entry?: string;
@@ -320,10 +324,8 @@ export interface FlowValues {
 
 /** An environment variable name, as the loader reads `sandbox.env` and `sandbox.credentials`. */
 export const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-/** A host name or `*.domain`, as the loader reads `sandbox.egress` (copied from flow-config.ts, whose module the browser cannot load). */
-export const EGRESS_HOST = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-/** Why an egress entry is refused, or undefined. */
-export const egressError = (v: string) => (EGRESS_HOST.test(v) && !/^[\d.]+$/.test(v) ? undefined : 'a host name or *.domain; IP addresses are not supported');
+/** Why an egress entry is refused, or undefined: the loader's own rule. */
+export const egressError = (v: string) => (isEgressHost(v) ? undefined : 'a host name or *.domain; IP addresses are not supported');
 
 export function toFlowValues(d: Draft): FlowValues {
   const l = d.defaults ?? {};
@@ -337,7 +339,7 @@ export function toFlowValues(d: Draft): FlowValues {
     effort: text(l.effort),
     run_budget: text(l.limits?.budget_usd),
     max_turns: text(l.limits?.max_turns),
-    sandbox: typeof box !== 'object' || box === null ? '' : box.runtime === 'opensandbox' ? 'opensandbox' : 'docker', // the loader's default runtime is docker
+    sandbox: !isMapping(box) ? '' : box.runtime === 'opensandbox' ? 'opensandbox' : 'docker', // the loader's default runtime is docker
     image: text(box?.image),
     env: names(box?.env),
     egress: names(box?.egress),
@@ -348,17 +350,21 @@ export function toFlowValues(d: Draft): FlowValues {
 /** The order the lr-run-flow reference writes a flow's own keys in. */
 const FLOW_KEYS = ['budget_usd', 'entry', 'defaults', 'sandbox', 'steps', 'edges'];
 
-/** The `sandbox:` the form describes: only its runtime's keys, or undefined for the project's isolation. */
-const sandboxOf = (v: FlowValues): Sandbox | undefined =>
+/**
+ * The `sandbox:` the form describes: only its runtime's keys, or undefined for the project's isolation. A `sandbox:`
+ * that isn't a mapping reads as the project's isolation; it stays as written until a runtime is picked, so the check
+ * still names it.
+ */
+const sandboxOf = (v: FlowValues, was: unknown): unknown =>
   v.sandbox === ''
-    ? undefined
-    : assign<Sandbox>({ runtime: v.sandbox }, v.sandbox === 'docker' ? { image: str(v.image), env: list(v.env) } : { image: str(v.image), egress: list(v.egress), credentials: list(v.credentials) });
+    ? isMapping(was) ? undefined : was
+    : assign<Sandbox>({ runtime: v.sandbox }, { image: str(v.image), ...(v.sandbox === 'docker' ? { env: list(v.env), egress: list(v.egress) } : { egress: list(v.egress), credentials: list(v.credentials) }) });
 
 /** `base` is the defaults the form opened with, whose keys the form has no field for stay. */
 export function fromFlowValues(v: FlowValues, d: Draft, base = d.defaults): Draft {
   const l = base ?? {};
   const defaults = assign(l, { adapter: str(v.adapter), class: str(v.model) ? undefined : str(v.class), model: str(v.model), effort: str(v.effort), limits: limitsOf(l.limits, v.run_budget, v.max_turns) });
-  const out = assign(d, { budget_usd: num(v.budget), entry: str(v.entry), defaults: Object.keys(defaults).length ? defaults : undefined, sandbox: sandboxOf(v) });
+  const out = assign(d, { budget_usd: num(v.budget), entry: str(v.entry), defaults: Object.keys(defaults).length ? defaults : undefined, sandbox: sandboxOf(v, d.sandbox) as Sandbox | undefined });
   // A key the flow did not have (or had, until its field was emptied) goes where the reference writes it, not last.
   const keys = Object.keys(out).filter((k) => k in d);
   for (const k of Object.keys(out).filter((x) => !(x in d))) {

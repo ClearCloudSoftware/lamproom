@@ -127,6 +127,14 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
   let stderr = '';
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-8192)));
   child.stdin.on('error', () => {}); // a write after the proxy exited
+  // The caller's callbacks run from this module's line handler and timers, where a throw would end lr-run-flow.
+  const safely = (f: () => void) => {
+    try {
+      f();
+    } catch {
+      // the run goes on without it
+    }
+  };
   const pending = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
   let exited = false;
   let started = false;
@@ -138,7 +146,7 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
       exited = true;
       for (const p of pending.values()) p.reject(exitedError());
       pending.clear();
-      if (started && !closing) o.onExit?.(stderr.trim().slice(-500));
+      if (started && !closing) safely(() => o.onExit?.(stderr.trim().slice(-500)));
       resolve();
     };
     child.on('close', ended);
@@ -155,7 +163,8 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
     }
     if (m.kind) {
       if (m.kind === 'ready') onReady();
-      return o.onEvent(m);
+      const e = m;
+      return safely(() => o.onEvent(e));
     }
     const p = pending.get(m.id);
     if (!p) return;
@@ -181,7 +190,7 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
       timer = setTimeout(() => {
         pending.delete(n);
         reject(new Error(`egress proxy: no answer to ${op.op} in ${WAIT_MS / 1000} s`));
-        o.onSilent?.(op.op);
+        safely(() => o.onSilent?.(op.op));
       }, WAIT_MS);
     }).finally(() => clearTimeout(timer)); // else lr-run-flow lingers until it fires
   };
@@ -272,7 +281,13 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
     flush: () => send({ op: 'flush' }),
     inbound: { url: inboundUrl, token },
     missing,
-    allow: (hosts) => send({ op: 'allow', hosts }),
+    // An allow given up on is still carried out when the proxy gets to its line, though the run never pinned the host:
+    // this disallow, sent after it, takes it back (the proxy reads its lines in order), as an unforward follows a forward.
+    allow: (hosts) =>
+      send({ op: 'allow', hosts }).catch((e: unknown) => {
+        write({ id: ++seq, op: 'disallow', hosts });
+        throw e;
+      }),
     forward,
     close,
   };

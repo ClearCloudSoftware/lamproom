@@ -4,6 +4,8 @@
  * save the result to `jira.json` in `dataDir`.
  */
 import { ATLASSIAN_CLIENT_ID, JiraTaskSource, McpClient, redactJiraTokens, refreshIfNeeded, restTransport, type McpTransport, type RestTransportOptions } from '@lamproom/adapters';
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { jiraSiteUrl, readJira, writeJira, type JiraCredential, type JiraSettings } from './jira.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,13 +45,13 @@ export async function ensureFreshCredential(dataDir: string, settings: JiraSetti
 }
 
 /**
- * Saves a refreshed credential, unless the file no longer holds the one that was refreshed (same OAuth refresh token):
+ * Saves a refreshed credential, unless the file no longer holds the one that was refreshed (same site, same OAuth refresh token):
  * a `jira-login`, or a save on the app's Jira page, made while the refresh ran stays. The file is read again here, so its
  * other settings are the current ones too. This import carries on with what it refreshed either way.
  */
 function saveRefreshed(dataDir: string, old: Extract<JiraCredential, { kind: 'atlassian_oauth' }>, refreshed: JiraCredential): void {
   const now = readJira(dataDir);
-  if (now.credential?.kind !== 'atlassian_oauth' || now.credential.refreshToken !== old.refreshToken) return;
+  if (now.credential?.kind !== 'atlassian_oauth' || now.credential.cloudId !== old.cloudId || now.credential.refreshToken !== old.refreshToken) return;
   writeJira(dataDir, { ...now, credential: refreshed });
 }
 
@@ -66,13 +68,52 @@ export function makeRefreshOAuthFn(dataDir: string, settings: JiraSettings) {
   };
 }
 
-/** Secret stored in jira.json wins; `.env.local` is the legacy fallback. */
+/** The `.env.local` a terminal command reads the client secret from (`secretFromEnvLocal`); the app's own server has it in its environment. */
+let envLocal: string | undefined;
+
+/**
+ * Has `resolveClientSecret` fall back to `ATLASSIAN_CLIENT_SECRET` in the `.env.local` at `file`, where the app reads it,
+ * so a terminal command refreshes an OAuth sign-in as the app does. The file is read only when a refresh asks, and only
+ * that variable; it never goes into the environment, so no child process inherits it. `undefined` turns it off.
+ */
+export function secretFromEnvLocal(file: string | undefined): void {
+  envLocal = file;
+}
+
+function envLocalSecret(): string | undefined {
+  if (envLocal === undefined) return undefined;
+  try {
+    return parseEnv(readFileSync(envLocal, 'utf8')).ATLASSIAN_CLIENT_SECRET?.trim() || undefined;
+  } catch {
+    return undefined; // missing or unreadable: no secret
+  }
+}
+
+/** Secret stored in jira.json wins, then `ATLASSIAN_CLIENT_SECRET` in the environment, then a terminal's `.env.local`. */
 export function resolveClientSecret(settings: JiraSettings): string | undefined {
   const stored = settings.oauthClientSecret;
   if (stored !== undefined && stored.trim() !== '') return stored.trim();
   const env = process.env['ATLASSIAN_CLIENT_SECRET'];
   if (env !== undefined && env.trim() !== '') return env.trim();
-  return undefined;
+  return envLocalSecret();
+}
+
+/**
+ * Why `ensureFreshCredential` failed, as one line that quotes nothing Atlassian sent: its answer can echo what was
+ * sent, the client secret included. Atlassian refused (its status), the refreshed sign-in could not be saved (the
+ * file error's code), or Atlassian was not reached.
+ */
+export function refreshFailure(e: unknown, settings: JiraSettings): string {
+  const message = e instanceof Error ? e.message : String(e);
+  const status = /refresh failed with status (\d+)/.exec(message)?.[1];
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  if (status !== undefined) {
+    const hint = oauthSecretMissing(settings) ? "; the OAuth client secret is not saved: save it on the app's Jira page" : '';
+    return `the Jira sign-in could not be refreshed (status ${status}); connect Jira again${hint}`;
+  }
+  if (typeof code === 'string') return `the refreshed Jira sign-in could not be saved (${code}); check that Lamproom may write jira.json in its data folder`;
+  // `fetch failed` carries no answer; anything else (an answer that isn't JSON, say) may quote one, so it isn't shown.
+  return message === 'fetch failed' ? 'the Jira sign-in could not be refreshed: fetch failed' : 'the Jira sign-in could not be refreshed; connect Jira again';
 }
 
 /** True when an OAuth credential has no client secret to refresh with: none saved, and none in ATLASSIAN_CLIENT_SECRET. */

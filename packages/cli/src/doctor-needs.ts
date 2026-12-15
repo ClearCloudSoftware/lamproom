@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { appSettingsProblem, readAppSettings } from './app-settings.ts';
 import { isDir, type ModelRules } from './config.ts';
 import { agentNeeds, loadFlow, NEEDS, type Sandbox } from './flow-config.ts';
+import { installedDir } from './library.ts';
 import { boxImage } from './isolation.ts';
 import { readProjects } from './projects.ts';
 import { type AppSettings, isLocal, type Knowledge, platformOverrides, resolveCell, resolveSettings, TRUST, type Trust } from './settings.ts';
@@ -76,6 +77,8 @@ export function readSetup(dataDir: string, flowsDir: string, os: string = proces
     problem: () => undefined,
     warning: () => undefined,
     resolveClass: (cls, cli) => resolveCell(app.modelClasses, cls, cli, null, []), // offered null: no cell check
+    // As a run checks it, so a step naming a plugin the library lacks is a flow that does not load.
+    libraryPlugin: (name) => read('lamproom.db', () => installedDir(dataDir, name), undefined),
   };
   for (const name of names) {
     const r = loadFlow(`${name}.yaml`, flowsDir, undefined, undefined, rules);
@@ -110,7 +113,10 @@ const label = (t: Trust) => TRUST[t].label;
 const names = (ps: { name: string }[]) => ps.map((p) => p.name).join(', ');
 const are = (ps: { name: string }[], what: string) => `${names(ps)} ${ps.length === 1 ? 'is' : 'are'} ${what}`;
 
-export function doctorNeeds(s: Setup, image = boxImage()): Needs {
+/** Why the doctor asks for no box on Windows: `isolationFor` refuses every sandboxed run there (sandboxes need Linux paths). */
+export const NO_SANDBOXES = "sandboxes aren't available on Windows";
+
+export function doctorNeeds(s: Setup, image = boxImage(), platform: NodeJS.Platform = process.platform): Needs {
   const newT = s.newProject.trust;
   const forNew = `needed for new projects (${label(newT)})`;
   const trusted = s.projects.filter((p) => p.trust === 'trusted');
@@ -166,5 +172,12 @@ export function doctorNeeds(s: Setup, image = boxImage()): Needs {
   why.opensandbox = osbFlows.length ? `flows ${names(osbFlows)} use runtime: opensandbox` : 'no flow uses runtime: opensandbox';
   const opensandboxImages = [...new Set(osbFlows.map((f) => f.sandbox!.image))];
 
-  return { container, gvisor, tokenClaude, claude, opencode, uv, openrouter, ollama, opensandbox, images, opensandboxImages, openrouterInBox: inBox('openrouter'), why };
+  const needs: Needs = { container, gvisor, tokenClaude, claude, opencode, uv, openrouter, ollama, opensandbox, images, opensandboxImages, openrouterInBox: inBox('openrouter'), why };
+  if (platform !== 'win32') return needs;
+  // No box starts on Windows: Docker's row names what wants one, an OpenSandbox flow included, and says why it can't
+  // run; the rest is never needed.
+  const winContainer: Need = container === 'yes' || osbFlows.length ? 'yes' : container;
+  why.docker = winContainer === 'no' ? NO_SANDBOXES : [why.docker, ...osbFlows.map((f) => `flow ${f.name} runs in its own sandbox`)].filter((w) => w && !w.startsWith('no ')).join('; ');
+  for (const id of ['docker.gvisor', 'token.claude', 'opensandbox']) why[id] = NO_SANDBOXES;
+  return { ...needs, container: winContainer, gvisor: 'no', tokenClaude: 'no', opensandbox: 'no', images: [], opensandboxImages: [], openrouterInBox: false };
 }

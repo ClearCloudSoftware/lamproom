@@ -19,6 +19,7 @@ export const trustLine = ({ value, from }: Resolved['trust']) => `-- trust: ${TR
 
 /** Every flag of `set`; none given is "nothing to set". */
 export const SET_FLAGS = [
+  'name', 'flow', 'base-branch',
   'trust', 'budget-usd', 'budget-alert-at', 'budget-on-limit', 'check-command',
   'memory', 'draft',
   'escalation', 'escalation-channel', 'escalation-nudge-min',
@@ -36,6 +37,11 @@ export const SET_OPTIONS: ParseArgsOptionsConfig = Object.fromEntries(
 
 /** The flags as typed values. A group is `'inherit'` or the fields given; a field left out keeps what it resolves to. */
 export interface Flags {
+  name?: string;
+  /** Empty: no default flow, as on the page. */
+  flow?: string;
+  /** Empty: none, as on the page. */
+  baseBranch?: string;
   trust?: Trust | 'inherit';
   checkCommand?: string;
   memory?: boolean | 'inherit';
@@ -60,6 +66,12 @@ const whole = (s: string, min: number, max: number) => (/^\d+$/.test(s) && +s >=
 export function parseFlags(v: Record<string, unknown>): Flags | { error: string } {
   const s = (k: Flag) => v[k] as string | undefined;
   const f: Flags = {};
+  if (s('name') !== undefined) {
+    if (!s('name')!.trim()) return { error: '--name: name the project' };
+    f.name = s('name');
+  }
+  if (s('flow') !== undefined) f.flow = s('flow')!.trim();
+  if (s('base-branch') !== undefined) f.baseBranch = s('base-branch')!.trim();
   if (s('trust') !== undefined) f.trust = s('trust') as Trust | 'inherit';
   if (s('check-command') !== undefined) f.checkCommand = s('check-command');
   for (const k of ['memory', 'draft'] as const) {
@@ -178,8 +190,8 @@ export function parseFlags(v: Record<string, unknown>): Flags | { error: string 
   return f;
 }
 
-/** `error`: a flag that cannot apply to this project (exit 2). `edit`: the one `updateProject` call. `lines`: what to print for the settings this call changed, as `-- name: value (where from)`. */
-export type Built = { edit: ProjectEdit; lines: string[] } | { error: string } | { refused: string };
+/** `refused`: a flag that cannot apply to this project (exit 1). `edit`: the one `updateProject` call. `lines`: what to print for the settings this call changed, as `-- name: value (where from)`. */
+export type Built = { edit: ProjectEdit; lines: string[] } | { refused: string };
 
 /** `os`: the machine's (`os.platform()`); the trust warnings depend on it, as on the page. */
 export function buildEdit(p: Project, app: AppSettings, f: Flags, os: string): Built {
@@ -201,7 +213,7 @@ export function buildEdit(p: Project, app: AppSettings, f: Flags, os: string): B
   if (f.budget === 'inherit') delete ov.budget;
   else if (f.budget) {
     const b: Budget = { ...now.budget.value, ...f.budget };
-    if (b.capUsd === null) return { error: '--budget-alert-at and --budget-on-limit: this project has no monthly cap; give --budget-usd too' };
+    if (b.capUsd === null) return { refused: '--budget-alert-at and --budget-on-limit: this project has no monthly cap; give --budget-usd too' };
     ov.budget = { ...b, capUsd: b.capUsd };
   }
   if (f.budget) touched.add('budget');
@@ -216,6 +228,10 @@ export function buildEdit(p: Project, app: AppSettings, f: Flags, os: string): B
 
   if (touched.size) edit.overrides = ov;
   if (f.checkCommand !== undefined) edit.checkCommand = f.checkCommand;
+  // The fields of the project's General settings page, saved as its form saves them: empty is none.
+  if (f.name !== undefined) edit.name = f.name;
+  if (f.flow !== undefined) edit.defaultFlow = f.flow || null;
+  if (f.baseBranch !== undefined) edit.baseBranch = f.baseBranch || null;
 
   const extra: string[] = []; // what the lines below say about the limits, hosts and approvals
   if (f.limits) {

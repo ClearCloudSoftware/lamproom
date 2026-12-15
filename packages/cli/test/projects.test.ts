@@ -701,5 +701,7 @@ test('.lamproom.yaml app: command and paths, paths default to /, and a path that
   assert.equal(accepted(`app:\n  command: ${'x'.repeat(2001)}\n`), false);
   assert.equal(accepted('app:\n  command: x\n  port: 3000\n'), false); // strict: no other key
   assert.equal(accepted('app:\n  command: "a\\0b"\n'), false); // a NUL makes the spawn throw
+  for (const c of ['\\x1b', '\\r', '\\x7f', '\\b']) assert.equal(accepted(`app:\n  command: "a${c}b"\n`), false, c); // any control character but a tab or a newline
+  assert.equal(accepted('app:\n  command: "a\\tb"\n'), true);
   assert.equal(accepted('app:\n  command: |\n    pnpm install\n    pnpm dev --port $PORT\n'), true); // a script may have lines
 });

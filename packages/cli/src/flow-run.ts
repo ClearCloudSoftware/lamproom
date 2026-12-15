@@ -7,20 +7,20 @@ import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
-import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
+import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, plantedGits, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
 import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapters';
-import { advance, entries, GIT, INFRA_RETRIES, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
-import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand } from '@lamproom/core';
+import { advance, entries, GIT, INFRA_RETRIES, isEgressHost, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
+import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand, RunEnd } from '@lamproom/core';
 import type { Answerer } from './ask/broker.ts';
-import { appPidOf, either, pageAnswerer, watchStop } from './ask/page.ts';
+import { appPidOf, clearStops, either, pageAnswerer, watchStop } from './ask/page.ts';
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
 import { shown as arg } from './page-shared.ts';
 import { isDir, isFile, toAbs } from './config.ts';
-import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
+import { agentNeeds, DIRECT_MODEL, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
-import type { ExecContext, StepRun } from './flow-exec.ts';
-import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
+import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
+import { baseProjectFile, dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
@@ -31,7 +31,7 @@ import { addMemories, choicesOf, readMemories, recall, RUN_MAX, runNotes } from 
 import type { Choice } from './memory.ts';
 import { recordVersion } from './flow-versions.ts';
 import type { FlowVersion } from './flow-versions.ts';
-import { openRunQueue, type RunQueue } from './run-queue.ts';
+import { guardQueue, openRunQueue, type RunQueue } from './run-queue.ts';
 import { owns, projectSpendUsd, readProjects, startOf } from './projects.ts';
 import type { Project } from './projects.ts';
 import { CLAUDE_PRICES } from './live-cost.ts';
@@ -40,14 +40,16 @@ import { ollamaAddress } from './ollama.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
 import { alive, linkRefusal, readLock } from './lock.ts';
 import { openWorkspace } from './workspace.ts';
+import { claimStart, START_FILE } from './flow-start.ts';
 import { commitStep, snapshot } from './workspace-git.ts';
 import { GRAPH_REPORT, graphifyLine, KNOWLEDGE_DIR, SERENA_PROJECT, serenaTool } from './knowledge.ts';
-import { knowledgeView, writeSerenaConfig } from './knowledge-run.ts';
+import { knowledgeView, lamproomTracked, writeSerenaConfig } from './knowledge-run.ts';
 import { dataDirOf, defaultProvider, OWN_RUNS, stamp } from './run.ts';
 import type { RunDeps } from './run.ts';
-import { pinIntact, publish, writePin } from './pin.ts';
+import { pinIntact, publish, replaceFile, writePin } from './pin.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import { applySavedKey } from './openrouter.ts';
+import { asksHelp } from './cli-kit.ts';
 
 const USAGE = [
   'usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>',
@@ -67,6 +69,8 @@ const QUEUE_POLL_MS = 1000;
 // ponytail: like DEFAULT_DENY_COMMANDS, matched anywhere in the command, so a commit message quoting one is blocked
 // too; and `git checkout <path>` without `--` looks like a branch switch and gets through. The floor is the snapshot
 // taken before every agent step (`launch`): `git restore --source=<snapshot> -- <file>` brings a wiped file back.
+/** The line the first agent step with a snapshot prints, once a run. */
+export const SNAPSHOT_HINT = "-- snapshots: git restore --source=<snapshot> -- <file> brings a file back as it was before that step; each agent step's line ends with its snapshot";
 const END = String.raw`(?=[\s;&|)"'\x60]|$)`;
 export const DISCARD_COMMANDS = [
   String.raw`${GIT}checkout\b[^;&|\n]*\s(?:--|\.|-f|--force)${END}`,
@@ -75,8 +79,6 @@ export const DISCARD_COMMANDS = [
   String.raw`${GIT}clean\b(?![^;&|\n]*\s(?:-n|--dry-run)${END})`,
   String.raw`${GIT}stash\b(?!\s+(?:list|show)\b)`,
 ];
-/** A host the box may be let reach, as `sandbox.egress` takes it. */
-const HOST = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 const DECISION_LABELS: Record<Decision, string> = {
   approve: 'Approve (pass)',
@@ -91,13 +93,17 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   const printErr = (line: string) => (given.printErr ?? console.error)(printable(line));
   const deps: RunDeps = { ...given, print, printErr };
   const now = deps.now ?? (() => new Date());
+  // The page's start file (`launch`, flow-start.ts) is this start's alone: taken out of the environment at once, so no
+  // step, and no lr-run-flow a step starts, inherits it and reads its claim as the page giving up.
+  const startFile = process.env[START_FILE];
+  delete process.env[START_FILE];
   const usage = () => {
     USAGE.forEach((l) => printErr(l));
     return 2;
   };
 
-  if (args.some((a) => a === '--help' || a === '-h')) {
-    USAGE.forEach(print); // --help or -h anywhere wins, as in the other lr- commands
+  if (asksHelp(args)) {
+    USAGE.forEach(print); // --help or -h before a --, as in the other lr- commands
     return 0;
   }
   let parsed;
@@ -168,6 +174,13 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   // busy. A check or a diagram prints what it always has, so `--mermaid`'s output stays the diagram alone.
   const fetching = v.check || v.mermaid ? undefined : () => print('-- fetching the OpenRouter model list');
   const models = deps.dataDir !== undefined ? await prepareRun(deps.dataDir, printErr, fetching) : undefined;
+  // A start the runs page gave up on (`launch`, flow-start.ts) ends between its setup steps, never inside one: on Windows
+  // what lr-run-flow started ends with it, so a stop would cut a `git worktree add` off mid-checkout.
+  const givenUp = (before: string) => {
+    if (!startFile || !existsSync(startFile)) return false;
+    printErr(`${yaml}: the runs page gave up on this start; stopped before ${before}`);
+    return true;
+  };
   // Draft mode is the project's to say, before the steps are resolved; a check or a diagram runs nothing.
   const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
   // A run reads its recipe once: the text it is checked on, and the text its version is recorded for.
@@ -177,6 +190,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   let isolated: Isolated | undefined;
   let capped: Capped | undefined;
   if (loaded.ok && !v.check && !v.mermaid) {
+    if (givenUp("checking the project's isolation")) return 2;
     const { folder, sandbox, steps } = loaded.config;
     const project = findProject(dataDir, folder);
     const r = project ? isolate(project, sandbox, steps, dataDir, deps) : { refused: [`${folder}: not in a Lamproom project (none in ${join(dataDir, 'projects.json')}); create one for this repo first`] };
@@ -199,6 +213,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     capped = c;
   }
   // A workspace is made only for a flow that loads, then the flow is loaded again to work in it.
+  let projectFile: string | null | undefined;
   if (loaded.ok && v.workspace !== undefined) {
     const ws = await openWorkspace(loaded.config.folder, v.workspace, dataDir, (path) => print(`-- making the workspace ${path}`), v.from);
     if ('error' in ws) {
@@ -206,7 +221,14 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
     print(`-- workspace ${ws.path} on branch ${ws.branch}${ws.reused ? `, picked up again${v.from === undefined ? '' : ' (--from ignored: the workspace exists)'}` : `, new${v.from === undefined ? '' : `, building on lr/task-${v.from}`}`}`);
-    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }) }, recipe, models);
+    // The check and the limits as the base branch has them: the task's agents may have edited the worktree's copy.
+    const base = baseProjectFile(isolated!.repoPath, findProject(dataDir, loaded.config.folder)!.baseBranch, relative(ws.path, ws.folder));
+    if ('error' in base) {
+      printErr(`${yaml}: --workspace: ${base.error}`);
+      return 2;
+    }
+    projectFile = base.file;
+    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }), projectFile }, recipe, models);
   }
   if (!loaded.ok) {
     loaded.errors.forEach((l) => printErr(l));
@@ -217,7 +239,9 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     toMermaid(config.flow, config.steps).split('\n').forEach((l) => print(l));
     return 0;
   }
-  config.warnings.forEach((w) => print(`-- warning: ${w}`));
+  // Lamproom's own flows (the analysis on a free or local model) name their model on purpose: that hint is not for them.
+  const internal = inside(join(dataDir, 'internal'), config.yamlPath);
+  config.warnings.filter((w) => !(internal && w.endsWith(DIRECT_MODEL))).forEach((w) => print(`-- warning: ${w}`));
   if (v.check) {
     print(`-- flow ok: ${plural(config.flow.steps.length, 'step')}, starting at ${entries(config.flow)[0]}`);
     return 0;
@@ -227,7 +251,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   config.isolation = isolated!.isolation;
   let limitsLine: string | undefined;
   if (config.sandbox) {
-    const project = projectLimits(config.folder);
+    const project = projectLimits(config.folder, projectFile);
     if (!project.ok) {
       project.errors.forEach((l) => printErr(l));
       return 2;
@@ -281,6 +305,11 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       }
     }
     excludeLamproom(repoPath);
+    // The start is this run's from here: nothing waits between the file and the run folder's line, which the page then waits for.
+    if (startFile && claimStart(startFile) === 'theirs') {
+      printErr(`${yaml}: the runs page gave up on this start; stopped before making the run folder`);
+      return 2;
+    }
 
     // The run folder is claimed by making it: a name another host made first, even this second, is passed over.
     // LAMPROOM_RUNS_DIR is where the runs page looks, so a run it starts lands where it lists them.
@@ -309,6 +338,13 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       rmSync(runDir, { recursive: true, force: true });
       return 2;
     }
+    // A docker box gets the runs folder hidden under an empty one (`sandboxFor`): one that is --folder, or holds it, would
+    // hide the box's whole workspace, and its edits would be lost without a word.
+    if (config.sandbox?.runtime === 'docker' && inside(dirname(realRun), config.folder)) {
+      printErr(`${yaml}: runs: the runs folder ${dirname(realRun)} is --folder or holds it, and a Docker box never sees the runs folder, so it would work in an empty folder; start lr-run-flow from another folder, or set LAMPROOM_RUNS_DIR elsewhere`);
+      rmSync(runDir, { recursive: true, force: true });
+      return 2;
+    }
     // The whole runs folder, other runs' too: their state.json is what a project's monthly cap adds up. A runs folder
     // that is --folder itself would deny every file, so then only this run's.
     const runsIn = inFolder === undefined ? undefined : dirname(inFolder) === '.' ? inFolder : dirname(inFolder);
@@ -322,15 +358,18 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
     const maps = knowledgeFor(isolated!, config, dataDir);
+    // Every agent step is told the project's base branch, so a review compares with it rather than guessing main.
+    const base = findProject(dataDir, config.folder)?.baseBranch;
+    const lines = [maps.line, base && `The project's base branch is ${printableLine(base)}: a task's branch starts from it and lands in it.`].filter(Boolean);
     for (const s of Object.values(config.steps)) {
       if (s.kind !== 'ai') continue;
       const guards = s.run.spec.guards!;
       s.run.spec.guards = { ...guards, denyPaths: [...(guards.denyPaths ?? []), ...(denyRun ? [denyRun] : [])], denyCommands: [...(guards.denyCommands ?? []), ...DISCARD_COMMANDS] };
       if (maps.serena) s.run.spec.tools = [...(s.run.spec.tools ?? []), maps.serena];
-      if (maps.line) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: `${s.run.spec.prompt.preamble}\n\n${maps.line}` };
+      if (lines.length) s.run.spec.prompt = { ...s.run.spec.prompt, preamble: [s.run.spec.prompt.preamble, ...lines].join('\n\n') };
     }
     // Lamproom's own flows (the repo analyst, knowledge builds) change with each build: not versions of anything a person edits.
-    const version = recipe === undefined || inside(join(dataDir, 'internal'), config.yamlPath) ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
+    const version = recipe === undefined || internal ? undefined : recordRecipe(dataDir, config.yamlPath, recipe, print);
     const pinned = JSON.stringify({ version: 1, config, artifactsDir, maxRuns: maxRuns ?? null, ...(version && { recipe: { version: version.version, hash: version.hash } }) }, null, 2) + '\n';
     try {
       writePin(dataDir, runDir, pinned);
@@ -348,7 +387,11 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     const ceiling = config.budgetUsd ? `a budget of ${usd(config.budgetUsd)}` : 'no budget ceiling';
     print(`-- flow ${config.name}: ${plural(config.flow.steps.length, 'step')} in ${config.folder}, ${ceiling}`);
     print(`-- run folder ${shown}`);
-    if (process.env.LAMPROOM_RUNS_DIR && resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR) !== OWN_RUNS) print(`-- warning: LAMPROOM_RUNS_DIR puts this run in ${runsDir}: the app lists it and counts its spend only if it reads that folder too, and the project budget here counts only the runs in it`);
+    // The folder the variable names, which is this run's unless a caller passed its own (a test). Real paths, the
+    // system's own: a link to Lamproom's runs/, or a drive letter in another case, is the same folder.
+    const named = process.env.LAMPROOM_RUNS_DIR && resolve(deps.cwd, process.env.LAMPROOM_RUNS_DIR);
+    const real = (p: string) => (existsSync(p) ? realpathSync.native(p) : p);
+    if (named && real(named) !== real(OWN_RUNS)) print(`-- warning: LAMPROOM_RUNS_DIR puts this run in ${named}: the app lists it and counts its spend only if it reads that folder too, and the project budget here counts only the runs in it`);
     print(isolated!.line);
     capped!.lines.forEach((l) => print(l));
     if (limitsLine) print(limitsLine);
@@ -395,7 +438,7 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
   const sb = config.sandbox;
   const agents = Object.values(config.steps).flatMap((s) => (s.kind === 'ai' ? [s] : []));
   if (sb?.runtime !== 'docker' || !agents.length) return undefined;
-  const meter: Meter = { usd: new Map() };
+  const meter: Meter = { usd: new Map(), folded: new Map() };
   const onEvent = (e: ProxyEvent) => {
     // Called from the proxy's line handler, where a throw would end lr-run-flow: a full disk or a closed terminal must not.
     // ponytail: printed, not shown, so a refusal can land inside an open prompt; route it through drive's show if that bites
@@ -403,10 +446,13 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
       appendFileSync(join(runDir, 'egress.jsonl'), JSON.stringify(e) + '\n');
       // the host, path and reason can hold what a box sent (a model name, say): one clean line
       if (e.kind === 'denied') print(printableLine(`-- sandbox: refused ${e.host}${e.method ? ` ${e.method} ${e.path}` : ''}: ${e.reason}`));
-      // What a step run's calls cost, as the proxy priced them; a call with no tag belongs to no run.
-      if (e.kind === 'spend' && e.run !== undefined && Number.isFinite(e.usd) && e.usd > 0) {
-        meter.usd.set(e.run, (meter.usd.get(e.run) ?? 0) + e.usd);
-        meter.onSpend?.();
+      // What a step run's calls cost, as the proxy priced them. A line for a run whose cost is already folded is late: the loop adds it.
+      if (e.kind === 'spend' && Number.isFinite(e.usd) && e.usd > 0) {
+        if (meter.folded.has(e.run)) meter.onLate?.(e.run, e.usd);
+        else {
+          meter.usd.set(e.run, (meter.usd.get(e.run) ?? 0) + e.usd);
+          meter.onSpend?.();
+        }
       }
     } catch {
       // nothing to do: the run goes on without this line
@@ -438,8 +484,8 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
       }
     },
     // A proxy that is up but silent must not hold a step's end or a stop: each call stops waiting after a while, and this says so.
-    // A flush given up on leaves the step's cost booked without the spend lines still on the way: those count nowhere but
-    // egress.jsonl (feed drops the run's meter entry, and meteredNow skips a run that is no longer live).
+    // A flush given up on folds the step's cost without the spend lines still on the way: those come late, and the loop adds
+    // them to the run's recorded cost while the run goes on (`onLate`). One that comes after the host is done is in egress.jsonl only.
     onSilent: (op) => {
       try {
         print(`-- sandbox: the egress proxy did not answer ${op} in time; Lamproom stopped waiting for it${op === 'flush' ? ", so a step's cost may be short: egress.jsonl holds every call the proxy priced" : ''}`);
@@ -458,10 +504,16 @@ async function proxyFor(config: FlowConfig, runDir: string, dataDir: string, pri
   };
 }
 
-/** What a docker run's proxy has priced, by step run, and who to tell when a call is added (the loop, to check the budget). */
+/**
+ * What a docker run's proxy has priced, by step run, and who to tell when a call is added (the loop, to check the budget).
+ * `folded`: runs whose end is folded, with what their CLI reported and what the proxy had priced then; a spend line for one
+ * of them goes to `onLate`.
+ */
 interface Meter {
   usd: Map<number, number>;
+  folded: Map<number, { reported: number; metered: number }>;
   onSpend?: () => void;
+  onLate?: (run: number, usd: number) => void;
 }
 
 /**
@@ -479,11 +531,9 @@ function knowledgeFor(iso: Isolated, config: FlowConfig, dataDir: string): { ser
   const tier = iso.isolation.tier;
   const worktree = inWorktree(iso.repoPath, config.folder);
   if ((config.folder !== iso.repoPath && !worktree) || tier === 'opensandbox' || !iso.knowledge.built) return {};
-  // a worktree run reads the base's maps folder: a link planted there by a run is never followed
-  if (worktree && !realDir(join(iso.repoPath, KNOWLEDGE_DIR))) return {};
-  const tracked = hostGit(iso.repoPath, iso.repoPath, ['ls-files', '--', '.lamproom']);
-  // Not a git repo: nothing can be tracked. A git Lamproom refuses to run in, or that fails: nothing is trusted.
-  if ('refused' in tracked ? existsSync(join(iso.repoPath, '.git')) : tracked.status !== 0 || tracked.stdout.trim()) return {};
+  // the maps folder as the build made it: a link planted there by a run is never followed, in a worktree run or the repo's own
+  if (!realDir(join(iso.repoPath, KNOWLEDGE_DIR))) return {};
+  if (lamproomTracked(iso.repoPath)) return {};
   const where = tier === 'host' ? 'host' : 'box';
   const yml = join(iso.repoPath, SERENA_PROJECT);
   // lr-serena exists only in Lamproom's own image; a box from another image gets the report alone
@@ -577,7 +627,7 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
   };
   let last: Budget | undefined;
   const budget = () => {
-    if (last && appSettingsFallback(dataDir)) return last;
+    if (last && appSettingsFallback(dataDir, 'budget')) return last;
     const p = known().find((x) => x.id === project.id) ?? project;
     return (last = resolveSettings(readAppSettings(dataDir), p.type, p.overrides).budget.value);
   };
@@ -972,13 +1022,15 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     }
     // A dead host's questions have no one waiting; the steps they came from run again and ask afresh.
     for (const d of ['asks', 'answers']) rmSync(join(runDir, d), { recursive: true, force: true });
+    clearStops(runDir); // and its stop and pause files, before this host is named and the page can write new ones
     print(`-- resuming ${typed}`);
     capped.lines.forEach((l) => print(l));
     proxyLines.forEach((l) => print(l));
     const runs = given.maxRuns ?? pinned.maxRuns ?? Infinity;
-    // A new budget goes into the pin, for the next resume.
+    // A new budget goes into the pin, for the next resume; signed again either way, so a pin from before the run's name
+    // was signed has it from now on.
     const pin = given.budget === undefined ? text! : JSON.stringify({ ...pinned, config }, null, 2) + '\n';
-    if (pin !== text) writePin(dataDir, runDir, pin);
+    writePin(dataDir, runDir, pin);
     // The maps a worktree's box reads are the base repo's, as they are now: the pin holds the agents' line, not the mount.
     const mapsDir = config.sandbox?.runtime === 'docker' ? knowledgeFor(now, config, dataDir).mount : undefined;
     return await drive({ config, runDir, artifactsDir: pinned.artifactsDir, shown: typed, pinned: pin, lockPath, state, first: { type: 'resume' }, choices: ChoicesSchema.parse((parsed as { choices?: unknown }).choices), maxRuns: runs, page: !!given.page, dataDir, repoPath: project.repoPath, ...(mapsDir && { mapsDir }), ...(capped.cap && { project: capped.cap }), ...(box && { box }), ...(proxy && { proxy }), ...(meter && { meter }) }, deps);
@@ -1030,8 +1082,8 @@ const BOX_SECONDS = 86_400;
  * Each step's box: the folder (its cwd) and the artifacts read-write, `mounts` read-only; only agents go online.
  * The git dir of the project's repo at `repoPath` (its worktrees' too) is mounted read-only over the folder:
  * Lamproom's own git calls on this machine use only it (`hostGit`), and would run a `core.fsmonitor` a box
- * wrote there. Flows commit on the host (workspace-git.ts), never in a box. `maps`: a task worktree's run also reads the
- * base repo's maps folder, read-only (the worktree is a folder of its own, outside it).
+ * wrote there. Flows commit on the host (workspace-git.ts), never in a box. `maps`: a task worktree's agents also read the
+ * base repo's maps folder, read-only (the worktree is a folder of its own, outside it); a check's offline box gets none.
  * Lamproom's data folder (`dataDir`) and the runs folder (`runsDir`) are hidden from every box, wherever the cwd or a mount
  * brings them in (a project on Lamproom's own repo holds both): the data folder holds the API key and `secrets.json`, the
  * runs folder every run's logs, questions and answers, and a paused run's `flow.json`. A box needs nothing from either.
@@ -1039,7 +1091,7 @@ const BOX_SECONDS = 86_400;
  * gets the credentials' fakes in place of their names; a check box stays offline either way. A box made for a step run
  * (`run`) gets that run's tagged `envFor` and `routesFor`.
  */
-export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy & Partial<Pick<RunProxy, 'envFor' | 'routesFor'>>, makeHost = dockerExecHost, maps?: string): NonNullable<ExecContext['sandbox']> => {
+export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifactsDir: string, repoPath: string, dataDir: string, runsDir: string, proxy?: BoxProxy & Pick<RunProxy, 'envFor' | 'routesFor'>, makeHost = dockerExecHost, maps?: string): NonNullable<ExecContext['sandbox']> => {
   const dirs = repoGitDirs(repoPath, repoPath);
   const git = 'error' in dirs ? undefined : dirs.gitDir;
   const hide = [...new Set([dataDir, runsDir].flatMap((p) => [p, existsSync(p) ? realpathSync.native(p) : p]))]; // native: on-disk case, as mounts are
@@ -1049,13 +1101,13 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       image: sb.image,
       egressAllow: online && proxy ? sb.egress : [],
       ...(sb.limits && { limits: sb.limits }),
-      mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : []), ...(maps && realDir(maps) ? [maps] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
+      mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : []), ...(maps && online && realDir(maps) ? [maps] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
       env: online ? sb.env.filter((k) => !proxy || !Object.hasOwn(CREDENTIALS, k)) : [], // names: the exec host reads the values, so the step log holds none
     },
     // The box of step run `run` gets that run's env and routes: its model calls carry its tag, which the proxy counts them under.
-    { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy: run === undefined || !proxy.envFor || !proxy.routesFor ? proxy : { ...proxy, env: proxy.envFor(run), routes: proxy.routesFor(run) } }) },
+    { ...(tmpDir && { tmpDir }), ...(online && proxy && { proxy: run === undefined ? proxy : { ...proxy, env: proxy.envFor(run), routes: proxy.routesFor(run) } }) },
   );
 };
 
@@ -1156,9 +1208,13 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const place = (c: RunCommand) => ({ runDir: d.runDir, run: c.run });
   /** Some due run waits for a slot, and so the loop looks again every `queuePollMs`; `told`: the runs that said so. */
   let slotWait = false;
-  const told = new Set<number>();
+  const told = new Set<string>(); // by run, and by step attempt for the automatic retries
   /** Manual runs a Pause ended: interrupted, not failed, so --resume asks them again. */
   const pausedManual = new Set<number>();
+  /** Runs a page Stop ended (`stops/<id>`): a Pause in the same poll leaves them stopped. */
+  const stoppedByYou = new Set<number>();
+  /** Parked runs whose question was answered as they parked (`StepEnd.answers`): picked up again, never asked. */
+  const lateAnswered = new Set<number>();
   /** What host.json says: a due run waits for a slot and none of this flow's runs is going. */
   let hostQueued = false;
   const inbox: FlowEvent[] = [];
@@ -1170,6 +1226,18 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   let wake = () => {};
   // A priced call wakes the loop to check the budget; `wake` is reassigned for each wait, so it is called by name.
   if (d.meter) d.meter.onSpend = () => wake();
+  // A spend line after the run's cost was folded (its flush was given up on) adds what it changes: the booked cost is the
+  // larger of the CLI's report and the proxy's total, so a line that leaves the report ahead adds nothing.
+  if (d.meter) {
+    const m = d.meter;
+    m.onLate = (run, usd) => {
+      const f = m.folded.get(run)!;
+      const before = Math.max(f.reported, f.metered);
+      f.metered += usd;
+      const more = Math.max(f.reported, f.metered) - before;
+      if (more > 0) post({ type: 'cost', run, usd: more });
+    };
+  }
   const post = (event: FlowEvent) => {
     inbox.push(event);
     wake();
@@ -1206,10 +1274,11 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     return p && resolveSettings(readAppSettings(d.dataDir), p.type, p.overrides).memory.value ? { id: iso.projectId, trust: iso.trust } : undefined;
   };
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0];
+  const withoutAnswers = ({ answers: _, ...end }: StepEnd): RunEnd => end;
   /** This machine's line for run slots, shared by every lr-run-flow (Settings → General → Runs at once). */
   let slots: RunQueue;
   try {
-    slots = openRunQueue(d.dataDir);
+    slots = guardQueue(openRunQueue(d.dataDir), (why) => show(`-- warning: run queue: ${why}; this run carries on without waiting its turn`));
   } catch (e) {
     // ponytail: a database that cannot be opened must not stop a run (memory does the same); the cap is not kept then
     show(`-- run queue: not opened: ${why(e)}; this run starts without waiting its turn`);
@@ -1240,6 +1309,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const ctx: ExecContext = {
     keep,
     recall: recallFor,
+    remembers: () => memoryOf() !== undefined,
     artifactsDir: d.artifactsDir,
     logDir: d.runDir,
     show,
@@ -1258,7 +1328,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
 
   /** Lets the box (or the docker run's proxy) reach `host` and pins it to the run's egress, so a resumed run allows it too. */
   const allowHost = async (host: string) => {
-    if (!HOST.test(host) || /^[\d.]+$/.test(host)) return show(`-- ${host}: not a host name or *.domain; nothing allowed`);
+    if (!isEgressHost(host)) return show(`-- ${host}: not a host name or *.domain; nothing allowed`);
     const sb = d.config.sandbox;
     const target = sb?.runtime === 'opensandbox' ? d.box : sb?.runtime === 'docker' ? d.proxy : undefined;
     if (!sb || !target || sb.egress.includes(host)) return;
@@ -1364,7 +1434,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const file = join(d.runDir, 'state.json');
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify({ ...state, choices }, null, 2) + '\n');
-    renameSync(tmp, file);
+    replaceFile(tmp, file);
     const held = readLock(d.lockPath);
     if (held === undefined) {
       try {
@@ -1385,11 +1455,15 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const feed = (event: FlowEvent) => {
     const at = now().toISOString();
     const folded = event.type === 'run_ended' ? { ...event, costUsd: booked(event.run, event.costUsd) } : event;
-    const r = advance(config.flow, state, folded.type === 'run_ended' ? { ...folded, at } : folded); // the host's clock: the engine stays pure; this is the day the cost counts on
+    const r = advance(config.flow, state, folded.type === 'run_ended' || folded.type === 'cost' ? { ...folded, at } : folded); // the host's clock: the engine stays pure; this is the day the cost counts on
     mkdirSync(d.runDir, { recursive: true });
     appendFileSync(join(d.runDir, 'flow.jsonl'), JSON.stringify({ at, event: folded, commands: r.commands }) + '\n');
     state = r.state; // after the log line, so a crash never saves a transition flow.jsonl lacks
-    if (event.type === 'run_ended') d.meter?.usd.delete(event.run); // its folded cost counts now: not again from the meter
+    if (event.type === 'run_ended' && d.meter) {
+      // its folded cost counts now: not again from the meter, and a later line for it is late
+      d.meter.folded.set(event.run, { reported: event.costUsd ?? 0, metered: d.meter.usd.get(event.run) ?? 0 });
+      d.meter.usd.delete(event.run);
+    }
     save();
     for (const c of r.commands) act(c);
     // A gate the engine has moved past (a rework replaced its step, the flow ended) needs no answer.
@@ -1411,6 +1485,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (asker && !stopping && !pausing) askGate(c.step, c.gate, asker); // once stopping or pausing, --resume asks it again
     }
     else if (c.type === 'park') {
+      if (lateAnswered.has(c.run)) return; // answered as it parked: it is picked up at once, nothing to ask
       show(`-- ${c.step} parked: its question waits for you; nothing runs or bills meanwhile`);
       if (asker && !stopping && !pausing) askPark(c, asker);
     }
@@ -1454,7 +1529,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     if (notSaved !== undefined) show(`-- warning: ${cmd.step}: no snapshot: ${printableLine(notSaved)}`);
     if (saved && !hinted) {
       hinted = true;
-      show("-- snapshots: git restore --source=<snapshot> -- <file> brings a file back as it was before that step; each agent step's line ends with its snapshot");
+      show(SNAPSHOT_HINT);
     }
     // timeout_minutes counts the run's own time: the clock stops while one of its questions waits for a person.
     const minutes = step.kind === 'manual' ? undefined : step.timeoutMinutes;
@@ -1498,7 +1573,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
       : step.kind === 'shell' ? execShell(step.app ? appStepCommand(step, runCtx.sandbox?.({})) : step.command, config.folder, cmd, produces, runCtx, step.app ? LAMPROOM_CODE : [])
       : execAi(step.run, cmd, produces, runCtx, {
-        verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, ...(resume && { resume }),
+        verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, parkNow: () => pausing, ...(resume && { resume }),
         // A run saving its place is bounded by its park grace: its clock stops for good, so a timeout cannot fail the park.
         onPark: () => {
           over = true;
@@ -1532,7 +1607,14 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
           const made = commitStep(d.repoPath, wsRoot, `${commitSubject(cmd.step, step.run.spec.prompt.preamble, basename(wsRoot))}\n\nLamproom-Run: ${basename(d.runDir)}`);
           if ('error' in made) show(printableLine(`-- ${cmd.step}: Lamproom could not commit: ${made.error}`));
         }
-        post({ type: 'run_ended', run: cmd.run, ...end });
+        const late = end.answers;
+        if (late) lateAnswered.add(cmd.run);
+        post({ type: 'run_ended', run: cmd.run, ...withoutAnswers(end) });
+        if (late) {
+          // Answered as it parked: picked up with that answer, as an answer to its parked question would be.
+          keep(choicesOf(cmd.step, end.parked!.questions, late));
+          post({ type: 'answered', run: cmd.run, answers: late });
+        }
       })
       .catch(crash);
   };
@@ -1558,8 +1640,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
         slots.enqueue(place(cmd));
         if (!slots.claim(place(cmd), atOnce)) {
           slotWait = true;
-          if (!told.has(cmd.run)) {
-            told.add(cmd.run);
+          // A run you started (the first, a Retry at a gate, a pick-up) says it; an automatic retry only if its attempt hasn't
+          const said = cmd.retry ? `${cmd.step}#${cmd.attempt}` : `run ${cmd.run}`;
+          if (!told.has(said)) {
+            told.add(said).add(`${cmd.step}#${cmd.attempt}`);
             show(`-- ${cmd.step} waits its turn: this machine runs ${atOnce} at once (Settings → General → Runs at once)`);
           }
           i++;
@@ -1598,7 +1682,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       for (const x of runs) if (config.steps[x.cmd.step].kind === 'ai') await d.proxy.end(x.cmd.run).catch(() => {});
       await d.proxy.flush().catch(() => {}); // each one's last spend line is in before its end is fed
     }
-    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...ends[i], ...(!ends[i].parked && { interrupted: true }) }));
+    // ponytail: an answer that came as a Stop parked its run is not kept here; --resume asks the question again
+    runs.forEach((x, i) => feed({ type: 'run_ended', run: x.cmd.run, ...withoutAnswers(ends[i]), ...(!ends[i].parked && { interrupted: true }) }));
     unlaunched.forEach(({ cmd }) => feed({ type: 'run_ended', run: cmd.run, costUsd: 0, interrupted: true }));
   };
 
@@ -1636,9 +1721,10 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       if (stopAsked || stopping || pausing) return;
       pausing = true;
       show('-- pausing: the runs going now finish, and nothing new starts');
-      writeHost();
       queued.forEach(({ cmd }) => slots.release(place(cmd))); // none starts now: they must not hold the line for other hosts
       for (const { cmd, run } of live.values()) {
+        // One that has ended, or that a Stop in this same poll ended, keeps its end: a Not done, a "stopped by you"
+        if (!running.has(run) || stoppedByYou.has(cmd.run)) continue;
         if (run.park()) continue; // an agent waiting on a question saves its place and ends
         if (manual(cmd)) {
           pausedManual.add(cmd.run); // a manual step's question is its own: it ends interrupted, and --resume asks it again
@@ -1647,18 +1733,23 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
       }
       abortAsks(); // --resume asks them again
       wake();
+      writeHost(); // last: should it throw, the pause has still been made, and the watch only warns
     },
     run: (id) => {
       if (stopAsked || stopping) return;
       // a launched run ends with that reason and its step waits at a gate; a queued one (a retry's wait included) never starts
       const l = live.get(id);
-      if (l) return l.run.stop(STOPPED_BY_YOU);
+      if (l) {
+        stoppedByYou.add(id);
+        return l.run.stop(STOPPED_BY_YOU);
+      }
       const i = queued.findIndex((q) => q.cmd.run === id);
       if (i !== -1) {
         slots.release(place(queued.splice(i, 1)[0].cmd));
         post({ type: 'run_ended', run: id, costUsd: 0, error: STOPPED_BY_YOU });
       } // any other id is ignored
     },
+    warn: (e) => show(`-- warning: ${why(e)}; the run carries on`),
   });
 
   try {
@@ -1729,6 +1820,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   } catch (e) {
     print(`-- warning: the artifacts were not kept in the run folder: ${why(e)}`);
   }
+  // A Docker box wrote the folder on this machine: a .git it left there would run its config for the next git anyone runs in it.
+  if (config.sandbox?.runtime === 'docker') plantedGits(d.repoPath, config.folder).forEach((l) => print(`-- warning: ${printableLine(l)}`));
   // Only a run that ended done commits, on the host: from its declared artifacts and the answers it collected.
   if (status === 'done') {
     try {

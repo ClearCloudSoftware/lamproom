@@ -44,14 +44,22 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Test suite]]
 - [[#Deferred fixes review]]
 - [[#Deferred answers review]]
+- [[#Batch 1 review]]
+- [[#Batch 2 review]]
+- [[#Batch 3 review]]
+- [[#Batch 4 review]]
+- [[#Batch 5 review]]
+- [[#Batch 6 review]]
+- [[#Batch 8 review]]
+- [[#Batch 7 review]]
 
 ## Questions for Alex
 
 Everything Claude can't settle alone, in plain words, as of 2026-12-10. You answered the 22 questions of 2026-12-08 on 2026-12-09; what was built from your answers is in [[Deferred Answers Handoff]]. Answer the new ones the same way, by number and letter, like "23b 24c", or say "all picks" to take every pick below. An answered question goes, and so does its entry once the answer is built.
 
-### Before you merge feature/deferred-answers
+### Two steps in Atlassian's console
 
-Two things to do in Atlassian's developer console, for Lamproom's Atlassian app (its client ID is in `packages/adapters/src/ticket/jira/oauth.ts`):
+`feature/deferred-answers` merged into `dev` as 100b616, but these two steps still stand. Two things to do in Atlassian's developer console, for Lamproom's Atlassian app (its client ID is in `packages/adapters/src/ticket/jira/oauth.ts`):
 
 - **Add the new sign-in address,** `http://127.0.0.1:5267/api/jira/auth/callback`. Lamproom moved to port 5267, and Atlassian sends you back only to an address it knows.
 - **Allow the `write:jira-work` scope,** then connect Jira again in Lamproom. Lamproom now comments on a Jira issue when its task lands or gets a pull request, and commenting needs that scope.
@@ -87,6 +95,26 @@ The Jira page and `lr-import jira-login` now take only an address shaped `https:
 - **b.** Also allow `https://<site>.jira.com`. Some older Jira Cloud sites may have such an address; that wasn't checked. The cost: your Jira token could then go to any `<name>.jira.com` as well, a second set of hosts to trust.
 
 **Claude's pick: a,** until someone has a `jira.com` site. Signing in with Atlassian doesn't use the address, so it isn't affected. More: [[#Deferred answers review]], ruling 67.
+
+### 26. Checking `flow.json`'s signature where the pages read it
+
+[[#Run folder trust]] says two readers trust an unsigned `flow.json`: the workspace list (`runFolders` in `packages/cli/src/workspace-git.ts`, which decides whether a workspace is in use) and the run pages (`flow-logs.ts`, whose `artifactsDir` decides which folder's `.md` files the Artifacts page shows). Checking the signature there was meant to be small. It isn't: the key lives in the data folder, and neither reader is given it. About 60 callers would have to pass it on, the app's run routes, the workspace pages and `lr-workspace` among them, and Batch 5 is editing the same `workspace-git.ts` functions now. Only a process running as you can write a run folder (no box sees it), and such a process can already read every file the pages could be pointed at.
+
+- **a.** Pass the data folder to every reader and check the signature. The cost: a wide change that touches every run route and workspace command, best done after Batch 5 merges.
+- **b.** Read less from the pin: the artifacts folder is always `<folder>/.lamproom/<run name>`, so the pages can build it from the run's name and stop reading `artifactsDir`. The cost: `config.folder` is still read unsigned, so a forged pin can still point the pages at a `.lamproom/<run name>` folder elsewhere, or mark a workspace as in use.
+- **c.** Leave it, and say in the entry why: whoever can forge a pin already runs as you. The cost: a forged pin can still make the Artifacts page show another folder's `.md` files, or hold a workspace as in use.
+
+**Claude's pick: c,** with b if a box ever gets near the runs folder. Today the forger already has everything the forgery would give.
+
+### 27. A parked question that comes back, and its Slack message
+
+An agent's question left unanswered for 20 minutes parks: the question comes down while the agent saves its place (a few seconds, at most 2 minutes), then the run asks it again under a new id and time. So its inbox card drops down the queue as if newly asked, and an answer typed into it but not sent is lost ([[#Inbox]], known limits). Batch 6 meant to fix that by having the second ask reuse the first one's id and time. That turned out to change Slack too. The escalation check runs every 15 seconds. It sees the question gone while the agent saves its place, so it marks the Slack message *Answered in the terminal*. That's false, but it happens today as well. Today the second ask then gets a fresh Slack message 5 minutes later. If the second ask reused the first one's id, the check would take it as already closed and never post it again: a parked question would drop off Slack for good.
+
+- **a.** Reuse the first ask's id and time (`Parked`, `execAi`, `askPark`, `pageAnswerer`, `either`), and have the escalation check leave a question's Slack message open while its run is parked waiting on it. Slack then shows one message per question, answerable before and after the park, instead of a false *Answered in the terminal* and then a second message. The cost: about six files instead of four, and the check reads each live run's `state.json`. During the minute or two the agent saves its place, a Slack answer gets *No longer waiting*. If the park also took questions the agent had queued behind the first, the Slack message still shows only the first ones.
+- **b.** Keep only the first ask's time, with a new id. The card keeps its place, but text typed into it is still lost. On Slack the second ask is posted at the next check (it has already waited past the 5 minutes), and the first message still says *Answered in the terminal*. The cost: half the entry.
+- **c.** Leave it. A question parks only after 20 minutes unanswered.
+
+**Claude's pick: a.** It is what "keeps its place" means once Slack is on, and it removes the false *Answered in the terminal*.
 
 ### To talk through
 
@@ -134,7 +162,6 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | Issue | Effect | Where |
 |---|---|---|
 | A command that leaves its process group outlives every stop | On macOS and Linux, a check, and an agent CLI on this machine, runs in a process group of its own, and every stop goes to that group: a Stop, the end of its shell or CLI, and the next run's cleanup after a `kill -9`; for an agent CLI, its host's exit too. A command that moves itself into a session or group of its own (`setsid`, or a daemon that detaches, such as `ssh-agent`) is outside that group and keeps running after the run. In a Docker sandbox the container's end stops it | `adapters/src/exec/host.ts` (`hostExecHost`), `adapters/src/exec/terminate.ts` (`endWithProcess`); `cli/src/flow-exec.ts` (`execShell`). A cgroup per step would reach it on Linux; macOS has nothing like it |
-| What a check left running can outlive a host that ends at once | When a check's shell exits, what it left in its group gets SIGTERM, then SIGKILL 2 s later on a timer that doesn't keep the host running. A host that ends inside those 2 s, as after a flow's last step or a Ctrl+C, never sends the SIGKILL, so a command that ignores SIGTERM keeps running. An agent CLI's group is killed at its host's exit | `cli/src/flow-exec.ts` (`execShell`'s `over`, `KILL_AFTER_MS`). Track a host check's group with `endWithProcess` (`adapters/src/exec/terminate.ts`) in place of that timer, as `hostExecHost` does |
 | On Windows, what an agent CLI starts in the background outlives the CLI | Windows has no process groups. There a Stop ends an agent CLI's live tree (`taskkill /T`), and a host that ends, `lr-run-flow` or `lr-run-agent`, takes down the processes it started itself, through Node's job object, but not what they started. So a command a CLI started in the background and left running outlives the CLI, and its host too: `taskkill /T` needs a live root, and `--resume` stops only a CLI still running. A CLI installed by npm runs behind `cmd.exe` (its `.cmd` shim), so a host that is killed or crashes ends only that `cmd.exe`, and the CLI runs on. Not tried on Windows | `adapters/src/exec/host.ts` (`hostExecHost`), `adapters/src/exec/terminate.ts` (`killTree`, `endWithProcess`). A Job Object per CLI, without breakaway, would reach those commands |
 | Runs going at once may each spend all that is left of the budget, outside Docker | An agent run may spend only what is left of the flow's `budget_usd`: its `limits.maxBudgetUsd` is capped there when it launches (Claude's call, 2026-10-23, open to Alex's review). Outside Docker, what is left counts only the runs that have ended, so runs going at the same time, such as parallel branches, may each spend all of it and together pass the ceiling. A Docker run counts what its proxy has priced as it is spent, and stops at the first spend line past its ceiling; each live run may still finish the call it is in. Outside Docker, the ceiling is checked as each run ends, and only then does the flow stop the rest and pause. A run whose cost is unknown, or one on an OpenCode model with no price, adds nothing to what is spent | `cli/src/flow-run.ts` (`launch`), a known ceiling marked `ponytail:` in the code. Share what is left among the runs going at once, if parallel runs overshoot |
 | Agents' shell commands are not path-guarded | Path guards (`write_roots`, `deny_paths`) cover file-editing tools only. Every shell command meets `deny_commands` and the recursive-`rm` check, which keeps a recursive `rm` inside `write_roots`, and nothing else checks its paths. So on the host an agent's shell command, or a check, can delete `<folder>/.lamproom/` (the artifacts and the lock) or change files outside `write_roots`. The host takes a deleted lock back at its next save; deleted artifacts are lost. The sandbox tier is built ([[Providers And Sandboxing]]): a box sees only its mounts, with the project's git dir read-only and Lamproom's data folder hidden. What is left is `.lamproom/`, which sits inside the folder a box has read-write, and the owner's approvals on the host tier, where a Trusted run's agent asks before edits and shell commands | `cli/src/flow-run.ts` (`sandboxFor`); `cli/src/approvals.ts`. Guard `.lamproom/` in a box, if lost artifacts bite |
@@ -142,8 +169,7 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 | OpenSandbox steps get no snapshot | The snapshot before each agent step covers the host and Docker, where the folder is the host's own. An OpenSandbox box works on its own copy of the last commit, so a wipe inside it can't be undone from the host, and the host's folder is untouched. Agent steps still can't run the git commands that discard edits; `git checkout <path>` without `--` still gets through there | `cli/src/flow-run.ts` (`launch`: `step.kind === 'ai' && !d.box`). Snapshot inside the box, or pull a tree back with `changes.patch`, if someone loses work there |
 | Three hosts starting together on a stale lock can let two in | A host that finds a stale lock moves it aside, checks it, and puts it back if it was a fresh lock another host had just taken. A third host that takes the folder between that move and the put-back gets in too, and two hosts then work in one folder | `cli/src/flow-run.ts` (`takeLock`), a known ceiling marked `ponytail:` in the code |
 | Removing secrets can remove a variable a check needs | On the host, shell steps run without any variable ending in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`. A check that needs `NPM_TOKEN` fails, though the removed names are printed at start. In a box a check gets no host variable at all, only `LAMPROOM_*` (`sandbox.env` is for agents) | `cli/src/flow-exec.ts` (`shellEnv`); `adapters/src/exec/docker.ts` (`dockerExecHost`); `cli/src/flow-run.ts` (`sandboxFor`). Add an allow list to `.lamproom.yaml` if it bites |
-| On Windows, a start the page gives up on can still leave a half-made worktree | A start from the runs page that prints nothing new for 60 s has its `lr-run-flow` stopped, and `lr-run-flow` prints a line before each slow setup step, so only a step that alone runs over a minute meets the stop. Only `lr-run-flow`'s own process is stopped: on macOS and Linux a `git worktree add` it waits on finishes. On Windows, Node ends the processes a process started when that process ends, unless they were started detached, so the `git` it started can end with it, mid-checkout, and the next run with the same task id picks that worktree up again. Not tried on Windows | `cli/src/flow-start.ts` (`launch`). Better: the page leaves a file that `lr-run-flow` reads between setup steps, and it ends itself there |
-| A quick retry can pick up a worktree still being made | On macOS and Linux, a start the page gives up on leaves the `git worktree add` it waited on running, so the worktree is finished rather than cut off. A start of the same task while that `git` still checks out finds the folder with its `.git` and `HEAD` in place, takes it for a worktree made earlier, and runs in a folder half checked out. It needs a checkout silent for over a minute, then a retry while it still runs | `adapters/src/workspace/worktree.ts` (`create`). Refuse while the worktree's `<gitdir>/locked` exists, which `git worktree add` writes until its checkout is done. Check that the file is there, not that it reads `initializing`: git writes that word in the user's language. This also refuses a worktree someone locked with `git worktree lock`. Or run that `git worktree add` with `LC_ALL=C` and match the word |
+| On Windows, a start the page gives up on can still leave a half-made worktree. Fixed in 75f84f0, unconfirmed on Windows | A start from the runs page that prints nothing new for 60 s is given up on. On Windows the page no longer stops `lr-run-flow`, whose end would end the `git worktree add` it waits on: it makes the start's file (`LAMPROOM_START_FILE`), and `lr-run-flow` ends itself after the catalogue fetch, or at the claim it makes just before naming its run folder, once a workspace is whole. A start that made the file first is waited for instead (every OS). `lr-run-flow` takes the variable out of its environment at once, so its steps never inherit it. A given-up start has no time limit there: it ends when its current setup step does. The test passes `'win32'`. **Confirm on Windows:** a start given up on during a long `git worktree add` leaves a whole worktree and no run folder; a retry while the first start's checkout is still running is refused (`… is locked: git may still be making it`); the next start after it picks the worktree up; and `tasklist` shows no `lr-run-flow` left | `cli/src/flow-start.ts` (`launch`, `claimStart`); `cli/src/flow-run.ts` (`givenUp`, the claim before the run folder) |
 | Hand-offs are not scanned | One agent's artifact can carry instructions that steer the next agent | The parking lot's prompt-injection scanning |
 
 ### Run flow rules
@@ -159,44 +185,36 @@ Code: `packages/core/src/flow/` and `packages/cli/src/flow-*.ts`. Paths in the t
 |---|---|---|
 | On file systems with coarse file times, a fresh output can count as not written | An output counts only if its modification time is at or after the run's start. On FAT, with 2-second times, a file written right away can fall before it, and the step stops at a *did not write* gate; Approve continues | `cli/src/flow-exec.ts` (`writtenSince`). Slack would let a fast rework count the last attempt's file as new, which is worse |
 | Shell and agent runs shape their log's `result` line differently | An agent run logs `{"kind":"result","result":{…}}`, as `lr-run-agent` does; a shell run puts `exitCode`, `costUsd`, `outcome` or `error`, `fingerprint` and `output` beside `kind`. A stopped agent run also puts `error` (why the host stopped it) beside `result`. A script reading the logs needs both shapes | `cli/src/flow-exec.ts` (`execShell`'s `finish`) |
-| A check's output has no live log | A shell run's log gets its output only when the shell exits, as the `result` line's `output` (the last 20,000 characters), and the terminal shows only the last line, `-- <step>: last output: …`. While a long check runs, neither shows what it prints | `cli/src/flow-exec.ts` (`execShell`): append the output to the run log as it arrives |
-| A start that Node can't spawn at all leaves its log open | When Node throws from `spawn()` instead of emitting `'error'` (out of memory, ENOMEM), a start or resume from the runs page answers with the reason but leaves its log file open in the server: one handle per such try, held until the server stops. Found by the final re-review of `fix/deferred-batches-1-3`; older than that branch | `cli/src/flow-start.ts` (`launch`): close the log in a `finally` around `spawn` |
-| Stopping an OpenCode step can be lost while its event stream connects | The SDK rebuilds the `/event` request and drops the first one, and Node's `fetch` reaches a stop only through that first request: if memory is freed before OpenCode answers, a stop in that moment never reaches the request, which waits up to five minutes. OpenCode answers `/event` at once, and once it has, the SDK's own listener ends the stream on a stop. A review lost the stop 5 of 5 times against a server that held the answer, and 0 of 5 with the fix below. Found while fixing the same fault in the model listing (`fix/deferred-batches-1-3`); older than that branch | `adapters/src/agent/opencode/provider.ts` (`launch`, `client.event.subscribe`): pass `fetch: (req) => fetch(req, { signal: streamAbort.signal })` in its options, as `listModels` does |
 | No flow-level status is stored | `state.json`'s `status` is `running`, `done` or `failed`. A paused flow (a step at a gate, nothing live) and a stopped one (a step running with no live run) both read `running`, and only the summary line names them (Claude's call, 2026-10-23). A flow paused because its budget is spent reads as one or the other; only its spend reaching `flow.json`'s `config.budgetUsd` tells it apart | `core/src/flow/engine.ts` (`FlowState`). A reader works them out from the steps and runs in `state.json` |
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **An inherited `GIT_INDEX_FILE` reaches the snapshot's lookup of the real index** (`packages/adapters/src/workspace/host-git.ts`). Unusual, and older than the snapshot.
 - **A file force-added to git inside a folder the snapshot leaves out** (the run's folder or the runs folder) makes the snapshot fail, so that step starts with a warning and no snapshot. It can't happen with `.lamproom` alone.
-- **The snapshot's hint is written three times,** in the code, its test and the docs.
-- **Untested:** the draft-mode limit with a step value below 30; that a Docker step gets a snapshot and an OpenSandbox one doesn't; the app check's crash exit; and a live SIGKILL in the test named for one (the app check exits at about 1.3 s, and a separate test covers the watchdog).
-- **The app check's schema refuses only a NUL in `command`,** not every control character. And a raw-JSON argument typed by hand with a leading space exits 2; the docs show it starting with `{`.
 
 ## Projects and the wizard
 
 What the projects server still leaves for later, after `fix/deferred-batches-1-3` (2026-12-08) fixed the section's earlier entries. Paths are under the repo root.
 
-- **A clone outlives a server that is killed or loses its terminal.** On macOS and Linux a clone the new project wizard starts runs in a process group of its own, and the server ends that group when it exits, or when it gets SIGINT or SIGTERM: Ctrl+C on `pnpm dev`, or quitting the app. A server killed with SIGKILL runs nothing first, and nothing ends the group on SIGHUP, which the server gets when the terminal running `pnpm dev` closes. Either way the clone runs on until it finishes, even if it stalls (the stop for a quiet clone is a timer in the server, and goes with it), and so does a model listing the server started. `packages/adapters/src/exec/terminate.ts` (`endChildrenOnSignals`), `packages/cli/src/clone.ts`. Add SIGHUP to the signals it hooks; a SIGKILL needs something outside the server to end the clone, such as a watcher that polls the server's pid, as a run polls the app's (`LAMPROOM_APP_PID`).
+- **A clone outlives a server that is killed with SIGKILL.** On macOS and Linux a clone the new project wizard starts runs in a process group of its own, and the server ends that group when it exits, or when it gets SIGINT, SIGTERM or SIGHUP: Ctrl+C on `pnpm dev`, quitting the app, or closing the terminal running `pnpm dev` (SIGHUP since `fix/deferred-b1-run-engine`). A server killed with SIGKILL runs nothing first, so the clone runs on until it finishes, even if it stalls (the stop for a quiet clone is a timer in the server, and goes with it), and so does a model listing the server started. `packages/adapters/src/exec/terminate.ts` (`endChildrenOnSignals`), `packages/cli/src/clone.ts`. A SIGKILL needs something outside the server to end the clone, such as a watcher that polls the server's pid, as a run polls the app's (`LAMPROOM_APP_PID`).
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **The clone's background wrapper is untested for a synchronous throw** (`packages/cli/src/clone.ts`, where the knowledge build and the analysis start after a clone).
-- **`clone.test.ts` waits a fixed 2300 ms** to show that a timer didn't fire. It passes, but costs time and leans on the machine's speed.
 - **An analyser that never returns keeps the wizard polling** every 500 ms while the wizard stays open. Finished clone jobs are dropped only when the next clone starts. Unlikely: the first line comes from `startKnowledgeBuild`'s own return.
-- **`refusalLine`'s edges** (`packages/cli/src/flow-start.ts`): an empty error gives an empty line, and a reason that itself starts with `-- ` would be taken for a progress line. Neither happens today. `\r\n` works but is untested.
-- **The wizard's Analyse placeholder stays greyed with no text** if `/api/projects` keeps failing (`app/projects/analysis.tsx`). It also repeats the button's markup.
 - **Saving a setting into a bare `.lamproom.yaml` moves a comment on its `---` line** above the marker. The comment and the YAML stay valid.
+
+Found by `fix/deferred-b5-commands` (2026-12-14), left for later:
+
+- **A committed limit above this machine's blocks the next limits save.** The bound applies only when a limit is written, so a `.lamproom.yaml` committed on a bigger machine runs here, but changing one limit writes both back and the other is refused until it is lowered (`limitsError`, `packages/cli/src/project.ts`).
+- **The Settings page's limits fields don't know the machine's bound.** The save refuses a limit above it and the page shows that refusal, but the fields themselves accept it until you save.
 
 ## Isolation enforcement
 
 From [[Isolation Enforcement Handoff]] (merged into dev 6b3d3a6).
 
-- **No scan for a planted `.git` after a run.** A `.git` a box planted or rewrote stays on disk, and git you run in that folder uses it and runs its config (a shell prompt that runs `git status`, an IDE's git extension, a `git commit` you type). Lamproom refuses such a folder, but it does not remove the `.git` or warn after a run. Build a scan after each run that warns about such entries.
-- **An agent can change the check that judges its next run.** A run in a task workspace reads `.lamproom.yaml` from the workspace, as the run starts (`flow-run.ts`, the second `loadFlow`, and `projectLimits(config.folder)`). Its agents may edit and commit that copy, so a later run of the same workspace uses their check command and sandbox limits; landing also carries the edit into the base branch, where a person sees it in the diff. Trust, network and budget are safe: they are on the project record. Read the file from the project's repo, at the base branch's commit, instead (found 2026-12-08).
 - **Lamproom's own git calls in a registered project's repo run no hooks.** Since 2026-12-09 `hostGit` sets `core.hooksPath` to an empty path (`packages/adapters/src/workspace/host-git.ts`, `NO_HOOKS`). A repo's pre-commit formatting, commit-msg checks (commitlint) and post-merge steps do not run when Lamproom lands a task, updates a workspace from its base branch, adds a worktree, or commits `.lamproom.yaml`; the flow's own checks have run by then. Git LFS's hooks (locks) stop too; its filters do not. Why: a repo that keeps its hooks in its work tree (husky's `.husky/_`) keeps them where a box can write, so a hook a box planted would run on this machine. Alex chose this on 2026-12-09 and wants it revisited later. Three ways to revisit: (1) point `core.hooksPath` at `<git dir>/hooks` instead of nowhere, which runs only hooks a person installed in the git dir (read-only to a box) and still ignores husky's work-tree `.husky/_`; (2) run hooks for Trusted projects only; (3) a per-project setting.
-- **A relative entry in `PATH` still reaches a few programs.** Lamproom's own git calls, the git that `gh repo clone` runs for the project wizard, and every program git starts look in the absolute `PATH` entries only, and the host tier finds an agent CLI's own file in one (`absolutePath` and `hostCommand` in `packages/adapters/src/exec/host.ts`). What still finds a program through a relative entry (`.`, `node_modules/.bin`), from a folder a box may have written: an agent CLI that no absolute entry holds; on a Trusted project, what the agent CLI starts (`node`, for an npm-installed `claude`, and the commands it runs), a shell step and the app check, which all get your `PATH` as it is (no box runs in that run, but one may have written the folder in an earlier one: a Trusted project's flow with its own `sandbox:`, or a project switched to Trusted since); and `docker` and `tar`, which start in lr-run-flow's own folder, a project's only when someone runs `node packages/cli/src/flow-main.ts` from inside it rather than `pnpm lr-run-flow`. An absolute entry inside the folder works just like a relative one, and `absolutePath` keeps it: direnv's `PATH_add node_modules/.bin` adds one when Lamproom starts from a shell in the project, and it finds a planted `git` too. Fix: drop the entries under the repo root as well (`absolutePath` would take the root). Windows is unchanged: `isolationFor` refuses non-Trusted runs there (`packages/cli/src/isolation.ts`), so no box writes a folder, but a fresh clone (a plugin's, or the wizard's) still gets the whole `PATH` there.
+- **A relative entry in `PATH` still reaches a few programs.** Lamproom's own git calls, the git that `gh repo clone` runs for the project wizard, and every program git starts look only in the absolute `PATH` entries outside the repo (or the clone), and the host tier finds an agent CLI's own file in an absolute entry (`absolutePath` and `hostCommand` in `packages/adapters/src/exec/host.ts`; entries under the repo went on 2026-12-14, so direnv's `PATH_add node_modules/.bin` no longer finds a planted `git`). What still finds a program through a relative entry (`.`, `node_modules/.bin`), or through an absolute one inside the folder, from a folder a box may have written: an agent CLI that no absolute entry holds, or one in an absolute entry under the repo (`hostCommand` doesn't take the root); on a Trusted project, what the agent CLI starts (`node`, for an npm-installed `claude`, and the commands it runs), a shell step and the app check, which all get your `PATH` as it is (no box runs in that run, but one may have written the folder in an earlier one: a Trusted project's flow with its own `sandbox:`, or a project switched to Trusted since); and `docker` and `tar`, which start in lr-run-flow's own folder, a project's only when someone runs `node packages/cli/src/flow-main.ts` from inside it rather than `pnpm lr-run-flow`. Windows is unchanged: `isolationFor` refuses non-Trusted runs there (`packages/cli/src/isolation.ts`), so no box writes a folder, but a fresh clone (a plugin's, or the wizard's) still gets the whole `PATH` there.
 - **Untrusted projects can't run on macOS.** They need Docker with gVisor's `runsc` runtime, which Docker Desktop doesn't offer. So `isolationFor` refuses them, and the doctor says "not available on macOS". This fails closed. Ways forward: a Docker that has `runsc`, such as a Colima VM with gVisor installed (Lamproom finds `runsc` in any Docker through `docker info`); a Linux host; or a VM-per-container runtime as a new ExecHost. Alex decided 2026-12-06 to keep refusing for now.
-- **A Trusted run's agent can answer for you.** It runs on this machine as you, so it has six ways in: it writes `answers/<id>.json` in the run folder (the run name is in its own output paths); it posts to the answer route with the key from `<data>/api-key`; it runs `lr-runs answer --answers`; it rewrites `state.json` (gate decisions and parked answers) from a process that outlives its step; it writes `lamproom.db` or `projects.json`, directly or through the commands that change settings (`lr-project set`, `lr-settings set`, `lr-library add --yes`); and it edits Lamproom's own code. The Project memory section lists the choice-question case (m5). Only a sandbox stops it, and a box can't reach any of these as long as no code on this machine runs something the box wrote (see "No scan for a planted `.git` after a run" above: your own git runs a planted `.git`'s config). Building an answer broker was weighed and dropped (2026-12-09): it closes one way of six. The fence is the one way out, and it waits on Alex ([[#Questions for Alex]], question 23).
+- **A Trusted run's agent can answer for you.** It runs on this machine as you, so it has six ways in: it writes `answers/<id>.json` in the run folder (the run name is in its own output paths); it posts to the answer route with the key from `<data>/api-key`; it runs `lr-runs answer --answers`; it rewrites `state.json` (gate decisions and parked answers) from a process that outlives its step; it writes `lamproom.db` or `projects.json`, directly or through the commands that change settings (`lr-project set`, `lr-settings set`, `lr-library add --yes`); and it edits Lamproom's own code. The Project memory section lists the choice-question case (m5). Only a sandbox stops it, and a box can't reach any of these as long as no code on this machine runs something the box wrote (your own git runs a planted `.git`'s config; since 2026-12-14 a run with Docker boxes warns about each `.git` a box left in its folder, but doesn't remove it). Building an answer broker was weighed and dropped (2026-12-09): it closes one way of six. The fence is the one way out, and it waits on Alex ([[#Questions for Alex]], question 23).
 
 The review's deferred findings, lower priority. Its full list is in the ledger.
 
@@ -205,38 +223,22 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 ### Run folder trust
 
 - **`state.json` is unsigned.** It holds each gate's decision, each step's attempts and the run's `choices` (what project memory is written from), so whoever can write a run folder can mark a gate passed. Today only host processes can: a box never sees `runs/`. Sign it as `flow.json` is, if a box ever gets near the runs folder. The same hole lets it move a step's `costAt` to a far date, so that step's spend counts in no month and the monthly cap, the project page and the Slack alerts do not see it; `spentUsd` and the run page still show the whole total. It is the same class as writing a lower `costUsd`, so there is no clamp.
-- **The `flow.json` signature covers its text only, not the run it belongs to.** A signed `flow.json` and `flow.json.sig` copied in from another run are accepted. Sign the run's name together with the text.
-- **Two readers trust an unsigned `flow.json`.** `runFolders` in `packages/cli/src/workspace-git.ts` reads `config.folder` to decide whether a workspace counts as in use, and `packages/cli/src/flow-logs.ts` reads `pin.artifactsDir`, which decides which folder's `.md` files the artifact route serves. Check the signature there too, or take the values from somewhere a box cannot write.
+- **Two readers trust an unsigned `flow.json`.** `runFolders` in `packages/cli/src/workspace-git.ts` reads `config.folder` to decide whether a workspace counts as in use, and `packages/cli/src/flow-logs.ts` reads `pin.artifactsDir`, which decides which folder's `.md` files the artifact route serves. Check the signature there too, or take the values from somewhere a box cannot write. Bigger than it looked (2026-12-14): waits on [[#Questions for Alex]], question 26.
 - **A box can forge the project lock.** It can write `<folder>/.lamproom/lock` with any `runDir`, and a later run's stale-lock cleanup (`stopLeftovers`) reads pid logs from that folder and can signal a process group. This was true before the signed runs; the lock lives in a folder the box writes.
 - **On a data folder without hard links, two first runs at once can read a half-written `run-key`** and refuse. The refusal is clean and the next run works.
-- **A runs folder that is `--folder` itself** gives the docker box a tmpfs over its whole workspace, and its edits are lost silently. Refuse the run at start.
 - **Env precedence differs between exec hosts.** The docker host lets a variable the caller set win over a profile name; the OpenSandbox relay lets the profile win. Harmless today, since nothing sets both.
 
 ### Saved shell rules and the guard
 
 - **A saved shell rule is only as safe as the files its command reads.** Git hooks, aliases, `core.fsmonitor` in `.git/config`, `package.json` scripts and a Makefile all run when the command does, and an allowed edit can change them. Nothing denies edits under `.git/` in Trusted runs. `GIT_RUNNERS` is a deny-list and does not cover `instaweb`, `daemon` or `hook`. Deny edits under `.git/` and turn the list into an allow-list. A rule typed in a terminal can also be broad: `lr-project set --allow-shell git` saves `git`, which allows every `git` command the guard doesn't deny, `git checkout .` and a `git push` to any address among them. The page only builds a rule from a command an agent asked to run (`ruleFor`).
-- **`guard.ts` looks up `WRITE_TOOLS[tool]` with a model-supplied name on a plain object.** Use `Object.hasOwn`.
 
 ### Settings file
 
 - **An invalid `trust` or `budget` key in `settings.json` falls back to its default** (Normal, no cap), which quietly lowers protection. A key that guards something could refuse the run instead of falling back.
-- **Bad `agents` or `internal` values are replaced by the defaults without a warning.** `upgradeOld` turns a value that is not an object into the defaults first, so the "must be an object" branch in `packages/cli/src/app-settings.ts` is dead.
-- **Any settings key that falls back freezes two readers.** `budget()` in `packages/cli/src/flow-run.ts` keeps the last good value for the rest of the run, and `listAllAgentModels` (`packages/cli/src/agent-models.ts`) stops listing models, even when the key that fell back is not theirs. A key Lamproom does not know freezes neither.
-
-### Electron window
-
-- **`appUrl` is not origin-normalised.** With `LAMPROOM_PORT=80` the app's own links count as external.
-- **`will-redirect` is not guarded.** An own-origin route that redirects out, such as the Jira auth start, loads inside the window.
-- **`will-attach-webview` and `setPermissionCheckHandler` are not set.**
 
 ## Analysis agent
 
 From [[Analysis Agent Handoff]]. Decision numbers refer to its *Decisions open to your review*.
-
-Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
-
-- **A free or local analysis prints a noise warning,** `defaults.model: names a model directly…`, from the flow check, which the internal flow can't avoid.
-- **No test that the clone route maps the wizard's box** (`analyse`) to `skipAnalysis`.
 
 ### Set aside by the analysis review
 
@@ -249,14 +251,9 @@ The final review declined to judge these. I left each as it is.
 From [[Knowledge Assets Handoff]]. Decision numbers refer to its *Decisions open to your review*; m-numbers to its *Review*.
 
 - **A rebuild of the base repo's maps can delete them while a worktree run reads them.** A build starts by deleting `.lamproom/knowledge/` and takes the lock of the base folder, not the worktree's, so a scheduled or manual rebuild during a task's run leaves its agents with a missing or half-written map until the build ends. A Docker box that starts while the folder is gone could also make Docker create it (`docker run -v` makes a missing source folder itself, owned by root on Linux, so a later build as you may not be able to write into it). `sandboxFor` checks that the folder is there as each box starts and mounts it only then (`flow-run.ts`, `realDir(maps)`), so only a deletion between that check and the mount is left. Accepted for now. Better: `dueBuild` skips while a run holds a worktree lock under the repo, or the build writes to a new folder and swaps it in.
+- **`inWorktree`'s check that `.lamproom/worktrees` is no link can't be reached, so it has no test.** `--folder` (and with it a workspace's path) is made a real path first (`loadFlow`, `packages/cli/src/flow-config.ts`), so a folder reached through a linked `worktrees` never looks to be inside it and gets no maps before the guard is asked (`inWorktree`, `packages/cli/src/flow-run.ts`). Defence in depth, for a caller that one day passes a folder as given.
 - **Serena is not offered in a Docker box for a worktree run.** Serena in a box needs the base checkout's source files, and mounting the checkout would show a sandboxed agent its untracked files, `.env` included (a worktree holds only tracked files). A worktree run in a box gets graphify's report only, through a read-only mount; a Trusted worktree run gets both. Better: mount a read-only `git archive` of the base commit and point Serena at that. `knowledgeFor` in `packages/cli/src/flow-run.ts`.
-- **A file a run makes appear between a Trusted build's delete of `.lamproom/knowledge` and its write could still steer the write** (review m1), a scheduled build included. A symlink at `.lamproom` or at `.lamproom/knowledge` is covered: runs refuse the first, and the build deletes the second. Runs also refuse the maps when git tracks anything under `.lamproom/`, but the build itself doesn't check.
-- **A Serena index outlives turning Serena off, only when both maps are off.** With either map on, the next build deletes the whole folder, so the index goes. With both off no build runs, so the files stay in `.lamproom/knowledge/` until removed by hand; runs stop getting Serena at once.
 - **A resumed run's prompt and its maps can disagree.** A resume pins the prompt's line about the maps, while the mount follows today's build state, so after a rebuild or a settings change the line can name a map that isn't mounted, or miss one that is.
-- **The maps are mounted into every box of a worktree run,** offline shell boxes included, not only the agent steps' boxes.
-- **The `realDir` link guard covers worktree runs only.** A run in the repo's own folder reads `<repo>/.lamproom/knowledge` without it, as before.
-- **The scheduler prints a failed build's error as it is** (`packages/cli/src/knowledge-run.ts`), not through `printableLine`, so control characters in it reach the server's log. Older than `feature/deferred-answers`.
-- **Untested:** the worktree mount of a resumed Docker run, and a worktrees folder reached through a symlink.
 
 ## Project budget
 
@@ -267,7 +264,6 @@ From [[Project Budget Handoff]]. Decision numbers refer to its *Decisions open t
 Minor problems the review found and that were left unfixed.
 
 - **Every check reads every run folder.** `listRuns` also checks each run's status (a second `state.json` read, `host.json`, a process probe), plus a `realpath` per run of the month, on every pass of `drive`'s loop. A Docker run adds a pass, and a `listRuns` for a capped project, for every priced model call. Fine at hundreds of runs; a lighter reader, or a cache by modification time, past that.
-- **The project page's run list and the sidebar's scope count a nested project's runs under the outer project.** `inProject` (defined in `app/projects/api.ts`, used in `app/projects/project.tsx` and `app/sidebar.tsx`) is a path-prefix test, so a project inside another's folder shows its runs in both lists, while the card counts each run once, by its innermost owner (`ownerOf` in `cli/src/projects.ts`). Filter by the owner the server reports, if nested projects become common.
 
 ## Project memory
 
@@ -277,8 +273,6 @@ From [[Project Memory Handoff]]. m-numbers refer to its *Review*.
 - **Keyword stuffing wins recall** (m3): ranking is a raw count of shared words, so a hostile note listing many common words still ranks first. A recall takes at most three notes from one run, so one run can no longer crowd the rest out; bm25 ranking waits for FTS5.
 - **Keyword recall is crude.** No stemming (`test` and `tests` are different words), no synonyms, and a long preamble matches broadly. Fine for 500 short notes; Mem0 or FTS5 is the upgrade, and FTS5 is now one table away: the notes are rows of `memories` in `lamproom.db`.
 - **There's no measure of whether memory pays** (Measuring Memory Payoff): no inbox-repeats meter, and part 7's tokens are billed inside the run.
-- **Forgetting one memory leaves its text in an old file.** `forgetMemory` (`packages/cli/src/memory.ts`) deletes the database row only. The `.imported` file that memory was kept in before SQLite still holds every note from before the import, including ones forgotten one at a time, on the Memory card or with `lr-project forget`. Only forgetting them all, or removing the project, deletes the file. A privacy matter: a single forget should remove the note from that file too.
-- **Small gaps from `feature/deferred-answers`:** no test pins `RUN_MAX` on write and read; a manual step's own prompt doesn't say its note is kept for later runs; and the [[Project Memory Handoff]]'s ruling 5 overstates "your answer", since the agent writes the question and its option labels.
 
 ## Slack escalation
 
@@ -288,6 +282,7 @@ From [[Slack Escalation Handoff]].
 - **Answers from Slack need the server's socket.** While it reconnects, a click or a submission is delivered again by Slack on the next connection, or lost after Slack's retries.
 - **`escalations.json` keeps a secret-looking ask's prompt text for a week**, because the Slack repaint needs it. `looksSecret` knows only a few secret shapes. `askModal` still uses `stepOf` and is safe only because `escalation.ts` refuses secret asks before it builds one.
 - **Agents' questions in runs started without `--page`** (a terminal-only `pnpm lr-run-flow`) have no asks file and never escalate.
+- **A parked question's Slack message says *Answered in the terminal*.** The question comes down while its agent saves its place, and `escalationTick` closes any escalated ask that is gone while its run lives as answered in the terminal (`close`, `packages/cli/src/escalation.ts`). The second ask is posted again as a new message. Found by Batch 6 item 18; the fix goes with [[#27. A parked question that comes back, and its Slack message|question 27]].
 
 ## Machine doctor
 
@@ -310,14 +305,12 @@ What `feature/markdown-import-agent` (2026-11-27) left for later. It moved the i
 | Issue | Effect | Where |
 |---|---|---|
 | The importer's run takes the repo's folder lock | While another run works in the repo, every markdown import is read by the parser instead, and the note says why | Same as the repo analyst; `startRun` |
-| A group heading with only an HTML comment reads as a task | A `##` whose only content of its own, before its first `###`, is an HTML comment (a common way to annotate a group) is read by the parser as one task, with its `###` tasks folded into that task's text. A line holding only an `{#id ...}` block does the same. The importer agent, which runs first, may still read it right | `packages/adapters/src/ticket/markdown/normalize.ts` (`groupSpans`). Skip `html` nodes when looking for the first child. With that fix, also assert that *a ## with text keeps an unknown ### section* keeps the criteria out of the body, and pin a group task's `### Acceptance criteria` |
+| A group heading with only an `{#id ...}` line reads as a task | A `##` whose only content of its own, before its first `###`, is a line holding only an `{#id ...}` block is read by the parser as one task, with its `###` tasks folded into that task's text. An HTML comment there no longer does this (`fix/deferred-b4-imports`). The importer agent, which runs first, may still read it right | `packages/adapters/src/ticket/markdown/normalize.ts` (`groupSpans`). Whether such a line names the group (as an id in the heading does, ruling 8 of [[#Deferred fixes review]]) or is text is a call to make first |
 
 ## Desktop app
 
 What `feature/deferred-answers` (2026-12-09) left for later in the desktop app: its quit dialog and its port, in `electron/main.js` and `electron/quit.js`, and the production build it runs on (`pnpm build`).
 
-- **A slow server skips the quit dialog.** Before it asks, the app reads the live runs from its server and gives up after 3 seconds (`liveRuns`). A server that hasn't answered by then counts as no runs going, so the app quits without asking, and the runs it started stop. A dialog that says the list couldn't be read would fix it.
-- **No test of `liveRuns` giving up.** The tests cover a server that throws, answers 500 or sends something else, not one that never answers.
 - **A busy port 5267 goes unnoticed** (from the final review of `feature/deferred-answers`). When another program holds 5267, the app starts on a free port instead (`pickPort` in `electron/main.js`), and nothing tells you. Slack's *Open in Lamproom* buttons and the budget alerts still link to the saved address, on 5267, where the app isn't. *Sign in with Atlassian* sends Atlassian the new port's sign-in address, which Lamproom's Atlassian app doesn't list, so the sign-in fails. And the pages' saved state, which the browser keeps per address, starts empty. A line in the window saying which port the app is on, or a refusal to start, would fix it.
 - **`pnpm build` warns that it traces the whole project** (from the final review of `feature/deferred-answers`). The build passes, but Turbopack prints 14 warnings, *Dynamic filesystem access causes tracing of the whole project*. Each is a file call or a spawn on a path the build can't work out:
   - in `packages/adapters/src/`: `exec/docker.ts:92`, `exec/run-proxy.ts:114`, and `workspace/worktree.ts:55`, `:68` and `:93`;
@@ -329,25 +322,17 @@ What `feature/deferred-answers` (2026-12-09) left for later in the desktop app: 
 Built on `feature/wizard-task-provider` (2026-12-14): a Tasks step in the new project wizard, and a Task source page in the project's settings; the mockup is `docs/mockups/new-project-task-source.html`. Left open:
 
 1. **The repo file list shows sizes, not each file's task count.** The mockup shows counts; that needs one GitHub call per file.
-2. **The Jira project list shows no open-issue count per project, and lists at most 100 projects.** The mockup shows the count.
+2. **The Jira project list shows no open-issue count per project.** The mockup shows the count.
 3. **A notice is only raised for Markdown imports from a named file.** Jira imports raise none.
 4. **The Jira-connected parts were never looked at in a browser.** Jira is not connected on the build machine, so the wizard's Tasks step and the Task source page (project list, JQL count, sync choices, `Save and sync now`, `Sync now`) were only tested in code.
-5. **A Markdown source imported from a file on this machine reopens as a repo path.** In Settings → Task source, `taskDraftOf` knows only the label, so the page shows it as not in the repo.
-6. **The Task source page's repo file list comes from the checkout's tracked files but is labelled with the base branch.**
-7. **The wizard's repo file list ignores GitHub's `truncated: true`,** so a very large repo can hide `BACKLOG.md` from the list (`ghMarkdownFiles`, `packages/cli/src/github.ts`).
-8. **When the repo file list fails or is still loading, the Tasks step lets Continue pass;** the clone log then says `-- import not started: … no such file`.
-9. **A branch GitHub does not know gives 502 from `/api/github/files`, not 404.**
-10. **`MD_PATH` only treats `/` as a separator,** so `..\x.md` passes the client check; the server's real-path check in `textOf` still refuses it (Windows).
-11. **The backlog preview cache key in the Tasks step leaves out the repo owner.**
-12. **`/api/jira/count` and `/api/jira/projects` read Jira settings before their `try`,** so a settings read error is not redacted or handled.
 13. **`/api/import/markdown` and `/api/import/jira` have no UI caller any more;** kept as API entry points.
-14. **A backlog import that gives up holds the folder.** The importer's run is not stopped when it passes its 10 minutes or waits at a gate, so after a clone the knowledge build and the analysis waiting for it are refused (`startBacklogImport`, `packages/cli/src/backlog-import.ts`).
 15. **GitHub Issues and Jira write-back were only partly run against the real services** (`feature/task-source-github-jira-writeback`, 2026-12-14). Tests cover them with stubs; one real fetch through the `gh` token reached GitHub (a repo with no open issues). Owed: a whole import of a repo that has issues, the Tasks step's GitHub row in a browser on localhost, and a Jira card moved on a site whose workflow has the board's statuses.
 16. **No write-back to GitHub.** A GitHub card's status stays on the board: the ruled design (a label per status, `done` and `wontfix` closing the issue) is not built.
 17. **Write-back from Start run and a run that ended goes only to the server's log.** Only a move by hand shows Jira's notes, under *Move to*; the others are fire-and-forget (`app/api/jira/follow.ts`). Moves made by a terminal command (`lr-workspace land` aside) are not written back.
 18. **The scheduler's names still say Jira** (`jiraSyncPass`, `startJiraSync` in `app/api/jira/sync.ts`) though it syncs GitHub sources too.
 19. **`lr-import` has no GitHub source,** and there is no `/api/import/github`: GitHub imports start only from a task source.
 20. **The GitHub source imports open issues only.** A closed issue is never imported, and one closed after an import stays on the board as it was.
+21. **A typed path in a file list cut short passes Continue even when the file is missing** (`fix/deferred-b4-imports`). When GitHub cuts a large repo's tree short, or there are more than 500 Markdown files, a path not in the list is checked only by its preview, which says *no such file*; Continue doesn't wait on the preview, so the clone's log then says `-- import not started: … no such file`. Have `tasksProblem` read the preview's answer if that bites.
 
 ### Task source rulings to review
 
@@ -358,11 +343,11 @@ What Claude decided on Alex's behalf while building and reviewing `feature/wizar
 3. **Settings → Task source drops the wizard's "after the clone" wording.** The sync note there says "The first sync runs when you save.", and the "import right after the clone" checkbox is hidden, because *Save and sync now* and *Sync now* cover it. If wrong: two copy edits.
 4. **The settings page's Markdown preview adds "imported when you press Import"**, for the same reason as ruling 3. If wrong: one copy edit.
 5. **Saving a task source still resets "last synced"**, as the plan says (`setTaskSource`). If wrong: re-saving an unchanged by-hand Jira source shows "never".
-6. **A backlog import that gives up holding the folder was recorded, not fixed** (item 14 above). The final review's one fix wave made the build wait for the import and for the lock, which covers every import that finishes; the cheap fix for the rest is to stop the importer's run when it passes its 10 minutes or waits at a gate. If wrong: now and then a new project gets no analysis.
+6. **A backlog import that gives up holding the folder was recorded, not fixed** (item 14, since fixed on `fix/deferred-b4-imports`). The final review's one fix wave made the build wait for the import and for the lock, which covers every import that finishes; the cheap fix for the rest is to stop the importer's run when it passes its 10 minutes or waits at a gate. If wrong: now and then a new project gets no analysis.
 
 ## Desktop app on Windows
 
-What stops Lamproom working on Windows, found while making the Electron app (`feature/electron-app`, 2026-11-15). Items marked "Fixed in 9.x, unconfirmed on Windows" are fixed in code; the rest are not. Nothing has been run on a Windows machine either: every item comes from reading the code, so each fix needs a run on Windows to confirm it.
+What stops Lamproom working on Windows, found while making the Electron app (`feature/electron-app`, 2026-11-15). Items marked "Fixed in 9.x, unconfirmed on Windows" (or in a commit, for Batch 8's) are fixed in code; the rest are not. Nothing has been run on a Windows machine either: every item comes from reading the code, so each fix needs a run on Windows to confirm it.
 
 The app's own shell, `electron/`, is written for Windows. The rest of Lamproom assumes macOS or Linux. Paths below are relative to the repo root.
 
@@ -418,7 +403,7 @@ Windows has no process groups: `process.kill(-pid)` threw and was read as "alrea
 - a shell step's stop and timeout, what a check leaves running, and the agent's hard kill (`packages/cli/src/flow-exec.ts`);
 - `stopLeftovers` on `--resume` (`packages/cli/src/flow-run.ts`);
 - a clone that goes quiet (`packages/cli/src/clone.ts`);
-- a start that names no run folder in time (`packages/cli/src/flow-start.ts`); on Windows it force-kills, as nothing follows its stop up.
+- a start that names no run folder in time (`packages/cli/src/flow-start.ts`): on Windows it is no longer stopped but asked to stop, through the start's file, and ends itself between its setup steps (Batch 8, see [[#Run flow safety and leftovers]]).
 
 On Windows, shell steps and clones are no longer `detached`: a child left attached dies with its parent. lr-run-flow stays `detached` from the server, as a run must outlive a dev-server reload. Every host spawn outside the sandboxes (refused on Windows) passes `windowsHide: true`, so no console window opens. The unit test (`packages/adapters/test/terminate.test.ts`) passes `'win32'` and a fake `spawnSync`.
 
@@ -457,7 +442,7 @@ Nothing translates them (D-14 (a), native Windows). `isolationFor` (`packages/cl
 **Not built:** path translation (`C:\Users\a\repo` → `/c/Users/a/repo`, then every path above) is its own plan, built on the existing `ExecHost.mapPath` seam. Until then:
 
 - New projects are Trusted by default on Windows (2026-12-09, Alex). Revisit when a sandbox works there, perhaps a different one: remove `platformOverrides` (`settings.ts`) and its callers, and decide what to do about projects created with the override.
-- The doctor (`packages/cli/src/doctor-needs.ts`) still asks for Docker, the box image and gVisor for Normal and Untrusted projects and for flows with `sandbox:`, though no box can start on Windows. It should say boxes aren't available there instead.
+- **The doctor says sandboxes aren't available on Windows. Fixed in c27c478, unconfirmed on Windows.** It asks for no image, gVisor, Claude token or OpenSandbox there and doesn't probe Docker; its `docker` check reads `sandboxes aren't available on Windows`, skipped when nothing needs a sandbox and a `fail` when a project or a flow's `sandbox:` (Docker or OpenSandbox) does. Its fix names Trusted only for projects; a flow's own `sandbox:`, refused at any trust, gets *run Lamproom inside WSL2, or take sandbox: out of flow <names>* (`doctorNeeds`, `packages/cli/src/doctor-needs.ts`; `dockerRun`, `packages/cli/src/doctor.ts`). The tests pass `'win32'`. **Confirm on Windows:** `pnpm lr-doctor` and Settings → System status show that line, with Docker not installed.
 
 **Confirm on Windows:** a new project starts Trusted and its run goes on the host, and a project set to Normal stops at setup with the message above.
 
@@ -469,12 +454,12 @@ Nothing translates them (D-14 (a), native Windows). `isolationFor` (`packages/cl
 | Env assignments in `package.json` scripts. Fixed in 9.1, unconfirmed on Windows | `package.json` `test:packages`, `test:live` | The scripts no longer set a variable inline; `test:live` reads `packages/live.env` through `--env-file` | Confirm on Windows that pnpm runs both scripts under `cmd.exe` |
 | File modes are ignored. Documented in 9.9 | `packages/cli/src/secrets.ts` (`secrets.json`), `jira.ts` (`jira.json`), `flow-run.ts` (`sandbox.json`), all `0o600` | The files take the data folder's permissions. The user's profile is private by default, so this is acceptable unless the data folder is moved somewhere shared | `docs/Development.md` says to keep Lamproom, or `LAMPROOM_DATA_DIR`, under `%USERPROFILE%`; no code change unless the data folder can live outside the profile |
 | The keychain message named macOS only. Fixed in 9.9 | `packages/cli/src/flow-run.ts` (the comment above the token refusal) | The message users see is platform-neutral; the comment now names both logins, the macOS keychain and `%USERPROFILE%\.claude\.credentials.json`, neither of which a container can read | None; this was wording only, so there is nothing to confirm on Windows |
-| A bare command name runs from the spawn's cwd. Not fixed | `hostCommand`, `packages/adapters/src/exec/host.ts`; the bare `git` spawns in `packages/adapters/src/workspace/host-git.ts` (`hostGit`), `packages/cli/src/projects.ts` (the repo check and the `git` helper), `packages/cli/src/library-git.ts` (`rev-parse` in a plugin's fresh clone) and the `workspace-git` helpers | On Windows libuv searches the spawn's cwd before PATH, and these cwds are task worktrees, untrusted repos. `hostCommand` returns a bare name when PATH has none, so a `claude.exe` committed to a repo would run when `claude` isn't installed. The `git` spawns never go through `hostCommand`, so a committed `git.exe` or `git.com` would run even though Git is installed. This predates the Windows work (9.5 and 9.6 closed it for `cmd.exe` and `sh.exe` only) | Resolve `git` (and every bare-name host spawn) to an absolute path from the absolute PATH dirs, as `posixShell` does; on `win32`, refuse to spawn a bare name when that search found nothing, with a message that names the command and says to install it |
-| The guard expands `~/` but not `~\`. Not fixed | `packages/core/src/guard.ts` (`checkToolCall`, about :140) | On Windows a write path `~\x` is resolved as `cwd\~\x`, a path inside the worktree, not under the home folder. 9.8 gave `expandHome` (`packages/cli/src/config.ts`) all three forms, but core can't import cli's | Give core its own small expansion that also reads `~\`, or move `expandHome` somewhere core can import |
+| A bare command name runs from the spawn's cwd. Fixed in dc8a8d5, unconfirmed on Windows | `hostCommand`, `packages/adapters/src/exec/host.ts`; the `git` spawns in `packages/adapters/src/workspace/host-git.ts` (`hostGit`, `hostGitAsync`, which the `workspace-git` helpers and the project's `git` helper use), `packages/cli/src/projects.ts` (`repoRoot`) and `packages/cli/src/library-git.ts` | On Windows libuv searches the spawn's cwd before PATH, and these cwds are task worktrees, untrusted repos. Every one of these spawns now goes through `hostCommand`, which finds the program in PATH's absolute folders, and on `win32` throws `ENOENT` (`<name> is not installed, or not on PATH: install it, then start Lamproom again`) instead of returning a bare name. `gh`, `docker`, `tar`, `powershell.exe` and the desktop app's `node` start in Lamproom's own folder or a temp folder, and are left as they are. The tests pass `'win32'` | Confirm on Windows that a `git.exe` committed to a task's worktree never runs, git calls find Git for Windows' `git.exe`, and a machine without `claude` fails an agent step with the message above |
+| The guard expands `~/` but not `~\`. Fixed on `fix/deferred-b3-isolation` (2026-12-14), unconfirmed on Windows | `packages/core/src/guard.ts` (`expandHome`, used by `checkToolCall`) | A write path `~\x` was resolved as `cwd\~\x`, a path inside the worktree. Core now has its own `expandHome`, reading `~`, `~/` and `~\` as `packages/cli/src/config.ts`'s does; the unit test passes on macOS | Confirm on Windows that an agent's write to `~\x` is refused as outside the worktree |
 | A run's folder under `.lamproom\worktrees`. Fixed in 9.8, unconfirmed on Windows | `packages/cli/src/workspace-git.ts` (run lookup), `owns` in `packages/cli/src/projects.ts` | The lookup uses the separator-aware `owns` instead of a hard-coded `/`; the unit tests pass | Confirm on Windows that a run under `C:\…\.lamproom\worktrees\task-x` shows as that worktree's last run. `owns` is a plain `startsWith` on the platform separator, so a `C:/…` repo path against a `C:\…` run folder doesn't match; both must come from the same source |
 | `nvm` is not a fallback folder | `electron/path.js` (both platforms) | If the shell or registry read fails, a `node` from nvm or nvm-windows is not found | Bundle Node with the packaged app, which also removes the need for `node` on PATH |
 | Suggested commands quote paths for POSIX shells. Not fixed, not run on Windows | `shown` in `packages/cli/src/page-shared.ts`, which uses `q` in `knowledge.ts`; the update hint of `lr-library check` (`library-cli.ts`) | A path with a space, and every Windows path (`C:\…`), prints in single quotes. PowerShell and Git Bash accept that; cmd.exe doesn't. A name with a `'` is escaped the POSIX way (`'it'\''s'`), which PowerShell may not read as one word | Quote per platform on Windows: double quotes there, which cmd.exe, PowerShell and Git Bash all read |
-| An unquoted ssh path with spaces loses the push's options. Not fixed | `sshCommand`, `packages/cli/src/workspace-git.ts` | A `core.sshCommand` or `GIT_SSH_COMMAND` such as `C:\Program Files\Git\usr\bin\ssh.exe`, unquoted, reads as the program `C:\Program`, which isn't ssh. So a pull request's push leaves the setting as it is, without `-o BatchMode=yes` and the time-outs, as it does for an ssh that isn't OpenSSH | Read the program the way Windows splits a command line, or quote the path in the setting |
+| An ssh path with spaces loses the push's options. Fixed in ab7d08b, unconfirmed on Windows | `sshCommand` and `sshProgram`, `packages/cli/src/workspace-git.ts` | Git hands `GIT_SSH_COMMAND` and `core.sshCommand` to its shell, Git for Windows' `sh` included, so the program is now read as that shell reads it: quotes, and `\` as an escape outside single quotes. A quoted `"C:\Program Files\Git\usr\bin\ssh.exe"` and an escaped `C:/Program\ Files/…/ssh.exe` are ssh and get `-o BatchMode=yes` and the time-outs; before, the escaped one read as `C:/Program\` and lost them. An unquoted `C:\Program Files\…\ssh.exe` reads as `C:Program`, which git can't run either, so it is left as it is. The test uses Windows paths; the function takes no platform | Confirm on Windows that a pull request's push through a quoted `core.sshCommand` under `C:\Program Files` gets the options (no passphrase prompt, the push ends at its time-out) |
 
 ### How to check a Windows fix
 
@@ -502,7 +487,11 @@ Built on `feature/draft-mode-free` (2026-11-30); the design is `docs/superpowers
 
 1. **A testing aid, kept until Alex says it ends** (D-12, answered 2026-12-09). Draft mode runs everything on OpenRouter's free router while Lamproom is being built. When Alex ends it, it is removed or given back its PRD meaning, the cheapest paid models; that choice is made then.
 2. **The router is a black box.** Accepted with approach C, which chose the free router knowing this. OpenRouter doesn't promise that `openrouter/free` picks only models that can use tools, the run doesn't say which model answered, and OpenCode's catalogue caps its output at 8k tokens.
-3. **Free limits stall or end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429. OpenCode retries provider errors itself, and the run log now shows each retry as a `warning` line, but OpenCode may keep retrying them inside its own CLI, so a step stuck on 429s ends at the 30-minute limit a draft run gives an AI step at the latest (a step's own `timeout_minutes` wins, and a `max_turns` limit can end it sooner), and waits at the *run failed* gate. Not checked against OpenCode 1.19.3's retry policy.
+3. **Free limits stall or end steps.** Past 20 requests a minute, or 50 a day on an account that has bought less than $10 of credit, OpenRouter answers 429. What a step stuck on 429 answers does, read in OpenCode 1.19.3's own code (its binary carries it; Batch 7, 2026-12-15):
+   - **OpenCode retries a model call itself, up to 5 times** (`SessionRetry`, `RETRY_MAX_RETRIES = 5`), for a 429, a 408, a 409, any 5xx, and errors whose text reads as a rate limit, an overload or a network failure. Its provider SDK retries nothing on top (`maxRetries: 0`). Each retry is a `retry` status, which the run log shows as a `warning` line (`retry <n>: <why>; next try in <s> s`).
+   - **The wait between them** is what the answer's `retry-after-ms` or `retry-after` header says, with no upper bound. Without one it is 2, 4, 8, 16 and 32 s, each plus up to a quarter more, the last capped at 30 s when the error carries no headers at all: a minute or so in all. Whether OpenRouter's 429 carries `retry-after` was not checked.
+   - **After the fifth retry** OpenCode gives up: the step's run fails with the provider's error. Its text (`Rate limit exceeded: …`, or `Too Many Requests`) reads as transient to Lamproom (`isTransient`), so Lamproom retries the step 3 times, 30 s, 2 min and 8 min apart, each a fresh OpenCode run with its own 5 retries. With no long `retry-after`, a step that meets 429s on every call reaches the *run failed* gate after about 15 minutes.
+   - **A long `retry-after`** (a daily limit's) keeps OpenCode waiting inside the call, and the step ends at the 30-minute limit a draft run gives an AI step (a step's own `timeout_minutes` wins, and a `max_turns` limit can end it sooner), then waits at the *run failed* gate.
 4. **Not everywhere, by design.** `lr-run-agent`, `lr-run-flow --check` and the flow designer ignore draft mode (a test pins `--check` and `--mermaid`).
 5. **The sandboxed tiers need Lamproom's key.** A Normal or Untrusted box gets only the key saved on the OpenRouter settings page or exported as `OPENROUTER_API_KEY`; OpenCode's own login (`~/.local/share/opencode/auth.json`) works only at the Trusted tier, on the host.
 6. **What does not travel to OpenCode.** A Claude plugin's MCP servers, hooks and agents don't load in a draft run, and a `skill:` from a plugin not in `plugins:` runs without it (both as on OpenCode already). Whether OpenCode inside an OpenSandbox box knows `openrouter/free` when models.dev is blocked is under *Real runs*.
@@ -514,7 +503,6 @@ Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs
 2. **Compare has no diff.** Two runs' plans are read side by side, not diffed.
 3. **No type filter.**
 4. **Mermaid blocks show as code.** The docs page draws them; artifacts don't.
-6. **Nested projects on the project page.** Its run list and the rail's counts use `inProject`, a prefix test, so they include a nested project's runs; the Artifacts page uses `ownerOf` and doesn't.
 7. **The renderer leans on marked's internals.** `renderArtifact` resets marked 16.4.2's `escaped` flag on text tokens (`walkTokens`), because text after an inline `<pre>`, `<code>`, `<kbd>` or `<script>` comes out raw otherwise. A `marked` upgrade needs the spike again.
 8. **The kept copy is the run's last end, and only the artifacts.** A resume after **Clean up workspace** is refused (*folder not found*, `flow-run.ts`, the resume's first check on the pinned folder), so the kept copy is never needed for one. What is left is a run whose workspace stays but whose `.lamproom/<run>` folder was deleted by hand: its resume writes into a new, empty artifacts folder and doesn't copy the kept files back, so its earlier inputs show as missing. `.parked/` notes aren't copied, so a replay after a cleanup can't read them. While the live folder exists it wins, even if someone edited it by hand later. The copy has no size limit (`keepArtifacts`, `packages/cli/src/flow-logs.ts`).
 9. **A kept artifact can be written through a swapped `artifacts` folder.** `keepArtifacts` (`packages/cli/src/flow-logs.ts`) checks once, before it copies, that the run folder's `artifacts` is not a link, so a link swapped in for it during the copies is followed. No box sees the run folder, so only a process on this machine could swap it. Writing through a handle on the folder would close it.
@@ -523,26 +511,16 @@ Built on `feature/artifacts` (2026-12-06); the design is `docs/superpowers/specs
 
 Built on `feature/skills-library` (2026-12-06); the design is `docs/superpowers/specs/2026-12-06-skills-library-design.md`, and the page is under *Capability Library* in [[Running Agent Work]]. Left open:
 
-1. **Old commit folders are never deleted.** An update keeps the folder it leaves, because a run may have mounted it. Delete one once no unfinished run's `flow.json` names it (`packages/cli/src/library.ts`).
 2. **The URL takes no branch, tag or subfolder.** Install takes the remote's default branch. A repository whose only skill is a `SKILL.md` at its root doesn't install (`packages/cli/src/library.ts`, `library-git.ts`).
 3. **Skills only (S1).** No agents, seeded skills, bundle packs or provider packs. A step's role stays its inline `system_prompt` ([[Capability Library Decisions]]).
 4. **Used by is partial.** It sees the recipes in the flows folder and the runs in the app's runs folder. Recipes elsewhere on disk, and runs in a folder `LAMPROOM_RUNS_DIR` names, aren't seen, so Remove can pass while one of them still names the plugin (`packages/cli/src/library.ts`, `usedBy` and `removePlugin`).
 5. **A step mounts one plugin.** D14's `extra_plugin_ids` isn't built, so a step can't mount a second plugin beside the one its `skill:` names (`packages/cli/src/config.ts`).
 6. **No size limit on a clone.** A preview clones whatever the remote holds, one commit deep (`packages/cli/src/library-git.ts`). Only the clone's 120-second time limit bounds it, on the Library page and in `lr-library add`.
-7. **A trailing slash makes a second plugin.** A URL is compared exactly after trimming, so `https://h/a/x/` and `https://h/a/x` of one repository count as two. The second gets a `409` instead of an update (`packages/cli/src/library.ts`).
-8. **Two processes can install one name at once.** The app and a CLI can both pass the URL check before the upsert. One process can't interleave with itself, because install is synchronous (`packages/cli/src/library.ts`).
-9. **A stale preview rolls a plugin back.** A preview of a URL, confirmed after a newer install of the same URL, moves the plugin to its older commit without a warning (`packages/cli/src/library.ts`, `installPreview`).
 10. **Git's own ssh settings are overridden.** `GIT_SSH_COMMAND` is always set, to keep ssh from prompting, so git's `core.sshCommand` and `GIT_SSH` are overridden; a user's own `GIT_SSH_COMMAND` is kept, with `-o BatchMode=yes` appended. The user's `~/.ssh/config` still applies (`packages/cli/src/library-git.ts`).
-11. **`lr-doctor` doesn't see the library.** It builds its own rules without it, so it doesn't flag a step naming a plugin the library lacks (`packages/cli/src/doctor-needs.ts`).
 12. **Remove knows two run statuses.** It counts a run as unfinished unless it is `done` or `failed`. A future terminal status would block Remove until it is added (`packages/cli/src/library.ts`, `removePlugin`).
-13. **A pending confirm survives Cancel and Esc.** Its late `onOpenChange(false)` can close a dialog opened since (`app/library/install.tsx`).
-14. **"Select a plugin." shows for a moment after an install.** The detail pane has no selection until the list refetches (`app/library/install.tsx`, `library.tsx`).
-15. **Reopening the install dialog during its exit animation keeps the old state** (`app/library/install.tsx`).
-16. **The page borrows the runs screen's `rn-list` class for its layout** (`app/library/library.tsx`).
-17. **An unexpected error after the clone is answered `400`, not `500`** (`packages/cli/src/library.ts`).
 18. **A URL holding credentials is shown as is.** `https://user:token@…` is stored in the `plugins` row and printed on the page (`packages/cli/src/library.ts`, `app/library/library.tsx`).
 19. **A paused run blocks Remove until it ends.** A stopped, parked or crashed run can still be resumed onto the plugin's folder, so Remove waits for it (Alex's call, 2026-12-07). The app can't discard a run, so a run that will never be resumed has to be deleted from the runs folder by hand (`packages/cli/src/library.ts`, `removePlugin`).
-20. **The hooks check misses two kinds.** The preview flags `hooks/`, hooks in `plugin.json`, and MCP servers, so `lr-library add --yes` needs `--allow-hooks` for hooks. A skill's or agent's frontmatter `hooks:`, and LSP servers (`.lsp.json`, `lspServers`), aren't flagged, so they install with `--yes` alone, if the Claude Code that mounts the plugin runs them (unverified) (`packages/cli/src/library.ts`).
+21. **Old commit folders go only at the next update** (`pruneCommits`, `packages/cli/src/library.ts`, a `ponytail:` comment). A folder an unfinished run kept stays until the plugin updates again; a folder that can't be deleted (Windows holding it open) is skipped without a word; and a run in a folder `LAMPROOM_RUNS_DIR` names doesn't keep its folder, as it doesn't block Remove (item 4).
 
 ## Run engine gaps
 
@@ -553,34 +531,16 @@ Built on `feature/run-engine-gaps` (2026-12-06): automatic retries, stop one run
 3. **A queue that cannot be opened lets the run go uncapped** (a `ponytail:` comment in `drive`, `cli/src/flow-run.ts`): `-- run queue: not opened: <why>; this run starts without waiting its turn`. The cap is not kept then.
 4. **Docker resumes a parked run only by replay.** The container took the session with it, so the answer starts a fresh run with the notes and the answers, not a fork. Keeping the session outside the container would let it fork.
 5. **Approval questions are not parked.** A Trusted project's *ask before edits* never reaches the broker, so a run waiting on one holds its slot and its process however long it waits.
-6. **An unreachable branch in `park`** (a `ponytail:` comment in `execAi`, `cli/src/flow-exec.ts`): the case where the broker parks with no batch open should never run. Delete it if a test proves it dead.
 7. **Quitting the app on Windows does not park a waiting agent.** `taskkill /T /F` ends the tree, so the agent is cut off and `--resume` reruns it (D4 says quit parks it). On macOS and Linux the run sees `LAMPROOM_APP_PID` go and parks. Needs a graceful stop on Windows.
 8. **An expired OpenSandbox box cannot use the replay fallback.** The box lives 24 h unattended. A forked resume whose session is gone now starts over with the answers, but `connectBox` refuses an expired box before any step starts, so the fallback never gets to run.
-9. **A question asked during a Pause waits the full 20 minutes before it parks**, holding the pause until then.
 10. **An over-budget stop parks too**, which spends one extra turn on the agent's notes. D4 lists only Stop, Pause and quit.
 11. **The page cannot discard one parked run by its id.**
-12. **An answer that races a run parking is dropped**, and the question is asked again; the person answers twice. Resume instead when the run ends parked.
-15. **A resume restarts the retry count.** A run cut off and resumed may retry a transient failure three more times (`resume` in `core/src/flow/engine.ts`). Not tested or stated.
-16. **Stale files and a race in the stop and pause files.** A Pause clicked in the milliseconds between `host.json` being written and `watchStop` starting is removed with the stale files. `watchStop`'s file calls are not guarded inside its `setInterval`, as the old `stop` file's are not. A stale plain `stop` file is not cleaned at start.
+12. **An answer that races a Stop or Ctrl+C parking an agent's question is still dropped.** Since `fix/deferred-b1-run-engine` an answer the page wrote as a run parked on its park time or a Pause is kept, and the run is picked up with it (`StepEnd.answers`, `cli/src/flow-exec.ts`). When a Stop or Ctrl+C parks the agent, the flow ends at once, so `stopAll` (`cli/src/flow-run.ts`) leaves the answer out and `--resume` asks the question again; so does a park that took a queued batch with it. A question the run had already parked on (the host's own ask, `askPark`) is not in this case: its answer is kept, and `--resume` doesn't ask again. Feed the agent's late answer as `answered` in `stopAll` too if the second ask is felt.
 17. **Pause takes down gate prompts while other runs still finish.** The gates are asked again at `--resume`, not meanwhile.
-19. **A queue call that throws mid-run crashes the flow.** `release` or `claim` failing (`SQLITE_BUSY` after 5 s) is not caught, unlike the open-time warning in item 3.
-20. **A knowledge-asset run's deadline counts its time in the queue** (`cli/src/knowledge-run.ts`), so a busy machine can time it out before it starts.
-21. **A retry prints "waits its turn" again for each of its runs**.
-23. **A version is found by the file's absolute path,** so a flows folder reached through a symlink can show 0 runs on a version, and a renamed recipe starts at v1.
-24. **Restore with an unsaved edit asks twice,** once for the discard and once for the load. Restored text goes through the draft, so its comments and layout may differ from the old version.
-25. **Clearing a typed model does not bring back the class it emptied** (on a step and on the flow's defaults). A `sandbox:` that is not a mapping is dropped when the flow is edited, and the designer's **Image** field does not say it is required.
-26. **The egress host pattern is in three places**: `cli/src/flow-config.ts`, `cli/src/flow-run.ts` and `app/flows/draft.ts` (`EGRESS_HOST`, copied because the loader cannot load in the client bundle). Move it to `packages/core`.
+24. **Restored text goes through the draft,** so its comments and layout may differ from the old version: Save lays the old version's values over the file as it is now. Keeping the old text as written needs a save that takes text, not a draft.
 27. **Not checked on Windows:** the pid check, the stop and pause files, and the quit path in item 7. The test of two processes claiming the last slot at once (`cli/test/run-queue.test.ts`) has run on macOS only.
-28. **A Stop and a Pause in the same 400 ms poll turn a stopped manual step into an interrupted one.** `watchStop` (`cli/src/ask/page.ts`) handles `stops/<id>` then `pause` in one tick; the pause loop still finds the stopped manual run live and records it interrupted, so `--resume` asks it again instead of opening the *run failed* gate. Skip runs that have already ended in the pause loop.
-29. **`host.json` is now written by rename** (`publish` in `cli/src/pin.ts`). On Windows a rename refused by a handle opened without share-delete (an antivirus scan) throws inside `watchStop`'s unguarded interval and crashes the host; `save()` has the same exposure for `state.json`. Catch and retry the write, or guard the interval (see item 16).
-30. **Most of the new screens have not been seen in a browser.** The 2026-12-10 browser pass of `feature/deferred-answers` pressed **Pause** on the run page, and saw a manual step's repeated **Not done** flagged there. Not seen yet: **Stop this run**, **Resume**, the queued banner, the **Done** and **Not done** buttons themselves, **History** with **View** and **Restore**, the inspector's new groups and the **Runs at once** field. Check them against a copy of the data folder ([[Run Engine Gaps Handoff#Merging]]).
-31. **A recipe that uses a library skill still fails its check when the database cannot open.** The check reads the skill from the database (`installedDir` in `cli/src/library.ts`) and nothing catches the error, so Save answers 500 for such a recipe, though one without a library skill saves with a warning. It needs a broken database and a library skill at once, and the draft stays in the editor.
-32. **No test that the file's record works while the designer's fails** (Save with a broken database).
-33. **The [[Run Engine Gaps Handoff]]'s test counts are from 2026-12-07.**
-34. **The runs page shows a run that died before its first `state.json` as paused for good** (`statusOf`). `--resume` refuses it, and Dismiss doesn't count without a `state.json`: the inbox's rule (`isDismissed` in `flow-logs.ts`) compares the `dismissed` file's time with `state.json`'s. The board reads such a run as failed, so its card ends. The case is narrow.
-35. **A Not done answered in the same poll as a Pause keeps its fingerprint** on the run the Pause interrupted, as a check's failure does, so it can count toward "failed the same way" after a resume.
-36. **A failure before the agent starts is blamed on a gone session.** When a resumed step can't spawn, or its server fails, before the agent's first message, the terminal line still says the session is gone.
-37. **Untested in the resume path:** the replay's log line; a transient or host-stopped failure before the agent starts, which must skip the start-over fallback; and keying per step in a flow with several agent steps.
+29. **The stop and pause files and the renames of `host.json` and `state.json`: fixed, not checked on Windows.** `watchStop` (`cli/src/ask/page.ts`) now acts on a file only once it has taken it away and tries a refused file call again at its next poll, and `publish` and `save()` try a rename Windows refuses again for up to 0.8 s (`replaceFile` in `cli/src/pin.ts`, `fix/deferred-b1-run-engine`). On Windows a handle opened without share-delete (an antivirus scan) is what refuses them; that it now passes there has not been seen.
+30. **History can't restore the version the file is while the designer holds an unsaved edit.** Its **Restore** is greyed for that version (*This is the file as it is*), so going back to the saved text takes switching flows and discarding, or restoring an older version first. Seen in the 2026-12-15 browser pass (`app/flows/history.tsx`). Enable it when `dirty`, with the same one question.
 
 ## Real runs
 
@@ -592,6 +552,7 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 - **Slack escalation has never run against a real workspace.** Everything was checked against a fake that follows Slack's documented shapes. The first real setup may find a Block Kit field Slack refuses; the post's error then shows as a problem on the Connections page.
 - **The two Slack tokens are not checked to belong to the same app.** If the app-level token is another app's, the socket connects and **Answer** clicks on the bot's messages never arrive. A real workspace is needed to confirm which field names the bot's app; then the check is code.
 - **The importer agent hasn't run with a real `claude`.** It is the main import path, but it is tested only with a stand-in `startRun` and run output (`packages/cli/src/backlog-import.ts`, `internal/backlog-importer/SKILL.md`). Import a real backlog once and check the tasks it makes.
+- **OpenRouter's `usage.cost` has been read only from answers shaped like its docs.** The proxy now books what an OpenRouter answer says it billed (Batch 2). Run one OpenCode step on an OpenRouter model in a Docker box and compare the step's `spend` line in `egress.jsonl` with the call's cost on OpenRouter's activity page; with a BYOK provider key, check that the line adds the provider's charge (`cost_details.upstream_inference_cost`) to OpenRouter's fee.
 - **The importer's credentials depend on the project's tier.** A Trusted project runs the importer on this machine with the `claude` login. A Normal or Untrusted project runs it in a container, which needs `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) set where Lamproom runs; without it the run never starts and the parser reads every backlog, and the note says so. Draft mode or an OpenCode importer in a container needs the OpenRouter key instead (on a Trusted project OpenCode's own login works on the host). Check each once.
 
 ## Inbox
@@ -616,35 +577,28 @@ Paths that have only run against fakes and stand-ins. Each needs one real run, w
 Known limits, and the final review's minor findings, not fixed:
 
 - A dismissed paused run comes back if anything rewrites its `state.json` without resuming it.
-- An agent's question left unanswered for 20 minutes parks, and its run asks it again under a new ask id: its card moves down the queue as if newly asked, and an answer typed into it but not sent is lost (the page keeps what you type by card key).
+- An agent's question left unanswered for 20 minutes parks, and its run asks it again under a new ask id: its card moves down the queue as if newly asked, and an answer typed into it but not sent is lost (the page keeps what you type by card key). Batch 6 left it: keeping the card's place needs the time the question was first asked kept through the park (`Parked` in `packages/core/src/flow/engine.ts`, `execAi` in `flow-exec.ts`, `pageAnswerer` in `ask/page.ts`, `askPark` in `flow-run.ts`), and Batch 1 was changing those same paths. Checked again on `fix/deferred-b6-item18` after Batch 1: reusing the first ask's id would stop the second ask reaching Slack, so it waits on [[#27. A parked question that comes back, and its Slack message|question 27]].
 
 ## Docker egress proxy leftovers
 
 From [[Docker Egress Proxy Handoff]] (feature/docker-egress-proxy, 2026-12-06).
 
 - **OpenCode's cold start is refused every step.** A box starts with an empty cache, so each OpenCode step asks `models.opencode.ai` for its model list and `registry.npmjs.org` for a package, and each run prints three `-- sandbox: refused` lines for them. OpenCode works without both (live run, 2026-12-08), but the lines hide the refusals that matter. Try `OPENCODE_DISABLE_MODELS_FETCH=1` in the box env (`run-proxy.ts`), and find what it fetches from npm ([[Docker Egress Proxy Spike]]).
-- **An allowed tunnel leaves no line in `egress.jsonl`.** Route calls and refusals are logged; a CONNECT the list allows is not, so the log can't show that a box reached `example.com`. Log the host and the bytes each way when a tunnel closes. The inbound server's answers leave none either: a request from this machine into a box with a wrong token or box, a name that doesn't resolve, or a box that doesn't answer. A wrong token would be worth a line.
-- **The proxy has no timeouts.** No idle or connect timeout on a tunnel or a route call. A stalled model answer holds one of a run's 16 metered-call slots until the box closes it, so one box can starve the run's other steps; Node's 300 s `requestTimeout` cuts a stalled upload, and nothing cuts a stalled answer. And `run-proxy.ts` doesn't guard the caller's `onEvent`: a throw there ends `lr-run-flow` (`flow-run.ts` guards its own).
-- **A metered call can be priced below what OpenRouter bills.** OpenRouter's `provider` field can send an approved model to a pricier provider than the price saved at approval, so the meter reads low. Reading OpenRouter's own `usage.cost` from the answer would fix this and the fallback-model guess (a call is priced at the dearest model the body named when the answer's model has no price).
 - **A huge non-streaming answer books $0.** The meter reads at most 2 Mi characters of a non-streaming answer and books nothing for a larger one, so a box could aim for one, for example with many `web_search` results. The CLI's own report stays the floor.
 - **Large integers in a model call's body.** A model route that meters sends the body on as the proxy parsed it, so a repeated key cannot show the proxy one value and the API another. The cost is that an integer above 2^53 in the body, such as a `seed`, loses its last digits. Fix it only if an agent is found to send one.
 - **The real keys show in `docker inspect`.** The proxy container gets them by name (`-e NAME`), so its `Config.Env` holds the values. A box can't run `docker inspect`, but anyone with Docker access on this machine can.
 - **The Ollama forward goes around `egress: []`.** It is raw TCP to this machine's Ollama, so a box in a run with a local-model step can make Ollama `pull`, `push` or `create` against any registry. Fix: an HTTP route with no credential and an allow-list of the Ollama calls OpenCode makes, once they are recorded (the spike covered OpenRouter only) (`run-proxy.ts`, `flow-run.ts` `proxyFor`).
-- **A late `allow` is still carried out.** `lr-run-flow` waits 5 s at most for each answer from the proxy (`send` in `run-proxy.ts`). When it gives up on an `allow` (a host allowed at a gate), it prints `-- sandbox: could not allow <host>: …` and doesn't pin the host, but the proxy adds the host when it reads the line, so the run's boxes can reach it until the run ends. A `forward` given up on is closed by an `unforward` sent after it; an allow would need a `disallow` line to do the same.
-- **Spend that comes after a step's flush was given up on is not counted.** A step's cost is booked once its `flush` is answered or given up on (`feed` in `flow-run.ts` drops the run's meter entry). A spend line that comes later starts a new entry, which `meteredNow` skips because the run is no longer live: it is in `egress.jsonl`, but not in the step's cost, the flow's budget or the project's cap. The give-up line says the step's cost may be short. Fix: add a late line to the run's recorded cost, through an event the engine folds.
+- **A late spend line that reaches `lr-run-flow` after it has finished counts nowhere but `egress.jsonl`.** A line that comes after a step's flush was given up on is added to the step run's recorded cost while the run goes on (`onLate` in `flow-run.ts`), but `lr-run-flow` closes the proxy once its loop ends, and a line still on its way then is lost to the run's cost, the flow's budget and the project's cap. The flush gives up after 5 s, so it needs a proxy silent for that long at the very end of a run.
 - **A stop ends its agent runs one at a time.** `stopAll` in `flow-run.ts` sends each run's `end` in turn, and each waits 5 s at most, so a stop of n agent runs on a silent proxy takes up to n × 5 s longer. Send the ends together if that bites.
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Paths are under `packages/adapters/src/exec/`:
 
-- **The meter takes the model name an answer gives after a length check only** (`meter.ts`), so an escape sequence passes into `egress.jsonl`. Anything that prints it must clean it, or the meter could accept only names made of `[\w.:/@+-]`.
 - **Pricing:** `priceOf` takes the first family that matches, and prices aren't checked, since they come from settings. A fallback in OpenRouter's `models` list that is approved but has no price is skipped, not refused; that can't happen while `run-proxy.ts` builds both lists from one table.
-- **The fallback `models` list is neither capped nor deduplicated.** A box can send about 2 million repeats within 32 MiB, and the approval scan is O(n·m). It slows only that box's own call.
-- **A box that leaves while backpressure holds back an answer's end** gets its line booked before Anthropic's final output count (`cut`). Book uncut on the tap's `end`, cut on `close`.
 - **A lone `\r` is not a line break** to the meter. No provider sends one.
 - **When an agent parks, the other boxes' tags end only after the park grace.** Those boxes stop at once, so only a call already in flight, or a slow container stop, can use the gap.
 - **For one loop pass, a superseded run is counted by neither budget condition;** the next pass counts it.
-- **`sandboxFor` takes a proxy without `envFor` or `routesFor`** and then hands out the untagged routes, which fail closed (`packages/cli/src/flow-run.ts`). Make both required. A comment in `egress-proxy.ts` still says a call's run comes "from the tagged key", and its `run === undefined` branch never runs.
-- **Test gaps:** in the meter, `data:` with no space, a CRLF split one character at a time, and a `message_delta` that repeats input and cache fields; that a handler that throws frees its slot, each route's prices, and the unpriced re-forward branch, which nothing uses; the timing in the max test's `dear` half, a late line after the fold, a post after a flush, and `mayStill` with a parallel run live. One test changes `process.env` and puts it back, which is safe only while `node:test` runs a file's tests one at a time.
+- **One test changes `process.env` and puts it back** (`run-proxy.test.ts`, the `routesFor(run)` test), which is safe only while `node:test` runs a file's tests one at a time.
+- **Untested from Batch 2:** a route call's connect timeout (the tunnel's has a test), and booking an answer cut by backpressure as `cut` (the race needs the box's socket to fill while the answer's end is already read).
 
 ## Cost page
 
@@ -658,17 +612,15 @@ Built on `feature/costs-page` (2026-12-08); the design is `docs/superpowers/spec
 
    The Pricing Service design is the fix.
 4. **Each poll reads every run folder**, plus the whole log of each live agent run, every 10 s. This is fine at hundreds of runs and logs of a few MB (Budget deferred findings). `/costs` also reads every run's `state.json` for its per-step days, as the cap does. If that gets slow, skip a run that started before the window and whose `state.json` was last written before it: every cost write rewrites that file, and `isDismissed` already relies on its mtime. Before building that, know the skip can be forged: a file's mtime is whatever `utimes` sets, so an agent that can write `state.json` can also backdate it, and `/costs` would then leave that run's spend out of the window. This is the same class as the unsigned `state.json` (an agent that can write the file can lower a cost anyway, item 8 below).
-5. **OpenCode's $0 for a model it can't price counts as free outside Docker**, in spend and in the burn rate. The run warns about it as it ends (`flow-exec.ts`). In a Docker run the proxy counts each call at the price saved when the model was approved, but the burn rate still reads the CLI's figure, so it stays $0 there. A rate table, or OpenRouter's own price list, would fix it.
+5. **OpenCode's $0 for a model it can't price counts as free outside Docker**, in spend and in the burn rate. The run warns about it as it ends (`flow-exec.ts`). In a Docker run the proxy counts each OpenRouter call at what OpenRouter says it billed (`usage.cost`), or at the price saved when the model was approved when the answer gives none, but the burn rate still reads the CLI's figure, so it stays $0 there. A rate table, or OpenRouter's own price list, would fix it.
 8. **From the final review (minors, left as they are):**
    - A `state.json` record without `id`, `step` or `attempt` adds its cost to the budget (`listRuns`) but not to `/costs` (`spendOf`). The engine never writes one, and an agent that can write the file can lower a cost anyway.
-9. **No test for a far-future or far-past `costAt`** (from `feature/deferred-answers`). A forged date isn't clamped, by ruling 11 in [[#Deferred answers review]].
 
 ## SDLC flow
 
 What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [[SDLC Flow]].
 
 4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow. Alex wants the flow to build more than Node apps; which kinds, and the commands each needs, is a discussion item in [[#Questions for Alex]].
-6. **The review's base branch is `main` unless the agent works out another.** Fixed for stacked tasks only: a task that builds on another is reviewed against the branch it tracks. For every other task the flow still doesn't know the project's base branch, so the prompt names `main` and asks for the branch the task's branch started from otherwise.
 7. **OpenSandbox runs' work is not committed per step.** Lamproom commits an agent step's work in a task workspace on the host, but an OpenSandbox run's work comes back as `changes.patch` when the run ends, so nothing is committed for it (`packages/cli/src/flow-run.ts`, `drive`).
 8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
 9. **A run started by hand isn't linked to its card.** A run started from **New run** in a task's workspace is not linked to the task, so the card doesn't follow it. Only Start on the card links.
@@ -677,17 +629,13 @@ What `feature/sdlc-flow` (2026-12-08) left for later. How the flow works is in [
 12. **A pull request that is already open keeps its base.** A stacked task's pull request goes into the first task's branch while that one's pull request is open. After the first task lands, the open pull request still targets `lr/task-<A>`. GitHub may retarget it when the first task's branch is deleted on merge; that is unverified.
 13. **A squash-landed parent that is then deleted makes Update conflict.** If the first task was squash-landed and its branch was deleted before the second task was updated, Update replays the second task's whole branch on the base, which includes the first task's old commits, so it conflicts on them. The conflict is undone and named. The way out is the same `rebase --onto` by hand.
 14. **Update can't follow a rewritten parent once git forgets its old tips.** Git keeps a branch's old tips for 30 days by default. After that, if the first task was rewritten (amended or rebased) since the second was cut from it, Update refuses and prints the `rebase --onto` command to run by hand, followed by `branch --unset-upstream` once the first task has landed. A first task that only gained commits is refused too, because the two cases look the same without the old tips.
-15. **The Land page for a stacked task lists the first task's commits too.** The commit list and the diff compare the branch with the base, so a task that builds on a task that hasn't landed shows all of the first task's commits plus its own. Land is refused until the first task has landed, so nothing wrong lands, but the review is harder to read. Comparing with the branch it tracks, as the SDLC review prompt now does, would show only its own. Its pull request's `.github/` refusal also names the first task's files, because the check compares with the merge-base. That is intended: pushing the branch pushes them too.
 16. **The app step can't prepare what the app needs.** In a box the step is offline, and in any case it installs nothing: it uses the dependencies `implement` was told to install in the task's workspace. The demo app's check is only lint and a typecheck, so the app step is where a trial sees whether it starts. An app that can't start without something else (a font or remote config fetched at start, a database or other service, a download) fails, and the report shows it. Nothing in the flow starts a service or lets the step reach the network. The way out today is an app that starts without them. A fix would be a step before it that prepares the app, or a project's allowed hosts for this step.
 17. **A task's commits take whatever a check or app step wrote that `.gitignore` misses.** After each AI step in a task workspace, Lamproom commits everything but its own `.lamproom` folder. A build folder, log or database file that the check or the app wrote, and the project's `.gitignore` doesn't list, is therefore committed onto the task's branch by the next AI step (the review, or `implement` on a rework). Whether Lamproom should drop or list such files is question 24 in [[#Questions for Alex]].
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
-- **A stacked task's first pull request takes its parent's commit as its title,** and its description lists the parent's commits too, though it goes into the parent's branch (seen in the browser pass). Item 12 covers the base an open pull request keeps.
-- **The board's run line:** its tests don't cover starting, queued, paused, or done with no workspace; `app/projects/api.ts` copies the `RunStatus` union instead of importing the type; Play shows for queued, waiting and paused; and a refused Start doesn't refresh the project's task list.
-- **A push that times out stops git only,** so an ssh it started that ignores the signal can outlive it. The server isn't held up.
-- **The pull request form:** text typed before the review loads loses the review from the description; switching the radio away and back resets the edited text; and the `.github/` tick, like the app's other checkboxes, is a native one, not shadcn's.
-- **The default pull request description can pass 60,000 characters,** with 200 long commit subjects and a 50,000-character review. The page then says "description too long" and keeps the button off until you shorten it.
+- **Shell steps aren't told the base branch** (from `fix/deferred-b5-commands`). Agent steps get it as a preamble line; a shell step that needs it reads `projects.json`. `LAMPROOM_BASE_BRANCH` in `execShell` (`packages/cli/src/flow-exec.ts`) would be a few lines.
+- **Clean says a stacked task's branch "is merged now"** when it has no commits of its own past its parent, though the parent hasn't landed (`app/workspaces/land/land.tsx`, `merged`, from `fix/deferred-b5-commands`). Git's own `branch -d` still keeps an unmerged branch, so only the message is wrong.
 - **A cosmetic nit** in `app/api/workspaces/[id]/route.ts`: the `;` sits inside the trailing comment. And the land test's clean-up would set `HOME` to "undefined" if `HOME` were ever unset.
 
 ## Command line
@@ -704,7 +652,7 @@ These are Claude's calls while building, open to Alex's review.
 4. **Every row prints on one line, through `printableLine`.** Agents in Trusted runs can write run folders and `projects.json`. Text from them can't drive the terminal, or start a line that looks like one of the commands' own `→ pnpm …` hints. JSON output keeps its own line breaks.
 5. **A project is named by its slug or its id.**
 6. **`add` registers software projects only**, the one type offered. A project is named after its repo folder unless `--name` gives a name.
-7. **`set` covers every setting a project has except its name, its default flow and its base branch:** trust, the monthly budget and its alert and on-limit, the check command, memory, draft mode, escalation, the code maps, the sandbox limits, the hosts a sandbox may reach and the saved approvals. It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A setting of several fields keeps the fields you don't give at the values they have now.
+7. **`set` covers every setting a project has:** its name, its default flow and its base branch (since batch 5), trust, the monthly budget and its alert and on-limit, the check command, memory, draft mode, escalation, the code maps, the sandbox limits, the hosts a sandbox may reach and the saved approvals. It writes the project's other overrides back unchanged, because `updateProject` replaces the whole set. `inherit` drops the project's own value. A setting of several fields keeps the fields you don't give at the values they have now.
 8. **`remove` needs `--yes`**, because it forgets the project's memory. It never removes a project while one of its runs is going in the runs folder it reads; that check moved from the route into `removeProject`.
 9. **Where runs are.** `LAMPROOM_RUNS_DIR`, taken from where pnpm ran, else the app's `runs/`. `lr-run-flow` uses the same folder, so a run started from a terminal lands where the app and the other commands read. A run argument that holds a `/` is a run folder's path. `lr-runs list`, and `lr-inbox` when nothing waits, name the folder they read.
 10. **`answer` asks in the terminal**, the oldest open question unless you name one. `--answers '<json>'` needs the ask id and asks nothing. With no terminal and no `--answers`, it exits 2 at once and never waits on stdin. In `show` and `answer`, an ask counts as open as the inbox counts it: only while the run is `waiting` and takes the page's answers. A paused run's leftover ask files get no answer hint, because `answerAsk` would refuse an answer to them.
@@ -719,46 +667,25 @@ Known limits:
 - **`projects.json` has another writer.** `lr-project add`, `set` and `remove` read, change and rewrite it, with no lock, while the app's scheduler may do the same. The list of writers at `projects.ts:71` doesn't name them. A `set` that races a knowledge build can be lost after it printed success.
 - **`settings.json` has another writer** (from the final review of `feature/deferred-answers`). `lr-settings set` reads the file, changes it and writes it back, with no lock (`updateAppSettings` in `app-settings.ts`), as the app does when you save a settings page, or when the new-project wizard makes a folder the default for new projects. The file is never torn: each write renames a whole new copy into place. But a `set` and a save in the same instant can lose one of the two changes, after `set` printed it as saved.
 - **`remove` sees only the runs in the folder it reads**, as the app's **Remove** does. A run in a folder `LAMPROOM_RUNS_DIR` names doesn't stop the removal.
-- **The app and the commands can disagree on the runs folder.** The app reads `<its working folder>/runs` (`runsDir()` in `app/api/flows/local.ts`), the commands read `runs/` in Lamproom's own folder (`defaultRunsDir`). They are the same only while the server starts at the repo root, as `pnpm dev` and the desktop app do. Fix: `runsDir()` uses `defaultRunsDir(process.cwd())`. Until then, a run the app starts in a folder other than Lamproom's own `runs/` prints the `LAMPROOM_RUNS_DIR` warning in its start log, though the app does read that folder. The warning has edges too: it compares paths as plain text, so a symlink to Lamproom's `runs/`, or a Windows drive letter in another case, warns for nothing; it names the runs folder Lamproom uses, which can differ from the one the variable names when a caller passes its own (tests, the app's child); and a relative `LAMPROOM_RUNS_DIR` resolves from the server's folder in the app, but from where pnpm ran in the commands. No test checks the variable's handling in `flow-start.ts` directly.
+- **A relative `LAMPROOM_RUNS_DIR` resolves from the server's folder in the app, but from where pnpm ran in the commands.** Since batch 5 the app and the commands read the same default runs folder, `runs/` in Lamproom's own folder, wherever the server starts.
 - **Suggested commands quote paths for POSIX shells.** A path with a space, and every Windows path (`C:\…`), prints in single quotes, as a POSIX shell quotes it and as in `lr-run-flow`'s own hint. PowerShell and Git Bash accept that; cmd.exe doesn't, so there you quote the path yourself. A file name with a `'` is escaped the POSIX way, which PowerShell may not read as one word. The fix is in [[#Smaller Windows gaps]].
-
-Minor findings from the branch's final review (2026-12-08), left for later:
-
-- **`add --check-command` is dropped without a word** when the repo's `.lamproom.yaml` doesn't parse, because `createProject` skips the write. `add` never prints the check command. It could print `-- check command: …` afterwards, as `set` does.
-- **`add` expands only `~/`.** `~\code\app` (cmd.exe) and a bare `~` are taken as folder names; `expandHome` (`config.ts`) handles all three.
-- **Wrong advice when a run's host dies while you answer.** You get `answerAsk`'s "start it with --page"; the paused run's `--resume` hint would be right.
-- **`answer` waits for Slack's repaint** before it prints `-- answered`, although the answer is already written. When Slack is unreachable, that's up to 15 seconds. It could print first, then wait.
-- **Small duplications.**
-  - The live-status set is in `projects.ts`, `flow-logs.ts` and `inbox.ts`.
-  - `openAsks` sorts an ask without a time as `NaN`, where the inbox ranks it.
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
 - **A flag given twice takes the last value** silently, in every `lr-` command (`parseArgs`). Refuse it in the shared kit if it ever matters.
 - **`lr-project add --trust` prints none of the page's warnings,** while `set --trust` does.
-- **Sandbox limits have no upper bound.** `--memory-mb 9007199254740991` and `--cpus 99999999999999999999` are saved, and the page takes them too; a run then fails at Docker.
-- **A limits change in a repo git can't read** doesn't warn that `.lamproom.yaml` isn't committed; git's own problem shows instead. The page has the same gap.
-- **The "no monthly cap in effect" refusal exits 2,** though it depends on the project, which the conventions would make exit 1.
-- **`lr-project forget` by id:** there's no exact match, so a full old id that starts a longer one "matches 2"; matching is case-sensitive; and an old id under 8 characters can't be forgotten from a terminal. Its usage messages pick their words from `--all` alone, in a dense nested ternary (`project-cli.ts`).
-- **`lr-settings`:** an address with `user:pass@` is accepted and printed, as on the page; and no test covers a value of the wrong type or a second positional argument.
-- **`lr-library`:** a clean-up error after a no or a Ctrl+C (Windows' EPERM or EBUSY while antivirus scans a fresh clone) turns the exit code into 1; and no test covers an install refused after yes, or `--yes` at a terminal never asking.
-- **`printable` lets Unicode's bidi controls through** (U+202A to U+202E, U+2066 to U+2069), in every command.
-- **`lr-workspace`:** `clean` works on a detached HEAD, which the page refuses, as the old command did; `clean --project` doesn't see a lock alone in a subfolder whose run sits in another runs folder (the page can't either); and two tests are POSIX-only and should skip on Windows.
-- **`lr-import`:** a Ctrl+C between claiming the import and setting up its handler kills the process and leaves a `running` row with a dead pid, which the next start's check cleans up; and `findRunningImport` is exported but only tests use it.
-- **Jira comments:** every error from refreshing the sign-in, a failed disk write included, reads "connect Jira again"; a token endpoint that hangs keeps a command alive until Node's own fetch time-out (on purpose); and the note on a failed comment when a pull request opens is untested.
-- **Two starts of the same task can still interleave** after a failed start's clean-up. Git refuses to delete a branch checked out elsewhere, so nothing is lost. No test.
-- **Help:** `--name=--help` has no test, `--` isn't covered for `lr-runs` or `lr-inbox`, and `list -- --help` doesn't check that nothing printed. `lr-doctor`, `lr-run-flow` and `lr-run-agent` look for `--help` past `--`, while the shared kit stops there. `lr-inbox` fakes a subcommand, `parse` could take the kit's result instead of four arguments, and the doctor's help case is a loop inside another test.
+- **`lr-settings`:** an address with `user:pass@` is accepted and printed, as on the page.
+- **`lr-workspace`:** `clean --project` doesn't see a lock alone in a subfolder whose run sits in another runs folder (the page can't either).
+- **Jira comments:** a token endpoint that hangs keeps a command alive until Node's own fetch time-out (on purpose).
 
 ### Known problems
 
 The commands are built; the reference for them is in [[Running Agent Work#Command line]]. What is left:
 
-- **Removing a saved Jira token from a terminal.** `lr-import jira-login` saves a token and overwrites it, but nothing removes it; the Jira page's **Disconnect** does (`clearJiraCredential`, `jira.ts`).
 - **The hidden Jira token prompt and Ctrl+C on Windows.** `lr-import jira-login`'s masked prompt and Ctrl+C (during it, and during `lr-import jira`) have not been run there.
-- **The OAuth client secret in `.env.local`.** The app reads `ATLASSIAN_CLIENT_SECRET` from `.env.local`; `lr-import` does not load that file, so an OAuth import that has to refresh fails unless the secret is saved on the app's Jira page. The error now says so, for the refresh before an import only, not one the import makes by itself. And `saveRefreshed` compares only the refresh token; comparing the site id too would keep a refreshed sign-in from ever landing on another site's credentials.
 - **A recycled pid can hold an import for up to an hour** (a `ponytail:` comment on `ownerGone`, `cli/src/storage.ts`). The guard tells a dead import from a live one by its pid, and gives up on any import older than `IMPORT_MAX_AGE_MS` (1 hour). If the owner died and another process took its pid, that process looks like the owner: the project's source cannot start a new import until the hour is up, and a start that reused the dead import waits that long. Store the process's start time next to the pid if an hour is too long.
-- **`lr-project set` can't change a project's name, default flow or base branch.** The project's Settings page can (`ProjectEdit`, `projects.ts`). `set` has no flag for any of the three.
-- **A tag named like a task's own branch gets in the way.** The stack's checks and Update name a parent's branch in full (`refs/heads/lr/task-<id>`), but the list's counts, the diff, the land's dry run and the land's merges name the task's own branch short, and git takes a tag of the same name first. With a tag `lr/task-<id>`, those see and land the tag's commit, not the branch's. The pages run the same code. Fix: name `refs/heads/<branch>` in those calls too (`packages/cli/src/workspace-git.ts`).
+
+- **A tag named like the base branch makes two other checks read the branch as another.** `git symbolic-ref --short HEAD` answers `heads/main` when a tag `main` exists too. The task workspaces read the branch in full since batch 5, but `currentBranch` and the commit of `.lamproom.yaml` (`packages/cli/src/projects.ts`) and the knowledge build's branch check (`packages/cli/src/knowledge-run.ts`) still use `--short`, so with such a tag the file stays uncommitted and says another branch is checked out. Nothing wrong is written.
 
 ### Kept in the app
 
@@ -776,30 +703,18 @@ These are Claude's calls from the same review, open to Alex's review. None of th
 
 Problems in the app's pages, and the routes behind them, that no one feature owns, from the final review of `fix/deferred-batches-1-3`, its re-review and its browser checks (2026-12-09).
 
-1. **No request from a page has a time limit.** `call()` (`app/flows/api.ts`), which most pages' requests go through, and the settings, Jira and workspace pages' own `fetch` calls wait as long as the server takes. A server that never answers leaves the page waiting with no message, and an inbox card sent then stays away until the page reloads. Give `call()` a deadline (`AbortSignal.timeout`) and say that the server didn't answer.
-2. **At 1280 px the run log shows only its first tab.** With the runs list and the side panel open, the log's tab strip shrinks to about 55 px beside its filter chips and scrolls sideways, so only the first tab shows; at 1900 px all four show. The strip's styles (`.lg-tabs`, `app/flows/flows.css`) predate `fix/deferred-batches-1-3`. Let the tabs wrap, or keep the strip's width and let the chips give way.
-3. **An unreadable prompt file empties the flow library.** The library checks every flow, and a check reads each step's prompt file (`loadFlow`, `packages/cli/src/flow-config.ts`), so one prompt file Lamproom may not read fails the whole list: GET `/api/flows` answers a 500 with no body, the library says "GET /api/flows answered HTTP 500 with no reason", and its footer counts 0 flows. Opening that prompt fails the same way (GET `/api/prompts`, `readPrompt` in `packages/cli/src/flow-files.ts`). Both predate `fix/deferred-batches-1-3`. Wrap both routes in `withReason` (`app/api/flows/local.ts`) so a failure says why, and have the check count an unreadable prompt as a problem of its flow, as it does a missing one, instead of failing the list.
 4. **The run routes' error wrapper would also catch Next's own throws.** `withReason` (`app/api/flows/local.ts`) answers any error a run route throws as a 500 with its message, and that would include the errors Next throws to steer a request: `notFound()`, `redirect()`, and a build's prerender stopped at request data. None reaches it today: no wrapped route calls `notFound()` or `redirect()`, and `next build` runs none of them, as each takes a run's name or, like GET `/api/runs`, shares its file with a POST, which Next never prerenders. Its build log is clean (checked 2026-12-09). Before a wrapped route can meet one, call `unstable_rethrow(e)` first in the catch, imported in a way both runners accept: `next/navigation` doesn't load in the app's tests, which run in plain Node (`next` has no `exports` map), and `next/navigation.js` fails `next build` ("Could not parse module … app-router-context.js").
 5. **Builds on is slow with many workspaces.** The list behind it (`GET /api/workspaces?…&landed=1`) took 181 ms with one workspace and 2.4 to 3.4 s with nine, in the 2026-12-10 browser pass: the landed check costs about 0.3 s a workspace. Until it answers, the select reads "None: start from the base" with no other choice. Once, 2.5 s after a reload, the command still showed `<flow.yaml>`.
 6. **`GET /api/projects` gets slow as projects grow,** and the project page asks for it every 2 s during a knowledge build: 270 to 460 ms of the server's own time with 2 projects (once 565 ms), 570 to 630 ms with 3, and 850 to 1210 ms with 9.
-7. **A manual step's wait counts as agent time.** With sign-off waiting 4 min 17 s, the run page showed "agent time 4m 17s" and "waiting on you 0s". A gate's wait counts as waiting.
-8. **Escape on an in-progress card's sheet first closes a tooltip,** because the focus lands on a tooltip's button when the sheet opens.
-9. **A run with no review logs a red 404 in the console** when the Land page's pull request way looks for it (`/api/runs/<run>/artifact?type=review`). The page handles it; the line is noise.
-10. **After Clean up, the "What clean up does" list stays** next to "Removed the workspace of …". Older than `feature/deferred-answers`.
-11. **The sidebar can name another project than the page.** Reached by its address, demo-app's Land page showed "demo-normal" in the project switcher, and its Board, Runs and Workspaces entries pointed at demo-normal.
-12. **At 1400 px the board is cut off at the right edge.** The done column's source tag reads "Markd", and its "you, or a finished run … you closed" line is cut. Whether the board scrolls sideways wasn't checked.
-13. **The app-wide intros of four settings pages still speak of one project:** Memory ("this codebase", also in its summary line), Draft mode ("this project"), Budget ("the whole project") and Knowledge ("the repo"). Sandbox has an app-wide intro (`appIntro` in `SETTING_PAGES`, `app/projects/settings-model.ts`); these four need one too. The test that checks the app-wide intros covers only Sandbox.
-14. **The import dialogs say little about a running import.** They show one only after you press Import, Cancel keeps what you typed (markdown and JQL), and nothing says one import runs at a time. Ruled not a defect on `feature/deferred-answers`: the server refuses safely, and the toast says why.
-15. **New run's preview command puts the folder in bare** (`app/runs/new-run.tsx`), where the Land and Workspaces pages quote every path. A folder with a space breaks the pasted command.
-16. **Test gaps:** `withoutFiles`'s test sits in `commands.test.ts`, and the single-flight test covers the latch, not the Start button's wiring.
 17. **The wizard's Analyse waits out the whole knowledge build.** With the maps on, the done card's Analyse stays greyed until the build ends: 69 s for a small repo in the 2026-12-10 browser pass, where with no maps it could be pressed at 2.9 s. Beside it the card says only *after the knowledge build*, not that the build holds the project's folder, or how long it takes. The wait itself is meant: a click during the build would be refused by the folder lock (`building` in `app/projects/analysis.tsx`, older than `feature/deferred-answers`). The branch made it show by ending the wizard before the build (B3). No code change was made: a known problem for Alex.
-18. **After a second Jira start, nothing watches the import that was running.** If that import's process dies without failing it (a crash, or a kill), it reads as running, in the toast too, until the project's next Jira import start or a restart. A second markdown start watches it (`importEnded` in `packages/cli/src/storage.ts`) and fails it within seconds. The Jira route answers a running import before it claims one (`app/api/import/jira/route.ts`).
+19. **A card's run that ended done with no workspace says *run done: land it*** (found by Batch 6, 2026-12-14). `runLine` (`app/projects/board-model.ts`) links such a run to the run page, since there is no workspace to land, but keeps the words. A card's Start always makes a workspace, so only a run linked some other way meets it. Say *run done* there.
 
 ## Test suite
 
 What the test files themselves leave for later, found on `feature/deferred-answers` (2026-12-10).
 
-- **Older test files leave temp folders behind.** About 1,000 `lr-backlog-*`, `lr-wsg-*` and similar folders sat in the system's temp folder, from test files that don't clean up. `fakeGh` now removes its own. Add an `after()` clean-up to every test file that makes temp folders.
+- **Runs cut off in tests can leave folders in `/tmp`.** A run's own temp folders sit in `/tmp` itself on macOS and Linux, not `TMPDIR`, to keep a Unix socket's path short (`runTemp`, `packages/cli/src/ask/broker.ts`), so `scripts/test-temp.mjs` doesn't take them. A run removes them as it ends; one a test cuts off may not. Not counted: other sessions use `/tmp` too.
+- **A test file run on its own still leaves its temp folders.** `pnpm test:packages` and `pnpm test:app` give each test process a temp folder of its own, removed as it exits (`scripts/test-temp.mjs`, since Batch 7), but `node --test <file>` alone loads no such clean-up, and most older test files don't remove what they make. Add `--import ./scripts/test-temp.mjs` to such a run, or an `after()` to the file, if the leftovers bite.
 - **The open pull request test can time out on this Mac** when its file runs together with others in one `node --test`: macOS's first-launch check (`syspolicyd`) stalls the first start of a new program. `pnpm test:packages` passes.
 
 ## Deferred fixes review
@@ -946,8 +861,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 69. **`lr-workspace` refusals exit 1; a bad task id exits 2** (E5). If wrong: a script expecting 2 for a held workspace misreads it.
 70. **A running import refuses a terminal start with exit 1 and doesn't wait** (E10, E11). If wrong: scripts retry by themselves.
 71. **An import's owner is gone after an hour, whatever its pid** (E9): a recycled pid would block imports for good. If wrong: a real hour-long import is failed.
-72. **The import dialogs' wording the browser pass flagged is not a defect** (E9): the server refuses safely, and the toast says why. If wrong: [[#App pages]] item 14 lists what to change.
-73. **`lr-project set` covers every setting but name, default flow and base branch** (E12): the plan's "every setting" was false. If wrong: three flags later.
+72. **The import dialogs' wording the browser pass flagged is not a defect** (E9): the server refuses safely, and the toast says why. If wrong: nothing to change any more; the Task source page replaced those dialogs, and Batch 7 removed the entry (App pages 14) that listed what to change.
 74. **`set --trust` prints the tier's warnings; `add --trust` doesn't** (E7). If wrong: adding a Trusted project from a terminal shows no warning.
 75. **Counts agree in number ("1 memory")** (E8). If wrong: nothing.
 76. **Git below 2.38 is a warning, not a problem that stops runs** (S2a): only landing needs it. If wrong: a land gets git's own error.
@@ -982,7 +896,6 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 3. **One Docker run each with Claude and with OpenCode,** to confirm both accept the step's tagged address (the tag is a path in the address the box gets), that a spent run's 402 stops the agent, and whether each retries the proxy's 429 `too many model calls at once`.
 4. **Inside a Docker box:** that `localhost` reaches the app over IPv4 and IPv6, and a real dev server's memory and process count within the box's limits. A real box did run the app step in the browser pass, with a small Node server.
 5. **The desktop app's quit dialog,** on macOS (Cmd+Q, the close button, Cancel; Cmd+Q twice shows one dialog; Cmd+Q while the server lists a run as `null`) and on Windows (the close button, Alt+F4, Cancel). Also a run started from a terminal with `pnpm lr-run-flow` while the app runs: alone, it brings no dialog; next to one of the app's runs, the dialog counts it as going on; and it is still running after the app quits. It was written from Electron's documented behaviour; the desktop app wasn't run.
-6. **A saved Slack address of `http://localhost:3000` or `http://127.0.0.1:3000`** reads as `http://127.0.0.1:5267` without rewriting `settings.json`; check the Slack page shows the new address.
 7. **Windows,** where nothing of this branch has run. [[#How to check a Windows fix]] says how.
    - That Windows reserves no port range holding 5267: `netsh interface ipv4 show excludedportrange protocol=tcp`.
    - The app check: Git's `sh` for the step, `taskkill` through MSYS `sh`, Ctrl+C, the base64url argument through MSYS, and the missing watchdog when the check is killed. Also a Trusted project's app step on the host.
@@ -1008,3 +921,222 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 - **Commit trailers name the model that wrote each commit,** Opus 5.5 or Sonnet 5.5.
 - **A slip in the browser pass:** a script cloned a scratch repo into `~/Lamproom/projects/demo-wiz-a`, with the analysis ticked. The analyst was refused before it started, nothing else was touched, and both were removed ([[Deferred Answers Handoff#How it was checked]]).
 - **The build's working folder** (its ledger, briefs and reports) is deleted after the final review. The rulings above are the complete list from that ledger, process rulings aside.
+
+## Batch 1 review
+
+What Alex should look at from `fix/deferred-b1-run-engine` (2026-12-14): the calls Claude made on his behalf and the checks no one has run. [[Batch 1 Run Engine Handoff]] has the record. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+[[Batch 1 Run Engine Handoff#Calls made without asking]] has the same numbers, with what each costs if wrong.
+
+1. The runs-folder refusal is for Docker runs only; a host run whose runs folder is the repo still runs.
+2. An app check `command` keeps tab and newline; `\r` and other control characters are refused.
+3. `refusalLine` falls back to the last line when every line starts with `-- `.
+4. "waits its turn" prints once per run that waits; an automatic retry prints it only when no run of its attempt has, a Retry at a gate or a pick-up after an answer prints it again.
+5. Flow versions are keyed by real path; history saved under a link path starts again at v1 once.
+6. A `state.json` that can't be read still reads paused, not failed.
+7. What a check left behind gets SIGKILL 5 s after its stop, or at once when the host exits.
+8. A check's `output` log lines stop at 1,000,000 characters a run, then one line says the rest is left out.
+9. After a mid-run queue failure the run warns once and claims go through uncapped.
+10. SIGHUP's re-send on Windows is unchecked. On macOS a `nohup`'d server already died on SIGHUP before the hook (Node resets signals at start); the hook only ends its clones first.
+11. The resume line for a step that couldn't start on its earlier session.
+12. `--resume` clears stale `stop`, `pause` and `stops/` files; the watch no longer clears them.
+13. A refused rename is retried on EPERM, EBUSY and EACCES for up to 0.8 s, blocking the host meanwhile.
+14. An answer given as a run parks is kept only when its batch is all the run parked on.
+15. An answer to an agent's question that a Stop or Ctrl+C parks is not kept; `--resume` asks again.
+16. A page answer file that is whole when its question is taken down counts, gates included: a gate answered as a Stop or Pause comes in is decided as the flow ends.
+17. A Stop or Pause that throws while the host carries it out prints a warning instead of ending the host; the Pause writes `host.json` last.
+
+### Checks no one has run
+
+Run at the end on macOS (2026-12-14): `pnpm typecheck:packages`, `pnpm typecheck:app`, `pnpm lint`, `pnpm test:app` (204 pass), `pnpm test:packages` (1771 tests, 1763 pass, 0 fail, 8 skipped (after the review fixes)) and `pnpm build`, all clean.
+
+1. **Windows:** the stop and pause file retries, the rename retry, SIGHUP, and the check's process group (the SIGKILL-at-exit path is macOS and Linux only).
+2. **A real OpenCode server** for the Stop while its event stream connects: only the fake server was used.
+3. **The runs page in a browser** for a check's live `output` lines and a run that reads failed.
+4. **No test** of a gate, or a question the run had parked on, answered in the same moment as a Stop, Ctrl+C or Pause (calls 16 and the Run engine gaps 12 entry); read from the code only.
+
+## Batch 2 review
+
+Built on `fix/deferred-b2-egress-proxy` (2026-12-14): the Docker egress proxy and its meter. What changed is in [[Batch 2 Docker Egress Proxy Handoff]].
+
+### Calls to review
+
+1. **Timeouts: 10 s to connect, 10 minutes idle** on a tunnel and on a model call. Ten minutes outlasts a slow non-streaming answer (Anthropic's own SDK waits that long). If wrong: a stalled call holds one of the run's 16 metered slots for up to 10 minutes, or a model that thinks silently for longer is cut and the step fails or retries.
+2. **A BYOK call books OpenRouter's fee plus the provider's charge** (`cost` + `cost_details.upstream_inference_cost` when `is_byok` is true). OpenRouter's docs say `cost` is what your OpenRouter account is charged, and its BYOK page says that is 5% of the usual price, so the rest is billed to your own provider key. If wrong: a BYOK run's budget counts money that never left your OpenRouter account.
+3. **The answer's `usage.cost` replaces the table's price whenever it is there,** lower or higher, on the OpenRouter route only. If wrong: a run whose OpenRouter answers carry a wrong `cost` is counted wrong; the CLI's own report stays the floor.
+4. **At most 64 fallback models** in OpenRouter's `models`; a body with more is refused (403). If wrong: an agent that sends a longer list fails its call.
+5. **A late spend line adds only what moves the step's booked cost,** which is the larger of the CLI's report and the proxy's total; it also moves the run's `costAt` to the late line's time. If wrong: a late line in a new month moves that run's whole cost into the new month.
+6. **The `inbound` line is written for a wrong or missing token only,** not for a name that is not a box of this run or a box that doesn't answer. The entry asked for the token; the others are this machine's own mistakes.
+
+### Checks no one has run
+
+1. **OpenCode's cold start (`OPENCODE_DISABLE_MODELS_FETCH=1`)** was not tried: it needs a real OpenCode step on OpenRouter with Alex's key. Its entry in [[#Docker egress proxy leftovers]] is unchanged.
+2. **A real OpenRouter answer's `usage.cost`** ([[#Real runs]]).
+3. **The timeouts in a real Docker box:** tested on this machine only, with a short idle time.
+
+## Batch 3 review
+
+What Alex should look at from `fix/deferred-b3-isolation` (2026-12-14): isolation, trust and the code maps. The record is [[Batch 3 Isolation Trust And Code Maps Handoff]]; its *Calls made without asking* explains each call below in full. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+1. **A task workspace's run reads all of `.lamproom.yaml` from the base branch, `app:` included**, not only the check command and the limits.
+2. **The base branch is the project's `baseBranch`, else the checked-out `HEAD`; one that isn't a commit refuses the run.**
+3. **`hostCommand` (an agent CLI's lookup) still keeps `PATH` entries under the repo**; only `absolutePath` drops them.
+4. **The planted `.git` scan warns and removes nothing, only after runs with Docker boxes, and skips `node_modules` and submodules.** A nested clone is still named.
+5. **`flow.json` pins signed before 2026-12-14 still resume** by their old signature, only for runs whose folder name says they started before that day, and are signed again with their run's name when they do.
+6. **The maps folder of a project with both maps off is removed by the scheduler (within 10 minutes), not when the setting is saved.** Never while `settings.json` falls back, nor while any lock is in the repo's folder or a task worktree's.
+7. **A clone's build deadline counts only time out of the queue**, so a build queued again and again has no bound.
+8. **Forgetting one note rewrites the old `.imported` file to the notes still kept**, so earlier forgets, replacements and drops leave it too.
+9. **The "must be an object" branch in `app-settings.ts` is now live, not deleted**: it is the warning the entry asked for.
+10. **Question 26 may clash with a question another batch numbered 26 at the same time.**
+
+### Checks no one has run
+
+1. **Windows:** the guard's `~\` (marked in [[#Smaller Windows gaps]]); `absolutePath` is unchanged there.
+2. **A real Docker run** that plants a `.git`: the tests use stand-ins for Docker and the agent.
+3. **A real knowledge build** refused for tracked `.lamproom/` files, and the maps folder removed with both maps off, on a real project.
+4. **The code review** of this branch; the coordinating session runs it.
+
+## Batch 4 review
+
+What Alex should look at from `fix/deferred-b4-imports` (2026-12-14): imports, the task source and Jira. Each call is explained in full in [[Batch 4 Imports Handoff#Calls made without asking]]. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+1. **The Jira project list stops at 10,000 projects**, counted as they arrive, whatever page size Jira uses. If wrong: a larger site lists only the first 10,000.
+2. **A file from this machine is recorded in a new column, `task_sources.from_machine`** (migration `0009_task-source-from-machine`), and the page reopens it with *on this machine* picked and no file chosen. If wrong: a migration later batches number after.
+3. **Task source 6: the Settings list is labelled *in the checkout*,** not changed to list the base branch, because an import reads the checkout's file. If wrong: one label and one route.
+4. **A file list cut short lets a typed path through Continue,** checked only by its preview ([[#Task source]] item 21). If wrong: a typo in a very large repo is caught after the clone.
+5. **No retry for a file list that failed**: the Tasks step says to pick a file on this machine. If wrong: one button.
+6. **`docs\backlog.md` passes the browser's check**; the server says whether it exists. If wrong: a Windows-style path fails only at import on macOS.
+7. **Task source 12 was closed with no code change**: `readJira` catches every error, so there is nothing to redact. If wrong: a later `readJira` that throws reaches those routes unhandled.
+8. **Any question the importer asks gives the import up at once**, not only a gate. If wrong: an importer that would ask is never answered.
+9. **The GitHub start got the same watch as Jira's** (App pages 18 named Jira only).
+10. **Only HTML comments are skipped** when looking for a group's first child; a `<div>` stays the `##` task's text.
+11. **`.env.local` is the repo root's, and `lr-workspace` reads it too**, for the Jira comment a land or a pull request makes. It is read only when a refresh needs the secret, and never put in the environment, so no run, git or `gh` the commands start inherits it.
+12. **`jira-logout` also removes an OAuth client secret saved on the Jira page**, as Disconnect does.
+13. **A refresh error is never quoted but `fetch failed`**: `lr-import jira`, the app's Jira import and preview, and the Jira notes all print one fixed text (`refreshFailure`); the app's Jira count and project list also redact the client secret.
+
+### Checks no one has run
+
+1. **The Tasks step and Settings → Task source in a browser**: the *listing the repo's files…* wait, the failed-list line, *the first 500; type a path for another*, *markdown files in the checkout*, and a machine file reopening. The wizard asks GitHub, so this batch didn't open it.
+2. **A Jira site with more than 100 projects**, and a real OAuth refresh with the secret only in `.env.local`, from `lr-import jira` and from a `lr-workspace land`. Owed with the other Jira checks ([[#Task source]] item 4).
+3. **A real importer run stopped for its time or a question**: tested with a stand-in run only.
+
+## Batch 5 review
+
+What Alex should look at from `fix/deferred-b5-commands` (2026-12-14): the calls Claude made on his behalf, the checks no one has run, and what is worth knowing. Remove an item once it is reviewed or done. What the branch changed is in [[Batch 5 Commands Handoff]].
+
+### Rulings to review
+
+[[Batch 5 Commands Handoff#Calls made without asking]] has each with its cost if wrong. In short:
+
+1. An empty `--flow` or `--base-branch` removes the value; an empty `--name` exits 2.
+2. The sandbox limits' upper bound is this machine's memory and CPU count, checked when a limit is written, never when a committed file is read.
+3. A git that can't read the repo counts as the file not committed.
+4. `lr-project forget` with a short id finds the project first, so `forget nope abc` exits 1.
+5. `lr-library add`'s clean-up warning goes to stderr.
+6. The base branch reaches agent steps as a preamble line, not an env variable; shell steps get nothing.
+7. The SDLC review prompt names the project's base branch, falling back to the branch the task started from.
+8. A stacked task's commit list and diff compare with its parent; the base commits, the overlap check and the `.github/` check stay against the base.
+9. Old commit folders are deleted on install only, and a failed delete is ignored.
+10. A preview is stale after any change to the plugin's row since the fetch.
+11. The hooks mark covers LSP servers and front matter `hooks:`, and reads *Ships hooks or LSP servers*.
+12. A broken database during Save is a warning on the `skill` field.
+13. `lr-doctor` reads the library as a run does; a broken database is its data error.
+14. Three `lr-workspace` tests skip on Windows.
+15. The runs-folder warning compares real paths.
+
+### Checks no one has run
+
+1. **The Land page's new labels and the Library page's hooks wording in a browser.**
+2. **The push time-out on Windows.** There `hostGitAsync` doesn't start git in a group of its own, and the kill is a tree kill; the test is POSIX-only.
+3. **The SDLC flow with a project whose base branch isn't `main`.**
+
+### Worth knowing
+
+- **Test counts at the finish:** `pnpm test:packages` 1773 tests, 1765 pass, 0 fail, 8 skipped; `pnpm test:app` 205 pass. One earlier full run failed once in `app-check.test.ts`, untouched here, under load; it passed alone and in the final run.
+
+## Batch 6 review
+
+What Alex should look at from `fix/deferred-b6-pages` (2026-12-14): the app pages and the desktop app. Remove an item once it is reviewed or done. Each call is explained in [[Batch 6 App Pages Handoff#Calls made without asking]].
+
+### Calls to review
+
+1. **Every page request gives up after 5 minutes** and names the request that didn't answer (`request` in `app/flows/api.ts`). Long enough for a slow clone or import step; the pages that poll start the next request anyway. A land, pull request, update or clean-up that runs out says the server may still be doing it, to check before trying again. If wrong: a request that may rightly take longer reports a timeout.
+2. **The pull request box and its Push button can't be used while the run's review loads**, so the review can't overwrite what you typed. If wrong: a second or two of a box that refuses keys.
+3. **The board's run line has an icon per run status**: Play (starting, running), Clock (queued), Hand (waiting on you), Pause, GitMerge (done) and CircleAlert (failed, dismissed).
+4. **Board columns shrink to 176 px**, from 226 px, so six columns fit a 1280 px window beside the sidebar.
+5. **The app-wide budget, memory, knowledge and draft pages got intros of their own**, and the memory summary now reads *runs remember facts about their project's code*.
+6. **The designer keeps and shows a docker sandbox's `egress`**: it used to drop it on any edit (found by Batch 6). Env shows for docker only and Credentials for opensandbox only, as the loader allows.
+7. **A `sandbox:` that isn't a mapping is kept as written**, a YAML list included, with a note in the designer, until you pick a runtime; the check names the problem.
+8. **The desktop app asks before quitting when it can't read its server's list of runs**, and says so, instead of quitting.
+9. **The desktop window allows clipboard writes for the app's own origin only**, asked or checked, and refuses `<webview>` and every other permission.
+10. **A route answers `null` for a missing artifact when asked with `optional=1`**, so the Land page no longer logs a 404 for a run with no review.
+11. **Restore with an unsaved edit asks once.**
+12. **`inProject` is gone**: the board, the project page and the sidebar count a run under the project the server says owns it (the innermost one).
+13. **A long task key wraps on its card** instead of overflowing (found during the browser pass).
+14. **Batch 6's item 18 (a re-asked parked question keeps its card) was left**, since its fix runs through the park path Batch 1 was changing ([[#Inbox]]). Checked again after Batch 1 (`fix/deferred-b6-item18`): the fix would also change what Slack shows, so it is now question 27 in [[#Questions for Alex]].
+15. **`GET /api/runs` lists the runs with no owner when the projects list can't be read**, instead of answering 500, and looks a folder's owner up once per request (found by the review). If wrong: during a damaged `projects.json`, the board and project pages show no runs as theirs rather than an error.
+
+### Checks no one has run
+
+1. **The Electron window and quit dialog in the real desktop app**: the redirect guard, the webview refusal, the clipboard permission, and the dialog for an unread list. Only the unit tests ran.
+
+### Worth knowing
+
+- **Checked in a browser on 2026-12-14** against a scratch data folder: the run log's tabs at 1280 px, a manual step's wait, Escape on an in-progress card, the board's icons and columns, the Land page with no 404 and its clean-up text, the sidebar on a workspace page, New run's quoted command, an unreadable prompt in the flow library, and clearing a typed model on a step and on the flow's defaults. That last check found a bug, fixed before commit. A saved Slack address of `localhost:3000` reads as `127.0.0.1:5267` (checked through the Slack page's route, not the page).
+- **Checked in a browser on 2026-12-15** (`fix/deferred-b6-browser`, a copy of the scratch data folder): the app-wide intros, the wizard's Analyse placeholder, the library's Install dialog, the pull request box during a slow review, a refused Start, and the run screens of [[#Run engine gaps]] item 30. Each is listed in [[Batch 6 App Pages Handoff#How it was checked]]. Two bugs found and fixed: a manual step's **Not done** ended its log as `✓ end done`, and a paused step's spend counted the run the Pause never launched.
+- **Two package tests failed once under the load of parallel suites** and passed alone: *an app that never answers fails after the wait* and *a parked step's work is left in the worktree too*.
+
+## Batch 8 review
+
+What Alex should look at from `fix/deferred-b8-windows` (2026-12-14, cut from `integration/deferred-batches` at `cd25666`): four Windows fixes made in code, none run on Windows. Each entry stays in the list, marked *Fixed in <commit>, unconfirmed on Windows*. Each call is explained in full in [[Batch 8 Windows Handoff#Calls made without asking]]. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+1. **On Windows, `hostCommand` throws `ENOENT` for a bare name not on PATH**, which every git call and agent CLI start goes through, instead of a new return shape. If wrong: an agent step's start on a machine without its CLI fails by a throw, not an `error` event; that path hasn't run.
+2. **`gh`, `docker`, `tar`, `powershell.exe` and the desktop app's `node` are left as bare names**: they start in Lamproom's own folder or a temp folder, and Docker and OpenSandbox are refused on Windows.
+3. **The doctor's `docker` check is a `fail` on Windows when a project or flow needs a sandbox**, graded as before, an OpenSandbox flow included; the image, gVisor, token and OpenSandbox checks are skipped. Its fix offers Trusted for projects, and WSL2 or taking `sandbox:` out for a flow. If wrong: such a machine reads as not ready.
+4. **The ssh program is read as git's shell reads it, not as Windows splits a command line** (the entry's suggestion): git hands the setting to `sh` on Windows too. An unquoted `C:\Program Files\…` stays unfixable, since git can't run it either.
+5. **A given-up start is decided by a file both sides make with an exclusive create**; when it can't be made, the page stops `lr-run-flow` as before, on Windows too.
+6. **On macOS and Linux the page still stops `lr-run-flow` at once**, and on every OS it now waits, up to 10 s of quiet, for a start that claimed its file first, instead of stopping a run that had just begun.
+7. **A given-up start on Windows has no time limit**: it ends when its current setup step does, so a hung `git worktree add` keeps it running. A retry meanwhile is refused by the worktree's `locked` file. Bounding it would take a kill, which is what cuts the checkout off.
+
+### Checks no one has run
+
+1. **Everything on Windows**, each entry's *Confirm on Windows*: [[#Smaller Windows gaps]] (bare names, the ssh path), [[#Sandboxes on Windows]] (the doctor), [[#Run flow safety and leftovers]] (the given-up start).
+2. **A missing agent CLI on Windows**: the throw from `hostExecHost.spawn` reaching the step's end line.
+
+### Worth knowing
+
+- **Test counts at the finish:** `pnpm test:packages` 1859 tests, 1851 pass, 0 fail, 8 skipped; `pnpm test:app` 219 pass. `typecheck:packages` and `lint` clean; no `app/` change, so no `typecheck:app` or build.
+- **No code review yet:** the coordinating session runs it.
+
+## Batch 7 review
+
+What Alex should look at from `fix/deferred-b7-tests` (2026-12-15, cut from `integration/deferred-batches` at `6ee3e31`): the missing tests Deferred Work named, the test suite's temp folders, OpenCode's retry policy, and housekeeping in this list. Each call is explained in full in [[Batch 7 Tests Handoff#Calls made without asking]]. Remove an item once it is reviewed or done.
+
+### Calls to review
+
+1. **The tests' temp folders are cleaned per test process,** not by an `after()` in each of the ~95 test files: `scripts/test-temp.mjs`, loaded by `pnpm test:packages` and `pnpm test:app`, gives each process a temp folder and removes it on exit. If wrong: a file run alone still leaves its folders ([[#Test suite]]); `pnpm test:live` doesn't load it.
+2. **The app check's watchdog now ignores SIGTERM,** a fix beyond the entry, which asked only for a test: the check's own stop ended the watchdog, so a check killed during that stop left an app that ignores SIGTERM running.
+3. **New run's Start wiring moved into `latched`, and the clone's follow-up into `cloneFollowUp`,** so plain Node can test them; the app has no React test library.
+4. **The Run Engine Gaps Handoff keeps its 2026-12-07 test counts, now dated,** as the branch's record, instead of new counts.
+5. **OpenCode's retry policy was read from the 1.19.3 binary on this Mac,** not from its GitHub source.
+6. **"Keying per step"** was read as each step's parked run counting its own pick-ups.
+7. **No test for a worktrees folder reached through a link:** `inWorktree`'s guard can't be reached through `--folder`, which is made a real path first ([[#Knowledge assets]]). The code review found that the first test passed with the guard deleted, so it was dropped.
+
+### Checks no one has run
+
+1. **Whether OpenRouter's 429 carries `retry-after`,** and how long a free model's daily-limit one is: it decides whether a draft step waits inside OpenCode until its 30-minute limit ([[#Draft mode]] item 3). It takes a live call.
+2. **New run's Start in a browser:** a double click sends one start, and a refused start can be sent again.
+3. **The two-starts test on Windows:** it races with a shell script, so it is skipped there.
+
+### Worth knowing
+
+- **Test counts at the finish:** `pnpm test:packages` 1868 tests, 1860 pass, 0 fail, 8 skipped (Docker up); `pnpm test:app` 221 pass. `typecheck:packages`, `typecheck:app`, `lint` and `pnpm build` clean (the build's 17 file-tracing warnings name none of the files changed).
+- **No code review yet:** the coordinating session runs it.

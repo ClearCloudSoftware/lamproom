@@ -19,7 +19,7 @@ import { netTools, short, skillChanges } from './model.ts';
 /** The amber notes for what a plugin ships besides skills: the detail pane and this dialog show the same ones. */
 export function Marks({ hooks, mcp }: { hooks: boolean; mcp: boolean }) {
   const notes = [
-    hooks && 'Ships hooks/: commands Claude Code runs by itself in every step that mounts this plugin.',
+    hooks && 'Ships hooks or LSP servers: commands Claude Code runs by itself in every step that mounts this plugin.',
     mcp && "Ships .mcp.json: MCP servers. As built they don't start, because runs use a strict MCP config.",
   ].filter((x) => typeof x === 'string');
   return notes.map((n) => (
@@ -63,11 +63,17 @@ export function SkillHead({ plugin, skill }: { plugin: string; skill: SkillView 
 }
 
 export function InstallDialog(props: { open: boolean; onOpenChange: (open: boolean) => void; url?: string; onInstalled: (name: string) => void }) {
+  // Each opening gets a fresh Install: one reopened during the close animation would otherwise keep the last one's state.
+  const [opens, setOpens] = useState(0);
+  const [wasOpen, setWasOpen] = useState(props.open);
+  if (props.open !== wasOpen) {
+    setWasOpen(props.open);
+    if (props.open) setOpens(opens + 1);
+  }
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-120px)] overflow-y-auto font-mono text-[13px] sm:max-w-2xl">
-        {/* The content unmounts while the dialog is closed, so each opening starts from an empty preview. */}
-        <Install {...props} />
+        <Install key={opens} {...props} />
       </DialogContent>
     </Dialog>
   );
@@ -85,14 +91,23 @@ function Install({ onOpenChange, url, onInstalled }: { onOpenChange: (open: bool
     gcTime: 0,
     retry: false,
   });
+  // The list is read again before the dialog closes, so the page can show the new plugin at once.
   const confirm = useMutation({
-    mutationFn: installPreview,
-    onSuccess: (p) => {
-      void queryClient.invalidateQueries({ queryKey: ['library'] });
-      onInstalled(p.name);
-      onOpenChange(false);
+    mutationFn: async (id: string) => {
+      const p = await installPreview(id);
+      await queryClient.invalidateQueries({ queryKey: ['library'] });
+      return p;
     },
   });
+  // Closing goes with this `mutate`, not the mutation: TanStack drops a `mutate` callback once the dialog closed, so a
+  // confirm still going when Cancel or Esc closed it can't close a dialog opened since.
+  const install = (id: string) =>
+    confirm.mutate(id, {
+      onSuccess: (p) => {
+        onInstalled(p.name);
+        onOpenChange(false);
+      },
+    });
   const form = useForm({
     defaultValues: { url: url ?? '' },
     onSubmit: ({ value }) => {
@@ -177,7 +192,7 @@ function Install({ onOpenChange, url, onInstalled }: { onOpenChange: (open: bool
           Cancel
         </Button>
         {/* A refused confirm used its preview up, so only a new Fetch (which resets `confirm`) can be confirmed. */}
-        <Button disabled={!pv || stale || confirm.isPending || confirm.isError} onClick={() => pv && confirm.mutate(pv.id)}>
+        <Button disabled={!pv || stale || confirm.isPending || confirm.isError} onClick={() => pv && install(pv.id)}>
           {pv?.installed ? `Update to ${short(pv.commit)}` : `Install ${pv?.name ?? ''}`.trim()}
         </Button>
       </DialogFooter>

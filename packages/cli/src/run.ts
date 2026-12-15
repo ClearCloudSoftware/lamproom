@@ -17,6 +17,7 @@ import { noTerminal, printable, terminalAnswerer } from './ask/terminal.ts';
 import { loadConfig, SKILLS_PLUGIN } from './config.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import type { Adapter, RunConfig } from './config.ts';
+import { asksHelp } from './cli-kit.ts';
 
 export interface RunDeps {
   /** Base for every relative path. */
@@ -167,8 +168,8 @@ export async function runAgent(args: string[], deps: RunDeps): Promise<number> {
   const now = deps.now ?? (() => new Date());
 
   const USAGE = 'usage: pnpm lr-run-agent <task.yaml>';
-  if (args.some((a) => a === '--help' || a === '-h')) {
-    print(USAGE); // --help or -h anywhere wins, as in the other lr- commands
+  if (asksHelp(args)) {
+    print(USAGE); // --help or -h before a --, as in the other lr- commands
     return 0;
   }
   if (args.length !== 1) {

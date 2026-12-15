@@ -8,7 +8,7 @@
 import { type JiraMoveResult, redactJiraTokens, type McpTransport } from '@lamproom/adapters';
 import type { StatusId } from '@lamproom/core';
 import { printableLine } from './ask/terminal.ts';
-import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, oauthSecretMissing, readJiraSettings, resolveClientSecret } from './jira-import.ts';
+import { buildJiraTransport, collectJiraTokens, ensureFreshCredential, readJiraSettings, refreshFailure, resolveClientSecret } from './jira-import.ts';
 import type { JiraCredential } from './jira.ts';
 import type { TaskRow } from './schema.ts';
 
@@ -105,10 +105,7 @@ export async function updateJira(dataDir: string, cards: TaskRow[], what: { stat
     try {
       fresh = await ensureFreshCredential(dataDir, settings);
     } catch (e) {
-      // Atlassian's answer is never quoted: it can echo what was sent, the client secret included.
-      const status = /status (\d+)/.exec((e as Error).message)?.[1];
-      const hint = oauthSecretMissing(settings) ? "; the OAuth client secret is not saved: save it on the app's Jira page" : '';
-      throw Object.assign(new Error(`the Jira sign-in could not be refreshed${status ? ` (status ${status})` : ''}; connect Jira again${hint}`), { refresh: true });
+      throw Object.assign(new Error(refreshFailure(e, settings)), { refresh: true });
     }
     secrets.push(...collectJiraTokens(fresh.cred));
     return (deps.transport ?? buildJiraTransport)(fresh.cred);

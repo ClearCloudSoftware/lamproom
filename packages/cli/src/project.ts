@@ -4,7 +4,9 @@
  */
 import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { availableParallelism, totalmem } from 'node:os';
+import { join, sep } from 'node:path';
+import { hostGit } from '@lamproom/adapters';
 import { type Document, isMap, isScalar, parseDocument, YAMLMap } from 'yaml';
 import { z } from 'zod';
 import { isFile, issueLines, readYaml } from './config.ts';
@@ -21,8 +23,8 @@ export interface ProjectSettings { limits: Limits; checkCommand?: string; app?: 
 const PATH_ERROR = 'a path on the app: starts with / (not // or a backslash), no control characters, at most 200 characters';
 const AppSchema = z
   .object({
-    // NUL only: a newline or tab is a fine part of a shell script, but a NUL makes the spawn throw
-    command: z.string().trim().min(1).max(2000).refine((c) => !c.includes('\0'), { error: 'a command with no NUL character' }),
+    // A newline or tab is a fine part of a shell script; any other control character is refused (a NUL makes the spawn throw)
+    command: z.string().trim().min(1).max(2000).refine((c) => !/[\x00-\x08\x0b-\x1f\x7f]/.test(c), { error: 'a command with no control character but a tab or a newline' }),
     paths: z
       .array(z.string().max(200, { error: PATH_ERROR }).regex(/^\/(?![\/\\])[^\x00-\x1f\x7f\\]*$/, { error: PATH_ERROR }))
       .min(1)
@@ -39,10 +41,14 @@ const Schema = z
   })
   .strict();
 
-/** The folder's settings; none when it has no `.lamproom.yaml`, or one with nothing in it (empty, only comments, or only `---`, `null` or `~`). */
-export function projectSettings(folder: string): { ok: true; settings: ProjectSettings } | { ok: false; errors: string[] } {
-  if (!isFile(join(folder, PROJECT_FILE))) return { ok: true, settings: { limits: {} } };
-  const text = readFileSync(join(folder, PROJECT_FILE), 'utf8');
+/**
+ * The folder's settings; none when it has no `.lamproom.yaml`, or one with nothing in it (empty, only comments, or only
+ * `---`, `null` or `~`). `file`: the file's text to read in place of the folder's, null for none (a task workspace's run
+ * takes it from the base branch, `baseProjectFile`).
+ */
+export function projectSettings(folder: string, file?: string | null): { ok: true; settings: ProjectSettings } | { ok: false; errors: string[] } {
+  if (file === null || (file === undefined && !isFile(join(folder, PROJECT_FILE)))) return { ok: true, settings: { limits: {} } };
+  const text = file ?? readFileSync(join(folder, PROJECT_FILE), 'utf8');
   const doc = parseDocument(text);
   if (!doc.errors.length && (doc.contents === null || (isScalar(doc.contents) && doc.contents.value === null))) return { ok: true, settings: { limits: {} } }; // removing the only key leaves this
   const read = readYaml(PROJECT_FILE, folder, text);
@@ -54,9 +60,28 @@ export function projectSettings(folder: string): { ok: true; settings: ProjectSe
   return { ok: true, settings: { limits, ...(r.data.check_command && { checkCommand: r.data.check_command }), ...(r.data.app && { app: r.data.app }) } };
 }
 
-/** The folder's limits; none when it has no `.lamproom.yaml`. */
-export function projectLimits(folder: string): { ok: true; limits: Limits } | { ok: false; errors: string[] } {
-  const r = projectSettings(folder);
+/**
+ * `.lamproom.yaml` at `sub` (a folder relative to the repo's top, '' for the top) as committed on `branch` of the repo at
+ * `root`, HEAD when null: its text, or null when that commit has none. A task workspace's run reads this, not its
+ * worktree's copy, which the task's agents may have edited and committed.
+ */
+export function baseProjectFile(root: string, branch: string | null, sub: string): { file: string | null } | { error: string } {
+  const commit = hostGit(root, root, ['rev-parse', '--verify', '--quiet', `${branch ? `refs/heads/${branch}` : 'HEAD'}^{commit}`]);
+  if ('refused' in commit) return { error: commit.refused };
+  if (commit.status !== 0) return { error: `${PROJECT_FILE} is read from the base branch ${branch ?? 'HEAD'}, which is not a commit in ${root}` };
+  const at = `${commit.stdout.trim()}:${[...sub.split(sep).filter(Boolean), PROJECT_FILE].join('/')}`;
+  const type = hostGit(root, root, ['cat-file', '-t', at]);
+  if ('refused' in type) return { error: type.refused };
+  if (type.status !== 0) return { file: null };
+  if (type.stdout.trim() !== 'blob') return { error: `${at}: not a file` };
+  const blob = hostGit(root, root, ['cat-file', 'blob', at]);
+  if ('refused' in blob) return { error: blob.refused };
+  return blob.status === 0 ? { file: blob.stdout } : { error: `${at}: git could not read it: ${blob.stderr.trim()}` };
+}
+
+/** The folder's limits; none when it has no `.lamproom.yaml`. `file` as in `projectSettings`. */
+export function projectLimits(folder: string, file?: string | null): { ok: true; limits: Limits } | { ok: false; errors: string[] } {
+  const r = projectSettings(folder, file);
   return r.ok ? { ok: true, limits: r.settings.limits } : r;
 }
 
@@ -96,8 +121,19 @@ export const LimitsSchema = z.strictObject({
   cpus: z.number({ error: CPUS }).positive({ error: CPUS }).optional(),
 });
 
-/** What is wrong with the limits, in the words the pages use; undefined when nothing is. */
-export const limitsError = (limits: Limits) => LimitsSchema.safeParse(limits).error?.issues[0].message;
+/** This machine's memory in MB and its CPUs: the most a limit may ask for when it is set here. */
+export const machineLimits = () => ({ memoryMb: Math.floor(totalmem() / 2 ** 20), cpus: availableParallelism() });
+
+/**
+ * What is wrong with the limits, in the words the pages use; undefined when nothing is. Setting a limit also caps it
+ * at `machine` (this machine's), since a box can't get more; reading a committed file doesn't, as another machine may have more.
+ */
+export function limitsError(limits: Limits, machine = machineLimits()): string | undefined {
+  const bad = LimitsSchema.safeParse(limits).error?.issues[0].message;
+  if (bad) return bad;
+  if (limits.memoryMb !== undefined && limits.memoryMb > machine.memoryMb) return `${MEMORY}, at most ${machine.memoryMb}: this machine's memory`;
+  if (limits.cpus !== undefined && limits.cpus > machine.cpus) return `${CPUS}, at most ${machine.cpus}: this machine's CPUs`;
+}
 
 /** Sets `sandbox.memory_mb` and `sandbox.cpus` to the limits given, removing those left out, and `sandbox:` once empty. */
 export function setLimits(folder: string, limits: Limits): { ok: true } | { ok: false; errors: string[] } {

@@ -53,6 +53,7 @@ Migrations live in `packages/cli/drizzle/`, one `NNNN_<name>.sql` each, listed i
 | `0006_plugins` | Creates `plugins`. |
 | `0007_task-sources` | Creates `task_sources` (a project's task source and its sync) and `project_notices` (the delete-the-backlog note). |
 | `0008_import-owner-and-task-runs` | Adds `tasks.workspace`, `tasks.run` and `tasks.pr`, and `imports.pid`, a nullable integer: the process running the import. Nothing is backfilled; an old `running` row has no pid, its owner counts as dead, and the next import of that project or the next app start fails it. See [[Import Job Lifecycle]]. |
+| `0009_task-source-from-machine` | Adds `task_sources.from_machine`, a nullable integer: 1 when a Markdown source's file came from this machine, not the repo, so Settings → Task source reopens it as that file. Nothing is backfilled; an older source reads as a repo path, as before. |
 
 ## Gaps
 

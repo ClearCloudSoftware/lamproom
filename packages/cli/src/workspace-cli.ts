@@ -11,7 +11,7 @@ import { cliKit, type Io, parse } from './cli-kit.ts';
 import { CUT, deleteBranchCommand, shown } from './page-shared.ts';
 import { toAbs } from './config.ts';
 import { projectByRef } from './projects.ts';
-import { branchOf, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, repoOf, review, type Strategy, updateFromBase } from './workspace-git.ts';
+import { branchOf, diffBase, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, review, type Strategy, updateFromBase } from './workspace-git.ts';
 
 export interface WorkspaceDeps { cwd: string; dataDir: string; runsDir: string }
 
@@ -32,8 +32,9 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
 const STRATEGIES: readonly string[] = ['merge', 'squash', 'ff'];
 
 export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps): Promise<number> {
-  const { out, err, usage, refused, help } = cliKit('lr-workspace', USAGE, io);
-  const parsed = parse(args, OPTIONS, usage, help);
+  const kit = cliKit('lr-workspace', USAGE, io);
+  const { out, err, usage, refused } = kit;
+  const parsed = parse(args, OPTIONS, kit);
   if (typeof parsed === 'number') return parsed;
   const { cmd, v, pos } = parsed;
   if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
@@ -57,8 +58,8 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   };
 
   if (cmd === 'clean') {
-    // repoOf, not openRepo: removing a workspace needs no checked-out branch.
-    const repo = repoOf(input, deps.dataDir);
+    // openRepo, as the page: a detached HEAD is refused, since what counts as merged is judged against the branch checked out.
+    const repo = openRepo(input, deps.dataDir);
     if ('error' in repo) return refused(repo.error);
     const r = await removeWorkspace(repo.root, repo.sub, pos[0], !!v.force, deps.runsDir);
     if (!r.ok) return refused(r.error);
@@ -97,7 +98,7 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
       if (!v.patch || f.binary) continue;
       io.out(printable(f.patch)); // agent-written files: a control character in one must not reach the terminal raw
       const rows = f.patch.split('\n');
-      if (rows.length >= CUT && rows[CUT - 1] !== '') out(`-- cut at ${CUT} lines; the rest: git -C ${shown(repo.root)} ${v.commit === undefined ? `diff ${shown(repo.base)}...${shown(branchOf(id))}` : `show ${shown(v.commit as string)}`} -- ${shown(f.path)}`);
+      if (rows.length >= CUT && rows[CUT - 1] !== '') out(`-- cut at ${CUT} lines; the rest: git -C ${shown(repo.root)} ${v.commit === undefined ? `diff ${shown(diffBase(repo, id))}...${shown(branchOf(id))}` : `show ${shown(v.commit as string)}`} -- ${shown(f.path)}`);
     }
     return 0;
   }

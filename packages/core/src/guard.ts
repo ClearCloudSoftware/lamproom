@@ -125,6 +125,9 @@ function rmReason(command: string, roots: string[], cwd: string): string | undef
   return undefined;
 }
 
+/** `~`, `~/x` and Windows' `~\x` as the home folder's; any other path as it is. cli's `expandHome` reads the same three. */
+const expandHome = (p: string) => (p === '~' ? homedir() : p.startsWith('~/') || p.startsWith('~\\') ? path.join(homedir(), p.slice(2)) : p);
+
 /**
  * Check one tool call against the guard rules. Returns the denial reason the
  * agent sees, or `undefined` to allow. `cwd` is the run's folder: relative
@@ -138,10 +141,10 @@ export function checkToolCall(rules: GuardRules, tool: string, input: unknown, c
   const roots = rules.writeRoots.map((r) => landing(r));
   const within = (p: string) => roots.some((root) => inside(root, p));
 
-  const pathKey = WRITE_TOOLS[tool];
+  const pathKey = Object.hasOwn(WRITE_TOOLS, tool) ? WRITE_TOOLS[tool] : undefined; // the name is the model's: `constructor` is no tool
   const given = pathKey ? args[pathKey] : undefined;
   if (typeof given === 'string') {
-    const p = path.resolve(cwd, given === '~' || given.startsWith('~/') ? path.join(homedir(), given.slice(1)) : given);
+    const p = path.resolve(cwd, expandHome(given));
     const real = landing(p);
     if (!within(real)) return within(p) ? `Write through a link to outside the worktree: ${p} -> ${real}` : `Write outside the worktree: ${p}`;
     const rel = path.relative(landing(cwd), real);

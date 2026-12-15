@@ -56,8 +56,8 @@ function folder() {
 
 interface Result { code: number | null; out: string; err: string }
 /** Runs app-check as a plain `node` child from `cwd`, as a sandbox box does. `times` are the test-only shorter waits; a string is passed as it is. */
-function appCheck(cwd: string, app: object | string, times: { waitMs?: number; pathMs?: number; pollMs?: number } | string = {}) {
-  const child = spawn(process.execPath, [APP_CHECK, typeof app === 'string' ? app : JSON.stringify(app)], {
+function appCheck(cwd: string, app: object | string, times: { waitMs?: number; pathMs?: number; pollMs?: number } | string = {}, nodeArgs: string[] = []) {
+  const child = spawn(process.execPath, [...nodeArgs, APP_CHECK, typeof app === 'string' ? app : JSON.stringify(app)], {
     cwd,
     env: { ...process.env, LAMPROOM_APP_CHECK_TEST_TIMES: typeof times === 'string' ? times : JSON.stringify({ waitMs: 20_000, pathMs: 5000, pollMs: 50, ...times }) },
   });
@@ -245,9 +245,12 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   });
 }
 
+/** An app whose shell and server both ignore SIGTERM, so the check's own grace runs out before either goes. */
+const TERM_DEAF = "trap '' TERM; IGNORE_TERM=1 node server.js; true";
+
 /** Starts the check on an app that hangs a page, and waits until the app answers. */
-async function runningApp(dir: string, command: string) {
-  const run = appCheck(dir, { command, paths: ['/hang'] }, { pathMs: 20_000 });
+async function runningApp(dir: string, command: string, nodeArgs: string[] = []) {
+  const run = appCheck(dir, { command, paths: ['/hang'] }, { pathMs: 20_000 }, nodeArgs);
   await until(() => existsSync(join(dir, 'port')), 'the app to start');
   const port = Number(readFileSync(join(dir, 'port'), 'utf8'));
   const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
@@ -255,16 +258,51 @@ async function runningApp(dir: string, command: string) {
   return { ...run, port, pid };
 }
 
-test('an app that ignores SIGTERM is gone within 3 s, even when the check is then SIGKILLed after 2 s, as flow-exec does', sh, async () => {
+test("an app that ignores SIGTERM is gone before the check exits, within the check's own grace", sh, async () => {
   const dir = folder();
   try {
-    const { child, done, port, pid } = await runningApp(dir, 'IGNORE_TERM=1 node server.js; true');
+    const { child, done, port, pid } = await runningApp(dir, TERM_DEAF);
     const started = Date.now();
     child.kill('SIGTERM');
-    setTimeout(() => child.kill('SIGKILL'), 2000).unref(); // flow-exec's SIGKILL: only the check is in its group
+    const { code } = await done;
+    assert.equal(code, 1);
+    // its grace (1 s, and 0.3 s to see the app go) stays under flow-exec's SIGKILL 2 s after its SIGTERM; the slack is for a loaded machine
+    assert.ok(Date.now() - started < 2500, `the check took ${Date.now() - started} ms`);
+    assert.equal(alive(pid), false);
+    assert.equal(await canListen(port), true);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('SIGKILL to the check while it is still stopping the app: the watchdog ends the app within a few seconds', sh, async () => {
+  const dir = folder();
+  try {
+    const { child, done, port, pid } = await runningApp(dir, TERM_DEAF);
+    const started = Date.now();
+    child.kill('SIGTERM');
+    setTimeout(() => child.kill('SIGKILL'), 300); // inside the check's 1 s grace, so it meets a live check
+    const closed = new Promise<NodeJS.Signals | null>((resolve) => child.once('close', (_code, signal) => resolve(signal)));
     await done;
-    await until(() => !alive(pid), 'the app to be gone', 3000 - (Date.now() - started));
-    assert.ok(Date.now() - started < 3500, String(Date.now() - started));
+    assert.equal(await closed, 'SIGKILL');
+    await until(() => !alive(pid), 'the watchdog to end the app', 4000 - (Date.now() - started)); // it looks once a second
+    assert.equal(await canListen(port), true);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('a check that crashes ends the app group as it exits, not later by the watchdog', sh, async () => {
+  const dir = folder();
+  try {
+    // An uncaught throw in the check once the app is up: its 'exit' handler is what is left to end the app.
+    const crash = ['--import', "data:text/javascript,process.on('SIGUSR2',()=>{throw new Error('crash')})"];
+    const { child, done, port, pid } = await runningApp(dir, 'IGNORE_TERM=1 node server.js; true', crash);
+    child.kill('SIGUSR2');
+    const { code, err } = await done;
+    assert.equal(code, 1);
+    assert.match(err, /Error: crash/);
+    await until(() => !alive(pid), 'the app to be gone as the check exits', 300);
     assert.equal(await canListen(port), true);
   } finally {
     cleanup(dir);
@@ -352,6 +390,9 @@ test('the argument may be base64url of the JSON, as a flow step passes it, or th
     assert.match(r.out, /\| \/about \| 200 \| \d+ \| About us \|/);
     const raw = await appCheck(dir, JSON.stringify({ command: 'node server.js' })).done;
     assert.equal(raw.code, 0, raw.out + raw.err);
+    // typed by hand with a space before it, and a tab and a newline in the command, which a script may have
+    const spaced = await appCheck(dir, ` ${JSON.stringify({ command: 'true\n\tnode server.js' })}`).done;
+    assert.equal(spaced.code, 0, spaced.out + spaced.err);
   } finally {
     cleanup(dir);
   }
@@ -361,7 +402,7 @@ test('a bad argument is a plain message and exit code 2', async () => {
   const dir = folder();
   try {
     const b64 = (s: string) => Buffer.from(s).toString('base64url');
-    for (const bad of [{ paths: ['/'] }, { command: '' }, { command: 'x', paths: 'no' }, { command: 'a\0b' }, '', 'not base64url!', b64('not json'), b64('{"command":'), '{"command":']) {
+    for (const bad of [{ paths: ['/'] }, { command: '' }, { command: 'x', paths: 'no' }, { command: 'a\0b' }, { command: 'a\x1bb' }, { command: 'a\rb' }, '', 'not base64url!', b64('not json'), b64('{"command":'), '{"command":']) {
       const r = await appCheck(dir, bad).done;
       assert.equal(r.code, 2, JSON.stringify(bad));
       assert.match(r.err, /app-check: /);

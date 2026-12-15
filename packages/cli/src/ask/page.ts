@@ -50,18 +50,24 @@ export function pageAnswerer(runDir: string) {
         rmSync(ask, { force: true });
         rmSync(answer, { force: true });
       };
+      const read = (): unknown => {
+        try {
+          return JSON.parse(readFileSync(answer, 'utf8'));
+        } catch {
+          return undefined; // none, or still being written
+        }
+      };
+      // An answer the page wrote just as the question was taken down (the run parked) is handed on, not dropped.
       const aborted = () => {
+        const late = read();
         done();
-        reject(signal.reason);
+        if (complete(questions, late)) resolve(late);
+        else reject(signal.reason);
       };
       const timer = setInterval(() => {
         if (!existsSync(answer)) return;
-        let a: unknown;
-        try {
-          a = JSON.parse(readFileSync(answer, 'utf8'));
-        } catch {
-          return; // still being written
-        }
+        const a = read();
+        if (a === undefined) return; // still being written
         done();
         if (complete(questions, a)) resolve(a);
         else reject(new Error('the page sent an incomplete answer'));
@@ -96,37 +102,56 @@ export function appPidOf(): number | undefined {
 }
 
 /**
+ * Removes the stop, pause and `stops/` files a host that crashed left behind, so they cannot hit the run that resumes.
+ * A resume calls it before it names its host, so a Pause the page writes once it sees the host is never removed.
+ */
+export function clearStops(runDir: string): void {
+  for (const f of ['stop', 'pause', 'stops']) rmSync(join(runDir, f), { recursive: true, force: true });
+}
+
+/** Removes `path`; false when it can't (on Windows, a file another process holds open): the next poll tries again. */
+function took(path: string): boolean {
+  try {
+    rmSync(path, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Calls `on.stop` once `<runDir>/stop` appears (the file is taken away), and once when the app that started the run
- * (`appPidOf`) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that
- * appears (also taken away); calls `on.pause` once `<runDir>/pause` appears (taken away too). A `pause` file or
- * `stops/` folder a host that crashed left behind is removed first, so it cannot hit the run that resumes.
+ * (`appPidOf`) is gone; calls `on.run(id)` for each `<runDir>/stops/<id>` that appears (also taken away); calls
+ * `on.pause` once `<runDir>/pause` appears (taken away too). A file is acted on only once it is taken away; a file call
+ * that fails is tried again at the next poll, never thrown from the timer; a callback that throws is passed to `on.warn`
+ * and the watch goes on. What a crashed host left is `clearStops`'s.
  * Returns the function that stops watching.
  */
-export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void }, appPid = appPidOf()): () => void {
+export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void; warn?(e: unknown): void }, appPid = appPidOf()): () => void {
   const file = join(runDir, 'stop');
   const stops = join(runDir, 'stops');
   const pause = join(runDir, 'pause');
-  rmSync(pause, { force: true });
-  rmSync(stops, { recursive: true, force: true });
+  const safely = (f: () => void) => {
+    try {
+      f();
+    } catch (e) {
+      on.warn?.(e); // thrown from this timer it would end the host, with the file already taken away
+    }
+  };
   const timer = setInterval(() => {
     if (appPid && !alive(appPid)) {
       appPid = undefined; // ponytail: a 400 ms poll; a reused pid keeps the run going until its own end or a Stop
-      on.stop();
+      safely(on.stop);
     }
-    if (existsSync(stops)) {
-      for (const name of readdirSync(stops)) {
-        if (!/^[1-9]\d*$/.test(name)) continue;
-        rmSync(join(stops, name), { force: true });
-        on.run?.(Number(name));
-      }
+    let names: string[] = [];
+    try {
+      if (existsSync(stops)) names = readdirSync(stops);
+    } catch {
+      // unreadable now: the next poll
     }
-    if (existsSync(pause)) {
-      rmSync(pause, { force: true });
-      on.pause?.();
-    }
-    if (!existsSync(file)) return;
-    rmSync(file, { force: true });
-    on.stop();
+    for (const name of names) if (/^[1-9]\d*$/.test(name) && took(join(stops, name))) safely(() => on.run?.(Number(name)));
+    if (existsSync(pause) && took(pause)) safely(() => on.pause?.());
+    if (existsSync(file) && took(file)) safely(on.stop);
   }, POLL_MS);
   timer.unref?.();
   return () => clearInterval(timer);

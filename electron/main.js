@@ -108,7 +108,7 @@ async function askBeforeQuit() {
       const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
       if (response !== 0) return;
     }
-  } catch {} // a dialog that fails (its window went away), or a list that can't be described, must not leave Cmd+Q dead: quit, as when the list can't be read
+  } catch {} // a dialog that fails (its window went away), or a list that can't be described, must not leave Cmd+Q dead: quit
   quitOk = true;
   app.quit();
 }
@@ -132,6 +132,13 @@ app.on('web-contents-created', (_e, contents) => {
     e.preventDefault();
     handOver(to);
   });
+  // An own page that redirects out (the Jira sign-in's start) goes to the browser too; preventing it stops the navigation.
+  contents.on('will-redirect', (e, to) => {
+    if (ours(to)) return;
+    e.preventDefault();
+    if (e.isMainFrame) handOver(to);
+  });
+  contents.on('will-attach-webview', (e) => e.preventDefault()); // the app has no <webview>; none may be made
 });
 
 app.on('window-all-closed', () => app.quit()); // ponytail: quits on macOS too; the server dies with the window, and the app's runs notice within a second and stop within a few (`watchStop`)
@@ -168,12 +175,15 @@ else {
     win.focus();
   });
   app.whenReady().then(async () => {
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+    // Clipboard writes (Copy buttons) only, and only for the app's own pages: `requestingUrl` is the asking frame's page.
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permission === 'clipboard-sanitized-write' && ours(details.requestingUrl)));
+    // The checks pages run without asking (navigator.permissions, a few APIs) get the same answer.
+    session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => permission === 'clipboard-sanitized-write' && ours(origin));
     powerMonitor.on('shutdown', () => (quitOk = true)); // a system shutdown must never wait on the dialog
     if (badPort) return fail(`LAMPROOM_PORT is ${JSON.stringify(PORT)}, which is not a port. Set it to a whole number from 1 to 65535, or remove it to use Lamproom's usual port.`);
     const url = await serve(await pickPort());
     if (url && (await handKey(url))) {
-      appUrl = url;
+      appUrl = new URL(url).origin; // as `ours` compares: port 80 drops out of an origin
       open(url);
     }
   });

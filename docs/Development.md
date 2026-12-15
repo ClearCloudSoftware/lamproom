@@ -19,7 +19,7 @@ pnpm lr-inbox                                    # what waits on you, each with 
 pnpm lr-workspace list | diff <id> | update <id> | land <id> --strategy merge|squash|ff | clean <id>   # task workspaces
 pnpm lr-library list | add <git url> | check | remove <name> --yes      # the skills library
 pnpm lr-settings show [<key>] | set '<json>'     # app settings
-pnpm lr-import markdown <file> --project <p> | jira --project <p> | jira-login --base-url https://<site>.atlassian.net --email <email>
+pnpm lr-import markdown <file> --project <p> | jira --project <p> | jira-login --base-url https://<site>.atlassian.net --email <email> | jira-logout
 pnpm lr-run-flow --folder <dir> --task <file> <flow.yaml>    # run a flow; --check, --mermaid and --resume too
 pnpm lr-run-agent <task.yaml>                    # run one agent
 ```
@@ -70,6 +70,8 @@ pnpm build               # also typechecks the app
 ```
 
 `pnpm test:live` runs real agents and costs money.
+
+`pnpm test:app` and `pnpm test:packages` load `scripts/test-temp.mjs` into each test file's process: it points `TMPDIR` (and `TMP` and `TEMP`, which Windows reads) at a temp folder of that process's own and removes it when the process exits. So the temp folders a test makes, and those of the programs it starts, go with it; a test needs no clean-up of its own. That is `TMPDIR` only: a folder made in `/tmp` itself, as a Unix socket's short path needs, is the test's to remove. A file run alone with `node --test <file>` doesn't load it: add `--import ./scripts/test-temp.mjs` to clean up after it.
 
 ### Testing a route
 

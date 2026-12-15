@@ -16,7 +16,8 @@
 export type Price = { in: number; out: number; cacheRead?: number; over?: { prompt: number; in: number; out: number } };
 /** `ids`: whole model ids. `families`: for an id not listed, a part of it and its price; the first part it includes wins. */
 export type Prices = { ids?: Record<string, Price>; families?: [string, Price][] };
-export type Usage = { model?: string; input: number; output: number; cacheRead: number; cacheWrite: number };
+/** `cost`: what OpenRouter says it billed, in USD, when its answer said (`usage.cost`, plus a BYOK call's upstream charge). */
+export type Usage = { model?: string; input: number; output: number; cacheRead: number; cacheWrite: number; cost?: number };
 
 /**
  * The longest line (or JSON body) kept in memory, in characters. A longer one is skipped whole.
@@ -26,7 +27,8 @@ export type Usage = { model?: string; input: number; output: number; cacheRead: 
  * and the CLI's own report stays the floor. The cap is per call: the proxy bounds how many calls it meters at once.
  */
 const MAX_LINE = 2 << 20;
-const MAX_MODEL = 200;
+/** A model name kept: short, and only characters model ids use, so no escape sequence reaches egress.jsonl or a terminal. */
+const MODEL = /^[\w.:/@+-]{1,200}$/;
 
 /** An id matches exactly; else the first family the model id includes. An inherited name (`constructor`) is no id. */
 export function priceOf(prices: Prices, model: string): Price | undefined {
@@ -44,11 +46,13 @@ export function usdOf(u: Usage, p: Price): number {
 
 const asObject = (v: unknown): Record<string, unknown> | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
+const dollars = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
 
 export function usageOf(): { push(chunk: Buffer | string): void; result(): Usage | undefined } {
   const decoder = new TextDecoder(); // replaces bad bytes; `stream` keeps a character split across chunks whole
   const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   let model: string | undefined;
+  let cost: number | undefined;
   let seen = false;
   let mode: 'sse' | 'json' | undefined; // decided by the first character that is not whitespace
   let buf = ''; // SSE: the unfinished line. JSON: the body so far.
@@ -61,9 +65,16 @@ export function usageOf(): { push(chunk: Buffer | string): void; result(): Usage
     if (!o) return;
     const message = asObject(o.message);
     const m = typeof o.model === 'string' ? o.model : message?.model;
-    if (typeof m === 'string' && m && m.length <= MAX_MODEL) model = m;
+    if (typeof m === 'string' && MODEL.test(m)) model = m;
     const u = asObject(o.usage) ?? asObject(message?.usage);
     if (!u) return;
+    // OpenRouter's own charge (its usage accounting docs). With BYOK, `cost` is only OpenRouter's fee: the provider bills the rest to the person's own key.
+    const charged = dollars(u.cost);
+    if (charged !== undefined) {
+      seen = true;
+      const upstream = u.is_byok === true ? (dollars(asObject(u.cost_details)?.upstream_inference_cost) ?? 0) : 0;
+      cost = Math.max(cost ?? 0, charged + upstream);
+    }
     for (const [key, field] of [
       ['input', u.input_tokens ?? u.prompt_tokens],
       ['output', u.output_tokens ?? u.completion_tokens],
@@ -130,7 +141,7 @@ export function usageOf(): { push(chunk: Buffer | string): void; result(): Usage
       } catch {
         // as above
       }
-      return seen ? { ...(model && { model }), ...total } : undefined;
+      return seen ? { ...(model && { model }), ...total, ...(cost !== undefined && { cost }) } : undefined;
     },
   };
 }
