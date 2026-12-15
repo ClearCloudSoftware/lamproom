@@ -5,17 +5,16 @@ module: Sandboxing
 
 # Sandbox Configuration
 
+Today the sandbox is set per project (its trust, with an app-wide default on **Settings → Defaults**, its accepted hosts, and the repo's limits), and a flow's `sandbox:` can only make it stricter. The app-wide profile and the per-step setting below are not built.
+
 > *"Configuration: a `sandbox_profile` in `settings` (tier, image, egress allowlist, limits), overridable per step; `runs.sandbox` records the tier that actually ran, alongside `runs.model`/`runs.effort`."* — PRD §11.1
 
-## Three levels
+## Two levels
 
 ```mermaid
 flowchart TD
   G["Global: settings.sandbox_profile<br/>tier · image · egress allowlist · limits"] --> S["Per step: override<br/>(PRD 'overridable per step';<br/>backlog step_defs.sandbox_profile)"]
   S --> R["Resolved tier for this run"]
-  P["Docker probe at startup"] -->|"absent"| H["host tier, bypassPermissions disabled"]
-  H --> R
-  R --> Rec["runs.sandbox"]
 ```
 
 ## The settings section
@@ -36,21 +35,11 @@ Backlog Story 8.3 (Settings) lists draft mode, theme and escalation threshold, b
 | flow-designer guide | *"How locked down the run is: none, a container, or a sealed container with no network."* |
 | mockups (library, inbox, monitor, task detail) | *"this step's allowlist"*, *"that step's egress allowlist"* |
 
-PRD §7 *Sandboxed runs* reads the tier from the step: *"When the step's sandbox tier is not `host`"*. But the port call `execHost(task)` sees only the task ([[Sandboxing Open Questions]] #39).
-
-## Trusted-repo opt-out
-
-`08` *Recommendation* #1: *"**`host`** only for non-bypass steps or an explicit trusted-repo opt-out."* Backlog D7 says the same. Where the opt-out is set (project, step, settings) is not stated. [[Projects Open Questions]] #16 proposes a per-project profile.
-
-## What each run records
-
-`runs.sandbox`: *"the tier that actually ran"* (PRD §11.1), for audit, *"alongside `runs.model`/`runs.effort`"* (`08`: *"`runs.sandbox` records the tier for audit"*). Drawio *Runner*: *"records model, effort, tier"*.
+PRD §7 *Sandboxed runs* reads the tier from the step: *"When the step's sandbox tier is not `host`"*.
 
 ## Related
 
-- [[Sandbox Defaults]]
 - [[Sandboxing Data Model]]
 - [[Step Guardrails]]
 - [[Sandboxing In The UI]]
-- [[Permission Gate]]
 - [[Sandbox Profile Setting]]

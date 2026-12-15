@@ -5,43 +5,13 @@ module: Human In The Loop
 
 # Answering Rules
 
-The rules that decide whether an answer counts, which answer wins, and what happens around it.
-
-## First write wins
-
-> [!quote] PRD §10
-> *"**Idempotent answers.** First write wins. If the question is already `answered`, the second submitter gets 'already answered by <channel>'."*
-
-- *"First write wins via conditional UPDATE; loser sees 'already answered by <channel>' (PRD wording)."* (backlog Story 6.2). `04` §10: *"first write wins via a conditional UPDATE"*.
-- Web and chat write through one path: "writes answers back through the *same* idempotent path as the web inbox, so web and channel can't diverge." (`04` §10)
-- The guide's version: *"Whoever answers first wins. The loser is not an error; the second place simply closes."* And: *"The same question is never open in two places once it's been answered in one."* Where the PRD's *"already answered by <channel>"* would show, given the guide's *"not an error"*, is [[Escalation And Notifications Open Questions]] #12. Full rule: [[First Write Wins]].
-
-## Required and optional
-
-| Source | Rule |
-|---|---|
-| PRD §5 | `required INTEGER NOT NULL DEFAULT 1`, per question |
-| the reference `question.ts` (`docs/old/reference/core/hitl/`) | *"Defaults to true; a run parks only while a required question is unanswered."* The shipped `core/src/hitl/question.ts` keeps `required?: boolean` without that comment, and nothing parks (as built, 2026-10-18). |
-| Backlog Story 4.1 | *"Return only once every required answer is present; ignore `answers.value` null."* |
-| Inbox guide | *"Free text counts as answered even when empty, because 'nothing to add' is a real answer. Every other shape has to be given a value before Submit lights up."* Submit is *"Greyed until every non-optional question has a value."* |
-| Inbox mockup | `answered()`: `text` is always answered; `many` needs one pick or more; the rest need a value |
-
-The mockup ties optional to the free-text kind; the PRD ties it to a per-question flag. See [[Human In The Loop Open Questions]] #11.
-
-## Your cursor is yours
-
-> [!important] inbox guide
-> *"An answer from someone else does not move your cursor. If a teammate closes a card while you are mid-batch, that card disappears and you carry on where you were — the queue re-orders around you rather than under you."*
-
-The mockup's `resolve()` keeps focus where it is unless the closed card was the focused one. The old handoff: *"resolution never moves the row the developer is currently on, and never re-sorts the batch"*, and *"Batches only re-sort when the developer navigates away and back."* It also kept `draftAnswers` *"local until submit, so a partly-typed textarea survives a push update to another row."* Backlog Story 4.3 tracks focus *"by question id"*; the mockup tracks it by card.
-
-## Answers stay local until you submit
-
-In the mockup, picks live in a client-side `answers` map until **Send answer** or **Submit all**. Moving away with `j`/`k` keeps them (*"Your answers are kept."*). The old handoff's `draftAnswers` is the same idea.
+The rules that decide whether an answer counts, which answer wins, and what happens around it. Most are built: the inbox, the run page, Slack and `lr-runs answer` all write through `answerAsk` (`packages/cli/src/flow-logs.ts`), which writes the answer file exclusively, so the first answer wins wherever it came from; required and optional questions, a cursor that stays put, and answers kept until you send are in `/inbox` (`app/inbox/model.ts`). Two rules are not built.
 
 ## Every answer keeps its channel
 
 `answered_via` records `'web' | 'slack'` (PRD §5). The guide: *"Every answer keeps its channel. The context panel counts how many came from chat, which is the honest measure of whether escalation is doing real work or just making noise."* And: *"If from chat is most of the total, you are not really using this screen — the escalation window is too short, or you are not here when agents ask."*
+
+Today only an escalated question's channel is kept (`closed.by` in `<data>/escalations.json`, for a week), so nothing can count *from chat* against every answer. How the inbox would show it: [[Escalation In The UI]].
 
 ## Undo
 
@@ -54,13 +24,10 @@ In the mockup, picks live in a client-side `answers` map until **Send answer** o
 >
 > See [[Human In The Loop Open Questions]] #16.
 
-## Answers feed memory
-
-With memory on, *"When you answer a question in the inbox, or reject a step with a reason, Lamproom remembers it."* (feature map §21). See [[Answers And Memory]].
+Today the run's host takes an answer file within 400 ms of it being written (`POLL_MS` in `packages/cli/src/ask/page.ts`), so an undo would have to hold the answer before it is written.
 
 ## Related
 
-- [[Question Lifecycle]]
-- [[Escalation To Chat]]
-- [[Question Shapes]]
+- [[Escalation In The UI]]
 - [[Answers And Memory]]
+- [[Human In The Loop Open Questions]]

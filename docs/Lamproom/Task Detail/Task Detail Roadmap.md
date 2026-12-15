@@ -10,14 +10,9 @@ module: Task Detail
 What PRD §13 asks of the **task detail sheet**, with the related acceptance items:
 
 - [ ] *"Timeline of step instances with state, attempts, cost and duration."* Backlog Story 2.3 adds model and effort per step (**GAP**).
-- [ ] *"Artifacts listed as links that open a rendered markdown viewer."* (JSON as `<pre>`, backlog Story 2.3)
-- [ ] *"Approve / Reject buttons on the step that is awaiting approval."* Reject asks for a reason (backlog Story 2.3 **BUG**).
-- [ ] *"A diff view between `plan.md` and `summary.md` when both exist"*, side by side (backlog Story 2.3 **GAP**). PRD §16: *"The task detail sheet diffs `plan.md` against `summary.md`"*.
-- [ ] Retry, Cancel, Cleanup, Promote, Start, Demote (backlog Story 2.3 **PRD/GAP**).
+- [ ] *"Approve / Reject buttons on the step that is awaiting approval."*
+- [ ] Retry, Cancel, Cleanup and Demote from the task (backlog Story 2.3 **PRD/GAP**).
 - [ ] Loading and error states (backlog Story 2.3 **BUG**).
-- [ ] Worktree on promotion, cleanup only by explicit action (PRD §11, §16 *"Promoting a task creates a git worktree on its own branch"*).
-
-Milestone: **M2** *"Tasks and board, no automation … Promote Backlog → Todo creates a worktree"* (PRD §14). The sheet's run, gate and diff content depends on M3–M5.
 
 ## Designed beyond the PRD (mockup and guide)
 
@@ -33,7 +28,6 @@ Milestone: **M2** *"Tasks and board, no automation … Promote Backlog → Todo 
 | Pause, Send to backlog, Open workspace | mockup |
 | Keyboard `a`, `r`, `Esc`, `1`–`4` | mockup |
 | The three alphabets, the queued vs pending distinction | guide |
-| *"Stopping never refunds"* and *"Approving is free"* as stated rules | guide |
 
 ## Ideas (feature map)
 
@@ -53,7 +47,6 @@ All the team ideas rest on *"identities for the people involved"* (feature map, 
 - **Isolate the workspace**: *"devcontainer / Docker sandbox / remote host later"* (*Functional components*)
 - **Container workspace** adapter (*Logical components*)
 - **Injection scan (later)**: *"LLM Guard over artifacts before the next step or memory trusts them"* (*Harness architecture*)
-- **Knowledge assets (later)** (*Harness architecture*)
 
 ## Out of scope
 
@@ -63,4 +56,3 @@ All the team ideas rest on *"identities for the people involved"* (feature map, 
 
 - [[Task Detail Index]]
 - [[Task Detail Open Questions]]
-- [[Task Detail Sources]]

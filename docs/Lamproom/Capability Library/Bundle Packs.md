@@ -11,8 +11,7 @@ module: Capability Library
 A **bundle pack** (kind `pack`) is skills, agents and flows bundled and shareable as one installable unit. The drawio names the function *"Bundle capability pack — skills + agents + flows as one unit"*.
 
 > [!note] Not a provider pack
-> A bundle pack is a *kind* of capability. A provider pack is a *packaging* of any capability for one agent CLI. A bundle pack itself has provider packs (the Delivery pack has a claude 1.0 and a codex 0.5 packaging). See [[Capability Library Glossary]].
-
+> A bundle pack is a *kind* of capability. A provider pack is a *packaging* of any capability for one agent CLI. A bundle pack itself has provider packs (the Delivery pack has a claude 1.0 and a codex 0.5 packaging). 
 ## Rules
 
 - **A pack is a bundle, not a wrapper.** Installing one installs every skill, agent and flow inside it.

@@ -5,12 +5,13 @@ module: Task Detail
 
 # Task Detail Screen
 
+There is no task page yet: the board's task sheet (`app/projects/task-sheet.tsx`) shows the task's text, its status, a line for its run, its PR, Start and Move to.
+
 The anatomy of `docs/mockups/task-detail.html`, the screen that shows one task's whole story. The field guide opens with the screen's single job:
 
 > *"This screen exists for one moment: an agent has finished work and wants your go-ahead. Everything on it is there so you can answer **should this ship** without reading the diff line by line — and without taking the agent's word for what it did."* — task-detail guide
 
-The mockup opens on the sample task `auth-refactor`, held at its review gate. See [[Sample Task Auth Refactor]].
-
+The mockup opens on the sample task `auth-refactor`, held at its review gate. 
 ## Layout
 
 ```text
@@ -73,11 +74,11 @@ What each number does and does not count: [[Task Cost And Wasted Spend]].
 
 ### Status bar
 
-`<id> · <done>/<total> steps done · $<bill> billed · <state> · sandbox container, egress default-deny`, then key hints. The state reads `blocked on you`, `<step> running`, `finished`, or `in progress`. *Blocked on you* appears at an ordinary approval gate, where the PRD never says the task is `blocked` (see [[Task Detail Open Questions]] #34). The sandbox posture is one value for the whole task, though the tier can differ per step (see [[Task Workspace]] and [[Sandboxing In The UI]]). While a gate is open the hints add `a approve · r send back`; `1-4 switch tab` is always there.
+`<id> · <done>/<total> steps done · $<bill> billed · <state> · sandbox container, egress default-deny`, then key hints. The state reads `blocked on you`, `<step> running`, `finished`, or `in progress`. The sandbox posture is one value for the whole task; a run's tier comes from its project's trust and its flow (see [[Sandboxing In The UI]]). While a gate is open the hints add `a approve · r send back`; `1-4 switch tab` is always there.
 
 ## States of the screen
 
-The mockup derives the whole screen from the step states (see [[Task Detail Runtime]]).
+The mockup derives the whole screen from the step states.
 
 | Screen state | Status pill | Gate banner | Topbar actions |
 |---|---|---|---|

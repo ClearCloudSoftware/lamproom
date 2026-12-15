@@ -1,5 +1,5 @@
 'use client';
-/** The inbox (docs/mockups/inbox.html): one keyboard-first queue of every question and gate waiting on you, answered in place. */
+/** The inbox: one keyboard-first queue of every question and gate waiting on you, answered in place. */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import Link from 'next/link';

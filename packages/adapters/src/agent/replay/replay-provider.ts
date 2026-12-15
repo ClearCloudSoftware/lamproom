@@ -2,8 +2,6 @@
  * ReplayProvider — an AgentProvider that replays a scripted event stream.
  * Zero spend, deterministic. Use it to test the engine, runner, park/resume,
  * and cost rollups without touching a real CLI.
- *
- * See docs/Lamproom/Agent Providers/Replay Provider.md.
  */
 import { ZERO_USAGE } from '@lamproom/core';
 import type { AgentProvider, AgentRun, Capability, NormalizedEvent, ProviderModel, RunResult, RunSpec, Usage } from '@lamproom/core';

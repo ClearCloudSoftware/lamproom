@@ -1,7 +1,7 @@
 /**
  * The egress proxy a run's docker boxes reach the outside through. It runs in its own container, standard
  * library only. Default deny: a CONNECT gets through only to port 443 of a host on the run's list, whose one
- * address is outside, and whose TLS ClientHello names that same host. See docs/Lamproom/Sandboxing/Egress Allowlist.md.
+ * address is outside, and whose TLS ClientHello names that same host.
  * A route sends a listed `METHOD path` on to a model API with the real credential, which no box holds; a forward
  * reaches a port on this machine; inbound reaches a server in a box of this run.
  */

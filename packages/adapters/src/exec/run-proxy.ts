@@ -1,7 +1,7 @@
 /**
  * This machine's side of the egress proxy: one proxy container per run, on the run's own internal network,
  * controlled over its stdin (see egress-proxy-main.ts). The run's boxes join that network and reach the
- * outside only through the proxy. See docs/Lamproom/Sandboxing/Egress Allowlist.md.
+ * outside only through the proxy.
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

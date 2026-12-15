@@ -1,7 +1,7 @@
 /**
  * The models each agent CLI can run, as the CLI lists them (`AgentProvider.listModels`), kept per CLI in the data
  * folder as `agent-models/<cli>.json`, the way OpenRouter's list is (`openrouter.ts`). Lists are made at app start and
- * by the settings page; checks read the saved file and never start a CLI. Spec: docs/Lamproom/Agent Providers/Model Catalogue.md.
+ * by the settings page; checks read the saved file and never start a CLI.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

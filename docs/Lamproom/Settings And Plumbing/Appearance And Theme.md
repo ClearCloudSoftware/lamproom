@@ -5,6 +5,8 @@ module: Settings And Plumbing
 
 # Appearance And Theme
 
+Today the app is light only: `app/globals.css` sets `color-scheme: light` and defines no dark tokens, and `/settings` has no theme section.
+
 Feature map §19: *"**Appearance** — Light, dark, or follow the system."*
 
 ## The setting
@@ -31,13 +33,8 @@ Feature map §19: *"**Appearance** — Light, dark, or follow the system."*
 > | Mockups README and every mockup | *"Light only — no dark variant."* |
 > | drawio *Harness architecture* tech card | *"shadcn/ui + Tailwind (light, zero radius, IBM Plex)"* |
 >
-> Dark-first (PRD, old handoff), light by default with a dark theme (backlog 9.1), light only (mockups, drawio). Feature map §19 and backlog 8.3 offer a switch, which assumes both themes exist. The same question is open in [[Flow Design Open Questions]] #34, [[Human In The Loop Open Questions]] #34 and [[Monitor Open Questions]] #27. See [[Settings And Plumbing Open Questions]] #7.
-
-The Next.js scaffold at `app/globals.css` follows the system (`prefers-color-scheme: dark`). It is the stock `create-next-app` output, not a design decision.
+> Dark-first (PRD, old handoff), light by default with a dark theme (backlog 9.1), light only (mockups, drawio). Feature map §19 and backlog 8.3 offer a switch, which assumes both themes exist. The same question is open in [[Human In The Loop Open Questions]] #34 and [[Monitor Open Questions]] #27. See [[Settings And Plumbing Open Questions]] #7.
 
 ## Related
 
-- [[Settings Catalogue]]
-- [[Settings Defaults]]
-- [[Settings Surfaces]]
 - [[Settings And Plumbing Open Questions]]

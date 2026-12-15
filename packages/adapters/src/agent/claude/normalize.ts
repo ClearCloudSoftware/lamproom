@@ -1,8 +1,6 @@
 /**
  * Claude Agent SDK messages -> NormalizedEvent. One normalizer per run: it
  * keeps the running usage and captures the session id once.
- *
- * See docs/Lamproom/Agent Providers/Stream Parsing And Normalization.md.
  */
 import { ZERO_USAGE } from '@lamproom/core';
 import type { NormalizedEvent, Usage } from '@lamproom/core';

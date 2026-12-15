@@ -1,6 +1,6 @@
 'use client';
 /**
- * Landing a task (docs/mockups/land-workspace.html): review its branch against the base, commit by commit; land it in
+ * Landing a task: review its branch against the base, commit by commit; land it in
  * the repo's own checkout after a dry run; then clean up. The host does all of it; agents never touch the base.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';

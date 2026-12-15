@@ -5,67 +5,44 @@ module: Flow Design
 
 # Flow Design Index
 
-Flow Design is the Lamproom module where you define the **recipe** a task follows: a versioned graph of steps, each one an agent (or a check command) doing one job, wired together by routes that fire always, on pass or on fail. It covers authoring steps, wiring connections, validating the artifact contract, versioning, and choosing a flow from the library.
+Flow Design is where you define the **recipe** a task follows: a graph of steps wired by routes that fire always, on pass or on fail. The designer (`/flows`) and the engine are built; these notes keep what is not: the shared library, adoption, pinning a version on a task, the board's step order, per-step sandboxes, and the seeded flows still to ship.
 
-> [!important] The one idea to get right first
-> A flow is a **dataflow graph, not a call sequence**. Each step declares the files it **needs** and the files it **produces**, and a recipe only saves when every need is written by a step that runs before it. Editing never changes a recipe in place: it makes a new version, and running tasks keep theirs. See [[Artifact Contract]] and [[Flows And Flow Versions]].
+## Versions and adoption
 
-## Start here
-
-- [[Flow Design Overview]] — what the module is for and where it sits in Lamproom
-- [[Flow Design Glossary]] — terms, including the overloaded words *flow*, *step*, *version* and *retries*
-
-## Core concepts
-
-- [[Flows And Flow Versions]] — the versioned DAG, immutability, adopting a version
-- [[Version Pinning]] — why running tasks keep the version they started on
-- [[Step Definitions]] — every field on a step
-- [[Step Kinds]] — `ai` (agent, skill or both), shell (check), manual, and the StepExecutor idea
-- [[Check Steps]] — plain commands whose exit code is the verdict
-- [[Connections And Routes]] — `always`, `on_pass`, `on_fail`
-- [[Artifact Contract]] — needs and produces, the contract between steps
-
-## Behaviour and rules
-
-- [[Branching Joining And Loops]] — fan-out, join, rework loop, branch
-- [[Approval Gates]] — steps that stop and wait for you
-- [[Step Guardrails]] — budget, turns, tools, retries, sandbox, permission mode
-- [[Models And Effort]] — model and effort per step, logical ids, draft mode
-- [[Flow Validation]] — what the validator checks and when it blocks a save
-- [[Editing And Saving A Flow]] — adopted → edited → won't save → saved
+- [[Flows And Flow Versions]] — adopting a version, archiving, cost by version, who owns a flow
+- [[Version Pinning]] — a task keeping the version it started on; promote or Start
+- [[Editing And Saving A Flow]] — the adopted → edited → saved lifecycle and *Save as v(n+1)*
 
 ## The library
 
-- [[Flow Library]] — domains, search, the same-name problem, the shape glyph
-- [[Adopting And Adapting A Flow]] — preview, use, borrow a step
+- [[Flow Library]] — same-name grouping, variants, ★ org default, forks, domains
+- [[Adopting And Adapting A Flow]] — preview, **Use this flow**, borrowing a step
 
 ## The screen
 
-- [[Flow Design Screen]] — anatomy of the `lamproom/flows` designer
-- [[Flow Design Controls]] — every control and key
-- [[Canvas Layout And Board Order]] — positions, dagre, and board column order
+- [[Flow Design Screen]] — the version chip's adopted and preview states, the status bar's tasks per version
+- [[Flow Design Controls]] — the draft mode toggle, the library's controls, a per-step sandbox
+- [[Canvas Layout And Board Order]] — `board_order` for the board
+
+## Rules
+
+- [[Step Guardrails]] — a sandbox and egress allowlist per step, the *unattended and unsandboxed* flag
+- [[Flow Validation]] — capability, provider-match and tool checks, the hooks notice
 
 ## Under the hood
 
-- [[Flow Data Model]] — `flows`, `step_defs`, `step_edges`, and proposed library fields
-- [[Flow Definition Internals]] — pure validation in `packages/core`, and who consumes a flow version
-- [[Flow Design API And Routes]] — HTTP endpoints and web routes
-- [[Flow Storage]] — SQLite rows, JSON templates, export
+- [[Flow Data Model]] — where the library's metadata and adoption would live
+- [[Flow Design API And Routes]] — preview, adopt, running-task and export endpoints
 
 ## Content and direction
 
-- [[Seeded Flows]] — the default pipeline, templates, and the mockup's sample library
-- [[SDLC Flow]] — `flows/sdlc.yaml`: Oz's triage, spec, implement and review, one task to a reviewed branch
-- [[Role Starter Flows]] — a ready-made flow per job function
-- [[Flow Design Roadmap]] — v1 scope, designed beyond the PRD, ideas, out of scope
-- [[Flow Design Open Questions]] — places where the sources disagree
-- [[Flow Design Sources]] — where every fact in these notes comes from
+- [[Seeded Flows]] — the nine-step *Software delivery* seed, the `researcher` template, the mockup's sample library
+- [[Role Starter Flows]] — a ready-made flow per job function (an idea)
+- [[Flow Design Roadmap]] — what is left, ideas, out of scope
+- [[Flow Design Open Questions]] — the questions still open
 
 ## Related
 
 - [[Capability Library Index]] — the skills and agents that steps draw on
 - [[Capabilities In Flows]]
-- [[Project Default Flow]] — the project's adopted flow
 - [[Sandbox Configuration]] — the per-step sandbox override
-- [[Logical Model Ids]] — what `haiku` / `sonnet` / `opus` are
-- [[Component Documentation Tracker]]

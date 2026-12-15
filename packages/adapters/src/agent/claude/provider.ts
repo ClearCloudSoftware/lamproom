@@ -3,8 +3,6 @@
  * SDK. The SDK still runs the installed `claude` CLI as a child process (PRD
  * §17 holds); this adapter spawns it through `RunSpec.exec` and authenticates
  * with the CLI's own login.
- *
- * See docs/Lamproom/Agent Providers/Claude Code Adapter.md.
  */
 import { EventEmitter, on } from 'node:events';
 import { tmpdir } from 'node:os';

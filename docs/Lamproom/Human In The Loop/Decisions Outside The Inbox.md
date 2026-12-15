@@ -5,7 +5,9 @@ module: Human In The Loop
 
 # Decisions Outside The Inbox
 
-The inbox is not the only place to answer, approve or send back. The monitor and task detail offer the same gate decisions under `a` and `r`; the monitor also answers questions with `1`–`9`. The board only signals that a decision is waiting. The Monitor set covers the band in [[Needs You Band]] and [[Waiting And Escalation]]; the Task Detail set covers the banner in [[Deciding At A Gate]] and [[Questions Within A Task]].
+Today `/inbox` and the run page (`/runs`) answer questions and decide gates, both through the run's answer route (`POST /api/runs/[run]/answer`), where the first answer wins; the rail shows the inbox count, and a board card linked to a run reads *run waiting on you* (`runLine`, `app/projects/board-model.ts`). The designs below are not built.
+
+The inbox is not the only place to answer, approve or send back. The monitor and task detail offer the same gate decisions under `a` and `r`; the monitor also answers questions with `1`–`9`. The board only signals that a decision is waiting. The Monitor set covers the band in [[Needs You Band]]; the Task Detail set covers the banner in [[Deciding At A Gate]] and [[Questions Within A Task]].
 
 ## Monitor — the *Needs you* band
 
@@ -17,7 +19,7 @@ The inbox is not the only place to answer, approve or send back. The monitor and
 | question | the question | `1`…`n` one button per option, the first primary |
 | failure | *"Attempt N of 3 failed — <err>. $X spent on the attempts so far."* | `Allow host & retry` · `Retry as-is` · `Open the log` |
 
-The keys act on the **top** item: *"`a` Approve the top gate in Needs you"*, *"`r` Send back the top gate — opens the reason box"*, *"`1 – 9` Answer the top question with that option"* (monitor guide keyboard). They fire only if the top item is the matching kind. The band sorts oldest first, so in the seeded state the failure (`billing-webhook`, about 42m) is on top and `a`, `r` and `1`–`9` do nothing until it is cleared. The monitor puts no failure action on a key ([[Monitor Open Questions]] #44); the inbox puts *Allow host & retry* on `↵` ([[Human In The Loop Controls]]), and *Retry as-is* has no key anywhere ([[Human In The Loop Open Questions]] #28). Every item past 10 minutes (gate, question and failure) shows `escalated`; the monitor guide lists *Escalated* only for a question. When empty: *"Nothing waiting on you. · N running, M queued"*.
+The keys act on the **top** item: *"`a` Approve the top gate in Needs you"*, *"`r` Send back the top gate — opens the reason box"*, *"`1 – 9` Answer the top question with that option"* (monitor guide keyboard). They fire only if the top item is the matching kind. The band sorts oldest first, so in the seeded state the failure (`billing-webhook`, about 42m) is on top and `a`, `r` and `1`–`9` do nothing until it is cleared. The monitor puts no failure action on a key ([[Monitor Open Questions]] #44); neither does the inbox, where Retry and Fail are buttons. Every item past 10 minutes (gate, question and failure) shows `escalated`; the monitor guide lists *Escalated* only for a question. When empty: *"Nothing waiting on you. · N running, M queued"*.
 
 The monitor guide's status table:
 
@@ -41,18 +43,8 @@ PRD §13 already puts *"Approve / Reject buttons on the step that is awaiting ap
 
 PRD §13: *"a state dot (running / awaiting answers / awaiting approval / failed)"*. The feature map words it *"(running / waiting on you / needs approval / failed)"* (§5), and the drawio *Card at a glance*: *"state dot (running / answers / approval / failed)"*. The old handoff's attention rows: amber *"6 questions waiting"* + elapsed, and accent *"Plan needs approval"* + an `a` key chip. Backlog Story 2.2: *"Either implement the `a` (approve) shortcut or remove the chip from awaiting-approval cards."* (**BUG**). The board as a read model: [[Board Projection]]. The feature map ideas: *"who a waiting gate is on ('waiting on Alice' vs 'waiting on you')"* (§5).
 
-## Global chrome
-
-Backlog Story 9.2: *"amber inbox count"*. The old handoff's Inbox nav pill *"carries its pending count in mono, amber"*.
-
-> [!note] One decision, many doors
-> Every surface writes through the same PRD §12 endpoints (`approve`, `reject`, `retry`, `answer`). First write wins is specified only for answers: *"already answered by <channel>"* (PRD §10). No source sets a rule for a gate acted on from two surfaces. *Allow host & retry* has no endpoint at all ([[Human In The Loop Open Questions]] #26).
-
 ## Related
 
-- [[Approving And Sending Back]]
-- [[Inbox Card Kinds]]
-- [[Human In The Loop Controls]]
-- [[Approval Gates]]
+- [[Human In The Loop Screen]]
 - [[Needs You Band]]
 - [[Deciding At A Gate]]

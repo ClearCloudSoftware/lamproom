@@ -5,8 +5,7 @@ module: Monitor
 
 # Monitor Controls
 
-Every control on the [[Monitor Screen]]. What each decision costs is in [[Monitor Actions And Costs]].
-
+Every control on the [[Monitor Screen]]. 
 ## Topbar
 
 | Control | Does |
@@ -27,7 +26,7 @@ Every control on the [[Monitor Screen]]. What each decision costs is in [[Monito
 | **Approve** `a` | gate | Clears the gate |
 | **Send back** `r` | gate | Opens the reason form |
 | Reason input + **Send back** / **Cancel** | gate | Submits the reason or closes the form. The guide's `Esc` does not work here (see *Rules from the code*) |
-| **Read review.md** | gate | Opens the task's row in Pulse. The gated review is not in its artifact list ([[Monitor Open Questions]] #47) |
+| **Read review.md** | gate | Opens the task's row in Pulse. The gated review is not in its artifact list |
 | Option buttons `1`…`9` | question | Answers with that option |
 | **Allow host & retry** | failure | Allowlists the host, re-queues |
 | **Retry as-is** | failure | Re-queues |
@@ -79,13 +78,7 @@ Rules from the code:
 
 The status bar shows `j k move · ↵ open · a approve · 1-9 answer · v view · w workers`. It omits `r`, `o` and `Esc`.
 
-### Against other sources
-
-- The inbox (PRD §10) uses `j`/`k`, `1`–`9`, `Enter`. The old handoff's board keys were `h`/`l` pan, `[`/`]` jump to the next column needing attention, `Enter` open (backlog 2.2 too). The monitor has no columns, so it has no `h`/`l` or `[`/`]`.
-- Backlog 2.2 BUG: *"Either implement the `a` (approve) shortcut or remove the chip from awaiting‑approval cards."* The monitor implements it.
-
 ## Related
 
 - [[Monitor Screen]]
-- [[Monitor Actions And Costs]]
 - [[Pulse View]]

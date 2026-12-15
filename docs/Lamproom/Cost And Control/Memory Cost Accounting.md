@@ -38,7 +38,6 @@ Memory is optional and off by default (PRD §11.2). When it is on, it has to pro
 
 ## Related
 
-- [[Wasted Spend]]
 - [[Spend Rollups]]
 - [[Answers And Memory]]
 - [[Memory Carried Into A Task]]

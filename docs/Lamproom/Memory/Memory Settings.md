@@ -5,7 +5,7 @@ module: Memory
 
 # Memory Settings
 
-All memory configuration lives in one **memory block** in `settings`.
+Memory is a switch today: `memory`, on or off, app-wide and per project, the project's value winning (`settings.ts`), with recall capped at a fixed 6,000 characters (`RECALL_MAX_CHARS` in `memory.ts`). The design puts all memory configuration in one **memory block** in `settings`.
 
 ## Fields
 
@@ -29,23 +29,12 @@ All memory configuration lives in one **memory block** in `settings`.
 
 ## Shape
 
-PRD §5 defines `settings` as a key–value table:
-
-```sql
-CREATE TABLE settings (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-```
-
-PRD §7 names the cap `settings.memory.max_recall_chars`, a path into a nested block.
-
 > [!example] Proposal (not in the sources)
-> One row with `key = 'memory'` and a JSON `value`:
+> A `memory` object in place of today's boolean:
 > ```json
 > { "adapter": "none", "endpoint": null, "key_ref": null, "scopes": ["user"], "recall_limit": null, "max_recall_chars": 6000 }
 > ```
-> Settings And Plumbing does not define these fields: its [[Settings Data Model]] types the block as `memory: MemorySettingsSchema` with the comment *"shape proposed by Memory"*, deferring the shape to this note. Its [[Settings Defaults]] lists *Memory scopes* as *"`user` first"*, marked as a recommendation, which matches `scopes: ["user"]`. `scopes: ["user"]` follows the README's *"`user` scope first"*; the sources give no default. A key ref names a secret, it does not hold one. See [[Memory Open Questions]] #3, #21.
+> Settings And Plumbing does not define these fields: its Settings Data Model types the block as `memory: MemorySettingsSchema` with the comment *"shape proposed by Memory"*, deferring the shape to this note. Its Settings Defaults lists *Memory scopes* as *"`user` first"*, marked as a recommendation, which matches `scopes: ["user"]`. `scopes: ["user"]` follows the README's *"`user` scope first"*; the sources give no default. A key ref names a secret, it does not hold one. See [[Memory Open Questions]] #3, #21.
 
 ## Not in settings
 
@@ -54,7 +43,6 @@ PRD §7 names the cap `settings.memory.max_recall_chars`, a path into a nested b
 
 ## Related
 
-- [[Memory Off By Default]]
 - [[Memory Data Model]]
 - [[Draft Mode]]
 - [[Memory Settings Block]]

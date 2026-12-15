@@ -15,7 +15,7 @@ Guide: *"How long has this really taken, and how much of that was waiting on me?
   - petrol **running**
   - stone **finished**
   - brick **failed**
-- One hatched ochre bar from when a gate opened or a question was asked until now, labelled *"waiting on you"*. Mockup bug: `approve()` (`monitor.html:673-677`) sets the review run to `done` but never clears `r.since`, and the timeline draws a hold bar for any run with `since` (`monitor.html:924`). After **Approve** the lane keeps a growing *waiting on you* bar. `reject()` and `answer()` clear it ([[Monitor Open Questions]] #22).
+- One hatched ochre bar from when a gate opened or a question was asked until now, labelled *"waiting on you"*.
 - Overlapping bars stack into extra rows in the lane, so parallel `build` and `tests` sit one above the other.
 - A brick **NOW** line at the right edge.
 - Tooltip: `task · Step · model · duration · cost`, or `task · Step · waiting on you 12m`.
@@ -28,11 +28,7 @@ Empty: *"Nothing ran in this window."*
 
 No PRD, backlog or feature-map item asks for a timeline across tasks. PRD §13's task detail sheet has a *"Timeline of step instances with state, attempts, cost and duration"* for one task. The drawio *Observability* card *Read the step timeline* (*"state, attempts, cost, duration"*) means the same per-task timeline. The monitor's cross-task timeline is designed beyond the PRD ([[Monitor Roadmap]]).
 
-The bars need run start and end times (`runs.started_at`, `ended_at`) and the moment a step started waiting. The PRD stores `questions.created_at`, but no column records when a step instance entered `awaiting_approval`. **Proposal:** use `step_instances.updated_at` for the gate's start, or add a column ([[Monitor Open Questions]] #22).
-
 ## Related
 
 - [[Pulse View]]
 - [[Pipeline View]]
-- [[Waiting And Escalation]]
-- [[Monitor Data Model]]

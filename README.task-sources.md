@@ -57,8 +57,9 @@ const result = await src.fetch({ path: './backlog.md' });
 // result.usage: { requests: 0, bytesRead: <file size> }
 ```
 
-Supported file shape (from `docs/Lamproom/Intake And Import/Backlog File
-Shapes.md`):
+Supported file shape (the full rules, including bold-bullet backlogs and the
+`{#id .type parent=}` block, are the header comment of
+`packages/adapters/src/ticket/markdown/normalize.ts`):
 
 * `##` headings open a task. `#` and `####+` do not.
 * Prose before the first `##` is dropped.

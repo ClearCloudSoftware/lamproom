@@ -35,10 +35,9 @@ The parking lot names the end state: *"A shared team tier — the multi-user ver
 
 ## What it would touch
 
-Inferred, so a **proposal**: an access list on the project would need to filter the projects list, the board, the cross-project inbox, `/costs`, the library and the monitor, because each one reads across or within projects (see [[What Belongs To A Project]]). It would also need the repo itself to be unreadable to the excluded person, which a local-first tool on one laptop cannot enforce. Listed in [[Projects Open Questions]] #18.
+Inferred, so a **proposal**: an access list on the project would need to filter the projects list, the board, the cross-project inbox, `/costs`, the library and the monitor, because each one reads across or within projects. It would also need the repo itself to be unreadable to the excluded person, which a local-first tool on one laptop cannot enforce. Listed in [[Projects Open Questions]] #18.
 
 ## Related
 
 - [[Projects Roadmap]]
-- [[Projects Overview]]
 - [[Personal Routing And Ladders]]

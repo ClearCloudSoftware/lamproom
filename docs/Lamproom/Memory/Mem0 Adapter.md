@@ -46,8 +46,7 @@ The *"later decision"* `09` points at is in `docs/pitch.md`: *"The architecture 
 
 The drawio *Harness architecture* page has a dashed Docker-side card, *Mem0 OSS server (later)*: *"only once local memory pays off · on lr-memory, reachable from the host only, never from the sandbox"* and *"its extraction LLM is metered separately"*. A dashed *"later"* arrow reaches it from the `MemoryStore port`.
 
-The monitor mockup's sample task `mem0-adapter` (*"Wire the self-hosted memory port behind the seam"*) shows a log of `docker compose up -d mem0` and `✓ mem0 healthy on :8088`. That is sample data, not a design. See [[Memory Defaults And Sample Content]].
-
+The monitor mockup's sample task `mem0-adapter` (*"Wire the self-hosted memory port behind the seam"*) shows a log of `docker compose up -d mem0` and `✓ mem0 healthy on :8088`. That is sample data, not a design. 
 ## Cost
 
 PRD §11.2 prices Mem0 at *"an extraction model's spend and a vector store"*; the drawio card: *"its extraction LLM is metered separately"*. That the extraction model is the memory layer's main spend is inferred. See [[Memory Cost Accounting]].

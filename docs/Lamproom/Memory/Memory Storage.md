@@ -5,18 +5,12 @@ module: Memory
 
 # Memory Storage
 
-Where memories physically live, per adapter.
+Project memory lives in the `memories` table of `<data>/lamproom.db`, which no box can write. Where memories would live under Mem0:
 
 | Adapter | Memories live in | Lamproom keeps | Source |
 |---|---|---|---|
-| `none` | nowhere | the settings block | PRD §11.2 |
-| `local` | `memories` + FTS5 index in `data/lamproom.db` | that, plus `run_memories` | PRD §11.2, drawio |
 | `mem0` | Mem0's *"local vector store + SQLite history"* | settings, `run_memories` | `09` |
 | `mem0-cloud` | Mem0's managed platform | settings, `run_memories` | `09`, out of scope (PRD §17) |
-
-## The SQLite file
-
-`data/lamproom.db` (PRD §3). The drawio *Harness architecture* SQLite card lists *"settings (memory, sandbox_profile) · run_memories · memories + FTS5"* and says the file is *"the only shared state: opened by apps/web and apps/worker only, never from a sandbox"*. PRD §3: *"Only `apps/web` and `apps/worker` open the SQLite file; the MCP shim never does."*
 
 ## Mem0, when it comes
 
@@ -37,12 +31,10 @@ With `mem0`, the extraction model is called by the Mem0 server, so whatever text
 
 ## Backup and lifetime
 
-No source covers backing up, exporting, migrating between adapters (`local` → Mem0), or deleting memories. See [[Memory Open Questions]] #18.
+No source covers backing up or exporting memories, or migrating them between adapters (`local` → Mem0). See [[Memory Open Questions]] #18.
 
 ## Related
 
 - [[Memory Data Model]]
-- [[Local Memory Adapter]]
 - [[Mem0 Adapter]]
-- [[Execution Storage]]
 - [[Memory Index]]

@@ -7,17 +7,15 @@ module: Agent Providers
 
 *"The key trick that makes graceful degradation cheap. The engine and flow editor query `capabilities` before using a knob"* (`01-ports.md`, *Capability negotiation*). Feature map §6 in plain words: *"Lamproom checks what each can do and adapts, hiding options a tool can't handle."*
 
-> [!info] Design, not built
-> Nothing in this note exists on `dev` as of 2026-10-22. No code reads `provider.capabilities`, and there is no runner, flow editor or save-time validation. Both real providers declare all eleven flags anyway, although OpenCode honours several only in part ([[Provider Capabilities]]). What exists instead: `lr-run-agent` launches the adapter its YAML names, and each adapter handles a knob it cannot honour by itself. OpenCode drops an `effort` that is not one of the model's variant names, and the Claude adapter ignores `native` packs. Neither checks which provider a pack was made for ([[Provider Implementation Decisions]] C7).
+Only park and resume read a provider's `capabilities` today: a parked run is forked when its provider has `resume_fork`, and replayed otherwise (`packages/cli/src/flow-exec.ts`). Nothing checks a step's knobs or packs against its provider's capability set, at design time or at launch.
 
 ## Run-time: degrade, don't fail
 
-The five rules in `01-ports.md`, plus one from PRD §7. The *Who degrades* column is sourced only for `effort` (*"adapter … editor"*), `mcp_tools` (`04` §9: *"the engine watches the `produces:questions` path"*) and `tool_hooks` (*"the flow editor"*); the rest is inferred ([[Agent Providers Open Questions]] #35).
+The five rules in `01-ports.md`, plus one from PRD §7. The *Who degrades* column is sourced only for `effort` (*"adapter … editor"*), `mcp_tools` (`04` §9: *"the engine watches the `produces:questions` path"*) and `tool_hooks` (*"the flow editor"*); the rest is inferred.
 
 | Missing | Degradation | Who degrades |
 |---|---|---|
 | `effort` | *"adapter drops it; editor greys the field."* | adapter + flow editor |
-| `resume_fork` | *"park/resume falls back to **context-replay** (re-inject requires/produces + answers into a fresh prompt — which the spec already does anyway)."* | runner |
 | `mcp_tools` | *"HITL uses the artifact-file fallback"* | runner / engine |
 | `native_cost` | *"PricingService computes cost from tokens."* | cost ledger |
 | `allowed_tools` | *"tool policy becomes advisory / prompt-level."* | runner (prompt) |
@@ -42,9 +40,9 @@ Both checks apply to the same knob: `effort` has a run-time fallback (drop it) *
 1. *"**MCP tool injection** where `mcp_tools` is present (Claude *and* Codex speak MCP) — synchronous feel, `ask_user_batch` preferred"*.
 2. *"**Artifact-file fallback** for any provider without it — the engine watches the `produces:questions` path; when the agent writes it and exits, that *is* the batch."*
 
-*"So HITL genericizes to **"MCP where available, file protocol universal."**"* (`04` §9). PRD §9 keeps it: *"The artifact-file exchange … remains the fallback for a provider without MCP."* See [[Ask Park And Resume]].
+*"So HITL genericizes to **"MCP where available, file protocol universal."**"* (`04` §9). PRD §9 keeps it: *"The artifact-file exchange … remains the fallback for a provider without MCP."*
 
-As built, both providers inject the ask-user tool program as an MCP server ([[Run Agent CLI Decisions]] R18). The artifact-file fallback does not exist.
+Both built providers take the ask-user tool as an MCP server. The artifact-file fallback is not built.
 
 ## Design-time: the capability contract
 
@@ -60,15 +58,10 @@ A related check sits with packs: *"validation checks the pack's provider matches
 | Hooks unsupported | *"the flow editor says so"* (PRD §7) |
 | Pack provider ≠ step provider | refuses to save (capability-library mockup) |
 
-> [!warning] Gaps
-> - The *target provider* of a step is never stored: `step_defs` has no provider column (PRD §5). [[Agent Providers Open Questions]] #14.
-> - Validation runs on save in `apps/web` (drawio *Flow validation on save*), while providers are adapters the core may not import. How the web process gets a provider's capability set is not said. [[Agent Providers Open Questions]] #26.
-> - The plan makes v1 Claude-only, so the capability contract would have one provider to check against, and [[Capability Library Decisions]] D1 drops the provider-match check. The build overtook the plan: OpenCode was built on 2026-10-18 as a second provider. Whether that changes v1 is open: [[Agent Providers Open Questions]].
+> [!warning] Gap
+> Validation runs on save in `apps/web` (drawio *Flow validation on save*), while providers are adapters the core may not import. How the web process gets a provider's capability set is not said. [[Agent Providers Open Questions]] #26.
 
 ## Related
 
-- [[Provider Capabilities]]
 - [[Flow Validation]]
-- [[Session Resume And Context Replay]]
-- [[Models And Effort]]
 - [[Agent Providers Index]]

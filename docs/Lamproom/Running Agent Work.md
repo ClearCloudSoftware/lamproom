@@ -142,7 +142,6 @@ To check from the app, open **Settings → System status**. The page runs the ch
 
 ### Related notes
 
-- [[Machine Doctor Handoff|What was built and the calls made]]
 - [[Deferred Work#Machine doctor|What's left for later]]
 
 ## Flow Design
@@ -184,7 +183,7 @@ The design versions every edit and pins running tasks to theirs (`tasks.flow_id`
 
 ### Configure and use
 
-To write a flow by hand, put the steps under `steps:` and the routes under `edges:`. This loop from [[Run Flow Review Loop]] sends work back to the implementer until a review passes:
+To write a flow by hand, put the steps under `steps:` and the routes under `edges:`. This loop from Run Flow Review Loop sends work back to the implementer until a review passes:
 
 ```yaml
 budget_usd: 6      # the most the whole loop may spend, every round included; 0 for no ceiling
@@ -221,7 +220,7 @@ To edit a flow on the **Flow Design** screen, follow these steps:
 5. Read the validation strip, which runs the check a quarter of a second after your last edit. To jump to a problem, click its row.
 6. Click **Save**, or press `⌘S`. **Save** is disabled when nothing has changed, while the check runs or finds an error, and when the file changed on disk since you opened it. Each save is kept as a version. **History** lists them with the runs and spend of each; **View** shows one, and **Restore** loads it into the editor as an edit, which **Save** then makes the newest version. With an unsaved edit open, **Restore** asks once, and says the edit is dropped.
 
-To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Work in** (the repo folder itself, or a task workspace with its own worktree and branch; for a new task workspace, **Builds on** can start it from another task's branch that hasn't landed yet, see [[Workspaces In The UI]]), **Task**, and an optional **Budget**, tick *run even with uncommitted changes in the folder* if you want a run on a folder with uncommitted changes, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
+To start a run, click **Run**. The runs page opens its **New run** sheet on the flow (`/runs?new=<flow>`), where you set **Folder**, **Work in** (the repo folder itself, or a task workspace with its own worktree and branch; for a new task workspace, **Builds on** can start it from another task's branch that hasn't landed yet: it lists the task workspaces that have commits and haven't landed, a workspace with a run in it, uncommitted changes or a broken folder is listed but can't be picked, and it is locked when the task you typed already has a workspace, which keeps its own start), **Task**, and an optional **Budget**, tick *run even with uncommitted changes in the folder* if you want a run on a folder with uncommitted changes, and then click **Start run**. **Run** is disabled while the flow has unsaved edits or fails the check, because a run reads the saved file.
 
 To start a run for a task on a project's board, open the task and click **Start**. It opens the same **New run** sheet with the project's default flow, its folder, a task workspace named after the card, and the card's text filled in. A started run moves the card to `in progress`, and the card links to the run. When the run ends the card moves to `ready-for-human`, and a done run links to the **Land** page. Start is offered for a task or bug in `backlog`, `ready-for-agent` or `ready-for-human`. A run started from **New run** on its own never moves a card.
 
@@ -229,10 +228,10 @@ To start a run for a task on a project's board, open the task and click **Start*
 
 - **Built:** the `lr-run-flow` loader and validator (2026-10-23), the designer at `/flows` (2026-10-24), and the prompt-file editor and **Run** button (2026-11-10).
 - **Versions, as built (2026-12-06).** Every saved text of a recipe is a row of `flow_versions` in `<data folder>/lamproom.db`, numbered 1, 2, 3 per file path, its real one: a flows folder reached through a link shares its versions, and a renamed recipe starts again at v1. **Save** first records the file as it is on disk when it was edited by hand since the last version, then the new text. A run records the version it started on as `recipe` in `flow.json`, recording a hand edit as a new version first, and the runs page shows `<flow> v<n>`. The YAML file stays the copy `lr-run-flow` reads, and a version is a record, not a branch: there is no adoption and no project holds one. Restore never changes the file until you Save. Claude's call (D6), open to Alex's review.
-- **Manual steps, as built (2026-12-06).** `manual: <what the person does>` is a step that runs nothing: it asks whoever answers the run (the terminal, or the runs page under `--page`) **Done** or **Not done**, with a note. The question also reaches Slack, but only for a run started with `--page`, with Slack connected, after the project's escalation minutes, and a question that looks like it holds a secret goes as a link to Lamproom only. Claude's call (D5), open to Alex's review; the rules are in [[Run Flow Reference#Manual steps]]. The run page counts the time a manual step waits as **waiting on you**, not as agent time. A `shell: "true"` step with `gate: approval` still works as a sign-off.
+- **Manual steps, as built (2026-12-06).** `manual: <what the person does>` is a step that runs nothing: it asks whoever answers the run (the terminal, or the runs page under `--page`) **Done** or **Not done**, with a note. The question also reaches Slack, but only for a run started with `--page`, with Slack connected, after the project's escalation minutes, and a question that looks like it holds a secret goes as a link to Lamproom only. Claude's call (D5), open to Alex's review. The run page counts the time a manual step waits as **waiting on you**, not as agent time. A `shell: "true"` step with `gate: approval` still works as a sign-off.
 - **No adoption or projects.** No project holds a flow, so nothing points a project at a version, and no screen groups cost by version yet.
 - **No known-types list.** A typo in `requires` fails as *no step before it produces that*. Capability-contract, provider-match, and tool-intersection checks aren't built.
-- **The sandbox key is per flow, and the project's isolation is its floor** (2026-11-13): the key may keep that tier or make it stricter, never weaker ([[Repository Trust And Sandboxing#Built]]). The top-level `sandbox:` key sets `runtime` (`docker` by default, or `opensandbox`), `image`, `env`, `egress`, and `credentials`; a per-step `sandbox` is an unknown key. The designer edits it since 2026-12-06: a **Sandbox** block on the flow's own fields holds **Runs in** and **Image**, which says it is required while empty, then **Env** and **Egress** for docker, or **Egress** and **Credentials** for opensandbox (D7, Claude's call, open to Alex's review). A `sandbox:` that isn't a mapping is kept as written, for the check to name, until you pick a runtime. Clearing a model you typed brings back the class that typing it emptied, on a step and on the flow's defaults.
+- **The sandbox key is per flow, and the project's isolation is its floor** (2026-11-13): the key may keep that tier or make it stricter, never weaker. The top-level `sandbox:` key sets `runtime` (`docker` by default, or `opensandbox`), `image`, `env`, `egress`, and `credentials`; a per-step `sandbox` is an unknown key. The designer edits it since 2026-12-06: a **Sandbox** block on the flow's own fields holds **Runs in** and **Image**, which says it is required while empty, then **Env** and **Egress** for docker, or **Egress** and **Credentials** for opensandbox (D7, Claude's call, open to Alex's review). A `sandbox:` that isn't a mapping is kept as written, for the check to name, until you pick a runtime. Clearing a model you typed brings back the class that typing it emptied, on a step and on the flow's defaults.
 - **Placeholders aren't filled.** `{{…}}` reaches the agent as written.
 - **Designed, not built:** the designer's draft-mode switch (draft mode itself is a project setting, below), `board_order` board columns, the library's domains, authors, variants, preview, and **Use this flow**, and the *unattended and unsandboxed* flag. The built library has search and a shape glyph derived from the routes.
 - **Local only.** `pnpm dev` and `pnpm start` listen on 127.0.0.1 only. The flows API returns `403` unless the request's `Host` is `localhost`, `127.0.0.1`, or `[::1]`, and a request made by another site's page is refused, read or write.
@@ -240,16 +239,10 @@ To start a run for a task on a project's board, open the task and click **Start*
 
 ### Related notes
 
-- [[Flow Design Overview|What Flow Design is for and where it sits]]
-- [[Step Definitions|Every field on a step, designed and as built]]
-- [[Connections And Routes|Route conditions and how the engine resolves them]]
-- [[Branching Joining And Loops|Fan-out, joins, and rework loops]]
-- [[Approval Gates|Gates you design and gates that open by themselves]]
 - [[Flow Validation|Every check and its lr-run-flow message]]
 - [[Editing And Saving A Flow|What Save does and when it is disabled]]
 - [[Version Pinning|How a run keeps the flow it started on]]
 - [[Flow Design Screen|Anatomy of the designer at /flows]]
-- [[Run Flow Reference|Flow file keys and the rules lr-run-flow settles]]
 
 ## Execution
 
@@ -359,7 +352,7 @@ pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [
 pnpm lr-workspace clean <task id> [--force]
 ```
 
-`list` shows each workspace's state, as the `/workspaces` page does, except that an unmerged workspace whose work is already in the base reads `landed`; the page doesn't check that, and still shows its commits as to land. `diff` shows the files a branch changes, and with `--patch` the patch. `update` replays the branch on the base. `land` merges the branch into the base branch of your checkout: `--strategy` is required, and `--message` defaults to the page's message. A land also marks the task's card done and ticks its box in the backlog file (see [[Backlog File Shapes#Ticking the box when a task lands]]); a tick it skips is a `-- the backlog box for <key> was not ticked: <why>` line, or in the `--json` output. A land also comments on the Jira issue of a task that came from Jira (`Lamproom landed lr/task-<id> in <base> at <sha>`); a comment that fails is a `-- Jira <key> was not commented on: <why>` line and never undoes the land (see [[Task Intake Handoff#Jira comments when a task lands or opens a pull request]]). `land --dry-run` prints the checks and any conflicts and changes nothing; with `--json` it prints the page's answer with the chosen strategy's own checks added, and exits 1 when landing would be refused. `clean` removes the workspace and keeps an unmerged branch. These commands refuse what the page refuses: a checkout with uncommitted changes, a run still working in the workspace (even one working in a subfolder of it), a broken workspace, uncommitted work in the workspace, a conflict (undone in full), and nothing to land. Neither `land` nor `clean` asks for `--yes`; a landed branch is a git commit you can undo with git.
+`list` shows each workspace's state, as the `/workspaces` page does, except that an unmerged workspace whose work is already in the base reads `landed`; the page doesn't check that, and still shows its commits as to land. `diff` shows the files a branch changes, and with `--patch` the patch. `update` replays the branch on the base. `land` merges the branch into the base branch of your checkout: `--strategy` is required, and `--message` defaults to the page's message. A land also marks the task's card done and ticks its box in the backlog file ; the box is in the card's own file (its recorded path, else `BACKLOG.md` at the top of the repo), and only a file inside the repo, tracked by git and in UTF-8 is ticked, in a commit `backlog: tick <key>` of that file alone; a card from Jira is left alone, a box already ticked is left without a word, and one that can't be committed is put back; a tick it skips is a `-- the backlog box for <key> was not ticked: <why>` line, or in the `--json` output. A land also comments on the Jira issue of a task that came from Jira (`Lamproom landed lr/task-<id> in <base> at <sha>`); a comment that fails is a `-- Jira <key> was not commented on: <why>` line and never undoes the land. `land --dry-run` prints the checks and any conflicts and changes nothing; with `--json` it prints the page's answer with the chosen strategy's own checks added, and exits 1 when landing would be refused. `clean` removes the workspace and keeps an unmerged branch. These commands refuse what the page refuses: a checkout with uncommitted changes, a run still working in the workspace (even one working in a subfolder of it), a broken workspace, uncommitted work in the workspace, a conflict (undone in full), and nothing to land. Neither `land` nor `clean` asks for `--yes`; a landed branch is a git commit you can undo with git.
 
 To continue a run that was stopped, paused, or cut off by a crash, run the following command. After a spent budget, add `--budget-usd` with a higher ceiling, or `0` for none:
 
@@ -370,12 +363,13 @@ pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--pa
 ### Limits and status
 
 - **Built (2026-10-23):** the engine and the `lr-run-flow` host, with fan-out, joins, conditional routes, approval gates, rework with `max_attempts` escalation, fingerprints, shell checks, the `requires` and `produces` contract, `budget_usd`, `--max-runs`, and `--resume`.
-- **Pull request from the Land page (2026-12-10):** instead of landing, **Pull request** pushes the task's branch to your GitHub origin with your own git login and opens a draft pull request with `gh`. It needs a GitHub origin and `gh` signed in. A branch that changes `.github/` waits for your tick, an Untrusted project can't do it, and the pushed commits are unsigned. The task's card is marked done with the pull request's link. A task from Jira also gets a comment with the pull request's link, once; a failed comment is a note. Details in [[Workspaces In The UI]].
+- **Pull request from the Land page (2026-12-10):** instead of landing, **Pull request** pushes the task's branch to your GitHub origin with your own git login and opens a draft pull request with `gh`. It needs a GitHub origin and `gh` signed in. A branch that changes `.github/` waits for your tick, an Untrusted project can't do it, and the pushed commits are unsigned. The task's card is marked done with the pull request's link. A task from Jira also gets a comment with the pull request's link, once; a failed comment is a note. Before pushing it checks that `gh` is signed in and that origin pushes to the project's own GitHub repository. It pushes with a lease and no hooks, and the backlog box is ticked on the branch first, so the pull request carries the tick. A branch that changes files under `.github/` is refused, listing up to 20 of them, until you tick that you allow it; the tick counts for the next push only. A branch already pushed with an open pull request is brought up to date instead of getting a second one. A stacked task's pull request goes into its parent's branch while the parent's own pull request is open, so it shows only its own commits.
+- **Stacked tasks and Update (as built):** a task that builds on another can't be landed or sent as a pull request until the parent has landed (`builds on lr/task-<id>, which hasn't landed; land it first`), and the Land page links to the parent's Land page. When the parent has landed, the refusal is `update this branch first` and **Update** replays the task's own commits onto the base and takes the task off the stack; when the parent is gone it replays the branch onto the base. While the parent is still open, a branch that conflicts is offered **Update the branch onto <parent>**, which does not fix a conflict that comes from the base moving; with no parent it is **Update the branch from <base>**. Update needs the workspace idle and clean, and for a workspace whose folder was removed it says to start a run with the task id. The Land page offers **Merge commit**, **Squash** and **Rebase, then fast-forward**, each with the git commands it runs, and **Pull request**; clean up keeps a squashed branch, because git can't tell it was merged, and says how to delete it.
 - **Built later:** the runs page (`/runs`), which steers runs through files in the run folder; a worktree per task (2026-11-13: `--workspace`, `pnpm lr-workspace`, and the `/workspaces` page); project memory (2026-11-16: when a project's *Project memory* is on, a run saves notes after it ends done and recalls them before each agent attempt); and (2026-10-24, corrected 2026-11-10) a flow-level `sandbox:` key, with `runtime: docker` (a container per step run) or `runtime: opensandbox` (one box per flow run).
 - **Snapshot before every agent step (2026-12-09):** on the host and in Docker, new files too, but not ignored files and not `.lamproom/`. It is a git tree with no branch: git keeps it at least 2 weeks (its default `gc.pruneExpire`), and may remove it after that, the next time it cleans up. A folder outside git gets none, and a failed snapshot warns and the step launches anyway. OpenSandbox steps get none.
 - **Artifacts kept (2026-12-09):** when a run ends, whatever the status, `lr-run-flow` copies its artifacts into `<run folder>/artifacts/`, so cleaning up a workspace no longer deletes them. Each copy overwrites the last and drops a kept file the agent has since deleted. A run that ended before this shows its artifacts as lost. The copy never follows a link: an artifact that is one is skipped, a link in `<run folder>/artifacts/` is replaced, and an `artifacts` that is itself a link keeps nothing, with `-- warning: the artifacts were not kept in the run folder: <folder> is a link; remove it: …`.
 - **Design only:** the `apps/worker` process, the SQLite `jobs` table with leasing, the `VIBE_MAX_RUNS` cap, task statuses such as `blocked`, and Cancel.
-- **Built on 2026-12-06 (Claude's calls D1 to D6, open to Alex's review; the handoff is [[Run Engine Gaps Handoff]]):**
+- **Built on 2026-12-06 (Claude's calls D1 to D6, open to Alex's review; the handoff is Run Engine Gaps Handoff):**
   - **Retries:** a rate limit, an overload or a network error on an agent run reruns the same attempt after 30 s, 2 min and 8 min, up to 3 times (D2).
   - **A queue and a cap:** one `run_queue` table in `lamproom.db` lines up the agent and shell runs of every `lr-run-flow` on this machine, and the app setting **Runs at once** (`maxRuns`, default 4, `0` for no limit) caps how many go at once. It is a table and a cap, not the `jobs` table or a worker (D1).
   - **Stop one run and Pause:** **Stop this run** on the runs page ends one run as `stopped by you`, and its step waits at a *run failed* gate for **Retry** or **Fail**. **Pause** lets the runs going finish, starts nothing new and ends the flow `paused`, exit 3 (D3).
@@ -387,15 +381,7 @@ pnpm lr-run-flow --resume <run folder> [--budget-usd <n>] [--max-runs <n>] [--pa
 
 ### Related notes
 
-- [[Run Outcomes|How a run ends: pass, fail, or no outcome]]
-- [[Advancement Rules|What the engine does after a run ends]]
-- [[Fan-Out And Join|Running branches in parallel and waiting for them]]
-- [[Rework Loop|Sending work back to an earlier step]]
-- [[Loop Guard And Escalation|The attempt budget and what a spent or stuck loop does]]
-- [[Infra Retries|Why a crash or rate limit is never a fail]]
 - [[Stopping And Cancelling|Stop, Cancel, Pause, and shutdown, designed and built]]
-- [[Execution State Machines|Task, step, run, and job states]]
-- [[Run Flow Reference|The lr-run-flow command and its flow file]]
 - [[Execution Open Questions|Where the sources disagree or leave a gap]]
 
 ## Agent Providers
@@ -474,7 +460,7 @@ An OpenCode step also needs an **approved** model. Its models come from OpenRout
 2. Go to **Settings → Agents → OpenCode models** and tick each model a step may use, on the **OpenRouter** or **Ollama** tab. Free models need ticking too. Ticking a free OpenRouter model first warns you that its provider may keep your prompts, which include the project's code.
 3. Pick the model from the dropdown in the flow designer, or name it in the YAML. The dropdown marks free models `· free` and local ones `· local`.
 
-A run on a model that is not approved, no longer listed, or dearer than when you approved it is refused before anything launches: `model: <model> is not an approved model; approve it in Settings → Agents → OpenCode models`. A free OpenRouter model runs with a warning. See [[OpenCode Models]].
+A run on a model that is not approved, no longer listed, or dearer than when you approved it is refused before anything launches: `model: <model> is not an approved model; approve it in Settings → Agents
 
 To run a step on **Ollama** (local and free):
 
@@ -498,7 +484,7 @@ steps:
     prompt: prompts/tests.md
 ```
 
-In a flow, a step asks for a **class** (`deep`, `standard` or `fast`) rather than a model. The profile in use (`quality`, `balanced` or `budget`), set under **Settings → Agents → Model classes**, gives the class a model and an effort level for each agent CLI. A step that names neither `class:` nor `model:`, here or in `defaults`, gets `standard`. `class:` may sit in `defaults`; `effort:` on a step wins over the table's. To pin one model, write `model:` instead of `class:`; `--check` then warns that the step names a model directly. A step cannot set both. A class with no model for that CLI in the profile, or an effort the model does not take, is refused before anything launches. See [[Model Catalogue]].
+In a flow, a step asks for a **class** (`deep`, `standard` or `fast`) rather than a model. The profile in use (`quality`, `balanced` or `budget`), set under **Settings → Agents → Model classes**, gives the class a model and an effort level for each agent CLI. A step that names neither `class:` nor `model:`, here or in `defaults`, gets `standard`. `class:` may sit in `defaults`; `effort:` on a step wins over the table's. To pin one model, write `model:` instead of `class:`; `--check` then warns that the step names a model directly. A step cannot set both. A class with no model for that CLI in the profile, or an effort the model does not take
 
 From the repo root, run it with `pnpm lr-run-flow --folder proj --task task.md flows/delivery.yaml`, or check it first with `pnpm lr-run-flow --check flows/delivery.yaml`. Each agent run may spend only what is left of the flow's `budget_usd`; the provider stops the run at that cap. For routes, gates, and resuming, see [Flow Design](#flow-design) and [Execution](#execution).
 
@@ -527,14 +513,8 @@ To add a provider, follow the acceptance test from the design:
 ### Related notes
 
 - [[Agent Providers Index|Map of every Agent Providers note]]
-- [[AgentProvider Port|The port's four members and an adapter's two jobs]]
-- [[Run Spec|Every RunSpec field, tool policy, and guard rule]]
-- [[Agent Run Handle And Result|How a run is stopped, settles, and fails]]
 - [[Normalized Event Envelope|The nine event kinds and where each comes from]]
 - [[Capability Negotiation|Designed graceful degradation per missing capability]]
-- [[Run Config Reference|Every field of the lr-run-agent YAML file]]
-- [[OpenCode Models|Approved OpenCode models from OpenRouter and Ollama, their warnings, and the saved key]]
-- [[Run Flow Reference|Every field of a lr-run-flow recipe and how a flow runs]]
 - [[Adding A Provider|The acceptance test for a new adapter]]
 - [[Agent Providers Open Questions|Where the sources disagree or leave a gap]]
 
@@ -642,18 +622,14 @@ The routes under `/api/library` are in [[Capability Library API And Routes]]. Th
 - [[Capability Library Decisions|The design decisions, and what shipped as written]]
 - [[Capability Library Screen|The /library page]]
 - [[Capability Library API And Routes|The /api/library routes]]
-- [[Capability Storage On Disk|The store under the data folder]]
 - [[Capability Versus Provider Pack|Capability versus provider pack: the core split]]
 - [[Capabilities In Flows|How steps reference skills and agents]]
-- [[Capability Runtime Mounting|How a capability reaches a running agent]]
-- [[Installing A Capability From GitHub|Install a plugin: clone, parse, check, confirm]]
-- [[Updating And Removing Capabilities|Update preview and blocked removal]]
 - [[Capability Tools And Egress|Network tools and the egress allowlist]]
 - [[Capability Library Open Questions|Open questions about the library]]
 
 ## Sandboxing
 
-Sandboxing runs agent and shell steps inside a security boundary, a container or a remote box, instead of directly on your machine. Agents run headless and read untrusted content, so a prompt injection can redirect them; a sandbox limits what they can reach. It has no screen of its own: it sits under the runner as the `ExecHost` port, and the project's isolation setting decides it, which a flow-level `sandbox:` key can only make stricter ([[Repository Trust And Sandboxing#Built]]).
+Sandboxing runs agent and shell steps inside a security boundary, a container or a remote box, instead of directly on your machine. Agents run headless and read untrusted content, so a prompt injection can redirect them; a sandbox limits what they can reach. It has no screen of its own: it sits under the runner as the `ExecHost` port, and the project's isolation setting decides it, which a flow-level `sandbox:` key can only make stricter.
 
 ### Key concepts
 
@@ -671,8 +647,7 @@ Sandboxing runs agent and shell steps inside a security boundary, a container or
 
 ### How it works
 
-A run must start in a folder a Lamproom project owns, and the project's trust decides the sandbox (`cli/src/isolation.ts`): Trusted with no `sandbox:` key leaves `RunSpec.exec` unset, so both provider adapters spawn on the host with `hostExecHost` (`adapters/src/exec/host.ts`), a shell check is a plain host process, and an agent's file edits and shell commands ask you first (a plugin's tool the flow allows by name does not ask). A Trusted agent runs as you, so it can answer your questions too, and only a sandbox stops it, as long as nothing on this machine runs a `.git` the box planted in the worktree (a run with Docker boxes warns, as it ends, about each `.git` a box left in its folder, `-- warning: <path>/.git was not made by git for <repo>: …`, but doesn't remove it; a submodule's passes; 2026-12-14). **Allow from now on** saves a shell rule for a command prefix such as `pnpm test`, and the rule covers that prefix only when every word after it is plain: no option (a word starting with `-`), no force or delete refspec (a word starting with `+` or `:`), no `NAME=value`, and no quotes, braces, globs, `~`, `$`, backslash or backtick. git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool` are never saved. Trusted means trusted: with **every file edit** allowed and a saved command, an agent can edit `package.json` and run it, so grant both only to a project you would let the agent run commands in. Normal with no key runs `{ runtime: docker, image: lamproom:cli }`. Untrusted runs Docker under gVisor, or is refused. A flow's own `sandbox:` key replaces the default when it is as strong. Whenever there is a sandbox, lr-run-flow (`cli/src/flow-exec.ts`) sets `spec.exec` for every agent run and sends shell checks through the same `ExecHost`. See [[Repository Trust And Sandboxing#Built]].
-
+A run must start in a folder a Lamproom project owns, and the project's trust decides the sandbox (`cli/src/isolation.ts`): Trusted with no `sandbox:` key leaves `RunSpec.exec` unset, so both provider adapters spawn on the host with `hostExecHost` (`adapters/src/exec/host.ts`), a shell check is a plain host process, and an agent's file edits and shell commands ask you first (a plugin's tool the flow allows by name does not ask). A Trusted agent runs as you, so it can answer your questions too, and only a sandbox stops it, as long as nothing on this machine runs a `.git` the box planted in the worktree (a run with Docker boxes warns, as it ends, about each `.git` a box left in its folder, `-- warning: <path>/.git was not made by git for <repo>: …`, but doesn't remove it; a submodule's passes; 2026-12-14). **Allow from now on** saves a shell rule for a command prefix such as `pnpm test`, and the rule covers that prefix only when every word after it is plain: no option (a word starting with `-`), no force or delete refspec (a word starting with `+` or `:`), no `NAME=value`, and no quotes, braces, globs, `~`, `$`, backslash or backtick. git's `config`, `submodule`, `bisect`, `filter-branch`, `difftool` and `mergetool` are never saved. Trusted means trusted: with **every file edit** allowed and a saved command, an agent can edit `package.json` and run it, so grant both only to a project you would let the agent run commands in. Normal with no key runs `{ runtime: docker, image: lamproom:cli }`. Untrusted runs Docker under gVisor, or is refused. A flow's own `sandbox:` key replaces the default when it is as strong. Whenever there is a sandbox, lr-run-flow (`cli/src/flow-exec.ts`) sets `spec.exec` for every agent run and sends shell checks through the same `ExecHost`. 
 ```mermaid
 flowchart LR
   RF["lr-run-flow (host)"] -->|"RunSpec.exec"| EH["ExecHost"]
@@ -690,7 +665,7 @@ The three levels behave differently:
 | Keys | Host environment | Fakes of the two agent credentials; the proxy adds the real values. Any other `sandbox.env` name goes in as it is, agent containers only | Fakes in the box; the real values are injected outside |
 | Your folder | Edited in place | Bind-mounted, edited in place | Untouched; the run ends with `changes.patch` |
 
-Under `runtime: docker`, every container runs as uid 1000 with `--read-only`, a tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, and `--pids-limit 512` (`adapters/src/exec/docker.ts`). The run's temp folder and the artifacts folder are mounted read-write. Lamproom's `packages/` and `node_modules/`, the step's plugin folders and the project's git dir are mounted read-only, each at its host path. The run folder and the rest of Lamproom's repo are not mounted, and a box never sees the runs folder, even when the project's folder holds it. A Unix socket can't cross Docker Desktop's VM, so the `ask_user` shim reaches the broker over TCP: `LAMPROOM_ASK_SOCKET` is `host.docker.internal:<port>`, and a per-run `LAMPROOM_ASK_TOKEN` authenticates it. An `app: true` step runs in the same kind of box, offline, with the same read-only mounts of Lamproom's `packages/` and `node_modules/`, which hold the app check ([[Run Flow Reference#App steps]]); a flow's own `sandbox.image` needs Node 22.18 or later to run it, as it does for the shim.
+Under `runtime: docker`, every container runs as uid 1000 with `--read-only`, a tmpfs `/tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, and `--pids-limit 512` (`adapters/src/exec/docker.ts`). The run's temp folder and the artifacts folder are mounted read-write. Lamproom's `packages/` and `node_modules/`, the step's plugin folders and the project's git dir are mounted read-only, each at its host path. The run folder and the rest of Lamproom's repo are not mounted, and a box never sees the runs folder, even when the project's folder holds it. A Unix socket can't cross Docker Desktop's VM, so the `ask_user` shim reaches the broker over TCP: `LAMPROOM_ASK_SOCKET` is `host.docker.internal:<port>`, and a per-run `LAMPROOM_ASK_TOKEN` authenticates it. An `app: true` step runs in the same kind of box, offline, with the same read-only mounts of Lamproom's `packages/` and `node_modules/`, which hold the app check; a flow's own `sandbox.image` needs Node 22.18 or later to run it, as it does for the shim.
 
 Under `runtime: opensandbox`, `flow-run.ts` drives one box (`adapters/src/exec/opensandbox/box.ts`) through these stages:
 
@@ -742,25 +717,17 @@ A Normal project already runs each step in a local container (`lamproom:cli`) wi
 ### Limits and status
 
 - **Built 2026-10-24, corrected 2026-11-10:** `runtime: docker` (per-step-run containers, hardened as described earlier in this section) and `runtime: opensandbox` (one box per run, egress allowlist, credential vault, `changes.patch`). The flow's key is optional and set once per flow; without it the project's tier applies. `flow.json` pins the tier in `config.sandbox` and `config.isolation`, and the run page shows it.
-- **Docker's egress proxy (built 2026-12-06).** Lamproom's own proxy, one per run, on an internal network. Agent containers hold fakes; the proxy adds the real keys, lets out only the allowed hosts, and counts the spend of every model call: once the flow's budget or the project's cap is spent, it refuses further model calls ([[Docker Egress Proxy Handoff]]). An agent waiting on a question may still spend during its park grace to save its place. Not counted this way: a Trusted run on this machine, an OpenSandbox run, Ollama (it is free), and a box that holds a real key of its own.
+- **Docker's egress proxy (built 2026-12-06).** Lamproom's own proxy, one per run, on an internal network. Agent containers hold fakes; the proxy adds the real keys, lets out only the allowed hosts, and counts the spend of every model call: once the flow's budget or the project's cap is spent, it refuses further model calls. An agent waiting on a question may still spend during its park grace to save its place. Not counted this way: a Trusted run on this machine, an OpenSandbox run, Ollama (it is free), and a box that holds a real key of its own.
 - **Permission gate not built as designed.** No tier relaxes the refusal: on every tier, `bypassPermissions`, `auto`, or an unrestricted shell allow entry is refused unless the step sets `permissions.allow_unrestricted_shell: true`. `permissions.mode` defaults to `acceptEdits`.
-- **Resource limits.** Memory and CPUs are the project's, set in `.lamproom.yaml` in the repo, never in a flow. Docker caps every container at 512 processes and, when the project file sets no memory, at a quarter of Docker's memory. OpenSandbox uses the SDK's defaults, 1 CPU and 2 GiB, unless the project file sets them ([[Run Flow Reference#Project file]]). `timeout_minutes` is the wall clock: 30 minutes by default for a shell step, none for an agent step, except in a draft run, where an agent step gets 30 minutes too. A step's own `timeout_minutes` always wins. No mapping from `max_turns` or `max_budget_usd` to physical limits exists.
+- **Resource limits.** Memory and CPUs are the project's, set in `.lamproom.yaml` in the repo, never in a flow. Docker caps every container at 512 processes and, when the project file sets no memory, at a quarter of Docker's memory. OpenSandbox uses the SDK's defaults, 1 CPU and 2 GiB, unless the project file sets them. `timeout_minutes` is the wall clock: 30 minutes by default for a shell step, none for an agent step, except in a draft run, where an agent step gets 30 minutes too. A step's own `timeout_minutes` always wins. No mapping from `max_turns` or `max_budget_usd` to physical limits exists.
 - **OpenSandbox limits.** The box holds only the last commit (no `node_modules`, submodules, or LFS objects), so install dependencies in a first shell step. Shell steps share the agents' allowlist. Anyone who can call the server can run root commands in the box.
 - **Failure handling.** A sandboxed shell check that exits 125 is a setup failure (*"exit code 125: the sandbox could not start the command"*) and opens a **run failed** gate. The 2026-11-10 Docker fixes are tested only without a Docker daemon.
 - **Built 2026-11-13:** the project's trust is the floor (Trusted: the machine with approvals; Normal: Docker; Untrusted: Docker under gVisor, refused where Docker has no `runsc`), and a run outside every project is refused. `--resume` first refuses a `flow.json` that does not match its signature (`flow.json.sig`, an HMAC under `<data>/run-key`), so any edit to it, or a run paused before runs were signed, is refused with *start the flow again*; it then works the isolation out again from the project's current trust and refuses if it changed. Untrusted boxes get only the agents' credentials, never the flow's `sandbox.env`.
-- **Design only:** the `microvm` tier, `settings.sandbox_profile`, the `runs.sandbox` column, a per-step override, a startup Docker probe, the `lamproom-runner` image, and an injection scan over artifacts.
+- **Design only:** the `microvm` tier, `settings.sandbox_profile`, a per-step override, the `lamproom-runner` image, and an injection scan over artifacts.
 - **Residual risk, by design:** a hardened sandbox *"cannot stop a malicious repo from exfiltrating whatever is inside the sandbox … to whatever the allowlist permits."* Run trusted repos, keep the allowlist tight, and mount no host secrets. Plain containers also share the host kernel.
 
 ### Related notes
 
-- [[Sandbox Threat Model|Why the sandbox exists and what it can't stop]]
-- [[Isolation Tiers|The isolation ladder from host to microVM]]
-- [[ExecHost Port|The ExecHost seam: any provider at any tier]]
-- [[OpenSandbox Runtime|OpenSandbox as built: the box, the relay, the vault, and changes.patch]]
-- [[Egress Allowlist|Default-deny outbound network]]
-- [[Credential Injecting Proxy|Keeping real keys out of the box]]
-- [[Permission Gate|The bypassPermissions rule and where sources disagree]]
-- [[Sandbox Mounts|What is mounted, read-only, and never mounted]]
 - [[Sandboxing Open Questions|Every gap and contradiction in the sources]]
 
 ## Cost
@@ -812,8 +779,6 @@ The page refreshes every 10 seconds. `GET /api/costs?days=7|30|90&project=<slug>
 ### Related notes
 
 - [[Costs Page|What the screen must show, from the sources]]
-- [[Wasted Spend|What counts as wasted]]
-- [[Live Cost|Pricing a run before its result]]
 - [[Spend Rollups|The rollups still to build]]
 
 ## Command line
@@ -925,7 +890,7 @@ characters of it, or every memory with --all --yes, which cannot be undone.
 | `memory` | Lists what runs saved about the project, newest first, each with its short id, date, run and whole note. The first line says how many there are and whether memory is on for the project. `--json` prints the notes. | Nothing. |
 | `forget <project> <memory id>` | Forgets one memory. Give its whole id, or the first 8 or more characters of it, in any case. A whole id wins over a longer one it starts, and a whole id shorter than 8 characters (from an older Lamproom) works too. | The project's memory. |
 | `forget <project> --all --yes` | Forgets every memory of the project. It can't be undone. The project stays. It also deletes the files the project's memory was kept in before Lamproom used a database (`<data>/memory/<project id>.json.imported` and `.corrupt`), even when no memory is left. | The project's memory. |
-| `remove` | Removes the project from Lamproom. | Deletes the project's record, its memory, its imported tasks and its import history. The repo, its runs and its `.lamproom.yaml` stay. It refuses while one of the project's runs is going in the runs folder the command reads. |
+| `remove` | Removes the project from Lamproom. | Deletes the project's record, its memory, its imported tasks and its import history. The repo and its `.lamproom.yaml` stay, and so do its runs unless you add `--purge`, which deletes the project's runs and its knowledge assets too: the Cost page loses their spend. It refuses while one of the project's runs is going in the runs folder the command reads. |
 
 What `set` can change. A value of `inherit` drops the project's own value, so the project follows Lamproom's setting again. A setting that has several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now. If a field was inherited, that saves it into the project, as the page does when you turn an override on.
 
@@ -1002,7 +967,7 @@ usage: pnpm lr-inbox [--json]
 
 ### lr-workspace
 
-Lists, compares, updates, lands and cleans up the workspaces of tasks: one git worktree and branch (`lr/task-<id>`) for each. It does what the Workspaces and Land pages do, with the same checks. Every command takes `--folder <dir>` (default: where you ran `pnpm`) or `--project <slug|id>`, never both. This command replaces `lr-clean-workspace`.
+Lists, compares, updates, lands and cleans up the workspaces of tasks: one git worktree and branch (`lr/task-<id>`) for each. It does what the Workspaces and Land pages do, with the same checks. Every command takes `--folder <dir>` (default: where you ran `pnpm`) or `--project <slug|id>`, never both.
 
 ```
 usage: pnpm lr-workspace list [--folder <dir>] [--project <p>] [--json]
@@ -1072,7 +1037,7 @@ set takes the keys to change, like '{"maxRuns":8,"draft":false}'. A key that hol
 | `show` | Prints one row for each setting, or for the one `<key>` you name. It adds a `-- problem:` line when the settings file holds something wrong. `--json` prints the settings and the problem. | Nothing. |
 | `set` | Changes the keys in the JSON you give and prints each key as it was saved. A key you leave out stays as it is. A setting that holds an object is replaced whole, so give all of its fields: `{"budget":{"capUsd":5}}` is refused, because the alert and the limit action are missing. A key that Lamproom doesn't know is refused. | `settings.json` in the data folder. Keys that the file holds and Lamproom doesn't know stay in it. |
 
-The keys are `trust`, `escalation`, `memory`, `knowledge`, `draft`, `budget`, `projectsFolder`, `maxRuns`, `address`, `agents`, `modelClasses`, `internal` and `opencodeModels`. It never touches your tokens or keys: they are kept in their own file. Approve OpenCode models on the Models page, which checks each model against a live list. Quote the JSON for your shell: see [On Windows](#command-line--on-windows).
+The keys are `trust`, `escalation`, `memory`, `knowledge`, `draft`, `budget`, `projectsFolder`, `maxRuns`, `address`, `agents`, `modelClasses`, `internal` and `opencodeModels`. It never touches your tokens or keys: they are kept in their own file. Approve OpenCode models on the **OpenCode models** page (Settings → Agents), which checks each model against a live list. Quote the JSON for your shell: see [On Windows](#command-line--on-windows).
 
 | Exit | Meaning |
 |---|---|

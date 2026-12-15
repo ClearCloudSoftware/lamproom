@@ -1,4 +1,4 @@
-/* The workspaces screens, after docs/mockups/workspaces.html and land-workspace.html. Builds on flows.css. */
+/* The workspaces screens. Builds on flows.css. */
 .fd {
   /* ── shared ───────────────────────────────────────────── */
   /* Tailwind's reset makes svg a block; an icon here sits in a line of text */

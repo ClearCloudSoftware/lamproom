@@ -1,7 +1,7 @@
 /**
  * One OpenSandbox sandbox per flow run: it holds the folder's last commit at the folder's own path, runs
  * every step through a relay (relay.cjs), lets out only `egress`, and injects the real credentials on
- * the way out while the box holds fakes. See docs/Lamproom/Sandboxing/OpenSandbox Spike.md.
+ * the way out while the box holds fakes.
  */
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

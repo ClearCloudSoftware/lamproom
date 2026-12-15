@@ -7,6 +7,8 @@ module: Memory
 
 The sixth port, and the only optional one: *"cross-task memory so runs start warm instead of cold"* (`01-ports.md`). Core programs against it; adapters implement it.
 
+Not built: project memory calls `packages/cli/src/memory.ts` directly, with no port. The port is to be extracted when a second adapter, Mem0, comes.
+
 > [!quote] `09-memory.md`
 > *"Two calls carry the whole feature — the same shape as every other port: a small seam, all the vendor cleverness behind it."*
 
@@ -64,7 +66,7 @@ export interface MemoryStore {
 
 | Call | When | Who calls it | Does |
 |---|---|---|---|
-| `recall` | Before `launch()` | The runner, on the host | Returns ranked hits across the scope union. See [[Memory Recall]]. |
+| `recall` | Before `launch()` | The runner, on the host | Returns ranked hits across the scope union. |
 | `write` | After a run succeeds | The runner, on the host | Stores, or extracts and reconciles, facts. Returns the ids `added` and `updated`. See [[Memory Commit]]. |
 
 *"The port is queried by the runner, never from a route"* (`01-ports.md`, pointing at `06` §15, where *"Every port is called from `src/lib/`, **never from a route**"*).
@@ -79,13 +81,8 @@ export interface MemoryStore {
 > [!note] Inferred
 > `write()` takes exactly one `scope`, so a run whose output belongs to several scopes needs several writes. Under `local`, which stores *"as written"*, `updated` would always be empty. Neither is stated. See [[Memory Open Questions]] #11.
 
-> [!warning] Adapter order in the header comment
-> The file's header calls Mem0 *"the first adapter; a `local` SQLite adapter and a `none` no-op are the others"*. The PRD, `01-ports.md` and `09-memory.md` build `none`, then `local`, then Mem0. See [[Memory Open Questions]] #1. The header also points at `docs/architecture/09-memory.md`; the file is at `docs/old/architecture/09-memory.md`.
-
 ## Related
 
 - [[Memory Adapters]]
 - [[Memory Scopes]]
-- [[Memory Runtime]]
-- [[Agent Launch Contract]]
 - [[Memory Index]]

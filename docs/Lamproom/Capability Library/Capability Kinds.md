@@ -7,13 +7,12 @@ module: Capability Library
 
 The library holds three kinds of capability. The rail groups by kind, and the kind filter narrows to one.
 
-> [!check] v1 has two kinds
-> v1 ships `skill` and `agent` only; `pack` is deferred ([[Capability Library Decisions|D3]]). Skills arrive inside a **plugin**, the unit of install (D4): a plugin row carries the source and commit, and its skills hang off it. Agents are defined in the library or seeded from Lamproom's repo.
+Only skills are built, inside **plugins** installed from git (`/library`); there is no kind chip, kind filter or kind grouping. Agents and packs are not built ([[Capability Library Decisions|S1]]).
 
 | Kind | Is | Carries | Reach for it when |
 |---|---|---|---|
 | `skill` | A packaged instruction, invoked like a slash command | A `SKILL.md` declaring what it does, what it produces, and the tools it may use | A step needs a repeatable **procedure** — review this diff, scan for secrets, write a plan |
-| `agent` | A named role | A prompt, default model and effort, and an allowed-tools list. Provider-neutral apart from the model id, *"which is logical and mapped by the adapter"* (guide). In v1 that logical id is a Claude alias such as `sonnet` (PRD §5, D20; see [[Logical Model Ids]]) | A step needs a **who** rather than a **how** — the reviewer, the architect, the scout |
+| `agent` | A named role | A prompt, default model and effort, and an allowed-tools list. Provider-neutral apart from the model id, *"which is logical and mapped by the adapter"* (guide). In v1 that logical id is a Claude alias such as `sonnet` (PRD §5, D20) | A step needs a **who** rather than a **how** — the reviewer, the architect, the scout |
 | `pack` | A bundle | Skills, agents and flows bundled as one installable unit | You want a whole way of working at once — the delivery starter set, or the security team's expectations |
 
 ## Visual identity
@@ -39,7 +38,6 @@ In the detail header each kind has a chip:
 
 ## Related
 
-- [[Skill Capabilities]]
 - [[Agent Capabilities]]
 - [[Bundle Packs]]
 - [[Capability Library Screen]]

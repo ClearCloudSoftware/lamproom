@@ -5,37 +5,28 @@ module: Memory
 
 # Memory Roadmap
 
+Project memory is built: the `project` scope, a `memories` table in `lamproom.db`, keyword recall into prompt part 7, commit after a run ends done, both host-side, off by default.
+
 ## v1 scope (PRD)
 
 **M9 — Memory (optional, additive).** *"The `MemoryStore` port with the `local` SQLite adapter and a `none` no-op (default); Mem0 is a later adapter behind the same port. Recall injects the seventh prompt part before a run; commit writes the run's declared artifacts + answers to the store after a success; both host-side. Off by default; ships last because it depends on runs, questions, and artifacts already existing."* (PRD §14)
 
-| In v1 | Source |
+| In v1, not built | Source |
 |---|---|
 | `MemoryStore` port, `recall` + `write` | PRD §11.2, §14 |
-| `none` adapter, the default | PRD §11.2 |
-| `local` adapter: `memories` + FTS5 in `lamproom.db` | PRD §11.2 |
-| Recall into prompt part 7, capped at `max_recall_chars` | PRD §7 |
-| Commit after success, from declared artifacts + answers | PRD §7, §11.2 |
-| Four scopes | PRD §11.2 |
+| An FTS5 index on `memories` | PRD §11.2 |
+| Four scopes (only `project` is built) | PRD §11.2 |
 | Optional `run_memories` audit | PRD §11.2 |
-| Memory section in settings | PRD §13 |
+| Memory section in settings (only an on/off switch is built) | PRD §13 |
 | Memory spend tagged apart | PRD §11.2 |
 
-Acceptance (PRD §16):
-
-- *"With memory enabled, a preference answered in the inbox is recalled into the next task's run and not asked again"*
-- *"With memory disabled (`none`), every flow behaves exactly as in M1–M8 — memory is additive, never a precondition"*
-- *"Recall and commit happen host-side; a sandboxed run needs no egress-allowlist entry for the memory store"*
-
-> [!warning] Not in the backlog
-> `REBUILD-BACKLOG.md` has no memory epic or story. Its epics stop at M8 plus design and acceptance. Story 8.3 (Settings) omits the memory section, Story 3.2's prompt builder has *"six parts"*, and Story 10.1 lists none of the three memory checks above. See [[Memory Open Questions]] #26.
+Acceptance (PRD §16), partly met: *"With memory enabled, a preference answered in the inbox is recalled into the next task's run and not asked again"*. A choice is recalled into later runs of the same project; a typed answer is never kept, and nothing carries across projects.
 
 ## Designed beyond the PRD
 
 | Design | Source |
 |---|---|
 | The Mem0 mapping (`user_id`, `agent_id`, `search`, `add`) | `09` |
-| The trust boundary: injection and poisoning, with mitigations | `09`, `08` |
 | *"Why did it think that?"* trace from `run_memories` | `09` |
 | Measuring payoff against wasted spend and inbox repeats | `09`, `06` §12 |
 | The net figure on `/costs` | `06` §12, drawio |
@@ -48,7 +39,6 @@ Acceptance (PRD §16):
 |---|---|
 | Self-hosted Mem0, *"only once local memory pays off"* | PRD §11.2, `09`, drawio |
 | Injection scan (LLM Guard) *"before the next step or memory trusts them"* | drawio *Harness architecture* |
-| Knowledge assets as *"maps of the repo"* (repomix, Serena, graphify), a neighbour of project memory | drawio *Harness architecture* |
 
 ## Ideas
 

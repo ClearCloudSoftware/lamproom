@@ -5,7 +5,7 @@ module: Cost And Control
 
 # Pricing Service
 
-The one service that turns any provider's `Usage` into dollars (`06-cost-and-platform.md` §12).
+The one service that turns any provider's `Usage` into dollars (`06-cost-and-platform.md` §12). It is not built. What exists to build on: `CLAUDE_PRICES` (`packages/cli/src/live-cost.ts`), a hand-kept list of Anthropic's prices by model id that prices Claude's live estimate and the Docker proxy's calls, and OpenCode, which reports its own cost (0 for a model it has no price for); [[Deferred Work#Cost page]] items 3 and 5 list where those fall short. Nothing fills a recorded `costUsd` the provider left out: a Claude run stopped before its result records none and counts as $0.
 
 ```ts
 interface PricingService {
@@ -27,9 +27,6 @@ flowchart TD
   C --> RUN
 ```
 
-> [!warning] The shipped code differs
-> No PricingService or rate table is built. The port no longer ties a missing `costUsd` to a missing `native_cost` (2026-10-22): Claude declares `native_cost`, yet its live `usage` events and a run stopped before its result carry no `costUsd`; OpenCode declares it and sets `costUsd` on every event, but to 0 for a model it has no price for, so a passthrough would record $0 for such a run (**inferred**). Absent means "price it from tokens". See [[Normalized Event Envelope]] and [[Agent Providers Open Questions]] #9.
-
 ## Adding a provider
 
 `06`, *Where a new provider actually touches the codebase*, step 2: *"A `(codex, model) → rates` row in the price table (12), because `native_cost` is absent."* Step 4: *"Zero changes to: engine, board projection, HITL protocol, notifier, cost rollups, viewer, API."*
@@ -41,7 +38,7 @@ An idea, not a requirement:
 > keep the price table **versioned and dated**. When rates change, historical cost stays reproducible because each run prices against the table in effect at its `started_at`. (`06` §12)
 
 > [!note] This only bites for priced providers
-> For Claude the result's `total_cost_usd` is authoritative and stored once, so a rate change never touches history. The versioned table matters for providers priced from tokens. As built, that includes a Claude run stopped or failed before its result: `RunResult.usage` then has its tokens but no `costUsd` ([[Agent Run Handle And Result]]).
+> For Claude the result's `total_cost_usd` is authoritative and stored once, so a rate change never touches history. The versioned table matters for providers priced from tokens, which includes a Claude run stopped or failed before its result.
 
 ## The mockups ask the same question
 
@@ -49,23 +46,19 @@ The inbox mockup seeds a pending question on task `provider-codex`, step `resear
 
 > *"The Codex CLI reports no per-call cost. Estimate spend from token counts, or record it as unknown and leave the totals honest?"* Options: **Estimate from tokens** · **Record as unknown**.
 
-The inbox guide's walkthrough answers it **Estimate from tokens**. `06` §12 already assumes estimation. The *Record as unknown* option has no design: a `NULL` cost would break every sum. See [[Cost And Control Open Questions]] #6.
-
-A second inbox fixture, already answered: `cost-rollup`, *"Roll up by model, or by step?"* → **Both** (`inbox.html:244`). That matches PRD §13, which asks for both.
+The inbox guide's walkthrough answers it **Estimate from tokens**. `06` §12 already assumes estimation.
 
 ## What is not specified
 
-- Where the rate table lives (a table, a JSON file, settings) and who maintains it. As built (2026-11-13), Lamproom keeps one price list: OpenRouter's, in the data folder's `openrouter-models.json`, in dollars per million input and output tokens, refreshed hourly. Only the approval of OpenCode models reads it ([[OpenCode Models]]); no cost is priced from it. Ollama's local models (2026-11-15) cost $0 and need no rates.
+- Where a versioned, dated rate table lives and who keeps it current. *Prices that keep themselves current* are a feature Alex said "later" to ([[Deferred Work#Features you said later to]]).
 - The rate shape: per million input, output, cache-read and cache-write tokens is the natural reading of `Usage`, but no source says so. The Claude probe splits cache writes into 5-minute and 1-hour lifetimes, which a single cache-write rate cannot tell apart (**inferred**).
-- The provider id. `price()` takes `provider`, but the PRD `runs` table has no provider column; `02` §1 proposes adding `runs.provider`.
-
+- The provider id. `price()` takes `provider`, but a run record has no provider; `02` §1 proposes adding `runs.provider`.
 - The model key: the step's alias, a logical id, or the id the CLI reports (`claude-fable-5-1` in the probe).
 
 These are in [[Cost And Control Open Questions]] #6 and #24.
 
 ## Related
 
-- [[Usage And Native Cost]]
-- [[Cost Ledger]]
-- [[Provider Coverage And Portability]]
 - [[Cost Data Model]]
+- [[Provider Coverage And Portability]]
+- [[Normalized Event Envelope]]

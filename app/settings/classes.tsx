@@ -1,8 +1,8 @@
 'use client';
 /**
  * The Model classes section: for each agent CLI, which model and effort a class (deep, standard, fast) runs on under
- * each profile; the profile in use is the one runs resolve through. As `docs/mockups/model-classes-map.html` draws it;
- * the rules are in `classes-model.ts`, the spec in docs/Lamproom/Agent Providers/Model Catalogue.md.
+ * each profile; the profile in use is the one runs resolve through. The rules are in
+ * `classes-model.ts`.
  */
 import { useForm, useStore } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';

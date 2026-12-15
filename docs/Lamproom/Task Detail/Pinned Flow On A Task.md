@@ -5,13 +5,15 @@ module: Task Detail
 
 # Pinned Flow On A Task
 
+Each run already pins a copy of its recipe (`flow_versions`; the run page shows *flow vN · pinned copy*). Tasks pin nothing yet, and nothing records capability pins.
+
 The aside's **flow** block: `Software delivery @core v4`, and in ochre, *"v5 exists — this task keeps v4 until it finishes"*.
 
 ## What a task pins
 
 | Pin | Column | When | Source |
 |---|---|---|---|
-| Flow version | `tasks.flow_id` | at promotion (PRD §5, §12, backlog Story 2.1) or at start (PRD §4, architecture README, drawio *"Tasks pin flow_id at start"* and *Start task* · *"pin flow version"*, feature map §3 *"locks in the recipe it will follow"*) | see [[Task Detail Open Questions]] #10 |
+| Flow version | `tasks.flow_id` | at promotion (PRD §5, §12, backlog Story 2.1) or at start (PRD §4, architecture README, drawio *"Tasks pin flow_id at start"* and *Start task* · *"pin flow version"*, feature map §3 *"locks in the recipe it will follow"*) | — |
 | Plugin commits and agent rows | `tasks.capability_pins` | *"set when the task starts"* | PRD §5; [[Capability Library Decisions]] D10 |
 
 *"Flows are version-pinned at task start. `tasks.flow_id` points at a specific flow version. Editing a project's flow never moves an in-flight task."* (PRD §4).
@@ -35,4 +37,3 @@ The design-side rule, the promote-or-start disagreement and the edge cases are i
 
 - [[Task Detail Index]]
 - [[Version Pinning]]
-- [[Task Record]]

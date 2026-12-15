@@ -5,11 +5,10 @@ module: Memory
 
 # Contradictions And Freshness
 
-How memory stays true when facts change. The answer depends on the adapter.
+How memory stays true when facts change. Project memory keeps an old fact and a new one that contradicts it side by side. A repeat of the same text replaces the older copy, recall ranks by the words a note shares with the step and then by recency, and a person can forget a stale note on the project page. The design hands the rest to Mem0.
 
 | Adapter | What happens when a new fact contradicts an old one | Source |
 |---|---|---|
-| `local` | Both are kept. *"stored as written and recall prefers the newest"* | PRD §11.2, `09` |
 | Mem0 | The old one is superseded: *"when a new fact contradicts an old one ("now uses vitest, not jest") it supersedes rather than duplicates"* | `09` |
 
 > [!quote] `09-memory.md`
@@ -19,10 +18,10 @@ The feature map §21 promises the Mem0 version: *"a new fact that contradicts an
 
 ## Under `local`
 
-Newest-first ranking is the only freshness control. A stale fact can still be recalled when:
+Ranking and **Forget** are the only freshness controls. A stale fact can still be recalled when:
 
 - the newer fact doesn't match the query's keywords and the older one does (inferred), or
-- both fit under `max_recall_chars`, so the agent sees both (inferred).
+- both fit under the 6,000-character cap, so the agent sees both (inferred).
 
 The label *"background, not instructions"* softens this; it does not prevent it. This is one reason `09` makes Mem0 the upgrade *"when … recall quality is the limit"*.
 
@@ -30,18 +29,14 @@ The label *"background, not instructions"* softens this; it does not prevent it.
 
 | Missing | Notes |
 |---|---|
-| Forgetting | No delete, expiry, or retention rule for any adapter |
-| Editing | No way to correct a wrong memory |
+| Editing | No way to correct a wrong memory, only to forget it |
 | Task memories after the task | Kept forever, or dropped when the task ends? |
-| Project removal | What happens to its memories |
 | Undo | An answer undone after commit ([[Human In The Loop Open Questions]] #16) |
-| Seeing memories | No screen or API lists them (`run_memories` only records recall) |
 
 See [[Memory Open Questions]] #18 and #19.
 
 ## Related
 
-- [[Local Memory Adapter]]
 - [[Mem0 Adapter]]
 - [[Memory Commit]]
 - [[Memory Index]]

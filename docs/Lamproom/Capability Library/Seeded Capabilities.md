@@ -7,6 +7,8 @@ module: Capability Library
 
 Lamproom ships with a starter set so the sample recipes work out of the box (feature map: *"A starter set — comes with a handful of ready skills and agents"*). Seeded items are authored by `@lamproom/core` and marked *ships with Lamproom*.
 
+None of it is built: the library starts empty, and the flows in `flows/` use prompt files, not seeded skills or agents ([[Capability Library Decisions|S1]]).
+
 The sources gave **two different starter sets**: the PRD/backlog set v1 was first specified to seed, and the mockup's catalogue. The decided set below reconciles them, and PRD §15 and backlog Story 1.2 now carry it.
 
 ## v1 seed set (decided)
@@ -39,10 +41,6 @@ Models and efforts stay as in the PRD table below; `requires` and `produces` sta
 Not seeds:
 
 - **`backlog-importer`** — internal to markdown import (Story 7.3); never shown in the library or the step picker, so it cannot be removed out from under import (D30).
-- **`repo-analyst`** — the skill behind the [[Project Settings|analysis agent]] that proposes a new project's stack, check command and network hosts. Internal like `backlog-importer`: it lives in Lamproom's install at `internal/repo-analyst/`, is never copied into a project's store, never shown in the library or the step picker, and nobody edits it from Lamproom; it changes only with Lamproom itself (Alex, 2026-11-13).
-
-> [!check] As built, 2026-11-13: internal steps
-> Both internal skills ship with a one-step flow beside them, `internal/<id>/flow.yaml`, which fixes what the step may touch: `repo-analyst` reads the repo (Read, Grep, Glob) and writes only its `proposal`; `backlog-importer` gets the file's text as its task and may only write its `tasks`, with no tool to read or change anything (answering [[Intake And Import Open Questions]] #27 as proposed). The agent CLI, model, effort and per-run budget are app-wide settings, `internal` in `settings.json`, edited on `/settings/internal` (**Internal steps**); no project overrides them. Defaults: `repo-analyst` sonnet, $0.50; `backlog-importer` haiku, $0.25. `internalFlowText()` (`internal-steps.ts`) merges the two into a flow lr-run-flow can run. `repo-analyst` runs once a GitHub clone is registered, and from **Analyse** on a project's page (`startAnalysis` in `analysis-run.ts`): an ordinary run of the project, at its isolation and under its monthly cap. Nothing launches `backlog-importer` yet: backlog import will. The importer returns `import_key` only when the file states an explicit id; Lamproom derives every other key ([[Import Key]]).
 - **`ask-three`** — the M4 smoke test; a test fixture loaded by the test setup (D30).
 - **The `researcher` flow template** and its agents (`web-researcher`, `research-summarizer`, `fact-checker`) — out of v1 until open-web research has an egress answer, such as a search-API host on the allowlist (D31). Feature map §2 still promises *"a couple of complete ones (a full software-development pipeline and a research pipeline)"*.
 
@@ -51,8 +49,7 @@ How seeds are delivered:
 - They live in Lamproom's own repo as plugin dirs (backlog Story 1.2 layout) and seeded agents as files, and are **copied into each project's store** under Lamproom's commit (D6).
 - A Lamproom upgrade stages new seed commits as *update available*; nothing changes until you click (D12).
 - Seeds are invoked fully qualified like any plugin skill, e.g. `/grill-me:grill-me` (D16).
-- Seeds run on the host tier; git-installed plugins do not (D15).
-- Seeded agents are read-only, with **Duplicate to edit** (D21). `agents.project_id` is `NOT NULL`, so each project needs its own seed agent rows; no source says they are inserted at registration ([[Projects Open Questions]] #8).
+- Seeded agents are read-only, with **Duplicate to edit** (D21). `agents.project_id` is `NOT NULL`, so each project needs its own seed agent rows; no source says they are inserted at registration.
 
 ## Original v1 seed (PRD §15, backlog Story 1.2)
 
@@ -88,38 +85,9 @@ As the PRD and backlog first specified it; both now carry the decided set above.
 
 **Second flow template** (backlog Story 1.2): `researcher` — scope → web research → summarize → grounding ✋, with an `on_fail` loop.
 
-## Mockup catalogue (Delivery pack)
-
-Bundle packs are deferred (D3), so v1 seeds these from Lamproom's repo rather than as a pack.
-
-Seeded via the **Delivery pack** (claude 1.0, codex 0.5, from `github.com/lamproom/capabilities` @ `a91c4f2`):
-
-- **Skills:** `code-review`, `grill-me`, `plan-implementation`
-- **Agents:** `architect`, `developer`, `reviewer`, `tester`, `scout`, `scribe`
-- **Flows:** Software delivery, Code review
-
-Non-seeded examples: Security pack (@team-sec), Marketing pack (@growth), `domain-model` (@alex).
-
-## Mapping between the two sets
-
-| v1 (PRD) | Mockup |
-|---|---|
-| `researcher` | `scout` |
-| `planner` | `architect` (+ skill `plan-implementation`) |
-| `ponytail` (skill) | `developer` (agent) |
-| `test-writer` | `tester` |
-| `code-review` | `code-review` + `reviewer` |
-| `summarizer` | `scribe` |
-| `grill-me` | `grill-me` |
-| `explain-simply`, `ask-three`, `backlog-importer`, `web-researcher`, `research-summarizer`, `fact-checker` | — |
-
-This mapping is an interpretation by role, not stated in the sources. D22 adopted the mockup names; D27 then let `developer` and `reviewer` join `/ponytail` and `/code-review` on the same steps, as the mockup's used-by data already showed.
-
 ## Related
 
 - [[Capability Library Decisions]]
-- [[Skill Capabilities]]
 - [[Agent Capabilities]]
 - [[Bundle Packs]]
 - [[Seeded Flows]]
-- [[Seeded Project]]

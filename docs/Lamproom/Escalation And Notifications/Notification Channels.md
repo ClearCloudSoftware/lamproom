@@ -7,13 +7,12 @@ module: Escalation And Notifications
 
 > **More than one channel** — *"Built so chat, email, or other channels can all plug in, not just one."* (feature map §13)
 
-A channel is one adapter behind the [[Notifier Port]].
+A channel is one adapter behind the [[Notifier Port]]. Slack is built, `inline_answer` over Socket Mode, as one module rather than an adapter (`packages/cli/src/escalation.ts`); with no Slack tokens a waiting question is logged once and waits in Lamproom. Settings → Connections → Escalation channels shows Discord, Google Chat, Email, Webhook and Desktop as coming soon (`app/settings/slack.tsx`).
 
 ## Every channel the sources name
 
 | Channel | Capability | Status | Source |
 |---|---|---|---|
-| **Slack** | `inline_answer` (Block Kit) | v1, the only adapter (PRD M6) | PRD §10, architecture README |
 | **Discord** | `inline_answer` (*"Discord components"*) | later | `01-ports.md`, architecture README, `notifier.ts` |
 | **Email** | `link_only` | later | `01-ports.md` (*"`link_only` channels (email) send a deep link to `/inbox`"*) |
 | **Webhook** | `link_only` (*"a bare webhook"*, `04` §10) | later | `04` §10; named in `01-ports.md`'s `id` union, the README and `notifier.ts` |
@@ -53,16 +52,11 @@ export class ConsoleNotifier implements Notifier {
 }
 ```
 
-## When no channel is configured
-
-*"No token configured → log and continue (channel is optional)."* (`04` §10). PRD §10: *"If the token is absent, log the escalation and carry on — Slack is optional."* The inbox works the same either way.
-
 > [!question] One channel, or several at once?
-> The PRD wires exactly one Slack channel (`SLACK_CHANNEL_ID`). The call site in `07` takes one injected `notifier`. Nothing says how a channel is picked when more than one is configured, or whether a question can go to two. See [[Escalation And Notifications Open Questions]] #9.
+> The PRD wires exactly one Slack channel (`SLACK_CHANNEL_ID`); the build, one per project. The call site in `07` takes one injected `notifier`. Nothing says how a channel is picked when more than one is configured, or whether a question can go to two. See [[Escalation And Notifications Open Questions]] #9.
 
 ## Related
 
 - [[Notifier Port]]
-- [[Slack Adapter]]
 - [[Personal Routing And Ladders]]
 - [[Escalation And Notifications Roadmap]]

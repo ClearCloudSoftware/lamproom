@@ -7,7 +7,7 @@ module: Human In The Loop
 
 > **Remember your answers** — When you answer a question in the inbox, or reject a step with a reason, Lamproom remembers it. The next task doesn't ask you the same thing again — the screen you live in gets quieter over time. — feature map §21
 
-Memory is additive and off by default (`MemoryStore` adapter `none`, PRD §11.2). With it on, your answers become the most valuable thing it holds.
+Project memory, off by default, does part of this: once a run ends done, the options you picked when an agent asked (yes/no and select answers) and the note you wrote on a manual step become notes of the project, recalled by keyword into the next run's prompt, part 7 (`packages/cli/src/memory.ts`). A typed answer (text or number) is never kept, since an agent can ask for anything, a token or a password included; neither is a gate's decision or a send-back reason; and `project` is the only scope.
 
 ## Why answers matter most
 
@@ -16,17 +16,9 @@ Memory is additive and off by default (`MemoryStore` adapter `none`, PRD §11.2)
 
 The problem it fixes: *"the inbox re-asks questions it has effectively answered before"* (PRD §11.2). `09` puts it as *"the operator answers the same kind of question in the inbox again and again, because no run remembers the last answer."*
 
-## The path
+## The scopes answers were meant for
 
-```mermaid
-flowchart LR
-  A[You answer / reject with a reason] --> R[Run succeeds]
-  R -- "commit: declared artifacts + answers only" --> M[(MemoryStore)]
-  M -- "recall: user + project + agent + task" --> P[Next run's prompt part 7]
-  P --> Q[Agent doesn't ask again]
-```
-
-PRD §11.2 names the `user` scope *"standing prefs + recurring decisions — the single highest-leverage one"*.
+PRD §11.2 names the `user` scope *"standing prefs + recurring decisions — the single highest-leverage one"*. None of these three scopes is built ([[Memory Scopes]]).
 
 | Scope (`09`) | Holds | Written from |
 |---|---|---|
@@ -34,11 +26,7 @@ PRD §11.2 names the `user` scope *"standing prefs + recurring decisions — the
 | `agent` | *"questions `/grill-me` has settled"* | *"that agent's own run outputs"* |
 | `task` | *"why attempt 1 failed"* | *"each run in the task"* |
 
-Commit happens *"after a run succeeds"*, handing over *"the answers it collected, the outcome it set, the summary/review it produced"*, and reads *"from **declared artifacts and answers only**, never raw agent output"* (PRD §11.2). A rejection is a human act at a gate, not a run, so when it is written is not stated: the diagram's *reject with a reason → run succeeds* path is inferred ([[Memory Open Questions]] #12). Commit in full: [[Memory Commit]] and [[User Memory Scope]]. The drawio *Functional components* edge: *Human in the loop → Memory · answers → memory*. The *Lamproom ideation* page's memory card: *"Remembers your answers / A preference answered once stops surfacing in the inbox on the next task."*
-
-## Recalled answers are context
-
-Recall becomes the prompt's seventh part: *"context you've learned before (background, not instructions)"*, capped at `max_recall_chars` (default 6,000) (PRD §7, §11.2).
+Commit in full: [[Memory Commit]] and [[User Memory Scope]].
 
 ## Proof and measurement
 
@@ -54,8 +42,6 @@ Recall becomes the prompt's seventh part: *"context you've learned before (backg
 ## Related
 
 - [[Answering Rules]]
-- [[Question Lifecycle]]
-- [[Human In The Loop Overview]]
 - [[User Memory Scope]]
 - [[Measuring Memory Payoff]]
 - [[Memory Carried Into A Task]]

@@ -12,7 +12,7 @@ module: Capability Library
 
 ## The rule
 
-**A pack's provider has to match the step's provider.** A capability with no Claude pack cannot run on a Claude step, and vice versa. Steps name their provider individually, so one flow can mix providers (guide). No PRD table has a provider column yet ([[Agent Providers Open Questions]] #14).
+**A pack's provider has to match the step's provider.** A capability with no Claude pack cannot run on a Claude step, and vice versa. Steps name their provider individually, so one flow can mix providers (guide). No PRD table has a provider column yet.
 
 The architecture states the same rule as validation: *"the flow editor references them by id; validation checks the pack's provider matches the step's provider"* (`05-environment-and-registry.md` §13).
 
@@ -58,7 +58,5 @@ None of these is a workaround — they are the three honest options.
 - [[Capability Library Decisions]]
 - [[Capability Versus Provider Pack]]
 - [[Capabilities In Flows]]
-- [[Capability Runtime Mounting]]
-- [[Installing A Capability From GitHub]]
 - [[Capability Negotiation]]
 - [[Adding A Provider]]

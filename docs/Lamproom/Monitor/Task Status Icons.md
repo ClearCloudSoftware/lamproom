@@ -5,6 +5,8 @@ module: Monitor
 
 # Task Status Icons
 
+The board's card already marks its linked run's state with an icon and a word (`RUN_ICONS` in `app/projects/tasks-board.tsx`). The task icons below, for the monitor, are not built.
+
 The icon at the start of a row describes the task as a whole. The [[Flow Bar And Step States|flow bar]] next to it describes each step. The guide calls them *"Two alphabets"*.
 
 > *"A task shows the most demanding thing true about it. Anything blocked outranks anything running, which outranks anything finished."* (`monitor-guide.html:334`)
@@ -33,15 +35,8 @@ The icon at the start of a row describes the task as a whole. The [[Flow Bar And
 
 The *where* column (`whereOf`) shows the blocking step, the running step(s) joined by ` ∥ `, `queued`, `done` or `backlog`.
 
-## Against the PRD
-
-PRD §13 gives the board card a *"state dot (running / awaiting answers / awaiting approval / failed)"*: four states. The monitor has six icons and splits *waiting* into gate and question with different glyphs but one colour. `tasks.status` in PRD §5 is `backlog | todo | running | blocked | done | failed | cancelled`. The mockup has no `todo` and no `cancelled`. PRD `blocked` splits across two icons: **Waiting on you** when a step is `awaiting_approval` or `awaiting_answers`, and **Failed** when a run failed. **Failed** also covers the PRD's terminal `failed`. A **proposal** mapping is in [[Monitor Data Model]]; see [[Monitor Open Questions]] #7.
-
-The old design handoff (1b) styled the done card with *"No colour at all"* and a hollow dot. The monitor keeps the idea but uses a tick.
-
 ## Related
 
 - [[Flow Bar And Step States]]
 - [[Pulse View]]
 - [[Needs You Band]]
-- [[Monitor Data Model]]

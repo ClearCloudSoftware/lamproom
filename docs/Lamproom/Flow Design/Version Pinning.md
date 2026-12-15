@@ -7,6 +7,8 @@ module: Flow Design
 
 > **Flows are version-pinned at task start.** `tasks.flow_id` points at a specific flow version. Editing a project's flow never moves an in-flight task. — PRD §4
 
+A run already pins its own copy of the recipe in `flow.json`, with the version it started on (`recipe: { version, hash }`), so a save never reaches a run under way. A task pins nothing: `tasks` has no flow or version column (`packages/cli/src/schema.ts`), and nothing counts the tasks still on an older version.
+
 ## The rule
 
 A task records the flow version it runs on, and keeps it until it finishes. Editing the flow creates a new version for *new* tasks only.
@@ -38,18 +40,9 @@ sequenceDiagram
 | Thing | Pinned? | Source |
 |---|---|---|
 | A task's flow version | Yes | PRD §4, §5 |
-| A task's plugin commits and agent rows | **Yes, at task start** — `tasks.capability_pins`, *"set when the task starts"*; *"an update never reaches a running task; agent rows are pinned the same way"* | PRD §5, §7; [[Capability Library Decisions\|D10]] |
-| A flow version's capabilities | **No** — a flow names capabilities, not capability versions. An update reaches every flow on its next *task* (D10) | D10; [[Updating And Removing Capabilities]] |
+| A task's plugin commits and agent rows | **Yes, at task start** — `tasks.capability_pins`, *"set when the task starts"*; *"an update never reaches a running task; agent rows are pinned the same way"* | PRD §5, §7; D10 |
+| A flow version's capabilities | **No** — a flow names capabilities, not capability versions. An update reaches every flow on its next *task* (D10) | D10; Updating And Removing Capabilities |
 | Settings such as draft mode and sandbox defaults | No (inference: PRD §13 describes them as settings but does not say when they are read; PRD §11.1 records what actually ran per run, in `runs.sandbox`, `runs.model`, `runs.effort`) | PRD §11.1, §13 |
-
-As built in lr-run-flow (2026-10-23), a run pins its loaded flow in `flow.json`: the graph, the run's folder and task text, the budget ceiling, each step's prompt text and inline `system_prompt`, and its launch settings, so `--resume` takes no `--folder` or `--task`. Skills and plugins are not pinned: `flow.json` keeps their folders' absolute paths, and every launch, `--resume` included, reads them afresh, so an edited `SKILL.md` or plugin reaches the next run of a flow already under way. Pinning comes with the capability library's pins (Claude's call, 2026-10-23, open to Alex's review; see [[Run Flow Reference#Rules this command settles]]).
-
-As built (2026-12-06), `flow.json` also records which version of the recipe the run started on: `recipe: { version, hash }`, from `flow_versions` ([[Flows And Flow Versions]]). It names the version and does not replace the pin: the run still runs its own pinned copy, so a later save, or a hand edit, never reaches it, and `--resume` keeps the `recipe` it has. Claude's call (D6), open to Alex's review.
-
-As built in lr-run-flow (2026-11-10), `flow.json` also pins the flow's `sandbox:` settings, the artifacts folder and `--max-runs`. The pin is not immutable: `--resume --budget-usd <n>` writes the new budget into it, and on an OpenSandbox run, **Allow host & retry** adds the host to its `sandbox.egress` while the run goes on. Neither touches the recipe file.
-
-> [!note] The mockups read capability updates differently
-> The capability-library mockup and guide say an update changes behaviour *"for every flow using it **on its next run**"* and that *"flows are not pinned to a capability version the way tasks are pinned to a flow version"*. D10 and PRD §7 narrow that: the update reaches the next **task**, never a running one. [[Capability Library Open Questions]] #4 is resolved by D10.
 
 ## When pinning happens
 
@@ -64,7 +57,7 @@ The sources disagree on whether the flow version is pinned at **promotion** (bac
 
 The capability pins add a twist inside PRD §5 itself: `tasks.flow_id` is *"pinned on promotion"* but `tasks.capability_pins` is *"set when the task starts"*. If promote and Start are separate actions, a task's flow version and its capability versions are fixed at different moments.
 
-Backlog D1's *default recommendation* (not yet decided) is an explicit Start button: *"Explicit Start button on card + sheet; promote stays cheap"*. Story 2.1 still says *"decide auto‑start on promote vs explicit Start"*. See [[Flow Design Open Questions]] #7 and [[Starting A Task]].
+Start is built, on the task's sheet; promote is not. See [[Flow Design Open Questions]] #7 and [[Starting A Task]].
 
 ## Edge cases
 
@@ -78,4 +71,3 @@ Backlog D1's *default recommendation* (not yet decided) is an explicit Start but
 - [[Flows And Flow Versions]]
 - [[Editing And Saving A Flow]]
 - [[Canvas Layout And Board Order]]
-- [[Run Engine Gaps Handoff]]

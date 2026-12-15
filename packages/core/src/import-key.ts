@@ -7,8 +7,6 @@
  * the per-source `UpstreamKeyPolicy`. An adapter-generated key that drifts
  * between runs is the root cause of "re-import made 42 duplicates" and is
  * not a scenario this module ever allows.
- *
- * See docs/Lamproom/Intake And Import/Import Key.md.
  */
 
 import type { ImportKeyHint } from './ports/task-source.ts';

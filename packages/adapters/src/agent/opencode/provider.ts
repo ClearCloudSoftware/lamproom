@@ -3,8 +3,6 @@
  * Each run gets its own `opencode serve` (spawned through `RunSpec.exec`) with
  * a per-run password and config, so runs never share state. OpenCode uses
  * its own credentials (XDG_DATA_HOME/opencode/auth.json).
- *
- * See docs/Lamproom/Agent Providers/OpenCode Adapter.md.
  */
 import { randomBytes } from 'node:crypto';
 import { EventEmitter, on } from 'node:events';

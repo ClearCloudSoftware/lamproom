@@ -5,6 +5,8 @@ module: Task Detail
 
 # Task Actions
 
+At run level these exist: Pause, Resume and Stop on `/runs`, Retry and Fail at a failed run's or a spent loop's gate, and workspace clean-up on `/workspaces`. The task-level actions below are not built.
+
 Things you do to the **task itself rather than to a step** (task-detail guide, region 1). Gate actions (Approve, Send back) are in [[Deciding At A Gate]].
 
 ## The actions
@@ -19,40 +21,29 @@ Things you do to the **task itself rather than to a step** (task-detail guide, r
 
 In the mockup none of the topbar buttons does anything.
 
-Actions the old sheet had to carry, from backlog Story 2.3: *"Retry, Cancel, Cleanup, Promote, Start, Demote. **PRD/GAP**"*. The mockup shows no Retry, Promote, Start or Demote, because it opens on a task already running.
-
 ## Pause
 
-The feature map (§3) heads its bullet *"Pause, send back, or cancel"*, but the text describes only sending to the backlog and cancelling. No PRD status, column or endpoint represents a paused task. See [[Task Detail Open Questions]].
+The feature map (§3) heads its bullet *"Pause, send back, or cancel"*, but the text describes only sending to the backlog and cancelling. A run can be paused and resumed (`/api/runs/[run]/pause` and `/resume`); nothing pauses a task.
 
 ## Send to backlog
 
-Feature map §3: *"Send a task back to the backlog (keeping its workspace)"*. The guide says the same for a task mid-flow. The PRD and backlog only define **demote** (todo → backlog), which *"keeps worktree; re‑promote reuses it"* (backlog Story 2.1). Open points: what happens to a live run, to the pinned flow version (`flow_id` is *"null while in backlog"*, PRD §5), and to `capability_pins` when a running task goes back to the backlog. See [[Demote And Re-Promote]] and [[Task Detail Open Questions]] #9.
+Feature map §3: *"Send a task back to the backlog (keeping its workspace)"*. The guide says the same for a task mid-flow. The board refuses to move a card while its run works (`canMove` in `packages/core/src/board.ts`). Open: what happens to a live run when its task goes back to the backlog. See [[Task Detail Open Questions]] #9.
 
 ## Cancel
 
 > **Pause, send back, or cancel** — Send a task back to the backlog (keeping its workspace), or cancel it — which stops any running agents and tidies up. — feature map §3
 
-What "tidies up" means, from backlog Story 2.1 (**FIX**): *"Cancel: SIGTERM live runs, cancel pending questions, mark instances skipped."* A stopped run is finalised as `cancelled` (`03` §8 and backlog Story 3.4 for Stop; `03` §7 and backlog Story 3.3 for a graceful worker shutdown, *"not `failed`"*). The monitor guide says the opposite for its stop control: *"It is recorded as failed, with "stopped by you" as the reason"*. And PRD §7 retries *"process killed by a signal"* as a transient failure, so the runner has to know the kill was deliberate (see [[Task Detail Open Questions]] #31). As built (2026-10-18), a stop through the port, `AgentRun.stop()`, settles the run as `{ exitCode: 130, error: 'stopped' }`, while a SIGTERM by pid from outside fails it with exit 1, like a crash ([[Agent Run Handle And Result]]). Spend on a cancelled run moves to wasted (guide). The callout:
+What "tidies up" means, from backlog Story 2.1 (**FIX**): *"Cancel: SIGTERM live runs, cancel pending questions, mark instances skipped."* Stopping one run is built: it fails with *"stopped by you"*, its spend is wasted, and it opens a gate with Retry and Fail. The callout:
 
 > [!warning] Stopping never refunds
 > *"Cancelling a task, or sending a step back, does not recover what has already been spent — it moves that spend into wasted and stops the future spend. The only free decision on this screen is approving."* — task-detail guide
 
 ## Stop a run
 
-The guide's pill table says that while running you can *"Watch, or stop the run from the story row if it is clearly lost."* The mockup has no stop control on a story row. Stopping is a live run viewer feature: *"A Stop button that kills the process."* (PRD §13), *"Stop = SIGTERM by pid from the route (same machine), finalize as `cancelled`."* (`03` §8). The drawio *Execution* group has a **Stop** card: *"kill the process"*.
-
-## Retry and Fail task
-
-At an escalation gate, PRD §8: *"**Retry** grants one more attempt and carries my note into it, like a rejection reason. It does not reset the counter. **Fail task** ends it."* Endpoint: `POST /api/step-instances/:id/retry`. No `fail` endpoint is listed. The guide's lifecycle draws *you retry* from failed back to running, and backlog Story 2.3 lists *"Retry"* among the sheet's actions, but no source says what Retry does to a failed task ([[Task Detail Open Questions]] #35). See [[Attempts And Send Back]].
-
-## Clean up workspace
-
-See [[Task Workspace]] and [[Cleaning Up A Workspace]] for which terminal states allow it and what it removes. No endpoint is listed in PRD §12. The `Workspace.destroy` port method backs it.
+The guide's pill table says that while running you can *"Watch, or stop the run from the story row if it is clearly lost."* The mockup has no stop control on a story row. Stop is built on the run page (`/api/runs/[run]/stop`).
 
 ## Related
 
 - [[Task Detail Index]]
-- [[Task Lifecycle]]
 - [[Task Detail Controls]]
 - [[Task Detail API And Routes]]
