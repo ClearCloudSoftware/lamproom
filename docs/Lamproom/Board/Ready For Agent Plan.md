@@ -32,7 +32,22 @@ Built on `feature/ready-for-agent-ux`: the strip and the card line (`flowReady`,
 - **Drag and drop** between columns, with native HTML drag events (no new dependency). The `canMove` rules decide the drop targets, and a refused column shows red while you drag over it.
 - **The wizard and the project page** warn when a project ends up with no flow.
 
-### Stage 2: which flow each type runs
+### Stage 2: which flow each type runs. Built 2026-12-15
+
+Built on `feature/flow-per-type`. Alex chose tasks and bugs only, so stories still run no flow. Two changes from the list below:
+- The two fields, *Flow for tasks* and *Flow for bugs*, sit on the project's **General** settings page under *Default flow*, not on a page of their own. All the project's flow choices are in one place, and the board's *Pick a flow* already links there.
+- The table is `task_type_flows` (project, type, flow), not the proposed `task_types`.
+
+What was built:
+- `flowFor` in `packages/core/src/board.ts` picks a card's flow: its type's, else the default.
+- A new software project gets `feature` for tasks and `bugfix` for bugs when the library has them (`typeFlows` on the project type in `settings.ts`). Existing projects keep running their default flow.
+- `lr-project set --type-flow task=<flow>` sets a type's flow; `bug=` with no flow sends bugs back to the default flow.
+- The board works out readiness per type (`readyStrip`), and New run opens on the card's flow.
+- The project's problem lines cover every flow it runs.
+
+It was checked in a browser against a scratch data folder. Setting *Flow for bugs* to `bugfix` turned the strip into "tasks run feature · bugs run bugfix", the bug card into "runs bugfix", and its Start into New run on `bugfix`. With no check command, the strip gave one line per type, each with *Set a check command*.
+
+The original list:
 
 - Add a **Flows & starting** page to project settings: one row per type. Task and bug each pick a flow. Story shows *soon* (story-breakdown). Epic shows *runs no flow*. `defaultFlow` stays as the fallback.
 - Add the `task_types` table (`packages/cli/src/schema.ts` + a migration). Start and the dispatcher look up the flow by the card's type.

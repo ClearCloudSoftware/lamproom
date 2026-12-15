@@ -87,12 +87,12 @@ export function ProjectSettingsFrame({ children }: { children: ReactNode }) {
   );
 }
 
-/** `/p/<slug>/settings`: what is the project's own: its name, the flow runs start on, its check command and base branch. */
+/** `/p/<slug>/settings`: what is the project's own: its name, its flows (the default and each task type's), its check command and base branch. */
 export function ProjectGeneral() {
   const { p } = useProject();
   // Kept here: a save remounts the form below, which would lose it.
   const [notCommitted, setNotCommitted] = useState<string>();
-  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.checkCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
+  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.typeFlows.task}\n${p.typeFlows.bug}\n${p.checkCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
 }
 
 function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: string; onSaved: (saved: Saved) => void }) {
@@ -105,7 +105,7 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
       return queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
-  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
+  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', taskFlow: p.typeFlows.task ?? '', bugFlow: p.typeFlows.bug ?? '', checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
   const form = useForm({
     defaultValues: initial,
     // Only what changed is sent: the check command is a file in the repo, written only when it is edited.
@@ -113,6 +113,12 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
       save.mutate({
         ...(value.name !== initial.name && { name: value.name }),
         ...(value.defaultFlow !== initial.defaultFlow && { defaultFlow: value.defaultFlow || null }),
+        ...((value.taskFlow !== initial.taskFlow || value.bugFlow !== initial.bugFlow) && {
+          typeFlows: {
+            ...(value.taskFlow !== initial.taskFlow && { task: value.taskFlow || null }),
+            ...(value.bugFlow !== initial.bugFlow && { bug: value.bugFlow || null }),
+          },
+        }),
         ...(value.checkCommand.trim() !== initial.checkCommand && { checkCommand: value.checkCommand.trim() || null }),
         ...(value.baseBranch.trim() !== initial.baseBranch && { baseBranch: value.baseBranch.trim() || null }),
       }),
@@ -138,13 +144,33 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
         </form.Field>
         <form.Field name="defaultFlow">
           {(f) => (
-            <Field title="Default flow" htmlFor="ps-flow" text="The flow a new run of this project starts on.">
+            <Field title="Default flow" htmlFor="ps-flow" text="What a task type with no flow of its own runs, and what New run on the project's page starts on.">
               <div className="max-w-md">
                 <FlowSelect id="ps-flow" value={f.state.value} onChange={f.handleChange} flows={library.data?.flows} />
               </div>
             </Field>
           )}
         </form.Field>
+        {/* Each task type's own flow. Stories and epics run none, so they have no field. */}
+        <form.Subscribe selector={(s) => s.values.defaultFlow}>
+          {(fallback) =>
+            (['task', 'bug'] as const).map((type) => (
+              <form.Field key={type} name={type === 'task' ? 'taskFlow' : 'bugFlow'}>
+                {(f) => (
+                  <Field
+                    title={type === 'task' ? 'Flow for tasks' : 'Flow for bugs'}
+                    htmlFor={`ps-${type}-flow`}
+                    text={type === 'task' ? 'What Start runs for a task on the board.' : 'What Start runs for a bug on the board. Stories and epics run no flow.'}
+                  >
+                    <div className="max-w-md">
+                      <FlowSelect id={`ps-${type}-flow`} value={f.state.value} onChange={f.handleChange} flows={library.data?.flows} noneLabel={`The default flow${fallback ? `: ${fallback}` : ', none set'}`} />
+                    </div>
+                  </Field>
+                )}
+              </form.Field>
+            ))
+          }
+        </form.Subscribe>
         <form.Field name="checkCommand">
           {(f) => (
             <Field

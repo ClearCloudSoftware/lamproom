@@ -73,14 +73,14 @@ The branch `feature/board-task-types` built the board half of this note, on the 
   - `ready-for-human` → `done`: the run's work is landed.
   - A person can also move a card to `done` or `wontfix` by hand, as before.
   The card keeps its workspace, run and pull request address. A card with a run shows one line that opens the run, or the **Land** page once the run is done. See [[Starting A Task#Start from a task's sheet]].
-- **One default flow for every task and bug.** Start uses the project's default flow, whatever the type.
+- **A flow per type for tasks and bugs** (2026-12-15, stage 2 of [[Ready For Agent Plan]]). The `task_type_flows` table holds a project's flow for `task` and for `bug`, set on its General settings page or with `lr-project set --type-flow`. A type with none runs the project's default flow. A new software project gets `feature` for tasks and `bugfix` for bugs when the library has them.
 
 What it did **not** build. Each is its own plan:
 
 - Writing moves back to the provider, and the sync queue.
 - The triage agent and the `ready-for-agent` check.
 - **Promote and demote.** Start makes the workspace, and moving a card back keeps it.
-- **The `task_types` table and its settings page** (which flow each type runs). Every task and bug runs the project's default flow.
+- **The `task_types` table** as proposed below. What's built is the smaller `task_type_flows` (project, type, flow) for tasks and bugs only. A story runs no flow yet.
 - A Start on the card itself. Start is on the sheet; the card opens the sheet.
 - `story-breakdown`, `story-land` and story branches.
 - Custom statuses. [Whether to have them](#open-question-should-you-be-able-to-create-statuses-2026-11-27) is still open.

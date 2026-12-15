@@ -6,6 +6,7 @@
  * with the schema the page's save goes through. `parseFlags` checks the syntax and needs no project; `buildEdit`
  * merges the parsed flags into a project.
  */
+import { RUNNABLE_TYPES, type RunnableType } from '@lamproom/core';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { parseDecimal } from '../../core/src/hitl/question.ts';
 import { HOST, MAX_HOSTS } from './analysis.ts';
@@ -19,7 +20,7 @@ export const trustLine = ({ value, from }: Resolved['trust']) => `-- trust: ${TR
 
 /** Every flag of `set`; none given is "nothing to set". */
 export const SET_FLAGS = [
-  'name', 'flow', 'base-branch',
+  'name', 'flow', 'type-flow', 'base-branch',
   'trust', 'budget-usd', 'budget-alert-at', 'budget-on-limit', 'check-command',
   'memory', 'draft',
   'escalation', 'escalation-channel', 'escalation-nudge-min',
@@ -29,7 +30,7 @@ export const SET_FLAGS = [
 ] as const;
 type Flag = (typeof SET_FLAGS)[number];
 const SWITCHES = new Set<Flag>(['allow-edits', 'revoke-edits', 'clear-approvals']);
-const REPEATED = new Set<Flag>(['allow-host', 'drop-host', 'allow-shell', 'revoke-shell']);
+const REPEATED = new Set<Flag>(['type-flow', 'allow-host', 'drop-host', 'allow-shell', 'revoke-shell']);
 /** `parseArgs`' option for each flag: a switch, a value that may be given again, or a value. */
 export const SET_OPTIONS: ParseArgsOptionsConfig = Object.fromEntries(
   SET_FLAGS.map((f) => [f, SWITCHES.has(f) ? { type: 'boolean' } : REPEATED.has(f) ? { type: 'string', multiple: true } : { type: 'string' }]),
@@ -40,6 +41,8 @@ export interface Flags {
   name?: string;
   /** Empty: no default flow, as on the page. */
   flow?: string;
+  /** A task type's own flow; empty: back to the default flow, as on the Flows page. */
+  typeFlows?: Partial<Record<RunnableType, string>>;
   /** Empty: none, as on the page. */
   baseBranch?: string;
   trust?: Trust | 'inherit';
@@ -71,6 +74,12 @@ export function parseFlags(v: Record<string, unknown>): Flags | { error: string 
     f.name = s('name');
   }
   if (s('flow') !== undefined) f.flow = s('flow')!.trim();
+  for (const pair of (v['type-flow'] as string[] | undefined) ?? []) {
+    const m = /^([a-z]+)=(.*)$/.exec(pair.trim());
+    if (!m) return { error: '--type-flow: give task=<flow> or bug=<flow>' };
+    if (!(RUNNABLE_TYPES as readonly string[]).includes(m[1])) return { error: `--type-flow: ${m[1]} runs no flow of its own; give task=<flow> or bug=<flow>` };
+    f.typeFlows = { ...f.typeFlows, [m[1]]: m[2].trim() };
+  }
   if (s('base-branch') !== undefined) f.baseBranch = s('base-branch')!.trim();
   if (s('trust') !== undefined) f.trust = s('trust') as Trust | 'inherit';
   if (s('check-command') !== undefined) f.checkCommand = s('check-command');
@@ -231,6 +240,7 @@ export function buildEdit(p: Project, app: AppSettings, f: Flags, os: string): B
   // The fields of the project's General settings page, saved as its form saves them: empty is none.
   if (f.name !== undefined) edit.name = f.name;
   if (f.flow !== undefined) edit.defaultFlow = f.flow || null;
+  if (f.typeFlows) edit.typeFlows = Object.fromEntries(Object.entries(f.typeFlows).map(([t, flow]) => [t, flow || null]));
   if (f.baseBranch !== undefined) edit.baseBranch = f.baseBranch || null;
 
   const extra: string[] = []; // what the lines below say about the limits, hosts and approvals

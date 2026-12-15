@@ -5,6 +5,7 @@
  * machine is Lamproom's, here, so a cloned repo can never grant itself any of it. No Node imports: the pages use
  * this module too; `app-settings.ts` reads and writes the app's file.
  */
+import type { TypeFlows } from '@lamproom/core';
 import { z } from 'zod';
 // This file, not the package index: the pages bundle this module, and the index reaches Node-only code.
 import { EFFORTS } from '../../core/src/ports/agent-provider.ts';
@@ -147,8 +148,11 @@ export type Overrides = Partial<Settings>;
 export const platformOverrides = (os: string): Overrides => (os === 'win32' ? { trust: 'trusted' } : {});
 
 export type ProjectTypeId = 'software' | 'research' | 'writing' | 'data';
-/** `flows`: the library flows a project of the type runs; `defaults`: what the type sets over the app's settings. */
-export interface ProjectType { id: ProjectTypeId; name: string; text: string; flows: string[]; defaults: Partial<Settings>; soon?: true }
+/**
+ * `flows`: the library flows a project of the type runs, the first in the library its default; `typeFlows`: the flow a
+ * new project runs for each task type, when the library has it; `defaults`: what the type sets over the app's settings.
+ */
+export interface ProjectType { id: ProjectTypeId; name: string; text: string; flows: string[]; typeFlows?: TypeFlows; defaults: Partial<Settings>; soon?: true }
 
 export const PROJECT_TYPES: Record<ProjectTypeId, ProjectType> = {
   software: {
@@ -156,6 +160,7 @@ export const PROJECT_TYPES: Record<ProjectTypeId, ProjectType> = {
     name: 'Software',
     text: 'A codebase agents read, change and test. Flows run steps against a clone of the repo.',
     flows: ['delivery', 'review-loop'],
+    typeFlows: { task: 'feature', bug: 'bugfix' },
     defaults: { trust: 'normal', knowledge: { serena: true, graphify: true, rebuild: 'push' } },
   },
   research: { id: 'research', name: 'Research', text: 'Questions answered from sources, with citations kept as artifacts.', flows: [], defaults: {}, soon: true },

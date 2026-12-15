@@ -55,7 +55,7 @@ No page renders it. Pieces live on `/runs`, `/costs` and `/inbox`. ([[Monitor Sc
 - [ ] Triage agent and the `ready-for-agent` check. ([[Task Types And Statuses]], [[Ready For Agent Plan]] stage 4)
 - [ ] Cards in `ready-for-agent` start by themselves: the dispatcher. ([[Ready For Agent Plan]] stage 3)
 - [ ] `story-breakdown`, `story-land`, story branches, the wontfix question for a story's or epic's children. ([[Task Types And Statuses]])
-- [ ] Task types settings page (type → flow). ([[Task Types And Statuses]], [[Ready For Agent Plan]] stage 2)
+- [x] Type → flow for tasks and bugs: Flow for tasks and Flow for bugs on the project's General settings, `lr-project set --type-flow` (2026-12-15, [[Ready For Agent Plan]] stage 2). A story's flow is still to come.
 - [ ] `## status` sections in `BACKLOG.md`. ([[Task Types And Statuses]])
 
 ## 5. Flow design

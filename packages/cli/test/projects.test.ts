@@ -11,6 +11,7 @@ import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
 import { getImport, listTasks, openDb, recordImport, upsertTasks } from '../src/storage.ts';
+import { readTypeFlows } from '../src/type-flows.ts';
 import { addApproval, createProject, ownerOf, type Project, projectByRef, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
@@ -704,4 +705,36 @@ test('.lamproom.yaml app: command and paths, paths default to /, and a path that
   for (const c of ['\\x1b', '\\r', '\\x7f', '\\b']) assert.equal(accepted(`app:\n  command: "a${c}b"\n`), false, c); // any control character but a tab or a newline
   assert.equal(accepted('app:\n  command: "a\\tb"\n'), true);
   assert.equal(accepted('app:\n  command: |\n    pnpm install\n    pnpm dev --port $PORT\n'), true); // a script may have lines
+});
+
+test('type flows: a new software project runs feature for tasks and bugfix for bugs, when the library has them', () => {
+  const data = temp();
+  const lib = flows();
+  const db = () => openDb(join(data, 'lamproom.db'));
+  const bare = value(createProject(data, lib, { type: 'software', name: 'Bare', repoPath: repo() }));
+  assert.deepEqual(readTypeFlows(db(), bare.id), {}); // neither in the library: every card runs the default flow
+  writeFileSync(join(lib, 'feature.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
+  writeFileSync(join(lib, 'bugfix.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: repo() }));
+  assert.deepEqual(readTypeFlows(db(), p.id), { task: 'feature', bug: 'bugfix' });
+  assert.equal(p.defaultFlow, 'delivery'); // the fallback stays the type's first flow
+
+  value(updateProject(data, lib, p.id, { typeFlows: { bug: 'delivery' } }));
+  assert.deepEqual(readTypeFlows(db(), p.id), { task: 'feature', bug: 'delivery' });
+  assert.deepEqual(updateProject(data, lib, p.id, { typeFlows: { task: 'gone' } }), { ok: false, status: 400, error: 'tasks: no flow "gone" in the library' });
+  value(updateProject(data, lib, p.id, { typeFlows: { task: null } }));
+  assert.deepEqual(readTypeFlows(db(), p.id), { bug: 'delivery' });
+  value(removeProject(data, p.id, []));
+  assert.deepEqual(readTypeFlows(db(), p.id), {});
+});
+
+test("type flows: the view carries them, and a type's flow that runs the check command, in a repo that sets none, is a problem", () => {
+  const data = temp();
+  const lib = flows();
+  writeFileSync(join(lib, 'checked.yaml'), 'budget_usd: 0\nsteps:\n  test: { shell: }\n');
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: repo() }));
+  const [view] = viewProjects([p], [], lib, APP_DEFAULTS, Date.now(), undefined, undefined, undefined, undefined, undefined, () => ({ bug: 'checked' }));
+  assert.deepEqual(view.typeFlows, { bug: 'checked' });
+  assert.deepEqual(view.problems, ["checked's test runs the project's check command, and none is set; set one, or a run will be refused"]);
+  assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].typeFlows, {});
 });

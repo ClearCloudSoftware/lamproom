@@ -21,6 +21,7 @@ import { alive } from './lock.ts';
 import {
   importsTable,
   projectNoticesTable,
+  taskTypeFlowsTable,
   taskSourcesTable,
   tasksTable,
   type ImportRow,
@@ -282,12 +283,13 @@ export function deleteTasks(db: LamproomDb, projectId: string, sourceId: string)
   return rows.changes;
 }
 
-/** Every task and import row of a project, for when the project is removed. */
+/** Every row a project owns (tasks, imports, its task source, notices, type flows), for when the project is removed. */
 export function forgetProjectRows(db: LamproomDb, projectId: string): void {
   db.delete(tasksTable).where(eq(tasksTable.projectId, projectId)).run();
   db.delete(importsTable).where(eq(importsTable.projectId, projectId)).run();
   db.delete(taskSourcesTable).where(eq(taskSourcesTable.projectId, projectId)).run();
   db.delete(projectNoticesTable).where(eq(projectNoticesTable.projectId, projectId)).run();
+  db.delete(taskTypeFlowsTable).where(eq(taskTypeFlowsTable.projectId, projectId)).run();
 }
 
 // ---------------------------------------------------------------------------

@@ -1,10 +1,11 @@
 /**
  * Lamproom's SQLite schema.
  *
- * Eight tables: `tasks` (imported tickets), `imports` (history of import
+ * Nine tables: `tasks` (imported tickets), `imports` (history of import
  * runs, counters, state), `memories` (project memory, memory.ts), `run_queue` (run-queue.ts), `flow_versions` (flow-versions.ts)
  * `plugins` (the skills library, library.ts), `task_sources` (a project's one task source, task-sources.ts)
- * and `project_notices` (things to tell the user about a project, notices.ts). Everything else in Lamproom still lives in
+ * `project_notices` (things to tell the user about a project, notices.ts) and `task_type_flows` (the flow each task
+ * type runs in a project, type-flows.ts). Everything else in Lamproom still lives in
  * JSON (projects.json, settings.json, flow YAMLs, runs/ folders).
  *
  * Primary key on tasks is `(project_id, source_id, import_key)` — matches
@@ -125,6 +126,17 @@ export const pluginsTable = sqliteTable('plugins', {
   latest: text('latest'), // the remote's HEAD at the last Check for updates; null until then
   checkedAt: text('checked_at'),
 });
+
+/** The flow a project runs for a task type (type-flows.ts); a type with no row runs the project's default flow. */
+export const taskTypeFlowsTable = sqliteTable(
+  'task_type_flows',
+  {
+    projectId: text('project_id').notNull(),
+    type: text('type', { enum: ['task', 'bug'] }).notNull(),
+    flow: text('flow').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.type] })],
+);
 
 /** A project's one task source (task-sources.ts): where its tasks come from; no row means it has none yet. */
 export const taskSourcesTable = sqliteTable('task_sources', {

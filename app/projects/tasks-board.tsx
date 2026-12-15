@@ -23,11 +23,11 @@ import { Loader } from '@/components/loader';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { canMove, canStart, STATUSES, TASK_TYPES, type StatusDef, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
+import { canMove, canStart, flowFor, STATUSES, TASK_TYPES, type StatusDef, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
 import { libraryQuery } from '../flows/api.ts';
 import { Topbar } from './topbar.tsx';
 import { moveTaskMutation, projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, prUrl, readyLine, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters, type FlowReady } from './board-model.ts';
+import { countedKids, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, prUrl, readyLine, readyStrip, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters, type FlowReady } from './board-model.ts';
 import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
 import { NewRun } from '../runs/new-run.tsx';
 import { ProjectNotices } from './notices.tsx';
@@ -49,7 +49,8 @@ export function TasksBoard() {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [agents, setAgents] = useState(false);
   const library = useQuery(libraryQuery);
-  const ready = flowReady(p?.defaultFlow ?? null, library.data?.flows, p?.checkCommand ?? null);
+  // Each card runs its type's flow, else the project's default; whether that flow can run is worked out per type.
+  const readyOf = (type: TaskType) => flowReady(flowFor(type, p?.typeFlows ?? {}, p?.defaultFlow ?? null), library.data?.flows, p?.checkCommand ?? null);
   // A drop moves the card as its sheet's Move to does; the sheet keeps its own mutation for its own error.
   const move = useMutation(moveTaskMutation(p?.id ?? '', queryClient));
   const [drag, setDrag] = useState<{ row: TaskRow; over?: StatusId } | undefined>(undefined);
@@ -132,7 +133,7 @@ export function TasksBoard() {
               </Link>
             </header>
             <ProjectNotices project={p} where="project" />
-            {tasks.data && tasks.data.tasks.length > 0 && <ReadyStrip slug={p.slug} ready={ready} />}
+            {tasks.data && tasks.data.tasks.length > 0 && <ReadyStrip slug={p.slug} task={readyOf('task')} bug={readyOf('bug')} />}
             {move.isError && (
               <p role="alert" className="m-0 border-l-2 border-fail bg-[var(--fail-soft)] px-3 py-2 text-xs text-fail">
                 {move.error.message}
@@ -163,7 +164,7 @@ export function TasksBoard() {
                     expanded={expanded}
                     onFold={fold}
                     onOpen={setOpen}
-                    card={{ slug: p.slug, ready, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
+                    card={{ slug: p.slug, readyOf, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
                     drop={
                       drag && {
                         over: drag.over === s.id,
@@ -187,7 +188,7 @@ export function TasksBoard() {
           projectId={p.id}
           repoPath={p.repoPath}
           slug={p.slug}
-          ready={ready}
+          ready={readyOf(openRow?.type ?? 'task')}
           row={openRow}
           ix={ix}
           onStart={(t) => {
@@ -201,7 +202,7 @@ export function TasksBoard() {
         // New run's styles live under `.fd`; this wrapper takes no room, and the sheet itself opens in the top layer.
         <div className="fd" style={{ height: 0 }}>
           <NewRun
-            flow={p.defaultFlow ?? undefined}
+            flow={flowFor(starting.type, p.typeFlows, p.defaultFlow) ?? undefined}
             folder={p.repoPath}
             workspace={starting.workspace ?? workspaceIdOf(starting)}
             task={taskText(starting)}
@@ -313,15 +314,16 @@ const RUN_ICONS: Record<NonNullable<TaskRow['runStatus']>, LucideIcon> = {
 /** What every card needs from the board beyond its row: the project's flow, Start, and drag. */
 interface CardExtras {
   slug: string;
-  ready: FlowReady;
+  readyOf: (type: TaskType) => FlowReady;
   onStart: (t: TaskRow) => void;
   onDrag: (t: TaskRow | undefined) => void;
 }
 
-function TaskCard({ row, repoPath, ix, onOpen, slug, ready, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
+function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
   const column = ix.column.get(taskId(row)) ?? row.status;
   // A run owns an in-progress card, and a container in tasks moves with its children: neither drags.
   const draggable = column !== 'in progress' && column !== 'in tasks';
+  const ready = readyOf(row.type);
   const line = column === 'ready-for-agent' ? readyLine(row.type, ready) : undefined;
   const status = statusName(row);
   const labels = row.labels.slice(0, 3);
@@ -431,29 +433,36 @@ function TaskCard({ row, repoPath, ix, onOpen, slug, ready, onStart, onDrag }: {
 }
 
 /**
- * What `ready-for-agent` does in this project, above the board. Quiet when the project has a flow; an ochre bar with
- * the one fix when it hasn't, since then nothing moved there can run.
+ * What `ready-for-agent` does in this project, above the board. Quiet when tasks and bugs have flows that can run; an
+ * ochre bar with each type that can't, why, and its one fix (`readyStrip`).
  */
-function ReadyStrip({ slug, ready }: { slug: string; ready: FlowReady }) {
+function ReadyStrip({ slug, task, bug }: { slug: string; task: FlowReady; bug: FlowReady }) {
   const settings = `/p/${encodeURIComponent(slug)}/settings`;
-  const fix = flowFix(ready, slug);
-  if (!ready.ok)
+  const s = readyStrip(task, bug);
+  if (!s.ok)
     return (
-      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-wait px-3 py-2 text-[var(--wait-ink)]">
-        <TriangleAlert aria-hidden className="size-4" />
-        <p className="m-0 min-w-0 flex-1 font-sans text-[13px] font-semibold">
-          Nothing in ready-for-agent can run: {ready.why}.
-        </p>
-        <Button asChild size="sm" variant="outline" className="border-[var(--wait-ink)] bg-transparent text-[var(--wait-ink)] hover:bg-[var(--wait-ink)] hover:text-wait">
-          <Link href={fix.href}>{fix.text}</Link>
-        </Button>
+      <div role="status" className="grid gap-1 bg-wait px-3 py-2 text-[var(--wait-ink)]">
+        {s.problems.map(({ text, ready }) => (
+          <div key={text} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <TriangleAlert aria-hidden className="size-4" />
+            <p className="m-0 min-w-0 flex-1 font-sans text-[13px] font-semibold">{text}.</p>
+            <Button asChild size="sm" variant="outline" className="border-[var(--wait-ink)] bg-transparent text-[var(--wait-ink)] hover:bg-[var(--wait-ink)] hover:text-wait">
+              <Link href={flowFix(ready, slug).href}>{flowFix(ready, slug).text}</Link>
+            </Button>
+          </div>
+        ))}
       </div>
     );
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-border px-3 py-1.5 text-xs text-[var(--ink-2)]">
       <span className="text-[10px] tracking-[0.12em] text-muted-foreground uppercase">ready-for-agent</span>
       <span>
-        tasks and bugs run <b className="text-foreground">{ready.flow}</b>
+        {s.runs.map(({ who, flow }, i) => (
+          <span key={who}>
+            {i > 0 && <span className="px-[0.45em] text-input">·</span>}
+            {who} run <b className="text-foreground">{flow}</b>
+          </span>
+        ))}
         <span className="px-[0.45em] text-input">·</span>
         each card waits for you to press <b className="text-foreground">Start</b>
       </span>
