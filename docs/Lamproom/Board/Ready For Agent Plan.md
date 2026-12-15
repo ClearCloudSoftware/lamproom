@@ -60,10 +60,11 @@ The original list:
 - **Held, not failed.** When the budget is spent, Docker is down (the `lr-doctor` checks) or starting is paused, the card stays in `ready-for-agent` with the reason on it. Running cards finish.
 - **Start now** on a card skips the queue and the cap, because it's an explicit act. Start stays allowed from `backlog` and `ready-for-human`.
 - When a run waits at a gate, its card turns ochre with the action (*Approve plan*), and the action links to the Inbox.
+- **The flow's own triage is the ready-for-agent check.** `feature` starts with a `triage` step and `bugfix` with `reproduce`. When you fail the run at that step (split it, hold it, can't reproduce), the card moves to `needs-context` with that step's output as the reason, rather than staying `in progress` with a failed run.
 
-### Stage 4, later: the triage check
+### Stage 4: dropped (2026-12-16)
 
-- The validator from [Task Types And Statuses](Task%20Types%20And%20Statuses.md): before a claim, an agent reads the card and bounces it to `needs-context` with what's missing. It costs money on every move, so it's a project setting and off by default.
+The plan had a separate triage agent check every card moved to `ready-for-agent` and bounce unclear ones to `needs-context`, off by default because it cost money on every move. Alex agreed to drop it: the `feature` flow already triages the task as its first step, with your approval, and `bugfix` reproduces the bug first. A second check would triage every card twice. Stage 3 sends a card the flow's triage turns away to `needs-context` instead. Triage of new cards in `needs-triage` is a separate, unbuilt feature.
 
 ## Decisions (Alex, 2026-12-15: "go with your recommendations")
 

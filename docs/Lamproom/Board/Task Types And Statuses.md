@@ -78,7 +78,7 @@ The branch `feature/board-task-types` built the board half of this note, on the 
 What it did **not** build. Each is its own plan:
 
 - Writing moves back to the provider, and the sync queue.
-- The triage agent and the `ready-for-agent` check.
+- The triage agent. The `ready-for-agent` check won't be a separate agent: the flow's first step (`triage` in `feature`, `reproduce` in `bugfix`) does it, and stage 3 of [[Ready For Agent Plan]] sends a card it turns away to `needs-context` (decided 2026-12-16).
 - **Promote and demote.** Start makes the workspace, and moving a card back keeps it.
 - **The `task_types` table** as proposed below. What's built is the smaller `task_type_flows` (project, type, flow) for tasks and bugs only. A story runs no flow yet.
 - A Start on the card itself. Start is on the sheet; the card opens the sheet.
