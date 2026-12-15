@@ -50,7 +50,7 @@ function ProjectCard({ p }: { p: ProjectView }) {
         <CardDescription className="font-mono text-xs">
           {p.slug}
           <span className="px-[0.45em] text-input">·</span>
-          {p.defaultFlow ?? 'no default flow'}
+          {p.defaultFlow ?? <span className="text-wait">no flow: its tasks can’t run</span>}
         </CardDescription>
         <CardAction className="text-right">
           <div className="text-[15px] tabular-nums">{usd(p.weekSpendUsd)}</div>

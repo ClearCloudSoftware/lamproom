@@ -53,6 +53,7 @@ Items were checked against the code on 2026-12-15.
 - [[#Batch 8 review]]
 - [[#Batch 7 review]]
 - [[#Leftovers from the deleted design notes]]
+- [[#Ready for agent]]
 
 ## Questions for Alex
 
@@ -614,7 +615,7 @@ Built on `feature/costs-page` (2026-12-08). Left open:
 
 What `feature/sdlc-flow` (2026-12-08) left for later.
 
-4. **`implement` may run only `pnpm`.** A project on npm or yarn needs its own `Bash(...)` pattern in the flow. Alex wants the flow to build more than Node apps; which kinds, and the commands each needs, is a discussion item in [[#Questions for Alex]].
+4. **`implement` may run only `pnpm`**, and so may `implement`, `fix` and `reproduce` in `feature.yaml` and `bugfix.yaml`. A project on npm or yarn needs its own `Bash(...)` pattern in the flow. Alex wants the flow to build more than Node apps; which kinds, and the commands each needs, is a discussion item in [[#Questions for Alex]].
 7. **OpenSandbox runs' work is not committed per step.** Lamproom commits an agent step's work in a task workspace on the host, but an OpenSandbox run's work comes back as `changes.patch` when the run ends, so nothing is committed for it (`packages/cli/src/flow-run.ts`, `drive`).
 8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
 9. **A run started by hand isn't linked to its card.** A run started from **New run** in a task's workspace is not linked to the task, so the card doesn't follow it. Only Start on the card links.
@@ -625,6 +626,24 @@ What `feature/sdlc-flow` (2026-12-08) left for later.
 14. **Update can't follow a rewritten parent once git forgets its old tips.** Git keeps a branch's old tips for 30 days by default. After that, if the first task was rewritten (amended or rebased) since the second was cut from it, Update refuses and prints the `rebase --onto` command to run by hand, followed by `branch --unset-upstream` once the first task has landed. A first task that only gained commits is refused too, because the two cases look the same without the old tips.
 16. **The app step can't prepare what the app needs.** In a box the step is offline, and in any case it installs nothing: it uses the dependencies `implement` was told to install in the task's workspace. The demo app's check is only lint and a typecheck, so the app step is where a trial sees whether it starts. An app that can't start without something else (a font or remote config fetched at start, a database or other service, a download) fails, and the report shows it. Nothing in the flow starts a service or lets the step reach the network. The way out today is an app that starts without them. A fix would be a step before it that prepares the app, or a project's allowed hosts for this step.
 17. **A task's commits take whatever a check or app step wrote that `.gitignore` misses.** After each AI step in a task workspace, Lamproom commits everything but its own `.lamproom` folder. A build folder, log or database file that the check or the app wrote, and the project's `.gitignore` doesn't list, is therefore committed onto the task's branch by the next AI step (the review, or `implement` on a rework). Whether Lamproom should drop or list such files is question 24 in [[#Questions for Alex]].
+18. **The `feature`, `bugfix` and `plan` flows and their skills haven't run against a real model** (2026-12-15). Only `lr-run-flow --check` and the flow-loading test ran. The first real runs: a feature and a bug on the demo app, and a small plan.
+19. **A bug card starts the project's default flow.** **Start** fills in one flow for every card, so a bug needs `bugfix` picked by hand in **New run**. A flow for each task type is the proposal in [[Task Types And Statuses]].
+20. **`plan`'s task list is imported by hand.** After the run, you land its branch and import `specs/<slug>/TASKS.md`. A story's flow ending in its tasks, as [[Task Types And Statuses]] proposes, would do it.
+21. **Nothing keeps a spec current.** A change to a feature that has a spec gets a spec of its own that names the rules it replaces; the old spec isn't updated.
+
+Claude's calls in building the `feature`, `bugfix` and `plan` flows (2026-12-15), open to Alex's review. Each flow file in `flows/` opens with what it does.
+
+- **Separate bug and feature flows**, plus a plan flow. `sdlc.yaml` is left alone, because it is on trial and another worktree's tests read it.
+- **Skills, not prompts.** The step instructions moved from `flows/prompts/sdlc-*.md` into skills, so a step in any flow can reuse them. The skills live with the flows, not in the app-wide library at `/library`.
+- **Implement reports a verdict.** `implement → check` is `on_pass`, not `always`, so an implementer that stops early reaches you instead of bouncing between the check and the review until its attempts run out. `sdlc.yaml` still uses `always`.
+- **The review reads one part of the implementer's notes.** `sdlc.yaml`'s review never reads them. Here it reads only the Rework section, where the implementer says why it left a finding as it was, and checks that reason against the code. Without it, a finding the implementer disputes comes back every round.
+- **Security review rides with the code review**, in one step on the `deep` class, and writes into the same findings file. A separate step would cost a second deep run for every review.
+- **Test-first is a method, not a step.** It is loaded beside `implement` and `reproduce-bug`. There is no separate step to prove the regression test fails, because a project whose check runs no tests (the demo app's is lint and a typecheck) couldn't show it.
+- **`reproduce-bug` fails when it can't run the reproduction**, for example a UI bug in a project with no tests, where it can only write steps. You can still Approve at the gate.
+- **The design may change `PRODUCT.md` on rework**, the smallest edit that answers a finding or your note, keeping rule numbers. Otherwise a review finding about a rule would come back every time.
+- **The spec review asks no questions while it runs.** A gap only a person can fill becomes a finding, and you see it at its gate.
+- **A change to a feature that already has a spec gets a spec of its own** that names the old spec's rules it replaces. Nothing keeps the old spec up to date afterwards.
+- **You approve the task list.** `breakdown` has a gate: **Approve** before you import it, or **Reject** with a note to have it broken down again.
 
 Minor findings from `feature/deferred-answers` (2026-12-10), left for later:
 
@@ -1152,3 +1171,11 @@ Calls Claude made while building, each marked open to Alex's review, that this n
 - `Projects/Analysis Agent Handoff.md`: decisions 1–4 and rulings 1–11. `Projects/Isolation Enforcement Handoff.md`: rulings 1–29. `Projects/Knowledge Assets Handoff.md`: decisions 1, 2, 3 and 5 and rulings 1–22. `Projects/Project Budget Handoff.md`: decisions 1, 3 and 4 and rulings 1–14. `Projects/Project Memory Handoff.md`: decisions 2 and 4–7, rulings 1–11, minors m2 and m7. `Projects/Slack Escalation Handoff.md`: decisions 1–6 and 8 and rulings 1–15.
 - `Sandboxing/Docker Egress Proxy Handoff.md`: decisions 1–23.
 - `Deferred Fixes Handoff.md`: the 22 of its 30 calls that [[#Deferred fixes review]] doesn't list. The batch handoffs in `Deferred Work Fixes/`: Batch 2 calls 2, 8 and 10; Batch 3 calls 6–9 and 13; Batch 4 calls 7 and 14 (call 7: two local projects with the same name can share a preview for a minute).
+
+## Ready for agent
+
+Left over from stage 1 of [[Ready For Agent Plan]] (2026-12-15).
+
+1. **The project page and the projects list warn only when there's no flow.** A flow that's missing from the library, or that fails its check, still reads "starts on delivery" there. The board says why it won't run.
+2. **Every card in `ready-for-agent` repeats the strip's reason** when the project has no flow. With many cards that's noisy. A shorter line (*Won't run*), with the full reason only in the strip, may read better.
+3. **Drag and drop has no keyboard path.** The sheet's Move to row is the accessible way to move a card, as before.

@@ -14,9 +14,8 @@ Features the vault designs that the code does not have yet. It comes from compar
 
 ## 1. Tasks linked to runs
 
-A task can start a run: **Start** on the task sheet opens **New run** linked to the card, and `tasksTable` (`packages/cli/src/schema.ts`) keeps the task's `workspace`, `run` and `pr`. A task still has no flow or flow version of its own, so most of sections 2, 3 and the per-task figures in 5 wait on what is left here. A run started from **New run** by hand is not linked to a card ([[Deferred Work#SDLC flow]] item 9).
+A task can start a run: **Start**, on the card or its task sheet, opens **New run** linked to the card, and `tasksTable` (`packages/cli/src/schema.ts`) keeps the task's `workspace`, `run` and `pr`. A task still has no flow or flow version of its own, so most of sections 2, 3 and the per-task figures in 5 wait on what is left here. A run started from **New run** by hand is not linked to a card ([[Deferred Work#SDLC flow]] item 9).
 
-- [ ] **Start** on the card itself (only the task sheet has it). Built on `feature/ready-for-agent-ux`, not merged. ([[Starting A Task]], [[Execution Roadmap]])
 - [ ] Create a task by hand. The task routes (`app/api/projects/[id]/tasks/`) have GET, DELETE and PATCH only. ([[Creating A Task]], [[Task Types And Statuses]])
 - [ ] Pin a flow version on a task. ([[Pinned Flow On A Task]], [[Version Pinning]])
 - [ ] Card follows its run: furthest step, live cost, per-branch cost. Partial: the card shows its run's state and its pull request, and a card whose run ended moves to `ready-for-human`. ([[Execution Surfaces]], [[Cost Surfaces]])
@@ -49,10 +48,11 @@ No page renders it. Pieces live on `/runs`, `/costs` and `/inbox`. ([[Monitor Sc
 
 ## 4. Board
 
-- [ ] Drag and drop (Backlog ↔ Todo at least), keyboard model, sort. `tasks-board.tsx` says "no drag-and-drop yet"; drag and drop is built on `feature/ready-for-agent-ux`, not merged. ([[Intake In The UI]], [[Task Types And Statuses]])
-- [ ] Triage agent and the `ready-for-agent` check. ([[Task Types And Statuses]])
+- [ ] Keyboard model and sort. Drag and drop between columns is built (2026-12-15, [[Ready For Agent Plan]] stage 1). ([[Intake In The UI]], [[Task Types And Statuses]])
+- [ ] Triage agent and the `ready-for-agent` check. ([[Task Types And Statuses]], [[Ready For Agent Plan]] stage 4)
+- [ ] Cards in `ready-for-agent` start by themselves: the dispatcher. ([[Ready For Agent Plan]] stage 3)
 - [ ] `story-breakdown`, `story-land`, story branches, the wontfix question for a story's or epic's children. ([[Task Types And Statuses]])
-- [ ] Task types settings page (type → flow). ([[Task Types And Statuses]])
+- [ ] Task types settings page (type → flow). ([[Task Types And Statuses]], [[Ready For Agent Plan]] stage 2)
 - [ ] `## status` sections in `BACKLOG.md`. ([[Task Types And Statuses]])
 
 ## 5. Flow design

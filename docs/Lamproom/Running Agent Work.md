@@ -488,6 +488,8 @@ In a flow, a step asks for a **class** (`deep`, `standard` or `fast`) rather tha
 
 From the repo root, run it with `pnpm lr-run-flow --folder proj --task task.md flows/delivery.yaml`, or check it first with `pnpm lr-run-flow --check flows/delivery.yaml`. Each agent run may spend only what is left of the flow's `budget_usd`; the provider stops the run at that cap. For routes, gates, and resuming, see [Flow Design](#flow-design) and [Execution](#execution).
 
+Lamproom's own flows are in `flows/`, and each file opens with a comment that says what it does and when to use it. **Start** on a card fills in the project's default flow; to run another, such as `bugfix` for a bug, pick it in **New run**.
+
 To add a provider, follow the acceptance test from the design:
 
 1. Implement `AgentProvider` under `adapters/src/agent/<name>/`: the option mapping, the stream parser, session resume, and the `capabilities` set.

@@ -609,3 +609,14 @@ test('the shipped SDLC flow runs the app between the check and the review', () =
   assert.deepEqual(edges, ['check>run_app:on_pass', 'run_app>review:on_pass', 'run_app>implement:on_fail']);
   assert.ok(!flow.edges.some((e) => e.from === 'check' && e.to === 'review'), 'the review comes only after the app step');
 });
+
+test('the shipped feature, bugfix and plan flows load, each agent step invoking its own skill', () => {
+  for (const name of ['feature', 'bugfix', 'plan']) {
+    const file = fileURLToPath(new URL(`../../../flows/${name}.yaml`, import.meta.url));
+    const r = loadFlow(file, dirname(file), undefined, undefined, { ...RULES, resolveClass: () => ({ model: 'sonnet', effort: 'high', profile: 'balanced' }) });
+    assert.ok(r.ok, `${name}: ${JSON.stringify(r.ok ? '' : r.errors)}`);
+    for (const [id, step] of Object.entries(r.config.steps)) {
+      if (step.kind === 'ai') assert.match(step.run.spec.prompt.invocation ?? '', /^\/local:[a-z-]+$/, `${name}.${id}`);
+    }
+  }
+});
