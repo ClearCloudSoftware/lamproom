@@ -21,7 +21,9 @@ The demo project's data was not on disk when this was written, so the trace come
 
 ## The plan: four stages, each its own branch off `dev`
 
-### Stage 1: say what's true (UI only, small)
+### Stage 1: say what's true (UI only, small). Built 2026-12-15
+
+Built on `feature/ready-for-agent-ux`: the strip and the card line (`flowReady`, `readyLine` and `flowFix` in `app/projects/board-model.ts`, with tests), Start on the card, the sheet's line, the column text, drag and drop, and the no-flow warnings on the project page, the projects list and the wizard's done card. One addition to the list below: a flow that **fails the flow check** counts as not ready, and its fix is *Fix in the designer*, because New run would refuse it anyway. Checked in a browser against a scratch data folder, in three states: a flow that's ready, one that fails its check, and no flow. Drag, a refused drop, the sheet's line and Start → New run all passed, with no console errors. Leftovers are in [[Deferred Work#Ready for agent]].
 
 - **A readiness strip** above the board. It names the flow tasks and bugs run, how cards start, and how many are running and queued. When the column can't do what it says (no flow, or the budget is spent), the strip turns ochre and offers one button: *Pick a flow* or *Raise the cap*.
 - **A line on each `ready-for-agent` card**, with one reason and one action: *Won't run: no flow for tasks · Pick a flow*, *Waits for Start · Start*, *Queued · next*, *Held: budget spent*.
@@ -48,9 +50,11 @@ The demo project's data was not on disk when this was written, so the trace come
 
 - The validator from [Task Types And Statuses](Task%20Types%20And%20Statuses.md): before a claim, an agent reads the card and bounces it to `needs-context` with what's missing. It costs money on every move, so it's a project setting and off by default.
 
-## Decisions for Alex
+## Decisions (Alex, 2026-12-15: "go with your recommendations")
 
-1. **Default start mode for a new project: *Start it by itself* or *Wait for Start*?** Recommended: *by itself*, cap 2. That's what the column name implies, and the budget cap already bounds spend. Existing projects keep *Wait* until you switch them.
-2. **Does Start from `backlog` stay?** Recommended: yes, as "Start now" (skip the queue).
-3. **Ship stage 2 with stage 1, or after it?** Recommended: after. Stage 1 alone fixes "nothing happens".
-4. **Drag and drop in stage 1?** Recommended: yes. "Move" is the gesture you reached for.
+1. **A new project starts cards by itself**, 2 at a time. Existing projects keep *Wait for Start* until you switch them. (Stage 3.)
+2. **Start from `backlog` stays**, and becomes "Start now" (skip the queue) once stage 3 adds the queue.
+3. **Stage 2 ships after stage 1.** Alex is writing new flows in another session meanwhile.
+4. **Drag and drop is in stage 1.**
+
+Until stage 3, every project behaves as *Wait for Start*: a card in `ready-for-agent` says it waits for Start and carries the Start button.

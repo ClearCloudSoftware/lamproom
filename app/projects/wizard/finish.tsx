@@ -101,7 +101,9 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
               {done.name} is ready at /p/{done.slug}
             </b>
             <span>
-              {done.repoPath} on <b>{done.baseBranch}</b> · {type.name}: {type.flows.join(', ')} · {s.trust}
+              {done.repoPath} on <b>{done.baseBranch}</b> · {type.name} ·{' '}
+              {done.defaultFlow ? `runs ${done.defaultFlow}` : <span className="text-wait">no flow in the library, so its tasks can’t run until you pick one in Settings</span>}{' '}
+              · {s.trust}
             </span>
             <span>knowledge: {s.knowledge}</span>
             {(kn.serena || kn.graphify) && <span className="text-muted-foreground">Knowledge is building in the background; the project page shows it.</span>}

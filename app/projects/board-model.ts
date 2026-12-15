@@ -65,6 +65,38 @@ export function prUrl(t: Pick<TaskRow, 'pr'>): string | undefined {
   }
 }
 
+/** Whether the project's tasks have a flow to run, or why not. `flow` on a refusal: a flow that is there but fails its check. */
+export type FlowReady = { ok: true; flow: string } | { ok: false; why: string; flow?: string };
+
+/**
+ * The project's flow is ready when the library holds it and it passes the flow check, which New run would refuse it
+ * for. While the library loads (`undefined`) the project is trusted.
+ */
+export function flowReady(defaultFlow: string | null, library: { name: string; errors: number }[] | undefined): FlowReady {
+  if (!defaultFlow) return { ok: false, why: 'this project has no flow' };
+  const f = library?.find((x) => x.name === defaultFlow);
+  if (library !== undefined && f === undefined) return { ok: false, why: `its flow, ${defaultFlow}, isn’t in the flow library` };
+  if (f !== undefined && f.errors > 0) return { ok: false, why: `its flow, ${defaultFlow}, doesn’t pass the flow check`, flow: defaultFlow };
+  return { ok: true, flow: defaultFlow };
+}
+
+/** Where to fix a flow that isn't ready: the designer for one that fails its check, else the project's flow setting. */
+export const flowFix = (ready: FlowReady, slug: string): { href: string; text: string } =>
+  !ready.ok && ready.flow
+    ? { href: `/flows?flow=${encodeURIComponent(ready.flow)}`, text: 'Fix in the designer' }
+    : { href: `/p/${encodeURIComponent(slug)}/settings`, text: 'Pick a flow' };
+
+/**
+ * What a card in `ready-for-agent` says, and its one fix: Start, or pick a flow. `wants` marks a card that can't go on
+ * without you. Every project waits for Start until the dispatcher (stage 3 of the Ready For Agent plan) is built.
+ */
+export function readyLine(type: TaskType, ready: FlowReady): { wants: boolean; text: string; fix: 'start' | 'flow' | undefined } {
+  if (type === 'story') return { wants: true, text: 'Won’t run: a story runs no flow yet. Split it into tasks', fix: undefined };
+  if (type === 'epic') return { wants: true, text: 'Won’t run: an epic runs no flow', fix: undefined };
+  if (!ready.ok) return { wants: true, text: `Won’t run: ${ready.why}`, fix: 'flow' };
+  return { wants: false, text: `Waits for Start · runs ${ready.flow}`, fix: 'start' };
+}
+
 export const taskId = (t: TaskRow): string => `${t.sourceId}:${t.importKey}`;
 
 export interface BoardIndex {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
 import { TASK_ID } from '../../packages/adapters/src/workspace/worktree.ts';
 import type { TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, groupColumn, indexTasks, kidsWord, prUrl, runLine, taskText, workspaceIdOf } from './board-model.ts';
+import { countedKids, effectiveFilters, flowReady, groupColumn, indexTasks, kidsWord, prUrl, readyLine, runLine, taskText, workspaceIdOf } from './board-model.ts';
 
 const t = (key: string, type: TaskType, status: StatusId, parent?: string): TaskRow => ({
   projectId: 'p',
@@ -199,4 +199,20 @@ test('prUrl: only an https address is a link; stored data with any other scheme,
   assert.equal(prUrl(pr('https://github.com/o/r/pull/7')), 'https://github.com/o/r/pull/7');
   assert.equal(prUrl(pr(null)), undefined);
   for (const bad of ['javascript:alert(1)', 'http://github.com/o/r/pull/7', 'data:text/html,x', 'HTTPS//x', ' https://x.com', '', 'https://']) assert.equal(prUrl(pr(bad)), undefined, bad);
+});
+
+test('flowReady: a flow the library holds and passes is ready; none, one gone, or one that fails the check says why', () => {
+  const lib = [{ name: 'delivery', errors: 0 }, { name: 'sdlc', errors: 2 }];
+  assert.deepEqual(flowReady('delivery', lib), { ok: true, flow: 'delivery' });
+  assert.deepEqual(flowReady('delivery', undefined), { ok: true, flow: 'delivery' }); // library still loading: trust the project
+  assert.deepEqual(flowReady(null, lib), { ok: false, why: 'this project has no flow' });
+  assert.deepEqual(flowReady('old', lib), { ok: false, why: 'its flow, old, isn’t in the flow library' });
+  assert.deepEqual(flowReady('sdlc', lib), { ok: false, why: 'its flow, sdlc, doesn’t pass the flow check', flow: 'sdlc' });
+});
+
+test('readyLine: a ready task waits for Start; no flow or a container says it won’t run', () => {
+  const ok = { ok: true, flow: 'delivery' } as const;
+  assert.deepEqual(readyLine('task', ok), { wants: false, text: 'Waits for Start · runs delivery', fix: 'start' });
+  assert.deepEqual(readyLine('bug', { ok: false, why: 'this project has no flow' }), { wants: true, text: 'Won’t run: this project has no flow', fix: 'flow' });
+  assert.deepEqual(readyLine('story', ok), { wants: true, text: 'Won’t run: a story runs no flow yet. Split it into tasks', fix: undefined });
 });

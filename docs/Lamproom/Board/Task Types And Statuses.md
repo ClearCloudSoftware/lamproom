@@ -84,7 +84,7 @@ What it did **not** build. Each is its own plan:
 - A Start on the card itself. Start is on the sheet; the card opens the sheet.
 - `story-breakdown`, `story-land` and story branches.
 - Custom statuses. [Whether to have them](#open-question-should-you-be-able-to-create-statuses-2026-11-27) is still open.
-- Drag and drop, and keyboard navigation.
+- Keyboard navigation. (Drag and drop between columns was built on 2026-12-15, in stage 1 of [[Ready For Agent Plan]].)
 - `## status` sections in `BACKLOG.md`.
 
 The data model below is still the proposal. The code keeps the status as a text column on `tasks` and the parent as `parent_key` (the parent's import key in the same source), with no `statuses` or `task_types` table.
