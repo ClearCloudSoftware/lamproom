@@ -75,10 +75,15 @@ test('a folder of recipes: listed with what the library shows, each checked as -
   const dir = flowProject(DELIVERY, {
     'two.yaml': '# Two steps, one agent.\nbudget_usd: 1\ndefaults: { adapter: claude-code, model: sonnet }\nsteps:\n  a: { system_prompt: x }\n  b: { shell: "true", gate: approval }\nedges:\n  - { from: a, to: b }\n',
     'Not A Name.yaml': 'budget_usd: 0\n',
+    'checked.yaml': 'budget_usd: 0\nsteps:\n  check:\n    shell:\n',
   });
   assert.deepEqual(
-    listFlows(dir).map((f) => [f.name, f.description, f.steps.join(' '), f.edges.length, f.gates, f.budgetUsd, f.errors]),
-    [['flow', '', 'plan implement tests check review', 7, 1, 0, 0], ['two', 'Two steps, one agent.', 'a b', 1, 1, 1, 0]],
+    listFlows(dir).map((f) => [f.name, f.description, f.steps.join(' '), f.edges.length, f.gates, f.budgetUsd, f.errors, f.needsCheckCommand]),
+    [
+      ['checked', '', 'check', 0, 0, 0, 0, true], // an empty shell: runs the project's check_command
+      ['flow', '', 'plan implement tests check review', 7, 1, 0, 0, false],
+      ['two', 'Two steps, one agent.', 'a b', 1, 1, 1, 0, false],
+    ],
   );
   assert.deepEqual(listFlows(join(dir, 'none')), []);
 

@@ -49,7 +49,7 @@ export function TasksBoard() {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [agents, setAgents] = useState(false);
   const library = useQuery(libraryQuery);
-  const ready = flowReady(p?.defaultFlow ?? null, library.data?.flows);
+  const ready = flowReady(p?.defaultFlow ?? null, library.data?.flows, p?.checkCommand ?? null);
   // A drop moves the card as its sheet's Move to does; the sheet keeps its own mutation for its own error.
   const move = useMutation(moveTaskMutation(p?.id ?? '', queryClient));
   const [drag, setDrag] = useState<{ row: TaskRow; over?: StatusId } | undefined>(undefined);

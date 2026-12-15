@@ -35,6 +35,8 @@ export interface FlowSummary {
   gates: number;
   budgetUsd: number | null;
   errors: number;
+  /** A step with an empty `shell:` runs the project's check_command, so a project without one can't run this flow. */
+  needsCheckCommand: boolean;
 }
 export type SaveResult = { ok: true; file: FlowFile } | { ok: false; conflict: string } | { ok: false; check: FlowCheck };
 
@@ -125,6 +127,7 @@ export function listFlows(dir: string, models?: ModelRules): FlowSummary[] {
       gates: Object.values(steps).filter((s) => isRecord(s) && s.gate === 'approval').length,
       budgetUsd: typeof flow.budget_usd === 'number' ? flow.budget_usd : null,
       errors: check.errors.length,
+      needsCheckCommand: Object.values(steps).some((s) => isRecord(s) && 'shell' in s && s.shell === null),
     };
   });
 }

@@ -65,26 +65,37 @@ export function prUrl(t: Pick<TaskRow, 'pr'>): string | undefined {
   }
 }
 
-/** Whether the project's tasks have a flow to run, or why not. `flow` on a refusal: a flow that is there but fails its check. */
-export type FlowReady = { ok: true; flow: string } | { ok: false; why: string; flow?: string };
+/**
+ * Whether the project's tasks have a flow to run, or why not and where that's fixed: `pick` a flow or `check` (set a
+ * check command), both in the project's settings, or the `designer` for the flow that fails its check.
+ */
+export type FlowReady = { ok: true; flow: string } | { ok: false; why: string; fix: 'pick' | 'check' | 'designer'; flow?: string };
 
 /**
- * The project's flow is ready when the library holds it and it passes the flow check, which New run would refuse it
- * for. While the library loads (`undefined`) the project is trusted.
+ * The project's flow is ready when the library holds it, it passes the flow check, and a flow that runs the project's
+ * check command has one to run: New run would refuse any of these. While the library loads (`undefined`) the project
+ * is trusted.
  */
-export function flowReady(defaultFlow: string | null, library: { name: string; errors: number }[] | undefined): FlowReady {
-  if (!defaultFlow) return { ok: false, why: 'this project has no flow' };
+export function flowReady(
+  defaultFlow: string | null,
+  library: { name: string; errors: number; needsCheckCommand: boolean }[] | undefined,
+  checkCommand: string | null,
+): FlowReady {
+  if (!defaultFlow) return { ok: false, why: 'this project has no flow', fix: 'pick' };
   const f = library?.find((x) => x.name === defaultFlow);
-  if (library !== undefined && f === undefined) return { ok: false, why: `its flow, ${defaultFlow}, isn’t in the flow library` };
-  if (f !== undefined && f.errors > 0) return { ok: false, why: `its flow, ${defaultFlow}, doesn’t pass the flow check`, flow: defaultFlow };
+  if (library !== undefined && f === undefined) return { ok: false, why: `its flow, ${defaultFlow}, isn’t in the flow library`, fix: 'pick' };
+  if (f !== undefined && f.errors > 0) return { ok: false, why: `its flow, ${defaultFlow}, doesn’t pass the flow check`, fix: 'designer', flow: defaultFlow };
+  if (f?.needsCheckCommand && !checkCommand) return { ok: false, why: `its flow, ${defaultFlow}, runs the project’s check command, and none is set`, fix: 'check' };
   return { ok: true, flow: defaultFlow };
 }
 
-/** Where to fix a flow that isn't ready: the designer for one that fails its check, else the project's flow setting. */
-export const flowFix = (ready: FlowReady, slug: string): { href: string; text: string } =>
-  !ready.ok && ready.flow
-    ? { href: `/flows?flow=${encodeURIComponent(ready.flow)}`, text: 'Fix in the designer' }
-    : { href: `/p/${encodeURIComponent(slug)}/settings`, text: 'Pick a flow' };
+/** Where a flow that isn't ready is fixed, and what the link says. */
+export function flowFix(ready: FlowReady, slug: string): { href: string; text: string } {
+  const settings = `/p/${encodeURIComponent(slug)}/settings`;
+  if (ready.ok || ready.fix === 'pick') return { href: settings, text: 'Pick a flow' };
+  if (ready.fix === 'check') return { href: settings, text: 'Set a check command' };
+  return { href: `/flows?flow=${encodeURIComponent(ready.flow ?? '')}`, text: 'Fix in the designer' };
+}
 
 /**
  * What a card in `ready-for-agent` says, and its one fix: Start, or pick a flow. `wants` marks a card that can't go on
