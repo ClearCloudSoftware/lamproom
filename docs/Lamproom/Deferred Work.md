@@ -8,7 +8,7 @@ The one list of work left for later in the parts of Lamproom that are built: rev
 
 - **Add** a new leftover under its area here, not in a handoff note. Start a new section for a new area.
 - **Remove** an item when it is fixed or decided, and say so in the commit.
-- **Not here:** features designed but never built. Those stay in each area's Roadmap and Open Questions.
+- **Not here:** features designed but never built. Those are listed in [[Unbuilt Features]], from each area's Roadmap and Open Questions.
 
 Items were moved from their notes word for word on 2026-11-17 and not checked again against the code. Line numbers are at the commit each source note names.
 
