@@ -1150,6 +1150,6 @@ What Alex should look at from `fix/deferred-b7-tests` (2026-12-15, cut from `int
 
 Left over from stage 1 of [[Ready For Agent Plan]] (2026-12-15).
 
-1. **The project page and the projects list warn only when there's no flow.** A flow that's missing from the library, or that fails its check, still reads "starts on delivery" there. The board says why it won't run.
+1. **The project page and the projects list warn only when there's no flow, or a flow without a check command.** A flow that's missing from the library, or that fails its check, still reads "starts on delivery" there. The board says why it won't run. The check-command case is a problem line on the project page, covering the default flow and each type's flow (stage 2).
 2. **Every card in `ready-for-agent` repeats the strip's reason** when the project has no flow. With many cards that's noisy. A shorter line (*Won't run*), with the full reason only in the strip, may read better.
 3. **Drag and drop has no keyboard path.** The sheet's Move to row is the accessible way to move a card, as before.

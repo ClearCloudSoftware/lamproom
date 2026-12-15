@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canMove, canStart, columnOf, STATUSES, TASK_TYPES } from '../src/board.ts';
+import { canMove, canStart, columnOf, flowFor, RUNNABLE_TYPES, STATUSES, TASK_TYPES } from '../src/board.ts';
 
 test('STATUSES: the ten columns in board order, owners as the note says', () => {
   assert.deepEqual(STATUSES.map((s) => s.id), ['backlog', 'needs-triage', 'needs-info', 'needs-context', 'ready-for-agent', 'ready-for-human', 'in tasks', 'in progress', 'done', 'wontfix']);
@@ -35,4 +35,15 @@ test('canStart: a task or bug in backlog, ready-for-agent or ready-for-human; no
       assert.equal(canStart(type, id), (type === 'task' || type === 'bug') && startable.has(id), `${type} in ${id}`);
     }
   }
+});
+
+test('flowFor: a task or bug runs its type’s flow, else the project’s default; a story or epic runs none', () => {
+  assert.deepEqual(RUNNABLE_TYPES, ['task', 'bug']);
+  const own = { task: 'feature', bug: 'bugfix' };
+  assert.equal(flowFor('task', own, 'delivery'), 'feature');
+  assert.equal(flowFor('bug', own, 'delivery'), 'bugfix');
+  assert.equal(flowFor('bug', { task: 'feature' }, 'delivery'), 'delivery');
+  assert.equal(flowFor('task', {}, null), null);
+  assert.equal(flowFor('story', own, 'delivery'), null);
+  assert.equal(flowFor('epic', own, 'delivery'), null);
 });

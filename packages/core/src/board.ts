@@ -1,6 +1,16 @@
 export const TASK_TYPES = ['bug', 'task', 'story', 'epic'] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 
+/** The types that run a flow. A story runs none yet, and an epic never does. */
+export const RUNNABLE_TYPES = ['task', 'bug'] as const;
+export type RunnableType = (typeof RUNNABLE_TYPES)[number];
+/** The flow a project set for a type; a type it set none for runs the project's default flow. */
+export type TypeFlows = Partial<Record<RunnableType, string>>;
+
+/** The flow a card of `type` runs: its type's own, else the project's default; none for a story or an epic. */
+export const flowFor = (type: TaskType, typeFlows: TypeFlows, defaultFlow: string | null): string | null =>
+  type === 'task' || type === 'bug' ? (typeFlows[type] ?? defaultFlow) : null;
+
 /** A story or an epic holds other cards. */
 export const isContainer = (t: TaskType): boolean => t === 'story' || t === 'epic';
 
