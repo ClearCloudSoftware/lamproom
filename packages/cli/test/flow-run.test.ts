@@ -29,7 +29,9 @@ import { OWN_RUNS } from '../src/run.ts';
 import type { RunDeps } from '../src/run.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { APP_DEFAULTS, DRAFT_MODEL } from '../src/settings.ts';
-import { DELIVERY, flowProject, registerProject, RUN } from './fixtures/flow.ts';
+import { analystRun, DELIVERY, flowProject, registerProject, RUN } from './fixtures/flow.ts';
+import type { DockerProbe } from '../src/project-image.ts';
+import { setAnalysisRun } from '../src/projects.ts';
 
 const USAGE = [
   'usage: pnpm lr-run-flow --folder <dir> --task <file> [--workspace <task id> [--from <task id>]] [--budget-usd <n>] [--max-runs <n>] [--allow-dirty] [--page] [--over-project-budget] <flow.yaml>',
@@ -2755,7 +2757,7 @@ test('normal boxes a flow with no sandbox', async (t) => {
   assert.equal(await runFlow([...RUN, 'flow.yaml'], deps), 0, out.join('\n'));
   assert.deepEqual(fd.calls, ['notReady:lamproom:cli']);
   const { config } = JSON.parse(readFileSync(join(runDir, 'flow.json'), 'utf8'));
-  assert.deepEqual(config.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: [], limits: {} });
+  assert.deepEqual(config.sandbox, { runtime: 'docker', image: 'lamproom:cli', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: [], limits: {}, home: join(base, 'data', 'homes', 'p-1') });
   assert.deepEqual(config.isolation, { projectId: 'p-1', trust: 'normal', tier: 'container', approvals: false });
   const i = out.indexOf('-- isolation: Normal (container), from project proj');
   assert.ok(i !== -1 && out[i + 1].startsWith('-- sandbox limits: '), out.join('\n'));
@@ -2887,6 +2889,165 @@ test('a resume whose flow.json lost its isolation and sandbox is refused', { tim
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
   assert.deepEqual(s.err, [CHANGED]);
   assert.ok(!s.script.timeline.includes('start:ship'));
+});
+
+// --- the project's box image ---------------------------------------------------------------------------------------
+
+const KIT_NODE = '/opt/lrkit/bin/node';
+
+/** The project's latest repo analysis found `toolchains`: an analyst run in the runs folder, kept on the project. */
+function analysed(s: { base: string }, toolchains: unknown[], name = '2026-11-13T10-00-00-repo-analyst') {
+  const proposal = { stack: { value: null }, check_command: { value: null }, network_hosts: { value: null }, toolchains };
+  analystRun(join(s.base, 'runs'), name, { status: 'done' }, JSON.stringify(proposal));
+  setAnalysisRun(join(s.base, 'data'), 'p-1', name);
+}
+const PYTHON = [{ language: 'python', version: '3.12', evidence: ['pyproject.toml'] }];
+
+/** Docker 28, the kit and every image there, all on one architecture; `calls` lists what was asked. */
+function fakeProbe(o: Partial<DockerProbe> = {}) {
+  const calls: string[] = [];
+  const p: DockerProbe = { version: () => '28.0.1', inspect: () => ({ arch: 'arm64' }), pull: () => undefined, ...o };
+  const probe: DockerProbe = { version: () => (calls.push('version'), p.version()), inspect: (i) => (calls.push(`inspect:${i}`), p.inspect(i)), pull: (i) => (calls.push(`pull:${i}`), p.pull(i)) };
+  return { calls, probe };
+}
+
+test("a Normal run of a project whose analysis found Python boxes its steps in Python's image, with the kit and the project's home", async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(ONE_BUILD);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  analysed(s, PYTHON);
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  s.deps.probe = fakeProbe({ inspect: (i) => ({ arch: 'arm64', ...(i !== 'lamproom:kit' && { path: '/usr/local/bin:/usr/bin:/bin' }) }) }).probe;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  const home = join(s.base, 'data', 'homes', 'p-1');
+  const { config } = JSON.parse(readFileSync(join(s.runDir, 'flow.json'), 'utf8'));
+  assert.deepEqual(config.sandbox, { runtime: 'docker', image: 'python:3.12-slim', env: ['CLAUDE_CODE_OAUTH_TOKEN'], egress: [], limits: {}, kit: { path: '/usr/local/bin:/usr/bin:/bin' }, home });
+  assert.ok(s.out.includes('-- box image: python:3.12-slim (for Python 3.12, from pyproject.toml)'), s.out.join('\n'));
+  const profile = s.script.specs[0].exec?.profile;
+  assert.deepEqual([profile?.image, profile?.kit, profile?.home], ['python:3.12-slim', { path: '/usr/local/bin:/usr/bin:/bin' }, home]);
+  assert.equal(statSync(home).mode & 0o777, 0o777);
+  // the ask shim is Lamproom's: it runs on the kit's Node, not the image's
+  assert.equal(s.script.specs[0].tools?.find((x) => x.name === 'lamproom')?.command, KIT_NODE);
+});
+
+test("the override in .lamproom.yaml beats the analysis, and a missing image is pulled, said first", async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(ONE_BUILD);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  analysed(s, PYTHON);
+  writeFileSync(join(s.base, 'proj', '.lamproom.yaml'), 'sandbox: { image: "x:1" }\n');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  let pulled = false;
+  const fp = fakeProbe({ inspect: (i) => (i === 'x:1' && !pulled ? undefined : { arch: 'arm64' }), pull: () => void (pulled = true) });
+  s.deps.probe = fp.probe;
+  assert.equal(await runFlow([...RUN, '--allow-dirty', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.ok(s.out.includes('-- pulling x:1'), s.out.join('\n'));
+  assert.ok(s.out.includes('-- box image: x:1 (from .lamproom.yaml)'), s.out.join('\n'));
+  assert.deepEqual(fp.calls.filter((c) => c.endsWith('x:1')), ['inspect:x:1', 'pull:x:1', 'inspect:x:1']);
+  assert.equal(s.script.specs[0].exec?.profile?.image, 'x:1');
+});
+
+test("a Normal run without a project image keeps Lamproom's image and no kit, but gets the project's home", async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(ONE_BUILD);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  analysed(s, [{ language: 'node', version: '24', evidence: ['package.json'] }]);
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  const fp = fakeProbe();
+  s.deps.probe = fp.probe;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(fp.calls, []);
+  const profile = s.script.specs[0].exec?.profile;
+  assert.deepEqual([profile?.image, profile?.kit, profile?.home], ['lamproom:cli', undefined, join(s.base, 'data', 'homes', 'p-1')]);
+  assert.equal(s.script.specs[0].tools?.find((x) => x.name === 'lamproom')?.command, 'node');
+  assert.equal(s.out.some((l) => l.startsWith('-- box image:')), false, s.out.join('\n'));
+});
+
+test("a flow's own sandbox image wins over the project's", async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(`${HEAD}sandbox: { runtime: docker, image: 'other:1' }\nsteps:\n  build: { prompt: prompts/build.md }\n`);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  analysed(s, PYTHON);
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  const fp = fakeProbe();
+  s.deps.probe = fp.probe;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(fp.calls, []);
+  assert.deepEqual([s.script.specs[0].exec?.profile?.image, s.script.specs[0].exec?.profile?.kit], ['other:1', undefined]);
+});
+
+test('an Untrusted run with a project image is refused', async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(ONE_BUILD);
+  registerProject(s.base, join(s.base, 'proj'), 'untrusted');
+  analysed(s, PYTHON);
+  s.deps.docker = fakeDocker({ gvisor: true }).docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  s.deps.probe = fakeProbe().probe;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.deepEqual(s.err, ["a project image (python:3.12-slim) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or clear the image in Settings → Sandbox"]);
+  assert.deepEqual(readdirSync(join(s.base, 'runs')), ['2026-11-13T10-00-00-repo-analyst']); // no run folder of its own
+});
+
+test('a project image built for another architecture is refused at the start, both named', async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(ONE_BUILD);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  analysed(s, PYTHON);
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  s.deps.probe = fakeProbe({ inspect: (i) => ({ arch: i === 'lamproom:kit' ? 'arm64' : 'amd64' }) }).probe;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.deepEqual(s.err, ["python:3.12-slim is built for amd64, and this machine's boxes are arm64; pick an image for arm64"]);
+});
+
+test('a Trusted run on this machine ignores the project image', async () => {
+  const s = setup(ONE_BUILD);
+  analysed(s, PYTHON);
+  const fp = fakeProbe({ version: () => '1.0' });
+  s.deps.probe = fp.probe;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.deepEqual(fp.calls, []);
+  assert.equal(s.script.specs[0].exec?.profile, undefined);
+  assert.equal(existsSync(join(s.base, 'data', 'homes')), false);
+});
+
+test("an app step in a kit box runs the app check on the kit's Node", { skip: process.platform === 'win32' }, async () => {
+  const s = setup(`budget_usd: 0\nsteps:\n  run_app: { app: true, produces: [app_output] }\n`);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  analysed(s, PYTHON);
+  writeFileSync(join(s.base, 'proj', '.lamproom.yaml'), 'app: { command: "true" }\n');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  s.deps.probe = fakeProbe().probe;
+  const spawned: string[][] = [];
+  s.deps.dockerExecHost = () => ({ ...hostExecHost, id: 'container', spawn: (c, a, o) => (spawned.push([c, ...a]), hostExecHost.spawn('sh', ['-c', 'exit 0'], o)) });
+  assert.equal(await runFlow([...RUN, '--allow-dirty', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.equal(spawned.length, 1);
+  assert.ok(spawned[0][2].startsWith(`${KIT_NODE} `), JSON.stringify(spawned));
+});
+
+test('a resumed run keeps the image it was pinned with, though the analysis has changed since', { timeout: 10_000 }, async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(GATE, { review: ['none'] });
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  analysed(s, PYTHON);
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => 2048;
+  const fp = fakeProbe();
+  s.deps.probe = fp.probe;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.err.join('\n'));
+  analysed(s, [{ language: 'rust', version: '1.80', evidence: ['Cargo.toml'] }], '2026-11-14T10-00-00-repo-analyst');
+  const asked = fp.calls.length;
+  s.deps.answer = deciding('approve').answer;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.err.join('\n'));
+  assert.equal(fp.calls.length, asked); // nothing chosen again
+  const profile = s.script.specs.at(-1)?.exec?.profile;
+  assert.deepEqual([profile?.image, profile?.kit, profile?.home], ['python:3.12-slim', { path: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' }, join(s.base, 'data', 'homes', 'p-1')]);
 });
 
 const NOT_OURS = `${RUN_DIR}: cannot resume: flow.json is not the one this run wrote (edited, or from before runs were signed); start the flow again`;

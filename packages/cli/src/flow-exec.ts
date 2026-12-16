@@ -85,6 +85,8 @@ export interface ExecContext {
    * Its presence means the box holds Lamproom's own code and reaches lr-run-flow only through a tunnel.
    */
   pull?(files: string[]): Promise<void>;
+  /** The `node` Lamproom's own processes in a docker box run on (the ask shim, the app check): a kit box's, not its image's. Absent: `node` from PATH. */
+  node?: string;
   // ai steps:
   makeProvider(adapter: Adapter): AgentProvider;
   answer: Answerer;
@@ -171,9 +173,10 @@ function missingInputs(run: RunCommand, ctx: ExecContext): string[] {
  * An app step's command, built as it runs from this checkout's app-check and the step's pinned argument, never from the
  * pinned `command`, which names the checkout that started the run. The runner is named by its path in the box when one
  * maps Lamproom's code (`mapPath`), and by its host path when the box mounts the code there (docker) or none runs it.
+ * `node`: what runs it (`ExecContext.node`).
  */
-export function appStepCommand(step: ShellStep, box?: ExecHost): string {
-  return step.app && step.appArg !== undefined ? appCheckCommand(box?.mapPath?.(APP_CHECK) ?? APP_CHECK, step.appArg) : step.command;
+export function appStepCommand(step: ShellStep, box?: ExecHost, node?: string): string {
+  return step.app && step.appArg !== undefined ? appCheckCommand(box?.mapPath?.(APP_CHECK) ?? APP_CHECK, step.appArg, node) : step.command;
 }
 
 /**
@@ -542,7 +545,7 @@ export function execAi(
           spec.exec = exec;
         } else if (token) {
           // A box behind its run's egress proxy dials the proxy, which forwards the broker's port to this machine.
-          spec = await withAsking(config, `${ctx.sandbox!({ online: true }).hostName ?? DOCKER_HOST_NAME}:${broker.port}`, tmp, { ...outcome, LAMPROOM_ASK_TOKEN: token }, 'node');
+          spec = await withAsking(config, `${ctx.sandbox!({ online: true }).hostName ?? DOCKER_HOST_NAME}:${broker.port}`, tmp, { ...outcome, LAMPROOM_ASK_TOKEN: token }, ctx.node ?? 'node');
         } else {
           spec = await withAsking(config, askAddress(tmp), tmp, outcome);
         }

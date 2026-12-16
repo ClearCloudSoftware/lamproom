@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { z } from 'zod';
-import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, killTree, openBox, openRunProxy, plantedGits, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
+import { connectBox, CREDENTIALS, dockerExecHost, excludeLamproom, hostGit, KIT_DIR, killTree, openBox, openRunProxy, plantedGits, pruneProxyNetworks, repoGitDirs } from '@lamproom/adapters';
 import type { Box, BoxProxy, Price, ProxyEvent, RunProxy } from '@lamproom/adapters';
 import { advance, entries, GIT, INFRA_RETRIES, isEgressHost, newFlowState, STOPPED_BY_YOU } from '@lamproom/core';
 import type { Answers, Decision, FlowCommand, FlowEvent, FlowState, Gate, Question, RunCommand, RunEnd } from '@lamproom/core';
@@ -20,7 +20,9 @@ import { agentNeeds, DIRECT_MODEL, inside, loadFlow, NEEDS, toMermaid } from './
 import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
-import { baseProjectFile, dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectLimits } from './project.ts';
+import { baseProjectFile, dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectSettings } from './project.ts';
+import { chooseImage, dockerProbe, ensureHome, homeOf, prepareImage } from './project-image.ts';
+import { analysisView } from './analysis-run.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
@@ -250,13 +252,14 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   config.sandbox = isolated!.sandbox;
   config.isolation = isolated!.isolation;
   let limitsLine: string | undefined;
+  let imageLine: string | undefined;
   if (config.sandbox) {
-    const project = projectLimits(config.folder, projectFile);
+    const project = projectSettings(config.folder, projectFile);
     if (!project.ok) {
       project.errors.forEach((l) => printErr(l));
       return 2;
     }
-    const limits = project.limits;
+    const { limits } = project.settings;
     const fromFile = Object.keys(limits).length > 0;
     const docker = config.sandbox.runtime === 'docker';
     const guessed = docker && limits.memoryMb === undefined;
@@ -270,6 +273,27 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       limits.cpus !== undefined ? plural(limits.cpus, 'CPU') : docker ? 'any CPUs' : "OpenSandbox's default CPUs",
     ];
     limitsLine = `-- sandbox limits: ${parts.join(', ')}${fromFile ? ` (from ${PROJECT_FILE})` : ''}`;
+    // The project's image, from .lamproom.yaml or its latest analysis, unless the flow names its own; every box of the
+    // project, whichever image, gets its home. Both are pinned with the run, so a resume keeps them.
+    if (config.sandbox.runtime === 'docker') {
+      const owner = readProjects(dataDir).find((p) => p.id === config.isolation!.projectId)!;
+      const analysis = owner.analysis && analysisView(runsDirOf(deps), owner.analysis.run);
+      const chosen = chooseImage({ flowImage: !!config.isolation!.flowSandbox, override: project.settings.image, toolchains: analysis?.proposal?.toolchains ?? [] });
+      if (chosen) {
+        const probe = deps.probe ?? dockerProbe;
+        const pull = (image: string) => (print(`-- pulling ${image}`), probe.pull(image));
+        const ready = prepareImage(chosen.image, config.sandbox.gvisor ? 'gvisor' : 'container', { ...probe, pull });
+        if ('refused' in ready) {
+          printErr(ready.refused);
+          return 2;
+        }
+        config.sandbox.image = chosen.image;
+        config.sandbox.kit = ready.kit;
+        imageLine = `-- box image: ${chosen.image} (${chosen.why})`;
+      }
+      config.sandbox.home = homeOf(dataDir, owner.id);
+      ensureHome(config.sandbox.home);
+    }
   }
 
   // The lock first: a second host is told another lr-run-flow is here, not that the first one's edits are uncommitted.
@@ -395,6 +419,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     print(isolated!.line);
     capped!.lines.forEach((l) => print(l));
     if (limitsLine) print(limitsLine);
+    if (imageLine) print(imageLine);
     const removed = shellEnv(process.env).removed;
     if (removed.length && Object.values(config.steps).some((s) => s.kind === 'shell')) print(`-- shell steps run without: ${removed.join(', ')}`);
 
@@ -962,13 +987,17 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     now.refused.forEach((l) => printErr(`${typed}: cannot resume: ${l}`));
     return 2;
   }
-  // Limits are the project's, set as the run started; hosts a person let through since are added to egress.
-  const bare = (sb: Sandbox | undefined) => sb && { ...sb, limits: undefined, egress: undefined };
+  // Limits are the project's, set as the run started, and so are its home and its image with the kit (the analysis may
+  // name another since: the run keeps its own); hosts a person let through since are added to egress.
+  const kept = pinned.config.sandbox?.runtime === 'docker' && pinned.config.sandbox.kit !== undefined;
+  const bare = (sb: Sandbox | undefined) => sb && { ...sb, limits: undefined, egress: undefined, home: undefined, ...(kept && { image: undefined, kit: undefined }) };
   const same = isDeepStrictEqual(bare(now.sandbox), bare(pinned.config.sandbox)) && (!was || (was.tier === now.isolation.tier && was.approvals === now.isolation.approvals));
   if (!same) return refuse(EDITED);
   const mute = noOneAsks(now.isolation, pinned.config.steps, !!given.page, deps);
   if (mute) return refuse(mute);
   const config = { ...pinned.config, isolation: now.isolation, budgetUsd: given.budget ?? pinned.config.budgetUsd ?? 0 };
+  // Deleted since (by hand, say): Docker would make it again, root-owned.
+  if (config.sandbox?.runtime === 'docker' && config.sandbox.home) ensureHome(config.sandbox.home);
   const held = parseJson(readText(join(runDir, 'sandbox.json'))) as { id?: unknown; token?: unknown } | undefined;
   const recorded = typeof held?.id === 'string' && typeof held.token === 'string' ? { id: held.id, token: held.token } : undefined;
   // Only docker boxes each step itself; any other sandbox without its box would run the steps on this machine.
@@ -1101,6 +1130,8 @@ export const sandboxFor = (sb: Extract<Sandbox, { runtime: 'docker' }>, artifact
       image: sb.image,
       egressAllow: online && proxy ? sb.egress : [],
       ...(sb.limits && { limits: sb.limits }),
+      ...(sb.kit && { kit: sb.kit }),
+      ...(sb.home && { home: sb.home }),
       mounts: [{ source: artifactsDir, target: artifactsDir }, ...[...mounts, ...(git ? [git] : []), ...(maps && online && realDir(maps) ? [maps] : [])].map((m) => ({ source: m, target: m, readOnly: true }))],
       hide,
       // sandbox.env is for the agents; a check gets none of it, only what lr-run-flow sets (LAMPROOM_*)
@@ -1320,6 +1351,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     temps,
     opencodeConfig: opencodeConfigFor(d.dataDir),
     ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy, deps.dockerExecHost, d.mapsDir) }),
+    ...(config.sandbox?.runtime === 'docker' && config.sandbox.kit && { node: `${KIT_DIR}/bin/node` }),
     ...(d.box && {
       sandbox: ({ tmpDir, mounts }) => d.box!.exec({ ...(tmpDir && { tmpDir }), ...(mounts && { mounts }), push: () => pushable(d.artifactsDir, producing) }),
       pull: (files) => d.box!.pullFiles(files),
@@ -1571,7 +1603,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const pickedUpBefore = state.runs.filter((r) => r.id < cmd.run && r.step === cmd.step && r.resumes === cmd.resumes).length > (cmd.retry ?? 0);
     const resume = was?.parked && { parked: was.parked, answers: was.answers ?? {}, replay: config.sandbox?.runtime === 'docker' || pickedUpBefore };
     const run = step.kind === 'manual' ? execManual(step, cmd, produces, runCtx)
-      : step.kind === 'shell' ? execShell(step.app ? appStepCommand(step, runCtx.sandbox?.({})) : step.command, config.folder, cmd, produces, runCtx, step.app ? LAMPROOM_CODE : [])
+      : step.kind === 'shell' ? execShell(step.app ? appStepCommand(step, runCtx.sandbox?.({}), runCtx.node) : step.command, config.folder, cmd, produces, runCtx, step.app ? LAMPROOM_CODE : [])
       : execAi(step.run, cmd, produces, runCtx, {
         verdict: step.verdict, capUsd, ...(saved && { snapshot: saved }), parkAfterMs: deps.parkAfterMs, parkGraceMs: deps.parkGraceMs, parkNow: () => pausing, ...(resume && { resume }),
         // A run saving its place is bounded by its park grace: its clock stops for good, so a timeout cannot fail the park.

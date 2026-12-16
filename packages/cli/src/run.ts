@@ -13,6 +13,7 @@ import type { connectBox, dockerExecHost, openBox, openRunProxy, pruneProxyNetwo
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import type { Answerer } from './ask/broker.ts';
+import type { DockerProbe } from './project-image.ts';
 import { noTerminal, printable, terminalAnswerer } from './ask/terminal.ts';
 import { loadConfig, SKILLS_PLUGIN } from './config.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
@@ -65,6 +66,8 @@ export interface RunDeps {
   parkGraceMs?: number;
   /** The isolation tier's Docker checks; default: `dockerHasGvisor` and `dockerNotReady` (project.ts). */
   docker?: { gvisor(): boolean; notReady(image: string): string | undefined };
+  /** A project image's Docker checks and pull; default: `dockerProbe` (project-image.ts). */
+  probe?: DockerProbe;
 }
 
 /** Lamproom's own data folder, `data/` at the repo root, wherever lr-run-flow is started from. */

@@ -19,7 +19,7 @@ export interface Isolation { projectId: string; trust: Trust; tier: (typeof TIER
 const TIERS = ['host', 'container', 'gvisor', 'opensandbox'] as const;
 /** A pinned `Sandbox`, as `--resume` reads it back from a flow.json an agent may have written. */
 export const SandboxSchema = z.discriminatedUnion('runtime', [
-  z.strictObject({ runtime: z.literal('docker'), image: z.string().min(1), env: z.array(z.string()), egress: z.array(z.string()).default([]), limits: LimitsSchema.optional(), gvisor: z.literal(true).optional() }),
+  z.strictObject({ runtime: z.literal('docker'), image: z.string().min(1), env: z.array(z.string()), egress: z.array(z.string()).default([]), limits: LimitsSchema.optional(), gvisor: z.literal(true).optional(), kit: z.strictObject({ path: z.string() }).optional(), home: z.string().optional() }),
   z.strictObject({ runtime: z.literal('opensandbox'), image: z.string().min(1), egress: z.array(z.string()), credentials: z.array(z.string()), limits: LimitsSchema.optional() }),
 ]);
 /** A pinned `Isolation`, likewise. */
