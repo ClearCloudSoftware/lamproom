@@ -37,6 +37,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Real runs]]
 - [[#Inbox]]
 - [[#Docker egress proxy leftovers]]
+- [[#Per-project box images]]
 - [[#Cost page]]
 - [[#SDLC flow]]
 - [[#Command line]]
@@ -605,6 +606,17 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Pat
 - **For one loop pass, a superseded run is counted by neither budget condition;** the next pass counts it.
 - **One test changes `process.env` and puts it back** (`run-proxy.test.ts`, the `routesFor(run)` test), which is safe only while `node:test` runs a file's tests one at a time.
 - **Untested from Batch 2:** a route call's connect timeout (the tunnel's has a test), and booking an answer cut by backpressure as `cut` (the race needs the box's socket to fill while the answer's end is already read).
+
+## Per-project box images
+
+From `feature/project-box-images` (2026-12-16). Paths are under `packages/` unless noted.
+
+- **An Untrusted project with a project image is refused** until gVisor with image mounts is tested.
+- **Kit gaps.** The x86_64 kit build has never run (only arm64). The kit has no gconv modules. Bun programs (`claude`, `opencode`) see the loader as their `execPath`, so Claude's built-in ripgrep is disabled for that. OpenCode plugin installs and Claude's Grep in a logged-in session are unproven. The kit test has no Ubuntu image.
+- **No digest pinning of project images.** And the analyst itself runs on `lamproom:cli`, so it can't run the project's own tools.
+- **Home folder.** A parent swapped for a link between the check and the child's `mkdir` can still create one new empty folder through the link. `process.umask` throws in workers. An existing loose `homes/` mode isn't tightened. On Windows, `unlinkSync` on a junction needs `rmdirSync`.
+- **Tests not written.** No resume test for a kit pin after a trust change. A mode assert in `flow-run.test.ts` lacks a `win32` skip. No route test for a bad image answering 400.
+- **Messages and writes.** The Docker 28 refusal reads "of an unknown version" when `docker version` fails. An unreadable analysis run is silent on the status page. The project's `limits` and `image` writes aren't atomic.
 
 ## Cost page
 
