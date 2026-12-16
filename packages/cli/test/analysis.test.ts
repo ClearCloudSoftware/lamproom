@@ -45,6 +45,7 @@ test("a proposal in the skill's shape is read, snake_case to camelCase", () => {
         { host: 'registry.npmjs.org', evidence: ['pnpm-lock.yaml'], custom: false },
         { host: 'npm.internal.example.com', evidence: ['.npmrc:1'], custom: true },
       ],
+      toolchains: [],
       evidence: { stack: ['package.json', 'pnpm-lock.yaml'], checkCommand: ['.github/workflows/ci.yml:31-38'] },
       confidence: { stack: 'high', checkCommand: 'high', networkHosts: 'medium' },
       notes: 'Two test suites; CI runs only the unit one.',
@@ -55,6 +56,23 @@ test("a proposal in the skill's shape is read, snake_case to camelCase", () => {
   assert.ok(none.ok, JSON.stringify(none));
   assert.equal(none.ok && none.proposal.checkCommand, null);
   assert.equal(none.ok && none.proposal.networkHosts, null);
+});
+
+test('toolchains: known languages with plain versions kept, the rest dropped', () => {
+  const r = parseProposal(JSON.stringify({ ...EXAMPLE, toolchains: [
+    { language: 'python', version: '3.12', evidence: ['pyproject.toml'] },
+    { language: 'cobol', version: '1', evidence: [] },
+    { language: 'Rust', version: 'latest; curl evil', evidence: [] },
+    { language: 'dotnet', evidence: [] },
+  ] }));
+  assert.ok(r.ok);
+  assert.deepEqual(r.proposal.toolchains.map((t) => [t.language, t.version]), [['python', '3.12'], ['rust', null], ['dotnet', null]]);
+});
+
+test('a proposal without toolchains parses with none', () => {
+  const r = parseProposal(JSON.stringify(EXAMPLE));
+  assert.ok(r.ok);
+  assert.deepEqual(r.proposal.toolchains, []);
 });
 
 test('a proposal outside the shape is refused whole, with the first thing wrong', () => {

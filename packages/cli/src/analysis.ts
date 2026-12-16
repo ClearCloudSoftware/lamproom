@@ -6,14 +6,19 @@
  */
 import { z } from 'zod';
 import type { ProjectView } from './projects.ts';
+import { LANGUAGES, PLAIN_VERSION, type Language } from './box-image.ts';
 
 export type Level = 'high' | 'medium' | 'low';
 export interface ProposedHost { host: string; evidence: string[]; custom: boolean }
+/** A language the project builds with, the version it pins (null: none, or not a plain one) and the files that show it. */
+export interface Toolchain { language: Language; version: string | null; evidence: string[] }
 /** A null value: the analyst found nothing to go on, and says why in `notes`. */
 export interface Proposal {
   stack: string[] | null;
   checkCommand: string | null;
   networkHosts: ProposedHost[] | null;
+  /** In order of importance; `[]` when the file has none. */
+  toolchains: Toolchain[];
   evidence: { stack: string[]; checkCommand: string[] };
   confidence: { stack?: Level; checkCommand?: Level; networkHosts?: Level };
   notes: string;
@@ -64,6 +69,21 @@ const Shape = z.object({
       .nullable(),
     confidence: level,
   }),
+  // per entry, never refusing the proposal: an unknown language drops its entry, a version that is not plain becomes null
+  toolchains: z
+    .array(z.unknown())
+    .max(12)
+    .default([])
+    .transform((l): Toolchain[] =>
+      l.flatMap((e) => {
+        const t = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
+        const language = typeof t.language === 'string' ? t.language.toLowerCase() : '';
+        if (!(LANGUAGES as readonly string[]).includes(language)) return [];
+        const version = typeof t.version === 'string' && PLAIN_VERSION.test(t.version) ? t.version : null;
+        const ev = evidence.safeParse(t.evidence);
+        return [{ language: language as Language, version, evidence: ev.success ? ev.data : [] }];
+      }),
+    ),
   notes: z.string().default(''),
 });
 
@@ -90,6 +110,7 @@ export function parseProposal(text: string): { ok: true; proposal: Proposal } | 
       stack: p.stack.value,
       checkCommand: p.check_command.value,
       networkHosts: p.network_hosts.value?.map((h) => ({ ...h, custom: h.custom || !REGISTRY_HOSTS.has(h.host) })) ?? null,
+      toolchains: p.toolchains,
       evidence: { stack: p.stack.evidence, checkCommand: p.check_command.evidence },
       confidence: { stack: p.stack.confidence, checkCommand: p.check_command.confidence, networkHosts: p.network_hosts.confidence },
       notes: p.notes.slice(0, 1000),
