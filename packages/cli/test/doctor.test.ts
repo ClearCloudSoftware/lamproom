@@ -330,6 +330,10 @@ test('runDoctor: docker.version fails below 28 only when a project needs a proje
   const missing = byId(await withImage({ image: async (n) => (n === 'lamproom:kit' ? null : { created: '2026-11-16T10:00:00Z', sizeBytes: 1e9 }) }), 'docker.image');
   assert.equal(missing.status, 'fail');
   assert.equal(missing.fix, 'docker build -f docker/kit.Dockerfile -t lamproom:kit .');
+  // a project image not here yet is no failure: the first run pulls it
+  const unpulled = byId(await withImage({ image: async (n) => (n === 'python:3.12-slim' ? null : { created: '2026-11-16T10:00:00Z', sizeBytes: 1e9 }) }), 'docker.image');
+  assert.equal(unpulled.status, 'ok');
+  assert.match(unpulled.detail, /lamproom:kit, built 2026-11-16, 1\.00 GB; python:3\.12-slim not pulled yet; the first run pulls it$/);
   const none = await runDoctor({ runner: 'terminal', dataDir: data([pj('api', 'normal')]), flowsDir: flows(), env: {}, probes: fakeProbes({ dockerServer: async () => '27.5.1' }) });
   assert.equal(byId(none, 'docker.version').status, 'skip');
 });

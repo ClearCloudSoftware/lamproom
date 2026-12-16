@@ -283,12 +283,12 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
         const down = await dockerDown();
         if (down) return skip(down);
         const found = await Promise.all(needs.images.map(async (name) => ({ name, img: await p.image(name) })));
-        const missing = found.filter((f) => !f.img).map((f) => f.name);
+        const missing = found.filter((f) => !f.img && !needs.pullable.includes(f.name)).map((f) => f.name);
         if (missing.length) {
           const fix = missing.map((m) => (m === boxImage() ? `docker build -f docker/Dockerfile -t ${m} .` : m === KIT_IMAGE ? `docker build -f docker/kit.Dockerfile -t ${m} .` : `build or pull ${m}`)).join('; ');
           return broken(`${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not built`, fix);
         }
-        return ok(found.map((f) => `${f.name}, built ${f.img!.created.slice(0, 10)}, ${(f.img!.sizeBytes / 1e9).toFixed(2)} GB`).join('; '));
+        return ok(found.map((f) => (f.img ? `${f.name}, built ${f.img.created.slice(0, 10)}, ${(f.img.sizeBytes / 1e9).toFixed(2)} GB` : `${f.name} not pulled yet; the first run pulls it`)).join('; '));
       },
     },
     'docker.version': {

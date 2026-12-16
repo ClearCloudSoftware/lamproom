@@ -49,6 +49,8 @@ export interface Needs {
   opensandbox: Need;
   /** Docker images to check, each once, Lamproom's own first, then the kit and the project images when a project uses one. */
   images: string[];
+  /** Those of `images` that are project images: the first run pulls one not here yet, so its absence is no failure. */
+  pullable: string[];
   /** Some Normal project's boxes run a project image, which needs Docker 28 for its image mounts. */
   dockerVersion: Need;
   opensandboxImages: string[];
@@ -167,6 +169,7 @@ export function doctorNeeds(s: Setup, image = boxImage(), platform: NodeJS.Platf
     return c ? [{ name: p.name, image: c.image }] : [];
   });
   const images = [...new Set([...(boxed.length || newT !== 'trusted' ? [image] : []), ...(projectImages.length ? [KIT_IMAGE, ...projectImages.map((x) => x.image)] : []), ...dockerFlows.map((f) => f.sandbox!.image)])];
+  const pullable = projectImages.map((x) => x.image).filter((i) => i !== image && i !== KIT_IMAGE);
   const dockerVersion: Need = projectImages.length ? 'yes' : 'no';
   why['docker.version'] = projectImages.length ? `${projectImages.map((x) => `${x.name} runs in ${x.image}`).join('; ')}: image mounts need Docker 28` : 'no project runs in a project image';
 
@@ -201,12 +204,12 @@ export function doctorNeeds(s: Setup, image = boxImage(), platform: NodeJS.Platf
   why.opensandbox = osbFlows.length ? `flows ${names(osbFlows)} use runtime: opensandbox` : 'no flow uses runtime: opensandbox';
   const opensandboxImages = [...new Set(osbFlows.map((f) => f.sandbox!.image))];
 
-  const needs: Needs = { container, gvisor, tokenClaude, claude, opencode, uv, openrouter, ollama, opensandbox, images, dockerVersion, opensandboxImages, openrouterInBox: inBox('openrouter'), why };
+  const needs: Needs = { container, gvisor, tokenClaude, claude, opencode, uv, openrouter, ollama, opensandbox, images, pullable, dockerVersion, opensandboxImages, openrouterInBox: inBox('openrouter'), why };
   if (platform !== 'win32') return needs;
   // No box starts on Windows: Docker's row names what wants one, an OpenSandbox flow included, and says why it can't
   // run; the rest is never needed.
   const winContainer: Need = container === 'yes' || osbFlows.length ? 'yes' : container;
   why.docker = winContainer === 'no' ? NO_SANDBOXES : [why.docker, ...osbFlows.map((f) => `flow ${f.name} runs in its own sandbox`)].filter((w) => w && !w.startsWith('no ')).join('; ');
   for (const id of ['docker.gvisor', 'token.claude', 'opensandbox', 'docker.version']) why[id] = NO_SANDBOXES;
-  return { ...needs, container: winContainer, dockerVersion: 'no', gvisor: 'no', tokenClaude: 'no', opensandbox: 'no', images: [], opensandboxImages: [], openrouterInBox: false };
+  return { ...needs, container: winContainer, dockerVersion: 'no', gvisor: 'no', tokenClaude: 'no', opensandbox: 'no', images: [], pullable: [], opensandboxImages: [], openrouterInBox: false };
 }
