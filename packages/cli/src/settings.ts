@@ -29,7 +29,7 @@ export { EFFORTS };
 export type { Effort };
 /** How to run one agent CLI: `path` null for the one on PATH. */
 export interface HarnessConfig { path: string | null }
-/** How much a step is worth: a step asks for a class, and the profile in use says which model that is (Model Catalogue). */
+/** How much a step is worth: a step asks for a class, and the profile in use says which model that is. */
 export const CLASSES = ['deep', 'standard', 'fast'] as const;
 export type ModelClass = (typeof CLASSES)[number];
 export const PROFILES = ['quality', 'balanced', 'budget'] as const;

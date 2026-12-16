@@ -5,6 +5,8 @@ module: Monitor
 
 # Board Projection
 
+The board exists at `/p/[slug]/tasks` (`app/projects/tasks-board.tsx`): fixed columns from `STATUSES` in `packages/core/src/board.ts`, a run line on a card linked to a run, drag and drop between columns, Start on a `ready-for-agent` card and on the card's sheet, and Move to on the sheet. Nothing derives a card's column from its steps.
+
 Architecture component **#4**, *Board projection (read model)*. The tracker files the PRD's board and the monitor under one component. Whether the monitor replaces the board is [[Monitor Open Questions]] #1; if both ship, reading them off the same projection is an inference.
 
 > *"**The board is a projection, not the model.** The flow is a DAG. A card's column is derived from its furthest-advanced step instance. When a task has multiple step instances running in parallel, the card sits in the column of the split point and shows a split badge listing the active branches."* (PRD §4)
@@ -43,11 +45,10 @@ Backlog Story 2.2 adds: card *"looped‑back (attempt n of m + reason), failed, 
 
 The guide still states the drag rule: *"Why you can't drag a card. Everything past the backlog is driven by the engine, so dragging a task into `review` would be a lie — no review has run."* Its walkthrough says the backlog *"is the only place on the board you can drag a card into"*, yet the monitor has no backlog column.
 
-Whether the monitor replaces `/p/[slug]`, and where promote and Start live, are open: [[Monitor Open Questions]] #1 and #24 (and #2 for one project versus all). Which instance counts as *furthest-advanced* after a rework turns downstream steps `skipped` is open too (#41).
+Whether the monitor replaces the board, and where Start lives on it, are open: [[Monitor Open Questions]] #1 and #24 (and #2 for one project versus all). Which step a row names after a rework is open too (#41).
 
 ## Related
 
 - [[Monitor Overview]]
-- [[Monitor Runtime]]
 - [[Pulse View]]
 - [[Canvas Layout And Board Order]]

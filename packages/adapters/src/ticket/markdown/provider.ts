@@ -4,8 +4,6 @@
  * The reference adapter. No credentials, no network, no pagination. Mirrors
  * the three-file split: options.ts (input resolution, pure), normalize.ts
  * (the parser, pure), provider.ts (I/O + the TaskSource interface).
- *
- * See docs/Lamproom/Intake And Import/Markdown Task Source.md.
  */
 
 import { readFile } from 'node:fs/promises';

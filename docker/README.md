@@ -152,5 +152,3 @@ after changing Lamproom:
 ```sh
 docker build -f docker/Dockerfile -t lamproom:cli . && docker build -f docker/Dockerfile.opensandbox -t lamproom:sandbox docker
 ```
-
-Background and measurements: `docs/Lamproom/Sandboxing/OpenSandbox Spike.md`.

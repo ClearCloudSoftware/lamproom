@@ -35,5 +35,4 @@ The Capability Library side is in [[Agent Capabilities]] (*Agent memory*) and li
 
 - [[Memory Scopes]]
 - [[Agent Capabilities]]
-- [[Skill Capabilities]]
 - [[Memory Index]]

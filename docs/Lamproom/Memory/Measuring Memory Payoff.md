@@ -14,7 +14,7 @@ Memory has to earn its place. *"Pays for itself, or it's off"* is the drawio car
 
 | Meter | Why memory should move it | Where it lives |
 |---|---|---|
-| **Wasted spend** | *"warm-start is a **wasted-spend** lever — fewer rework re-derivations, fewer repeated inbox questions"* (`06` §12) | `/costs`: [[Wasted Spend]] |
+| **Wasted spend** | *"warm-start is a **wasted-spend** lever — fewer rework re-derivations, fewer repeated inbox questions"* (`06` §12) | `/costs`: Wasted Spend |
 | **Inbox repeats** | *"answer a preference once, and it stops surfacing in the inbox"* (`09`) | The inbox. **No such counter exists** in the inbox mockup, which has *answered today* and *from chat*. |
 
 ## The net
@@ -47,6 +47,4 @@ flowchart LR
 ## Related
 
 - [[Memory Cost Accounting]]
-- [[Wasted Spend]]
-- [[Memory Off By Default]]
 - [[Memory Index]]

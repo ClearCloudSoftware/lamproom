@@ -1,5 +1,5 @@
 'use client';
-/** The workspaces screen (docs/mockups/workspaces.html): every task worktree in one repo, what each needs, and clean up. */
+/** The workspaces screen: every task worktree in one repo, what each needs, and clean up. */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Copy, FolderGit2, GitBranch, GitMerge, Play, Trash2 } from 'lucide-react';
 import Link from 'next/link';

@@ -9,8 +9,6 @@
  * Unlike AgentProvider's `Usage`, which counts tokens and dollars, this counts
  * requests and rate-limit headroom. A source that bills per call (rare) reports
  * `costUsd`; most set it to zero (undefined) and the ledger counts nothing.
- *
- * See docs/Lamproom/Intake And Import/TaskSource Port.md.
  */
 
 /**

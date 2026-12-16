@@ -126,14 +126,13 @@ Each project has a trust level, and a flow's `sandbox:` key can only keep it or 
 | Trust     | Where a step runs                                              |
 | --------- | -------------------------------------------------------------- |
 | Trusted   | On your machine, with approvals                                |
-| Normal    | A throwaway Docker container per step (`lamproom-cli` image)   |
+| Normal    | A throwaway Docker container per step (`lamproom:cli` image)   |
 | Untrusted | The same under gVisor (`runsc`), with only the agents' keys     |
 
 Build the images before the first Normal or Untrusted run; see [`docker/README.md`](docker/README.md).
 
-> [!WARNING]
-> Docker containers have no egress proxy yet, so an AI step can reach the network and its keys are inside the box. For
-> an egress allowlist and a credential vault, use `runtime: opensandbox`.
+A run's containers reach the outside only through the run's egress proxy, which lets through only the hosts on its
+list and keeps the model credentials out of the box.
 
 > [!IMPORTANT]
 > gVisor isn't available on macOS, so Untrusted projects are refused there.
@@ -161,17 +160,18 @@ and the Next.js app in `app/`.
 
 ## Status
 
-Early and moving fast. Much of Lamproom is designed further than it's built; each component's notes mark what is built
-and when. The project was called FlowBoard until 2026-11-16; [`docs/Development.md`](docs/Development.md#renamed-from-flowboard)
+Early and moving fast. Much of Lamproom is designed further than it's built: the component notes cover only what isn't
+built yet, and [`Unbuilt Features`](docs/Lamproom/Unbuilt%20Features.md) lists it. The project was called FlowBoard until 2026-11-16; [`docs/Development.md`](docs/Development.md#renamed-from-flowboard)
 lists how to move an existing setup.
 
 ## Docs
 
 - **[Running agent work](docs/Lamproom/Running%20Agent%20Work.md)**: flows, execution, providers, capabilities, and
   sandboxing on one page. The app also renders it at `/docs`.
-- **[Component notes](docs/Lamproom/)**: an Obsidian vault with a folder per component.
+- **[Component notes](docs/Lamproom/)**: an Obsidian vault with a folder per component, holding the designs for what
+  isn't built yet. [Deferred Work](docs/Lamproom/Deferred%20Work.md) lists the leftovers in what is.
 - **[Development](docs/Development.md)**: the flow designer, the desktop app, checks, and moving an old checkout.
-- **[Feature map](docs/feature-map.md)**: a plain-English tour of every component.
+- **[Feature map](docs/feature-map.md)**: a plain-English tour of what Lamproom doesn't do yet, with room for ideas.
 - **[Mockups](docs/mockups/)**: clickable screens built ahead of the code.
 
 ## License

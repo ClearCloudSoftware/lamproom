@@ -5,35 +5,25 @@ module: Cost And Control
 
 # Cost API And Routes
 
-## Specified
+`GET /api/costs?days=7|30|90&project=<slug>` serves `/costs`: spend per day, kept and wasted, the 50 costliest wasted step runs, the burn rate and the projects' slugs (`costView` in `packages/cli/src/costs.ts`). `/api/settings` and the project routes carry draft mode. What is not there is below.
+
+## Specified, not built
 
 | Method | Path | What | Source |
 |---|---|---|---|
-| GET | `/api/costs?project=&from=&to=` | The rollups behind `/costs` | PRD §12 |
-| GET | `/api/runs/:id` | One run; the PRD gives no response shape | PRD §12 |
-| GET | `/api/runs/:id/stream` | SSE for the viewer; *"replays existing `run_events` for the run, then streams new ones"* | PRD §12 |
+| GET | `/api/costs?project=&from=&to=` | Custom dates; the route takes fixed windows only | PRD §12 |
 | GET | `/api/projects/:id/board` | Board projection: *"columns + cards"* (§12); each card shows *"a live cost figure"* (§13) | PRD §12, §13 |
-
-Pages: `/costs` and the projects list `/` (*"this week's spend"*) (PRD §13).
 
 All handlers are thin: *"validate with zod, call a function in `packages/core`, return JSON."* (PRD §12). `06` §15: *"keep every handler a three-liner (validate → lib → JSON) … If a route ever needs to know whether it's Claude or Codex, something leaked upward."*
 
-Backlog 8.1: *"Add project filter and real `from`/`to` (API supports both, UI sends neither)."*
+## The other rollups
 
-## Not specified
-
-> [!question] No settings endpoint
-> PRD §12 lists no route to read or change settings, so nothing toggles draft mode. Backlog 8.3 requires the toggle. **Proposal**, shared with [[Settings And Plumbing API And Routes]], [[Escalation API And Routes]], Memory and Sandboxing: `GET /api/settings` returns one settings object, and `PATCH /api/settings` takes a partial update, here `{ draft_mode: boolean }`. See [[Cost And Control Open Questions]] #12 and [[Settings And Plumbing Open Questions]] #2.
-
-> [!question] No response shape for `/api/costs`
-> **Proposal**, one call that returns every rollup:
+> [!question] No response shape for the missing rollups
+> **Proposal**, added to what `/api/costs` returns:
 >
 > ```json
 > {
 >   "range": { "from": 0, "to": 0 },
->   "total_usd": 0,
->   "wasted_usd": 0,
->   "by_project_day": [{ "project_id": "", "day": "2026-10-15", "usd": 0, "wasted_usd": 0 }],
 >   "by_step_def": [{ "step_def_id": "", "key": "", "flow_version": 4, "usd": 0, "runs": 0 }],
 >   "by_model_effort": [{ "model": "opus", "effort": "high", "usd": 0, "runs": 0 }],
 >   "per_finished_task": [{ "flow_id": "", "flow_version": 4, "tasks": 0, "avg_usd": 0 }],

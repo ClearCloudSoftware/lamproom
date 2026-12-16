@@ -15,7 +15,7 @@
  *   - owner and repo must be non-empty.
  *   - pageSize, if given, must be a positive integer.
  *
- * See docs/Lamproom/Agent Providers/Provider Boundary Rules.md — the test
+ * The test
  * boundary this file protects: provider.ts never shapes GraphQL; options.ts
  * never touches the network.
  */

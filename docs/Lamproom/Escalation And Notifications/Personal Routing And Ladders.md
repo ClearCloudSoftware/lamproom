@@ -5,7 +5,7 @@ module: Escalation And Notifications
 
 # Personal Routing And Ladders
 
-Ideas, not spec. Today every escalated question goes to one place, `SLACK_CHANNEL_ID` (PRD §10).
+Ideas, not spec. Today every escalated question goes to one place, its project's Slack channel (the project's *Escalation* setting).
 
 ## The ideas
 
@@ -30,13 +30,12 @@ Both ideas need to know who a question is for. The sources have pieces of that:
 
 And one hard limit: *"No auth, no multi-tenancy, no user table. Do not add them "for later""* (PRD §2), and *"Do not build: authentication, user accounts, roles"* (PRD §17).
 
-A ladder could reuse the job: *"reusing the existing nudge timer"* suggests a second `escalate_question`-style job at a later `run_after`. No source designs it.
+A ladder could reuse the timer: *"reusing the existing nudge timer"* suggests a second, later nudge on the same question. No source designs it.
 
 > [!question] Open
-> Who owns a question, and where is that stored? See [[Escalation And Notifications Open Questions]] #10 and [[Human In The Loop Open Questions]] #4.
+> Who owns a question, and where is that stored?
 
 ## Related
 
 - [[Notification Channels]]
-- [[Escalation Timer]]
 - [[Escalation And Notifications Roadmap]]

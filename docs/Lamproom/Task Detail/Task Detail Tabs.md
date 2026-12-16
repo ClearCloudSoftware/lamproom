@@ -24,7 +24,7 @@ An expanded row shows, in order:
 
 1. the failed attempt, as a red band (*"✕ attempt 1 — … — $0.48 spent on that attempt and thrown away."*)
 2. the question you answered, as an ochre block (see [[Questions Within A Task]])
-3. the log (see [[Step Instances And Runs]])
+3. the log
 4. the artifact chip (`brief.md 4.1 kB`), or *"Nothing written yet."*
 
 ## Plan vs built
@@ -41,8 +41,8 @@ Two lists:
 
 Closing note: *"Everything here is an ordinary file in this task's own copy of the repo, committed on its own branch — nothing is hidden in a database. The workspace stays until you clean it up, and only once the task is finished or cancelled."*
 
-> [!question] Committed by whom?
-> *"committed on its own branch"* appears in the Files note and the guide. The drawio says artifacts are *"committed alongside the code"*. The PRD only says the files live in the worktree and *"git tracks the files"* (§6). The agent is denied `git push` and checkout of the base branch by the hook (PRD §7), and *"the host does all git work"* (PRD §11.1). No source says when or by whom a commit is made.
+> [!warning] Artifacts are not committed
+> The host commits each step's work on the task's branch (`commitStep` in `packages/cli/src/workspace-git.ts`), leaving out everything under `.lamproom/`, so the artifacts are not committed and the closing note is wrong about them.
 
 ## Cost
 
@@ -50,8 +50,6 @@ See [[Task Cost And Wasted Spend]].
 
 ## Ideas not on the tabs
 
-- **A link to each run in the live viewer**: PRD §10 puts *"a link to the live session"* on inbox rows. Task detail has none.
-- **Compare any two artifacts**: *"compare two of them (like the plan against the final summary) side by side"* (feature map §15). The mockup compares only the plan against the tree.
 - **Replay any past run**: *"step through exactly what happened, to debug it after the fact"* (feature map parking lot). The drawio keeps *"data/runs/<id>/spec.json + raw stream, replayable at $0"*.
 
 ## Related

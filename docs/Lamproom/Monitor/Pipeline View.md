@@ -44,11 +44,9 @@ See [[Monitor Open Questions]] #3 and #23.
 
 ## Where it comes from
 
-No PRD or backlog item asks for a pipeline view. The feature map's parking lot has *"A trends dashboard — throughput over time, how fast questions get answered, cost per feature."* The flow designer draws the same graph for editing; the monitor draws it for live counts. See [[Branching Joining And Loops]] for the loop.
-
+No PRD or backlog item asks for a pipeline view. The feature map's parking lot has *"A trends dashboard — throughput over time, how fast questions get answered, cost per feature."* The flow designer draws the same graph for editing; the monitor draws it for live counts. 
 ## Related
 
 - [[Pulse View]]
 - [[Timeline View]]
 - [[Burn Today And Wasted]]
-- [[Branching Joining And Loops]]

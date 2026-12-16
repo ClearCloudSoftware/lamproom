@@ -5,6 +5,8 @@ module: Task Detail
 
 # Plan Versus Built
 
+`/runs` already shows a run's plan beside its built diff (Compare, `/api/runs/[run]/built`), and the Artifacts page shows two artifacts side by side. The per-item verdicts below are not built.
+
 The distinctive part of task detail. The design brief calls it *"The payoff of the whole workflow … This is the screen I'll show people."* The mockups README calls it *"the distinctive one"*.
 
 ## The idea
@@ -12,22 +14,6 @@ The distinctive part of task detail. The design brief calls it *"The payoff of t
 > The plan is a real file with numbered items and acceptance criteria. The build's output is a real patch. So the two can be lined up *mechanically*: each item gets a verdict based on what is actually in the working tree, not on what the agent said it did in its summary. — task-detail guide
 
 > **Deviations are the point of this view.** Every step wrote a real file, so the plan and the patch can be lined up mechanically — the agent's own account of what it did is not the evidence. — task-detail mockup
-
-## Two designs in the sources
-
-| | PRD / backlog / brief / drawio (*ideation* and *functional* pages) | Task-detail mockup |
-|---|---|---|
-| Left side | `plan.md` | `plan.md`'s numbered items, each with *"accepts when:"* |
-| Right side | `summary.md` | *"what landed in the workspace"*: files changed, with +/− line counts |
-| Method | a text diff of two documents: *"A diff view between `plan.md` and `summary.md` when both exist"* (PRD §13); *"side‑by‑side two‑document diff"* (backlog Story 2.3) | a per-item **verdict**, expandable to the diff hunk |
-| When available | once both exist, so after Summarize | before approving, at the review gate |
-| Header | — | `plan.md vs the working tree` |
-
-The drawio *Harness architecture* page says only *"plan vs built diff"* and names no file.
-
-The guide's walkthrough (beat 3) names the two sides as files: *"This comparison is mechanical. **plan.md** and **changes.patch** are both real files, so the agent's own account of its work is never the evidence."* The mockup note says *"the plan and the patch"*, but its header says *"the working tree"*. `changes.patch` is itself written by the Build agent.
-
-The two answer different questions. The PRD's version compares what the plan said with what the **summary says** was built. The design brief says the same: *"what the planning step said would be built, next to what the summary step says was actually built."* The mockup compares the plan with what the **working tree contains**, and says outright that the agent's account is not the evidence. The PRD acceptance item *"The task detail sheet diffs `plan.md` against `summary.md`"* tests the first. See [[Task Detail Open Questions]].
 
 ## The four verdicts
 
@@ -86,6 +72,4 @@ The third is not mechanical. In the sample, the verdicts agree with the reviewer
 
 - [[Task Detail Index]]
 - [[Deciding At A Gate]]
-- [[Task Artifacts]]
 - [[Task Detail Tabs]]
-- [[Artifact Contract]]

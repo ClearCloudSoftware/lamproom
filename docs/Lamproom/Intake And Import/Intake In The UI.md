@@ -5,7 +5,7 @@ module: Intake And Import
 
 # Intake In The UI
 
-Every place intake shows on a screen. There is no mockup for this component in `docs/mockups/`, and none for the board `/p/[slug]` where most of it lives. The only drawing of the board is the old v1 design handoff (`docs/old/design/`, artboards 1b and 1c). What follows is from the PRD, the backlog, that handoff, and the monitor and task-detail mockups.
+The board (`app/projects/tasks-board.tsx`) moves a card only from its sheet's *Move to* row: there is no drag and no keyboard model. Imports start from Settings → Task source and the new project wizard, and **Start** on a card opens New run for it. What follows is the drag and keyboard design. There is no v3 mockup of the board; the only drawing of it is the old v1 design handoff (`docs/old/design/`, artboards 1b and 1c).
 
 ## The board's two intake columns
 
@@ -33,22 +33,7 @@ Every place intake shows on a screen. There is no mockup for this component in `
 | Drop target | *"Todo shows the **drop target**: a 44px dashed accent box … reading `drop to queue` in 10px mono accent. It only appears while dragging."* |
 | Flow strip | *"the fixed columns are `#18181b` on `#2e2e33`"* |
 
-The handoff's colours are the dark ones (PRD §13: *"Dark-first, dense, keyboard-friendly."*); its artboard 1f is a light variant with the tokens inverted. The drawio *Harness architecture* tech card has moved to *"shadcn/ui + Tailwind (light, zero radius, IBM Plex)"*, so the colours will change; the shapes (dashed, grip, square marker) are what carry the meaning. The handoff's board draws no Import button and no create control.
-
-## The Import button
-
-Backlog 2.2: *"Import .md button (see 7.3)."* (**NEW**). Backlog 7.3: *"Board button: file picker + paste, busy state, toast; show job progress/result (queued → running → "6 created") so the user is not left guessing."* (**NEW/GAP**)
-
-| Part | What it shows |
-|---|---|
-| Input | a file picker and a paste box |
-| While working | a busy state |
-| Progress | *queued → running → "6 created"* |
-| Done | a toast (backlog 7.3). The import also *"reports which path ran (deterministic vs agent)"* (`05` §14); that this shows in the toast is an inference |
-
-## The task sheet
-
-Backlog 2.3: *"Retry, Cancel, Cleanup, Promote, Start, Demote."* (**PRD/GAP**). D1 puts **Start** *"on card + sheet"*. See [[Promoting A Task]].
+The handoff's colours are the dark ones (PRD §13: *"Dark-first, dense, keyboard-friendly."*); its artboard 1f is a light variant with the tokens inverted. The drawio *Harness architecture* tech card has moved to *"shadcn/ui + Tailwind (light, zero radius, IBM Plex)"*, so the colours will change; the shapes (dashed, grip, square marker) are what carry the meaning.
 
 ## Accessibility
 
@@ -58,18 +43,12 @@ Backlog 9.4 (**BUG**): *"keyboard equivalent for promote/demote"*. No key is nam
 
 | Screen | What it shows of intake |
 |---|---|
-| Monitor (`monitor.html`) | A **backlog** count in the pipeline readout and the status bar: tasks with no runs (`TASKS.filter(t => !runsOf(t).length)`). No backlog column, no drag, no promote ([[Monitor Open Questions]] #24) |
-| Monitor guide | Beats *"In the backlog"* (*"This is the only place on the board you can drag a card into."*) and *"You promote it"*. Note *"Why you can't drag a card."* The *Idle* icon covers *"queued or in the backlog"*. See [[Life Of A Task]] |
+| Monitor (`monitor.html`) | A **backlog** count in the pipeline readout and the status bar: tasks with no runs (`TASKS.filter(t => !runsOf(t).length)`). No backlog column, no drag ([[Monitor Open Questions]] #24) |
 | Task detail (`task-detail.html`) | **Send to backlog** action |
-| Task-detail guide | Lifecycle box *backlog · "no workspace yet"*, arrow *"you promote it"* |
 | Projects list (PRD §13, no mockup) | *"Cards with task counts by status"*, so backlog counts show there |
-
-No v3 mockup draws an Import button, a new-task form, a Todo column, or a Promote or Start button. The old handoff draws Backlog and Todo columns (with the drop target) but none of the controls.
 
 ## Related
 
 - [[Intake And Import Index]]
-- [[Promoting A Task]]
-- [[Import Job Lifecycle]]
 - [[Board Projection]]
 - [[Task Actions]]

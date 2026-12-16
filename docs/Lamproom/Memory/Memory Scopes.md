@@ -5,7 +5,7 @@ module: Memory
 
 # Memory Scopes
 
-Every memory belongs to exactly one scope. A run recalls from the union of its four.
+Only the `project` scope is built (`packages/cli/src/memory.ts`): a project's runs recall what its earlier runs saved. The design gives every memory exactly one of four scopes, and a run recalls from the union of its four.
 
 > **Four kinds of memory** — About *you* (how you like things done), about a *project* (its quirks and layout), about an *agent or skill* (what that role has picked up), and within a *task* (so attempt 2 knows why attempt 1 failed). — feature map §21
 
@@ -14,11 +14,10 @@ Every memory belongs to exactly one scope. A run recalls from the union of its f
 | Scope | Key | Holds | Written from | Read into | Note |
 |---|---|---|---|---|---|
 | `user` | none (one per install) | *"uses pnpm", "rejects speculative abstractions", recurring answers* | *answered questions (§9), rejections* | *every run's prompt preamble* | [[User Memory Scope]] |
-| `project` | `projectId` | *build quirks, naming conventions, where things live* | *summaries, review notes, research briefs* | *every run on that project* | [[Project Memory Scope]] |
 | `agent` | `agentId` | *what `researcher` learned about this stack; questions `/grill-me` has settled* | *that agent's own run outputs* | *that agent's next run* | [[Agent Memory Scope]] |
 | `task` | `taskId` | *why attempt 1 failed, decisions taken mid-task* | *each run in the task* | *the next attempt (rework loop)* | [[Task Memory Scope]] |
 
-The table is `09-memory.md`'s, quoted. *"every run's prompt preamble"* for `user` is read here as part 7, not prompt part 1 (the preamble) (inferred; no source glosses it). Every other source puts recalled memory in part 7. The wording is logged as source drift in [[Memory Open Questions]] #27.
+The table is `09-memory.md`'s, quoted, less the built `project` row. *"every run's prompt preamble"* for `user` is read here as part 7, not prompt part 1 (the preamble) (inferred; no source glosses it). Every other source puts recalled memory in part 7.
 
 ## The scope union
 
@@ -57,7 +56,6 @@ No source gives a default for *enabled scopes*, or a field that selects scopes *
 ## Related
 
 - [[MemoryStore Port]]
-- [[Memory Recall]]
 - [[Memory Commit]]
 - [[Memory Glossary]]
 - [[Memory Index]]

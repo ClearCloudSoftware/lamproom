@@ -5,7 +5,7 @@ module: Memory
 
 # Memory In The UI
 
-Memory has no screen of its own and no mockup. It shows in three places, one of them mocked up.
+The project page's Memory card lists what runs saved, each note with its run, step, source and trust, with **Forget** on each and **Forget all**, and says whether memory is on; the project settings switch it on or off (`app/projects/memory.tsx`, `settings-pages.tsx`). The rest has no screen and only one mockup.
 
 | Where | What | Source | Mocked up? |
 |---|---|---|---|
@@ -39,15 +39,11 @@ The drawio card *Pays for itself, or it's off*: *"memory's own cost is tagged ap
 
 | Missing | Why it might matter |
 |---|---|
-| A list of memories, with search, edit or forget | The only way to fix a wrong or stale memory under `local` |
+| Search and edit on the memory list | Editing is the only way to fix a wrong memory short of forgetting it |
 | The *"why did it think that?"* trace | `09` names it as a use of `run_memories`; no screen shows it. The live run viewer or the task's story row would be natural homes (inferred) |
 | An inbox-repeats counter | One of memory's two success meters ([[Measuring Memory Payoff]]) |
-| An indicator that memory is on | None anywhere in the mockups |
 
 See [[Memory Open Questions]] #19 and #25.
-
-> [!note] From a terminal
-> `pnpm lr-project memory <project>` lists a project's memories and `pnpm lr-project forget <project> <memory id>` forgets one, from a terminal. All the commands are in [[Running Agent Work#Command line]].
 
 ## Related
 

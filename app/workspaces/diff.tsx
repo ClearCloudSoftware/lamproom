@@ -1,4 +1,4 @@
-/** A file's patch with old and new line numbers, as docs/mockups/land-workspace.html draws it. */
+/** A file's patch with old and new line numbers. */
 
 import { CUT } from '../../packages/cli/src/page-shared.ts';
 import { parsePatch } from './diff-lines.ts';

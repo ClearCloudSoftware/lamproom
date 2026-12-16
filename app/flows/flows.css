@@ -451,7 +451,7 @@
     min-height: 0;
     border-top: 0;
   }
-  /* one run (the runs screen, docs/mockups/run-viewer.html) */
+  /* one run (the runs screen) */
   .rn-main {
     overflow: hidden;
   }
@@ -1518,7 +1518,7 @@
   }
 }
 
-/* ── the New run sheet's workspace field (docs/mockups/new-run-workspace.html) ── */
+/* ── the New run sheet's workspace field ── */
 .fd {
   .nr-mode {
     display: grid;

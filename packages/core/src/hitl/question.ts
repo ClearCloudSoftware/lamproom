@@ -1,8 +1,6 @@
 /**
  * Questions an agent asks a human, and the ask protocol between the ask_user
  * shim and a broker (the lr-run-agent terminal today, the worker later).
- *
- * See docs/Lamproom/Human In The Loop/Questions.md and Ask User MCP Server.md.
  */
 
 export type QuestionKind = 'yes_no' | 'single_select' | 'multi_select' | 'text' | 'number';

@@ -1,6 +1,6 @@
 'use client';
 /**
- * The new project wizard (`docs/mockups/new-project-wizard.html`): the type, where the code lives, the repository,
+ * The new project wizard: the type, where the code lives, the repository,
  * a page per setting, then review and clone. Nothing is cloned until the last step; closing the dialog while it
  * clones does not stop it, and opening it again shows that clone.
  */

@@ -1,8 +1,6 @@
 /**
  * RunSpec -> Claude Agent SDK query input. Pure: the provider supplies the
  * process plumbing in `base`.
- *
- * See docs/Lamproom/Agent Providers/Claude Code Adapter.md.
  */
 import { checkToolCall, renderPrompt, SHELL_TOOLS, WRITE_TOOLS } from '@lamproom/core';
 import type { ApprovalCall, RunSpec } from '@lamproom/core';

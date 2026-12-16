@@ -8,8 +8,9 @@
 ## Layout
 - The repo root is the app: Next.js 16 (`app/`, `components/`) plus pnpm workspace packages in `packages/` (core, adapters, cli, ask-user); `electron/` is the desktop shell.
 - `docs/Development.md`: developer guide for the app (designer, desktop app, checks).
-- `docs/Lamproom/`: design and handoff notes, one folder per area.
+- `docs/Lamproom/`: designs for what isn't built yet, one folder per area, plus `Running Agent Work.md`, the user guide the app shows at `/docs`. Once a design is built, delete its note or cut it to what is left; git keeps the old text.
 - `docs/Lamproom/Deferred Work.md`: the only list of work left for later (unfixed findings, known problems, open questions). Add leftovers there, not in handoff notes; remove an item when it is fixed.
+- `docs/Lamproom/Unbuilt Features.md`: features the vault designs that the code lacks (checked against `dev` 2026-12-16). Tick or delete an item when it is built.
 
 ## Commands (run at the repo root, pnpm 10, Node 24 runs `.ts` directly)
 - `pnpm dev`: the web app. `pnpm electron:dev`: the desktop shell.

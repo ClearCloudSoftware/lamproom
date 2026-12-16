@@ -6,8 +6,6 @@
  * The reference port also hands out `cwd(task)` and `execHost(task)`. Here the
  * handle carries the path, and a flow's `sandbox` picks the ExecHost, so both
  * are left out until a second adapter needs them.
- *
- * See docs/Lamproom/Workspaces/Workspace Port.md.
  */
 
 /** A task's identity, enough to locate its workspace. */

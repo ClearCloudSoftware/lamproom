@@ -5,10 +5,7 @@ module: Execution
 
 # Draft Mode And Spec Transforms
 
-Draft mode is a global switch that runs every step on the cheapest model while you work on the recipe rather than the code. Execution applies it at launch. The rule and its cost effects are in [[Draft Mode]] (Cost And Control); where the setting lives is in [[Draft Mode Setting]].
-
-> [!warning] Not built
-> This note is design only. As of 2026-11-10 no code implements draft mode, a `SpecTransform` chain or a draft toggle: lr-run-flow and the app have no setting that overrides a step's model or effort. The flow designer's `draftFlow` is an unsaved edit of a recipe, not draft mode. The sandbox is not a transform either: lr-run-flow sets `RunSpec.exec` directly for a flow with `sandbox:` ([[Agent Launch Contract]]).
+Draft mode exists as a project setting: a draft run moves every AI step to OpenCode on OpenRouter's free router (`DRAFT_MODEL`) and gives an agent step 30 minutes unless it sets its own (`cli/src/flow-config.ts`). Not built: the PRD's haiku/low override, a draft toggle in the flow designer, and the `SpecTransform` chain. The rule and its cost effects are in [[Draft Mode]] (Cost And Control).
 
 ## What it does
 
@@ -31,11 +28,7 @@ const draftMode: SpecTransform = s => ({ ...s, model: 'fast-cheap', effort: 'low
 
 *"don't special-case it in the runner. Model it as a pure function applied before `launch()`"*; *"composable with any future override (force-local-model, cap-budget-globally, pin-a-model for an incident)"* (`06` §15). `03` §6: *"Draft mode is applied here as a `RunSpec` transformer … and the *actual* model/effort recorded on the run."* The drawio *Runner* card lists *"draft-mode transform"*.
 
-Backlog 3.5: *"draft mode and the sandbox profile compose as `RunSpec` transformers."* No source fixes the order of the chain ([[Settings And Plumbing Open Questions]] #10; [[Settings Overrides And Spec Transforms]]).
-
-## Recording the truth
-
-*"Add `runs.model`, `runs.effort` (backlog requires these so draft mode can't corrupt cost views)"* (`02` §1); backlog 1.1: *"`runs.model`, `runs.effort` (draft mode must not corrupt cost views)"*. PRD §11.1 names both columns in prose, but PRD §5's `runs` SQL has neither. Backlog 3.2 (**PRD/FIX**): *"Draft mode: override to haiku/low and record actual model/effort on the run."*
+Backlog 3.5: *"draft mode and the sandbox profile compose as `RunSpec` transformers."* No source fixes the order of the chain ([[Settings And Plumbing Open Questions]] #10; [[Settings Overrides And Spec Transforms]]). The sandbox is not a transform today: lr-run-flow sets `RunSpec.exec` directly for a sandboxed run.
 
 ## In the flow designer mockup
 
@@ -43,16 +36,9 @@ The canvas bar shows *"est. $… ceiling per task"* and, with draft on, *"draft 
 
 ## Gaps
 
-- **`haiku` or `fast-cheap`.** The PRD names a Claude alias; `06` uses a logical id. PRD §5 treats Claude aliases as the logical ids (`agents.default_model`: *"a Claude alias, used as the logical model id"*); `01-ports.md` uses names like `fast-cheap` that each provider resolves (as built, none does: Claude passes the id to the CLI as is, and OpenCode takes a `provider/model` id or its own table; [[Agent Providers Open Questions]] #11). Under the PRD's reading `haiku` is already logical; under `01-ports.md`'s it ties draft mode to Claude. See [[Models And Effort]], [[Logical Model Ids]] and [[Execution Open Questions]] #45 ([[Agent Providers Open Questions]] #13).
-- **Shell steps.** Draft mode has nothing to override on a shell step; no source says so explicitly.
-- **Budget caps.** Answered: no. `06` §15's `draftMode` changes only `model` and `effort`, and lists *"cap-budget-globally"* as a separate future override.
-- **When it applies.** Whether a run already in flight keeps its model when the toggle flips is not stated. Applying it at `RunSpec` build time implies the next run picks it up (inference; [[Settings And Plumbing Open Questions]] #10 proposes the same).
+- **`haiku` or `fast-cheap`.** The PRD names a Claude alias; `06` uses a logical id. PRD §5 treats Claude aliases as the logical ids (`agents.default_model`: *"a Claude alias, used as the logical model id"*); `01-ports.md` uses names like `fast-cheap` that each provider resolves (as built, none does: Claude passes the id to the CLI as is, and OpenCode takes a `provider/model` id or its own table; Agent Providers Open Questions). Under the PRD's reading `haiku` is already logical; under `01-ports.md`'s it ties draft mode to Claude. See [[Execution Open Questions]] #45.
 
 ## Related
 
 - [[Execution Index]]
-- [[Runner Pipeline]]
-- [[Models And Effort]]
-- [[Agent Launch Contract]]
 - [[Draft Mode]]
-- [[Draft Mode Setting]]

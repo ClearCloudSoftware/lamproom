@@ -65,7 +65,7 @@ Meanings in [[Plan Versus Built]].
 | `✓ done` (stone) | done | *"Read the summary, then clean up the workspace when you no longer need the branch."* |
 | `in progress` (plain) | anything else | mockup only, not in the guide |
 
-There is no pill for **failed**, **cancelled**, **blocked**, **backlog** or **todo**, though the PRD has all of them as task statuses. A gate pill takes priority over a running one when both apply. See [[Task Detail Open Questions]].
+There is no pill for a failed, paused or queued run, or for the board statuses outside a run. A gate pill takes priority over a running one when both apply. See [[Task Detail Open Questions]].
 
 ## Symbols in text
 
@@ -84,4 +84,3 @@ There is no pill for **failed**, **cancelled**, **blocked**, **backlog** or **to
 - [[Task Detail Index]]
 - [[Task Detail Screen]]
 - [[Task Detail Tabs]]
-- [[Task Lifecycle]]

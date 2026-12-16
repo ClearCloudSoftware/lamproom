@@ -1,39 +1,37 @@
 ---
 tags: [lamproom, todo, roadmap]
-date: 2026-12-09
+date: 2026-12-16
 ---
 
 # Unbuilt Features
 
-Features the vault designs that the code does not have yet. It comes from comparing every area's Roadmap, Overview and screen notes with `dev` at `ef6fae6` (2026-12-09).
+Features the vault designs that the code does not have yet. It comes from comparing every area's Roadmap, Overview and screen notes with `dev` at `ef6fae6` (2026-12-09). It was checked again on 2026-12-15, when the notes about built features were deleted, and against `dev` at `461f198` on 2026-12-16 (ready-for-agent stages 2 and 3, per-project box images); the area notes now hold only the designs for what is listed here.
 
 - **Not here:** anything in [[Deferred Work]] (leftovers and known problems in built parts), and each Roadmap's *Ideas* and *Out of scope* lists (about 100 items).
 - **Tick** an item when it is built, and delete it once the tick is in `dev`. Add a newly found gap under its section.
 - Partial means part of it is built; the line says what is missing.
+- **Sources:** the notes cite the design files they came from: the PRD, the rebuild backlog, the architecture notes `01` to `06`, the reference code and the ideation diagram (*drawio*). Those files were removed on 2026-12-15 and are still in git: `git show 5035cb8:docs/old/PRD.MD` prints the PRD, the others are under `docs/old/` in the same commit, and the diagram is `docs/lamproom-ideation.drawio`.
 
 ## 1. Tasks linked to runs
 
-This is the root gap. `tasksTable` (`packages/cli/src/schema.ts`) has no flow, version, run, branch or worktree column, and **New run** takes free text, not a task. Most of sections 2, 3 and the per-task figures in 5 wait on it. [[Deferred Work]] *SDLC flow* #2 names only the symptom.
+A task can start a run: **Start**, on the card or its task sheet, opens **New run** linked to the card, and `tasksTable` (`packages/cli/src/schema.ts`) keeps the task's `workspace`, `run` and `pr`. A task still has no flow or flow version of its own, so most of sections 2, 3 and the per-task figures in 5 wait on what is left here. A run started from **New run** by hand is not linked to a card ([[Deferred Work#SDLC flow]] item 9).
 
-- [ ] Start a task from the card or task sheet. `task-sheet.tsx` has only **Move to**. ([[Starting A Task]], [[Execution Roadmap]])
-- [ ] Create a task by hand: `POST /api/tasks`. The tasks routes have GET, DELETE and PATCH only. ([[Creating A Task]], [[Task Types And Statuses]])
-- [ ] Promote makes the worktree and branch and pins the flow version. ([[Promoting A Task]], [[Workspaces Roadmap]])
-- [ ] Demote keeps the worktree; re-promote reuses it. ([[Demote And Re-Promote]])
+- [ ] Create a task by hand. The task routes (`app/api/projects/[id]/tasks/`) have GET, DELETE and PATCH only. ([[Creating A Task]], [[Task Types And Statuses]])
 - [ ] Pin a flow version on a task. ([[Pinned Flow On A Task]], [[Version Pinning]])
-- [ ] Card follows its run: state dot, furthest step, live cost, per-branch cost. ([[Execution Surfaces]], [[Cost Surfaces]])
+- [ ] Card follows its run: furthest step, live cost, per-branch cost. Partial: the card shows its run's state and its pull request, and a card whose run ended moves to `ready-for-human`. ([[Execution Surfaces]], [[Cost Surfaces]])
 - [ ] Cancel or fail a whole task (no cancel endpoint; only a gate's *Fail the flow* and Stop). ([[Execution Controls]])
 
 ## 2. Task detail page
 
-There is no `/p/[slug]/tasks/[id]`; `task-sheet.tsx` shows the source text and a Move row. ([[Task Detail Screen]], [[Task Detail Roadmap]])
+There is no `/p/[slug]/tasks/[id]`. The task sheet (`app/projects/task-sheet.tsx`) shows the source text, a Move row, **Start**, the run line and the pull request link. ([[Task Detail Screen]], [[Task Detail Roadmap]])
 
 - [ ] The page itself, with a step timeline per task.
-- [ ] Approve and reject from the task (today only per run on `/runs`).
+- [ ] Approve and reject from the task (today per run, on `/runs` and `/inbox`).
 - [ ] Plan vs built as verdicts per item (as planned, deviated, not built, unplanned) with hunks. `/runs` shows the plan beside the diff only. ([[Plan Versus Built]])
 - [ ] Aside: pinned flow with a newer-version notice, memory carried in, questions asked. ([[Memory Carried Into A Task]], [[Questions Within A Task]])
 - [ ] Task cost: kept, wasted, total, a Cost tab per step, the recipe average. ([[Task Cost And Wasted Spend]])
 - [ ] Header figures (agent time, waiting on you, wasted) per task, not per run. Partial.
-- [ ] Task actions: Retry, Cancel, Cleanup, Pause, Send to backlog, Open workspace. ([[Task Actions]], [[Workspaces In The UI]])
+- [ ] Task actions: Cancel, Pause, Open workspace, and Send to backlog while a run works (the board refuses that move, `canMove`). Partial: per run, the run page has Pause, Resume and Stop, a failed run's gate has Retry and Fail, and `/workspaces` cleans up. ([[Task Actions]], [[Workspaces In The UI]], [[Workspaces Open Questions]] #9)
 
 ## 3. Monitor screen
 
@@ -50,12 +48,9 @@ No page renders it. Pieces live on `/runs`, `/costs` and `/inbox`. ([[Monitor Sc
 
 ## 4. Board
 
-- [ ] Columns from the flow's steps, not fixed `STATUSES` (`app/projects/tasks-board.tsx`). ([[Monitor Roadmap]])
-- [ ] Keyboard model and sort. Drag and drop between columns is built (2026-12-15, [[Ready For Agent Plan]] stage 1). ([[Intake In The UI]], [[Task Types And Statuses]])
-- [ ] Triage agent for `needs-triage`. The `ready-for-agent` check is the flow's own triage step: a run it turns away sends its card to `needs-context` ([[Ready For Agent Plan]] stage 3). ([[Task Types And Statuses]])
-- [x] Cards in `ready-for-agent` start by themselves: the dispatcher, a cap per project, held cards (2026-12-16, [[Ready For Agent Plan]] stage 3).
+- [ ] Keyboard model and sort. Drag and drop between columns is built. ([[Intake In The UI]], [[Task Types And Statuses]])
+- [ ] Triage agent for `needs-triage`. The `ready-for-agent` check is built as the flow's own first step: a run it turns away sends its card to `needs-context`. ([[Task Types And Statuses]])
 - [ ] `story-breakdown`, `story-land`, story branches, the wontfix question for a story's or epic's children. ([[Task Types And Statuses]])
-- [x] Type → flow for tasks and bugs: Flow for tasks and Flow for bugs on the project's General settings, `lr-project set --type-flow` (2026-12-15, [[Ready For Agent Plan]] stage 2). A story's flow is still to come.
 - [ ] `## status` sections in `BACKLOG.md`. ([[Task Types And Statuses]])
 
 ## 5. Flow design
@@ -65,21 +60,23 @@ No page renders it. Pieces live on `/runs`, `/costs` and `/inbox`. ([[Monitor Sc
 - [ ] Library rail: same-name grouping, variants, ★ default, fork lineage, domain chips. Partial: search and shape glyph only. ([[Flow Library]])
 - [ ] Preview a library flow and **Use this flow**. ([[Adopting And Adapting A Flow]])
 - [ ] Version chip: adopted and preview states, **Save as v(n+1)**. Partial. ([[Flows And Flow Versions]])
+- [ ] A project adopting a flow version, and archiving old versions. ([[Flows And Flow Versions]], [[Version Pinning]])
 - [ ] Status bar "N tasks still running on vN". ([[Flow Design Screen]])
 - [ ] "Unattended and unsandboxed" flag on a step. ([[Step Guardrails]], [[Flow Validation]])
 - [ ] "Hooks missing" notice. ([[Flow Validation]])
 - [ ] `board_order` as a layered topological order. ([[Canvas Layout And Board Order]])
 - [ ] Draft-mode toggle in the designer, with the haiku/low switch (today a project setting only). Partial. ([[Draft Mode And Spec Transforms]])
 - [ ] `RunSpec` transformer chain. ([[Draft Mode And Spec Transforms]], [[Settings Overrides And Spec Transforms]])
+- [ ] Fill the prompt placeholders (`{{task_title}}`, `{{artifact:<type>}}`) and check them before a run. Today none is filled, and `--check` only warns (`packages/cli/src/flow-config.ts`). ([[Flow Design Open Questions]] #16)
 - [ ] Typical `~$/task` per flow in the library (shows only the budget ceiling). Partial. ([[Cost Surfaces]])
 
 ## 6. Execution plumbing
 
-- [ ] `jobs` queue and `run_events` table. Partial: `run_queue` plus JSONL logs stand in. ([[Job Queue]], [[Execution Storage]])
+- [ ] `run_events` table: a run's events live only in its JSONL logs. Alex dropped the `jobs` queue on 2026-12-09: the web app starts `lr-run-flow`, and `run_queue` holds the cap. ([[Execution Storage]], [[Execution Data Model]])
 - [ ] `runs.provider` and `runs.agent_session_id` columns (run state lives in the run folder). Partial. ([[Agent Providers Roadmap]])
-- [ ] Wall-clock kill in Docker: `wallClockMs` is typed (`exec-host.ts`) but `docker.ts` enforces only pids, memory, CPUs. Partial. ([[Resource Limits]])
-- [ ] "Connection lost" banner on pages fed by SSE. ([[Settings And Plumbing Roadmap]], [[Live Updates]])
+- [ ] A default time limit for agent steps. `timeout_minutes` stops a step on every tier, and shell steps default to 30 minutes, but an agent step without it has no limit outside draft runs. `wallClockMs` (`exec-host.ts`) is applied by nothing. Partial. ([[Resource Limits]])
 - [ ] Lint rule keeping `core/` to its ports (restricted imports). ([[Code Layout And Dependency Rule]])
+- [ ] An end-to-end test lane: Playwright against the real pages. No test drives a page in a browser. ([[Execution Testing]])
 
 ## 7. Costs
 
@@ -102,40 +99,51 @@ No page renders it. Pieces live on `/runs`, `/costs` and `/inbox`. ([[Monitor Sc
 ## 9. Inbox and escalation
 
 - [ ] Notifier port, `PostedRef`, `ConsoleNotifier`; Slack is called straight from `escalation.ts`. ([[Notifier Port]])
-- [ ] Undo on an answer, from chat or the inbox. ([[Escalation And Notifications Roadmap]])
+- [ ] Undo on an answer, from chat or the inbox. ([[Escalation And Notifications Roadmap]], [[Answering Rules]])
 - [ ] Show which channel answered (`slack` tag, "from chat N of M", channel on *no longer waiting on you*). Partial: `Escalated.closed.by` is recorded. ([[Escalation In The UI]])
-- [ ] Inbox status bar: escalation timing and key legend. ([[Human In The Loop Screen]])
+- [ ] Inbox status bar: escalation timing (the key legend is built). ([[Human In The Loop Screen]])
 - [ ] All-clear: "next decision in ~N min", "usually asks N". Partial. ([[Human In The Loop Screen]])
 - [ ] `declare_artifact` MCP tool in `packages/ask-user`. ([[Ask User MCP Server]])
 - [ ] Channels besides Slack: Discord, Google Chat, Email, Webhook, Desktop (shown as soon). ([[Notification Channels]])
-- [ ] One run against a real Slack workspace (owed check). ([[Slack Escalation Handoff]])
 
 ## 10. Providers and capabilities
 
 - [ ] Codex adapter (only the `ProviderId` type exists), then Codex in the sandbox and `api.openai.com` on the proxy. ([[Codex Adapter]], [[Sandboxing Roadmap]])
-- [ ] Check provider capabilities when a flow is designed or saved; grey out what the provider can't do. Partial: only `resume_fork` is read. ([[Capability Negotiation]])
+- [ ] Check provider capabilities when a flow is designed or saved, grey out what the provider can't do, and fall back at run time. Partial: only `resume_fork` is read. ([[Capability Negotiation]])
 - [ ] Check a pack's provider matches the step's. ([[Capabilities In Flows]])
-- [ ] Shared logical model ids (`reasoning-high`, `fast-cheap`) with a table per provider. Partial. ([[Logical Model Ids]])
-- [ ] Save `spec.json` per run; replay any past run through ReplayProvider. ([[Replay Provider]])
-- [ ] OTel exporter (Langfuse). ([[Agent Providers Roadmap]])
+- [ ] A conformance suite every provider adapter must pass. ([[Adding A Provider]])
+- [ ] Replay any past run through the replay provider. Partial: each run's log keeps its `RunSpec` on the start line. ([[Agent Providers Roadmap]])
+- [ ] OTel exporter (Langfuse), with a version field `v` on `NormalizedEvent` and OTel names for its events. ([[Agent Providers Roadmap]], [[Normalized Event Envelope]])
 - [ ] `StepExecutor` interface (marked optional). ([[Agent Providers Roadmap]])
-- [ ] Library update preview shows the commit or change note. ([[Updating And Removing Capabilities]])
+- [ ] Agents in the library: define one, duplicate one to edit it, and a step that names an agent and a skill. Only skills are built. ([[Agent Capabilities]], [[Capability Library Screen]])
+- [ ] A seeded starter set in the library (it starts empty). ([[Seeded Capabilities]])
+- [ ] Bundle packs. ([[Bundle Packs]])
+- [ ] Provider packs, with a coverage count per provider. ([[Capability Versus Provider Pack]], [[Provider Coverage And Portability]])
+- [ ] `/library`: a kind chip and filter, and search by author. ([[Capability Library Screen]])
+- [ ] Library update preview shows the change note. Partial: it names the new commit. ([[Capability Library Screen]])
 - [ ] "Installing does not open the wall" explainer on network tools. ([[Capability Tools And Egress]])
 
 ## 11. Sandboxing
 
-- [ ] Sandbox setting per step. ([[Sandboxing Roadmap]])
-- [ ] App-wide sandbox defaults: tier, image, egress allowlist, limits. Partial: per project and per repo only. ([[Sandbox Profile Setting]])
+- [ ] A sandbox and an egress allowlist per step (a step's `sandbox` key is refused as unknown). ([[Sandboxing Roadmap]])
+- [ ] App-wide sandbox image, egress allowlist and limits. Partial: the tier is app-wide (Isolation, under Settings → Defaults); the rest is set per project and per repo only. ([[Sandbox Profile Setting]])
+- [ ] A microVM tier. ([[Sandbox Profile Setting]])
+- [ ] `max_turns` and `max_budget_usd` mapped to physical limits. ([[Resource Limits]])
+- [ ] Deny writes to a task's non-goal paths. Non-goals reach a run only as prompt text, never as `denyPaths` (`packages/cli/src/flow-run.ts`). ([[In-Agent Hooks]])
+- [ ] Deny `git checkout` of the base branch in a task's workspace. `packages/core/src/guard.ts` says the runner adds the rule; nothing does. ([[In-Agent Hooks]])
 - [ ] Mem0 reachable from the host only (waits on the Mem0 adapter). ([[Sandboxing Roadmap]])
 
 ## 12. Projects, intake and settings
 
-- [ ] Register a local folder (wizard shows it as soon). ([[Creating A Project]])
+- [ ] Register a local folder in the wizard (shown as soon). Partial: `lr-project add` and `POST /api/projects` register one. ([[Projects Index]])
 - [ ] GitLab, Bitbucket, Azure Repos sources. ([[Projects Index]])
 - [ ] Writing and Research project types with flows. ([[Project Settings]])
 - [ ] Flow and step levels in the settings order (merges app → type → project only). Partial. ([[Project Settings]])
-- [ ] Per-project library at `/p/[slug]/library`. Partial: global `/library` only. ([[Projects Roadmap]])
+- [ ] Projects and settings in SQLite, as CLAUDE.md asks; today they are `projects.json` and `settings.json`. ([[Domain Schema]], [[Projects Roadmap]])
 - [ ] Project cards count tasks by status, not runs. Partial. ([[Projects List Page]])
+- [ ] Edit a task's title, body and criteria in Lamproom. ([[Creating A Task]], [[Intake And Import Open Questions]] #18)
+- [ ] Tasks removed or closed at the source: re-import leaves them where they were. ([[Intake And Import Open Questions]] #5)
 - [ ] GitHub write-back: a card's status as a label, `done` and `wontfix` closing the issue. Jira write-back is built. ([[Task Types And Statuses]], [[Future Task Sources]])
+- [ ] Linear and Webhook task sources (the wizard shows them as coming soon), and Beads. ([[Future Task Sources]], [[Task Types And Statuses]])
 - [ ] Jira Server / Data Center and a multi-site picker. ([[Future Task Sources]])
 - [ ] Theme setting: light, dark, system. ([[Appearance And Theme]])

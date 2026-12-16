@@ -5,7 +5,7 @@ module: Intake And Import
 
 # Creating A Task
 
-Adding one task by hand, without a file.
+Adding one task by hand, without a file. Today every task comes from a task source (a markdown backlog, Jira or GitHub Issues), and the routes under `app/api/projects/[id]/tasks/` only list, clear and move cards.
 
 > *"**Create and track work** — Add a task with a title and description; it moves through states from "backlog" to "in progress" to "done" (or "blocked" / "failed" if something goes wrong)."* — feature map §3
 
@@ -31,13 +31,8 @@ Adding one task by hand, without a file.
 | `acceptance_criteria` | no | *"the exact conditions that close the task; reviewed against"* |
 | `non_goals` | no | *"what the agents must not touch or attempt"* |
 
-Set by the system: `id`, `status`, `created_at`, `updated_at`. Left empty until later: `flow_id` (*"null while in backlog, pinned on promotion"*), `branch_name`, `worktree_path`, `capability_pins`. Never set for a hand-made task: `import_key` (see [[Import Key]]). Full table in [[Intake Data Model]] and [[Task Record]].
-
+The `tasks` table (`packages/cli/src/schema.ts`) keys every row on `(project_id, source_id, import_key)`, so a hand-made task needs a source id and a key of its own ([[Intake And Import Open Questions]] #13). Its board status starts at `backlog`, the column's default. 
 > **Say what "done" means** — Each task can carry *acceptance criteria* (what has to be true to close it) and *non-goals* (what agents must leave alone). Every step sees both, and the review checks against them, so an agent can't quietly swap in an easier job and call it finished. — feature map §3
-
-## Where it lands
-
-**Inference:** a new task's status is `backlog`. PRD §1 says a task *"enters the Backlog"*, and the monitor guide describes the backlog task as one that *"exists and has a title, and nothing else. No workspace, no agent, no spend."* No source states the initial value of `tasks.status`. See [[Intake And Import Open Questions]] #6.
 
 ## Editing
 
@@ -50,7 +45,3 @@ No mockup draws a new-task form, and neither does the old v1 design handoff, who
 ## Related
 
 - [[Intake And Import Index]]
-- [[Promoting A Task]]
-- [[Task Record]]
-- [[Task Lifecycle]]
-- [[Intake API And Routes]]

@@ -153,7 +153,7 @@ function setupFailure(code: number | null, sig: NodeJS.Signals | null, exec?: Ex
   // docker run's own failure (no image, no daemon): the container never ran. On the host 125 is the check's own.
   if (code === 125 && sandboxed) return 'exit code 125: the sandbox could not start the command';
   // 128 + SIGKILL: something in the check was killed from outside (the OOM killer, a sandbox limit). A container
-  // and a shell that ran it in a child both hand on a signal as this code, not as a signal (Open Questions #41).
+  // and a shell that ran it in a child both hand on a signal as this code, not as a signal.
   // ponytail: only SIGKILL; 139 (SIGSEGV) and the like are the code under test crashing, which is its fail
   const mb = exec?.profile?.limits?.memoryMb;
   if (code === 137) return `exit code 137: killed by SIGKILL, out of memory most likely${mb ? ` (the sandbox's limit is ${mb} MB; see .lamproom.yaml)` : ''}`;

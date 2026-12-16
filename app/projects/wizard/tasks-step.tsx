@@ -1,6 +1,6 @@
 'use client';
 /**
- * Where a project's tasks come from (`docs/mockups/new-project-task-source.html`): Jira when it is connected in app
+ * Where a project's tasks come from: Jira when it is connected in app
  * settings, the repo's GitHub issues when the GitHub CLI is logged in, a Markdown backlog in the repo or on this
  * machine, or none yet. The wizard's Tasks step, and the project settings' Task source page (`mode: 'settings'`).
  */

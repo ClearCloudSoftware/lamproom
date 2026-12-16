@@ -5,7 +5,7 @@ module: Monitor
 
 # Monitor Screen
 
-The monitor, `lamproom/monitor`. Mockup: `docs/mockups/monitor.html`; field guide: `docs/mockups/monitor-guide.html`. No PRD route; the nearest is the board, `/p/[slug]` (PRD §13). See [[Monitor Open Questions]] #1.
+The monitor, `lamproom/monitor`. Mockup: `docs/mockups/monitor.html`; field guide: `docs/mockups/monitor-guide.html`. No PRD route; the nearest is the board, `/p/[slug]/tasks`. Nothing renders the monitor yet: its pieces live on `/runs`, `/costs` and `/inbox`. See [[Monitor Open Questions]] #1.
 
 > *"Five stacked bands, fixed in place. Only the middle one scrolls. Reading down the screen is reading from most urgent to least."*
 
@@ -47,7 +47,7 @@ The middle region (`main`) switches between [[Pulse View]], [[Timeline View]] an
 | Flow-bar cell | flat, outlined, sweeping, hatched, brick with digit, grey | [[Flow Bar And Step States]] |
 | `⑂2` | grey, after the task id | Two steps of this task are running |
 | `$X wasted` | brick, under the row cost | This task's thrown-away spend |
-| `ESCALATED` | ochre outline tag | Waited past the threshold ([[Waiting And Escalation]]) |
+| `ESCALATED` | ochre outline tag | Waited past the threshold |
 | Amber band | ochre wash, solid header | Something is waiting on you |
 | Done row | grey text, regular weight | Finished |
 | Slot square | petrol when busy | [[Worker Slots]] |
@@ -71,7 +71,7 @@ Colours are the three signal colours of the house palette: petrol `#0E6E74` (*ru
 | A row with no artifacts | *"Nothing written yet."* |
 | A task not started | Step chips: *"Not started"* |
 
-The mockup has **no loading, error or lost-connection state**. The old handoff designed them for the inbox (*"Lost the orchestrator"*, stale queue at `opacity .45`, never blanked). Backlog Story 3.4 asks for *"Loading, 404 and stream‑lost states"* in the viewer. See [[Monitor Open Questions]] #31.
+The mockup has **no loading, error or lost-connection state**. The old handoff designed them for the inbox (*"Lost the orchestrator"*, stale queue at `opacity .45`, never blanked). See [[Monitor Open Questions]] #31.
 
 ## Responsive and accessible
 
@@ -81,8 +81,7 @@ The mockup has **no loading, error or lost-connection state**. The old handoff d
 - ARIA: the bands are labelled sections (`Worker slots`, `Waiting on you`), the view nav is labelled `Views` and its tabs carry `aria-selected`, filter and window chips carry `aria-pressed`, the workers toggle carries `aria-expanded` and `aria-controls`, rows carry `aria-expanded`, the pipeline SVG has `role="img"` and a label, the sort select is labelled.
 - Focus: a 2 px petrol `:focus-visible` outline.
 
-Typography: IBM Plex Mono for the whole screen (ids, steps, numbers, logs) at 13 px; IBM Plex Sans for *"text a human wrote or reads as prose"* (mockups README): task titles, questions and notes. Light only, zero radius. PRD §13 says *"Dark-first"*: [[Flow Design Open Questions]] #34.
-
+Typography: IBM Plex Mono for the whole screen (ids, steps, numbers, logs) at 13 px; IBM Plex Sans for *"text a human wrote or reads as prose"* (mockups README): task titles, questions and notes. Light only, zero radius. 
 ## Related
 
 - [[Monitor Controls]]

@@ -13,8 +13,6 @@
  * Everything else — the flow engine, board projection, cost ledger, HITL
  * protocol, live viewer — consumes only the normalized outputs and never learns
  * which provider ran.
- *
- * See docs/Lamproom/Agent Providers/AgentProvider Port.md.
  */
 
 import type { NormalizedEvent, Usage } from './events.ts';

@@ -10,13 +10,8 @@ module: Monitor
 | Item | PRD | Milestone |
 |---|---|---|
 | Board `/p/[slug]`: columns from the flow, cards with state dot, live cost, split badge; drag Backlog ↔ Todo only | §4, §13 | **M2** *"Board renders columns from a hardcoded flow"* |
-| Live session viewer `/runs/[id]`: streamed summaries, collapsible tool calls, sticky footer, Stop | §13 | **M3**, *"the milestone that proves the whole idea"* |
-| `run_events` + SSE tail with `Last-Event-ID` | §7, §12 | M3 |
-| Live cost from tokens, authoritative cost from the result event | §7 | M3 |
-| Approve / Reject / Retry endpoints | §12 | M5 (flow engine) |
-| Wasted spend figure | §13 `/costs` | M8 |
 
-Backlog fixes that land with it: Story 2.2 (card states, progress hairline, `a` shortcut, card focus, polling errors), Story 3.4 (viewer dedupe, stream-lost state, Stop as `cancelled`), Story 2.3 (Reject asks for a reason).
+Backlog fixes that land with it: Story 2.2 (card states, progress hairline, `a` shortcut, card focus, polling errors).
 
 ## Designed beyond the PRD (monitor mockup)
 
@@ -25,8 +20,6 @@ Backlog fixes that land with it: Story 2.2 (card states, progress hairline, `a` 
 - [[Worker Slots]] with the queue and the line each agent is on
 - Topbar [[Burn Today And Wasted|burn, today, wasted]]
 - [[Timeline View]] and [[Pipeline View]]
-- The `ESCALATED` tag on any waiting item
-- **Allow host & retry** for egress denials
 - A [[Task Row Detail]] with live log, artifacts and spend
 - Filter, sort and a full keyboard model on the board
 

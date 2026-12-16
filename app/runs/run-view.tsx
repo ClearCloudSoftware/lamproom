@@ -1,5 +1,5 @@
 'use client';
-/** One run (docs/mockups/run-viewer.html): its summary, flow bar, what waits on you, its log, and the side panel. */
+/** One run: its summary, flow bar, what waits on you, its log, and the side panel. */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { askStep, isGateAsk } from '../../packages/core/src/hitl/question.ts';

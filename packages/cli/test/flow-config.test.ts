@@ -412,7 +412,7 @@ test('an app step is refused under runtime: opensandbox, and runs under docker',
   assert.ok(docker.ok, JSON.stringify(docker));
 });
 
-// --- classes: the profile in use picks a step's model (docs/Lamproom/Agent Providers/Model Catalogue.md, Resolution)
+// --- classes: the profile in use picks a step's model
 
 /** balanced: standard → claude-code sonnet · high; deep → no opencode model. Sonnet takes low and high. */
 const RULES: ModelRules = {

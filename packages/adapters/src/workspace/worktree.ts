@@ -38,7 +38,7 @@ export function excludeLamproom(repo: string): void {
 
 /**
  * One git worktree per task: `<repo>/.lamproom/worktrees/task-<id>` on branch `lr/task-<id>`, cut from the
- * repo's current HEAD, or another task's branch with `create`'s `from`. `repo` is the repository's top folder. See docs/Lamproom/Workspaces/Workspace Naming.md.
+ * repo's current HEAD, or another task's branch with `create`'s `from`. `repo` is the repository's top folder.
  * `making` is told the worktree's path just before git makes the branch and the worktree, which can take a while; never for one picked up as it is.
  */
 export function worktreeWorkspace(repo: string, making?: (path: string) => void): Workspace {

@@ -7,8 +7,6 @@
  * for free (2×N, not N×M). A flow's `sandbox` picks the runner's ExecHost;
  * the provider adapter spawns through it instead of importing child_process
  * directly.
- *
- * See docs/Lamproom/Agent Providers/Providers And Sandboxing.md.
  */
 
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';

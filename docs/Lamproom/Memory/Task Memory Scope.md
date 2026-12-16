@@ -20,8 +20,7 @@ module: Memory
 
 *"A **rework loop** (attempt 2, 3) re-derives why attempt 1 failed from the artifacts alone."* (`09`). The feature map: *"within a *task* (so attempt 2 knows why attempt 1 failed)"*.
 
-This is the one scope that does not cross the task boundary. It overlaps with what the [[Rework Loop]] already passes along: the failing step's artifacts in *"read these first"*, and a human's reject reason. See [[Artifacts Versus Memory]].
-
+This is the one scope that does not cross the task boundary. It overlaps with what the Rework Loop already passes along: the failing step's artifacts in *"read these first"*, and a human's reject reason. 
 > [!question] Gaps
 > - **Failed runs write nothing.** Commit happens *"after a run succeeds"* (PRD §7, §11.2). A rework after a `fail` outcome works, because a run that sets `fail` still exits 0. The mockup's egress-denial line describes an infrastructure failure, which is a failed run and so commits nothing. See [[Memory Open Questions]] #13.
 > - **After the task ends** no source says whether task memories are kept, archived or deleted. See [[Memory Open Questions]] #18.
@@ -30,7 +29,5 @@ This is the one scope that does not cross the task boundary. It overlaps with wh
 ## Related
 
 - [[Memory Scopes]]
-- [[Rework Loop]]
-- [[Attempts And Send Back]]
 - [[Memory Carried Into A Task]]
 - [[Memory Index]]

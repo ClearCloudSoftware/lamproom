@@ -5,7 +5,7 @@ module: Settings And Plumbing
 
 # Memory Settings Block
 
-Memory is the optional, additive layer that lets runs start warm (feature map §21, PRD §11.2, `09-memory.md`), documented in [[Memory Index]]. The Memory set's [[Memory Settings]] covers the same block from the memory side; this note covers it as one of the global settings.
+Built: memory is on or off, app-wide and per project, for the `project` scope only, kept in `<data>/lamproom.db` and recalled up to a fixed 6,000 characters (`RECALL_MAX_CHARS` in `packages/cli/src/memory.ts`). The block below (adapter, endpoint, scopes, recall limit) is not built. The Memory set's [[Memory Settings]] covers the same block from the memory side.
 
 ## The block
 
@@ -21,8 +21,6 @@ PRD §13: *"Add a **memory** section in settings as well (§11.2): the adapter (
 
 ## Rules the setting carries
 
-- **Off means exactly as before.** *"With memory off (`none`), the prompt is exactly the six parts above"* (PRD §7). Acceptance: *"With memory disabled (`none`), every flow behaves exactly as in M1–M8"* (PRD §16).
-- **A hard cap on recall.** *"Part 7 has a hard size cap (`settings.memory.max_recall_chars`, default 6,000 …): hits are ranked by relevance and the tail is dropped to fit. It never grows the other six parts."* (PRD §7). Execution covers the prompt part in [[Prompt Assembly]].
 - **A key ref, not a key.** The block holds an *"endpoint or key ref"*. No source says what a ref points at (an env var name is the obvious reading). See [[Settings And Plumbing Open Questions]] #9.
 - **Host-side only.** The runner reads the block and calls the store on the host, so *"memory adds nothing to the sandbox egress allowlist"* (PRD §11.2). `09` adds the exception: *"If you ever run Mem0 remote *and* let a step reach it directly, that endpoint joins the allowlist (§08) — the default avoids it entirely."*
 
@@ -35,14 +33,9 @@ PRD §13: *"Add a **memory** section in settings as well (§11.2): the adapter (
 
 Memory's own cost is tagged apart from run cost: see [[Memory Cost Accounting]].
 
-> [!note] From a terminal
-> `pnpm lr-project set <project> --memory on|off|inherit` changes a project's memory setting from a terminal. All the commands are in [[Running Agent Work#Command line]].
-
 ## Related
 
 - [[Memory Settings]]
-- [[Settings Catalogue]]
-- [[Settings Defaults]]
 - [[Prompt Assembly]]
 - [[Memory Cost Accounting]]
 - [[Settings And Plumbing Open Questions]]
