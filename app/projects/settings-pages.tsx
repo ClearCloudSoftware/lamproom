@@ -18,6 +18,7 @@ import {
   limitsText,
   type Mode,
   note,
+  offersImage,
   ON_LIMIT,
   type PageId,
   problems,
@@ -134,7 +135,7 @@ const PAGES: Record<Exclude<PageId, 'overview'>, (p: PageProps) => ReactNode> = 
           <p className={desc}>{TRUST[p.draft.v.trust].text}</p>
         </Setting>
         {p.mode === 'project' && (
-          <section className="grid gap-2 border-b border-border px-3.5 py-3">
+          <section className={`grid gap-2 px-3.5 py-3 ${offersImage(p.ctx, p.mode) ? 'border-b border-border' : ''}`}>
             <div className="flex flex-wrap items-center gap-2.5">
               <b className="font-sans text-sm font-semibold">Resource limits</b>
               <span className="border border-border px-1.5 text-[11px] text-muted-foreground">{limitsText(p.draft.v) ? 'this repo' : 'Docker’s defaults'}</span>
@@ -147,7 +148,7 @@ const PAGES: Record<Exclude<PageId, 'overview'>, (p: PageProps) => ReactNode> = 
             <p className={desc}>Per container, for every sandboxed step. Kept in the repo&apos;s .lamproom.yaml, so they travel with the code.</p>
           </section>
         )}
-        {p.mode === 'project' && (
+        {offersImage(p.ctx, p.mode) && (
           <section className="grid gap-2 px-3.5 py-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <b className="font-sans text-sm font-semibold">Box image</b>

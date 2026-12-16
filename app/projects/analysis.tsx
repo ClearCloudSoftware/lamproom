@@ -20,6 +20,12 @@ const small = 'text-[11px] text-muted-foreground';
 const head = 'text-[10px] tracking-[0.12em] text-muted-foreground uppercase';
 const runHref = (run: string) => `/runs?run=${encodeURIComponent(run)}`;
 
+const SandboxLink = ({ slug }: { slug: string }) => (
+  <Link href={`/p/${slug}/settings/sandbox`} className="underline underline-offset-[3px]">
+    Settings → Sandbox
+  </Link>
+);
+
 type Key = 'checkCommand' | 'networkHosts';
 
 /**
@@ -174,15 +180,11 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
         {img && (
           <div className="grid gap-0.5">
             <small className={small}>
-              Runs use <code className="font-mono">{img.image}</code> ({LANGUAGE_LABEL[img.from.language]}{img.from.version ? ` ${img.from.version}` : ''}, from {img.from.evidence[0] ?? 'the repo'}). Change it in{' '}
-              <Link href={`/p/${p.slug}/settings/sandbox`} className="underline underline-offset-[3px]">
-                Settings → Sandbox
-              </Link>
-              .
+              Runs use <code className="font-mono">{img.image}</code> ({LANGUAGE_LABEL[img.from.language]}{img.from.version ? ` ${img.from.version}` : ''}, from {img.from.evidence[0] ?? 'the repo'}). Change it in <SandboxLink slug={p.slug} />.
             </small>
             {img.others.length > 0 && (
               <small className={small}>
-                Also found: {img.others.map((t) => LANGUAGE_LABEL[t.language]).join(', ')}. An image with both can be set in Settings → Sandbox.
+                Also found: {img.others.map((t) => LANGUAGE_LABEL[t.language]).join(', ')}. An image with both can be set in <SandboxLink slug={p.slug} />.
               </small>
             )}
           </div>

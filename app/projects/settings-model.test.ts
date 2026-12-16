@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IMAGE_REF_ERROR } from '../../packages/cli/src/box-image.ts';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, SETTING_PAGES, summary, toggle, toImage, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, SETTING_PAGES, offersImage, summary, toggle, toImage, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -157,4 +157,11 @@ test('the box image: a draft holds the repo\'s, an empty field sends null, a bad
   assert.deepEqual(e('https://example.com/x'), { image: IMAGE_REF_ERROR });
   assert.deepEqual(e('ghcr.io/org/image@sha256:abc'), {});
   assert.deepEqual(e(''), {});
+});
+
+test('the box image is offered on a project\'s own pages only: not in the wizard (no autoImage yet), not for the app', () => {
+  assert.equal(offersImage(ctx({ autoImage: null }), 'project'), true);
+  assert.equal(offersImage(ctx({ autoImage: 'rust:1-slim' }), 'project'), true);
+  assert.equal(offersImage(ctx(), 'project'), false);
+  assert.equal(offersImage(ctx({ autoImage: null }), 'app'), false);
 });

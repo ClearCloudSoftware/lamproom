@@ -46,7 +46,7 @@ export interface Draft { ov: Record<SettingKey, boolean>; v: Values }
 /**
  * `base`: each setting as it would be with no override (type, then app); `repo`: the repo's name and base branch, for
  * the knowledge page; `flows`: the type's;
- * `autoImage`: the box image the repo analysis picks, if it picks one.
+ * `autoImage`: the box image the repo analysis picks (null: none); only the project's own pages set it, the wizard has no analysis yet.
  */
 export interface Ctx { autoImage?: string | null; base: Resolved; os: string; typeName: string; flows: string[]; repo?: { name: string; branch: string | null } }
 export type Mode = 'project' | 'app';
@@ -101,6 +101,9 @@ export const toOverrides = (d: Draft): Overrides => Object.fromEntries(KEYS.filt
 export const toSettings = (d: Draft): Settings => Object.fromEntries(KEYS.map((k) => [k, valueOf(d.v, k)])) as unknown as Settings;
 /** The repo's limits, for its `.lamproom.yaml`; an empty field is no limit. */
 export const toLimits = (d: Draft): Limits => ({ ...(d.v.memMb.trim() && { memoryMb: Number(d.v.memMb) }), ...(d.v.cpus.trim() && { cpus: Number(d.v.cpus) }) });
+
+/** Whether the page offers the box image: a project's own pages do (they set `autoImage`), the wizard and the app's page do not. */
+export const offersImage = (ctx: Ctx, mode: Mode): boolean => mode === 'project' && ctx.autoImage !== undefined;
 
 /** The repo's box image for its `.lamproom.yaml`; null removes it (an empty field). */
 export const toImage = (d: Draft): string | null => d.v.image.trim() || null;
