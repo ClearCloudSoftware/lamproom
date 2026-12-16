@@ -17,6 +17,11 @@ test("Java's legacy 1.8 maps to its major", () => {
   assert.equal(imageFor([{ language: 'java', version: '1.8', evidence: [] }])?.image, 'eclipse-temurin:8-jdk');
   assert.equal(imageFor([{ language: 'java', version: '17', evidence: [] }])?.image, 'eclipse-temurin:17-jdk');
 });
+test("a bare .NET major is its N.0 tag; C/C++ ignores the version (a language standard such as 17 is no gcc tag)", () => {
+  assert.equal(imageFor([{ language: 'dotnet', version: '8', evidence: [] }])?.image, 'mcr.microsoft.com/dotnet/sdk:8.0');
+  assert.equal(imageFor([{ language: 'dotnet', version: '8.0', evidence: [] }])?.image, 'mcr.microsoft.com/dotnet/sdk:8.0');
+  assert.equal(imageFor([{ language: 'c', version: '17', evidence: [] }])?.image, 'gcc:14');
+});
 test('node alone needs no project image; node beside python gives python', () => {
   assert.equal(imageFor([{ language: 'node', version: '24', evidence: [] }]), null);
   assert.equal(imageFor([{ language: 'node', version: null, evidence: [] }, { language: 'python', version: '3.11', evidence: [] }])?.image, 'python:3.11-slim');

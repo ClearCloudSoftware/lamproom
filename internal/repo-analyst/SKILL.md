@@ -24,7 +24,7 @@ Neither there? Use Glob, Grep and Read. Either way, every claim you make must po
 
 **Stack.** Languages, frameworks and package manager, from manifests and lockfiles (`package.json` + `pnpm-lock.yaml` → TypeScript, pnpm; `pyproject.toml` + `uv.lock` → Python, uv). A lockfile names the package manager; trust it over the README.
 
-**Toolchains.** The languages the project builds and tests with, in order of importance, each with the version the repo pins: `requires-python` or `.python-version` (Python), `<TargetFramework>net9.0</TargetFramework>` → `9.0` (.NET), `rust-toolchain.toml` (Rust), `go 1.23` in `go.mod` (Go), `.nvmrc`, `.node-version` or `engines` (Node), the Maven or Gradle Java release (Java). A C or C++ repo is `c`. No pinned version: `null`. Never name an image: Lamproom picks it from this list.
+**Toolchains.** The languages the project builds and tests with, in order of importance, each with the version the repo pins: `requires-python` or `.python-version` (Python), `<TargetFramework>net9.0</TargetFramework>` → `9.0` (.NET), `rust-toolchain.toml` (Rust), `go 1.23` in `go.mod` (Go), `.nvmrc`, `.node-version` or `engines` (Node), the Maven or Gradle Java release (Java). A C or C++ repo is `c`, always with version `null` (a language standard such as C++17 is not a compiler version). No pinned version: `null`. Never name an image: Lamproom picks it from this list.
 
 **Check command.** The one command that says the code still works. In order, take the first that answers:
 

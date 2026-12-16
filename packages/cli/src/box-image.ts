@@ -35,8 +35,10 @@ export function imageFor(toolchains: Toolchain[]): { image: string; from: Toolch
   const from = rest[0];
   if (!from || from.language === 'node') return null;
   const row = TABLE[from.language];
-  // Java's legacy 1.8 is release 8: the tag is the major
-  const version = from.language === 'java' ? from.version?.replace(/^1\.(?=\d)/, '') : from.version;
+  // Java's legacy 1.8 is release 8: the tag is the major. .NET tags are N.0, never a bare N. A C/C++ version is
+  // the language standard (17), not gcc's: the default.
+  const v = from.version;
+  const version = from.language === 'c' ? null : from.language === 'java' ? v?.replace(/^1\.(?=\d)/, '') : from.language === 'dotnet' && v && /^\d+$/.test(v) ? `${v}.0` : v;
   const image = version && PLAIN_VERSION.test(version) ? row.image(version) : row.fallback;
   return { image, from, others: rest.slice(1) };
 }
