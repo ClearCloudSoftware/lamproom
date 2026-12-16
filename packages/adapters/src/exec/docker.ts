@@ -41,8 +41,9 @@ export function dockerArgs(profile: SandboxProfile, command: string, args: strin
   const l = profile.limits ?? {};
   const { kit } = profile;
   const home = profile.home && profile.nonRoot !== false ? profile.home : undefined;
-  // with a kit its literals win: a caller's name for PATH or a kit variable would bring in this machine's value
-  const names = kit ? envNames.filter((k) => k !== 'PATH' && !(k in KIT_ENV)) : envNames;
+  // the box's own literals win: a caller's name for one of them would bring in this machine's value (Docker applies the last -e)
+  const fixed = new Set([...(kit ? ['PATH', ...Object.keys(KIT_ENV)] : []), ...(home ? ['HOME', 'CLAUDE_CONFIG_DIR'] : [])]);
+  const names = envNames.filter((k) => !fixed.has(k));
   return [
     'run', '--rm', '-i', '--init', '--label', box ? 'lamproom=proxy' : 'lamproom=sandbox',
     // ponytail: Docker Desktop groups containers by compose project, so every box sits under one "lamproom" entry
@@ -54,12 +55,14 @@ export function dockerArgs(profile: SandboxProfile, command: string, args: strin
     '--security-opt', 'no-new-privileges',
     '--read-only', '--tmpfs', '/tmp',
     ...(profile.nonRoot === false ? [] : ['--user', SANDBOX_USER, '-e', `HOME=${home ? BOX_HOME : '/tmp'}`]),
+    // Claude Code keeps ~/.claude.json at HOME's root, which every box of the project would share: inside the per-box .claude it stays per box
+    ...(home ? ['-e', `CLAUDE_CONFIG_DIR=${BOX_HOME}/.claude`] : []),
     ...(kit ? ['--mount', `type=image,source=${KIT_IMAGE},target=${KIT_DIR},readonly`, '-e', `PATH=${kit.path}:${KIT_DIR}/bin`, ...Object.entries(KIT_ENV).flatMap(([k, v]) => ['-e', `${k}=${v}`])] : []),
     '--pids-limit', String(l.pids ?? 512),
     ...(l.memoryMb ? ['--memory', `${l.memoryMb}m`] : []),
     ...(l.cpus ? ['--cpus', String(l.cpus)] : []),
     '-v', `${cwd}:${cwd}`, '-w', cwd,
-    ...(home ? ['-v', `${home}:${BOX_HOME}`, ...AGENT_STATE.flatMap((d) => ['--tmpfs', `${BOX_HOME}/${d}`])] : []),
+    ...(home ? ['-v', `${home}:${BOX_HOME}`, ...AGENT_STATE.flatMap((d) => ['--tmpfs', `${BOX_HOME}/${d}:uid=1000,gid=1000`])] : []),
     ...(profile.mounts ?? []).flatMap((m) => ['-v', `${m.source}:${m.target}${m.readOnly ? ':ro' : ''}`]),
     ...hidden(profile, cwd).flatMap((p) => ['--tmpfs', p]), // Docker mounts a deeper path over a shallower one, whatever the order
     ...names.flatMap((k) => ['-e', k]),

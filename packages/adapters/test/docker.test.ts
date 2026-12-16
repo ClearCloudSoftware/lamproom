@@ -68,12 +68,17 @@ test('dockerArgs: a kit leaves other commands to PATH', () => {
 });
 
 test("dockerArgs: with a kit, the caller's PATH or kit-variable names never reach the box, and the host's values never appear", () => {
-  process.env.PATH = `/host/secret/bin:${process.env.PATH}`;
-  const a = dockerArgs(withKit, 'sh', [], '/w', ['PATH', 'SHELL', 'GIT_EXEC_PATH', 'TOKEN']);
-  assert.ok(!a.includes('PATH') && !a.includes('SHELL') && !a.includes('GIT_EXEC_PATH'));
-  assert.ok(a.includes('TOKEN'));
-  assert.equal(a.filter((x) => x.startsWith('PATH=')).length, 1);
-  assert.ok(!a.join(' ').includes('/host/secret/bin'));
+  const path = process.env.PATH;
+  try {
+    process.env.PATH = `/host/secret/bin:${path}`;
+    const a = dockerArgs(withKit, 'sh', [], '/w', ['PATH', 'SHELL', 'GIT_EXEC_PATH', 'TOKEN']);
+    assert.ok(!a.includes('PATH') && !a.includes('SHELL') && !a.includes('GIT_EXEC_PATH'));
+    assert.ok(a.includes('TOKEN'));
+    assert.equal(a.filter((x) => x.startsWith('PATH=')).length, 1);
+    assert.ok(!a.join(' ').includes('/host/secret/bin'));
+  } finally {
+    process.env.PATH = path;
+  }
   // without a kit, a PATH named by the caller still goes through, as it did
   assert.ok(dockerArgs(PROFILE, 'sh', [], '/w', ['PATH']).includes('PATH'));
 });
@@ -82,8 +87,18 @@ test('dockerArgs: a home is mounted as HOME, with agent state on tmpfs', () => {
   const a = dockerArgs({ ...PROFILE, home: '/data/homes/p1' }, 'sh', [], '/w', []);
   assert.ok(a.includes(`/data/homes/p1:${BOX_HOME}`) && a.includes('HOME=/home/lamproom') && !a.includes('HOME=/tmp'));
   assert.equal(a.filter((x) => x.startsWith('HOME=')).length, 1);
-  for (const d of AGENT_STATE) assert.ok(a.some((x, i) => x === `${BOX_HOME}/${d}` && a[i - 1] === '--tmpfs'), d);
+  for (const d of AGENT_STATE) assert.ok(a.some((x, i) => x === `${BOX_HOME}/${d}:uid=1000,gid=1000` && a[i - 1] === '--tmpfs'), d);
   assert.deepEqual(AGENT_STATE, ['.claude', '.config/opencode', '.local/share/opencode']);
+});
+
+test("dockerArgs: with a home, a caller's HOME or CLAUDE_CONFIG_DIR name can't replace the box's own, and Claude's config stays in the per-box .claude", () => {
+  const a = dockerArgs({ ...PROFILE, home: '/data/homes/p1' }, 'sh', [], '/w', ['HOME', 'CLAUDE_CONFIG_DIR', 'TOKEN']);
+  assert.ok(!a.includes('HOME') && !a.includes('CLAUDE_CONFIG_DIR') && a.includes('TOKEN'));
+  assert.equal(a.filter((x) => x.startsWith('HOME=')).length, 1);
+  assert.equal(a.filter((x) => x.startsWith('CLAUDE_CONFIG_DIR=')).length, 1);
+  assert.ok(a.includes('CLAUDE_CONFIG_DIR=/home/lamproom/.claude'));
+  // without a home, a caller's HOME name still goes through, as it did
+  assert.ok(dockerArgs(PROFILE, 'sh', [], '/w', ['HOME']).includes('HOME'));
 });
 
 test('dockerArgs: a home on a root box is not mounted', () => {

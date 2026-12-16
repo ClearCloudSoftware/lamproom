@@ -53,9 +53,11 @@ test('a project on node:20: Lamproom node is the kit, the shell finds the image 
   try {
     assert.match(box('sh', ['-c', 'node --version']), /^v20\./); // the image's node, found on PATH
     assert.match(box('node', ['--version']), /^v24\.11\.1/); // Lamproom's node, from the kit
-    box('sh', ['-c', 'mkdir -p $HOME/cache && echo kept > $HOME/cache/x && echo secret > $HOME/.claude/token']);
+    assert.equal(box('sh', ['-c', 'mkdir -p $HOME/cache && echo kept > $HOME/cache/x && echo secret > $HOME/.claude/token && echo wrote']).trim(), 'wrote');
+    assert.match(box('claude', ['--version']), /Claude Code/);
     assert.match(box('sh', ['-c', 'cat $HOME/cache/x']), /kept/); // a second box sees the first one's files
     assert.equal(box('sh', ['-c', 'ls -A $HOME/.claude']), ''); // but not its agent state
+    assert.doesNotMatch(box('sh', ['-c', 'ls -A $HOME']), /\.claude\.json/); // nor Claude's config file
     assert.equal(box('sh', ['-c', 'echo $HOME']).trim(), '/home/lamproom');
   } finally {
     rmSync(home, { recursive: true, force: true });
