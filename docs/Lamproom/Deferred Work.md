@@ -241,6 +241,11 @@ The review's deferred findings, lower priority. Its full list is in the ledger.
 
 From [[Analysis Agent Handoff]]. Decision numbers refer to its *Decisions open to your review*.
 
+### Seen in a real run (2026-12-16)
+
+- **A local model can answer in chat instead of writing the proposal.** `ollama/qwen3-coder:30b` found the stack and `pnpm lint`, put the JSON in its last message, and never wrote its output file, so the step stopped at "did not write: proposal". Options: retry with a note, take the JSON from the last message when the file is missing, or run the analyst on a stronger model.
+- **The skill's example names `.github/workflows/ci.yml:31-38`,** and the same model went to read that exact file in a repo with no `.github`. A placeholder path would not send it looking.
+
 ### Set aside by the analysis review
 
 The final review declined to judge these. I left each as it is.
@@ -720,6 +725,7 @@ What the test files themselves leave for later, found on `feature/deferred-answe
 
 - **Runs cut off in tests can leave folders in `/tmp`.** A run's own temp folders sit in `/tmp` itself on macOS and Linux, not `TMPDIR`, to keep a Unix socket's path short (`runTemp`, `packages/cli/src/ask/broker.ts`), so `scripts/test-temp.mjs` doesn't take them. A run removes them as it ends; one a test cuts off may not. Not counted: other sessions use `/tmp` too.
 - **A test file run on its own still leaves its temp folders.** `pnpm test:packages` and `pnpm test:app` give each test process a temp folder of its own, removed as it exits (`scripts/test-temp.mjs`, since Batch 7), but `node --test <file>` alone loads no such clean-up, and most older test files don't remove what they make. Add `--import ./scripts/test-temp.mjs` to such a run, or an `after()` to the file, if the leftovers bite.
+- **The inbox dismiss test in `runs-cli.test.ts` fails now and then** (seen 2026-12-16): it checks the output doesn't mention run `r1`, and the output names the test's random temp folder, which can contain `r1` (`lr-runs-cli-7r1jUU`). Match the run's row, not any `r1`.
 - **The open pull request test can time out on this Mac** when its file runs together with others in one `node --test`: macOS's first-launch check (`syspolicyd`) stalls the first start of a new program. `pnpm test:packages` passes.
 
 ## Deferred fixes review
