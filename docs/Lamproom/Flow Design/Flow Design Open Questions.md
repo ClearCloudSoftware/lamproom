@@ -31,7 +31,7 @@ In the mockup, **Use this flow** copies the previewed flow and keeps its author 
 
 ### 7. When does a task pin its version — promote or start?
 
-Start is built, on a task's sheet; promote is not, and no task pins a version yet.
+Start is built, on a card and its sheet; promote is not, and no task pins a version yet.
 
 **Pin at promotion** (backlog → todo):
 

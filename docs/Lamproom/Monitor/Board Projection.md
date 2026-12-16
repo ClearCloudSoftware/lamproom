@@ -5,7 +5,7 @@ module: Monitor
 
 # Board Projection
 
-The board exists at `/p/[slug]/tasks` (`app/projects/tasks-board.tsx`): fixed columns from `STATUSES` in `packages/core/src/board.ts`, a run line on a card linked to a run, and Start and Move to on the card's sheet. Nothing derives a card's column from its steps.
+The board exists at `/p/[slug]/tasks` (`app/projects/tasks-board.tsx`): fixed columns from `STATUSES` in `packages/core/src/board.ts`, a run line on a card linked to a run, drag and drop between columns, Start on a `ready-for-agent` card and on the card's sheet, and Move to on the sheet. Nothing derives a card's column from its steps.
 
 Architecture component **#4**, *Board projection (read model)*. The tracker files the PRD's board and the monitor under one component. Whether the monitor replaces the board is [[Monitor Open Questions]] #1; if both ship, reading them off the same projection is an inference.
 

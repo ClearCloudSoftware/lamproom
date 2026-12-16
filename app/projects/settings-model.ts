@@ -3,6 +3,7 @@
  * typed (numbers as text, as the fields hold them), the rules the pages check, and the words they say. The server
  * checks the same rules again (`packages/cli/src/settings.ts`, `project.ts`).
  */
+import { IMAGE_REF, IMAGE_REF_ERROR } from '../../packages/cli/src/box-image.ts';
 import type { Limits } from '../../packages/cli/src/project.ts';
 import { type AppSettings, budgetText, freeAnalystModel, type From, gvisorWarning, HARNESSES, type Knowledge, KNOWLEDGE, knowledgeText, NO_MAPS_WARNING, ON_LIMIT, type Overrides, platformOverrides, type ProjectTypeId, REBUILD, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustedWarning, trustText, windowsWarning } from '../../packages/cli/src/settings.ts';
 
@@ -12,7 +13,7 @@ export interface SettingPageDef { id: PageId; title: string; key?: SettingKey; e
 
 export const SETTING_PAGES: SettingPageDef[] = [
   { id: 'overview', title: 'Overview', intro: 'What the repository decides, and every setting at a glance. Pick one to change it.', appIntro: 'What every project inherits until its type or the project itself sets otherwise.' },
-  { id: 'sandbox', title: 'Sandbox', key: 'trust', errs: ['memMb', 'cpus'], intro: 'How far you trust this repo decides how its steps are boxed in.', appIntro: 'How far you trust the projects that inherit this decides how their steps are boxed in.' },
+  { id: 'sandbox', title: 'Sandbox', key: 'trust', errs: ['memMb', 'cpus', 'image'], intro: 'How far you trust this repo decides how its steps are boxed in.', appIntro: 'How far you trust the projects that inherit this decides how their steps are boxed in.' },
   { id: 'network', title: 'Network', intro: 'What the sandbox may reach. Nothing else gets out.' },
   { id: 'budget', title: 'Budget', key: 'budget', errs: ['cap', 'alertAt'], intro: 'A ceiling on what the whole project spends, over every flow and run.', appIntro: 'A ceiling on what each project that inherits this spends, over every flow and run.' },
   { id: 'escalation', title: 'Escalation', key: 'escalation', errs: ['channel', 'nudge'], intro: 'Where and how soon a question nobody answered in Lamproom is posted to chat.' },
@@ -37,15 +38,17 @@ export interface Values {
   draft: boolean;
   memMb: string;
   cpus: string;
+  image: string;
 }
-export type Field = 'cap' | 'alertAt' | 'channel' | 'nudge' | 'memMb' | 'cpus';
+export type Field = 'cap' | 'alertAt' | 'channel' | 'nudge' | 'memMb' | 'cpus' | 'image';
 /** `ov`: which settings this project overrides; `v`: their values, and the repo's limits. */
 export interface Draft { ov: Record<SettingKey, boolean>; v: Values }
 /**
  * `base`: each setting as it would be with no override (type, then app); `repo`: the repo's name and base branch, for
- * the knowledge page; `flows`: the type's.
+ * the knowledge page; `flows`: the type's;
+ * `autoImage`: the box image the repo analysis picks (null: none); only the project's own pages set it, the wizard has no analysis yet.
  */
-export interface Ctx { base: Resolved; os: string; typeName: string; flows: string[]; repo?: { name: string; branch: string | null } }
+export interface Ctx { autoImage?: string | null; base: Resolved; os: string; typeName: string; flows: string[]; repo?: { name: string; branch: string | null } }
 export type Mode = 'project' | 'app';
 
 const KEYS: SettingKey[] = ['trust', 'budget', 'escalation', 'memory', 'knowledge', 'draft'];
@@ -63,9 +66,9 @@ function fill<K extends SettingKey>(v: Values, k: K, value: Settings[K]) {
   else Object.assign(v, { [k]: value });
 }
 
-/** A draft of a project's settings as they stand: its overrides switched on, the rest showing what they inherit. */
-export function draftFrom(resolved: Resolved, limits: Limits): Draft {
-  const v = { memMb: text(limits.memoryMb), cpus: text(limits.cpus) } as Values;
+/** A draft of a project's settings as they stand: its overrides switched on, the rest showing what they inherit. `image`: the repo's box image. */
+export function draftFrom(resolved: Resolved, limits: Limits, image?: string | null): Draft {
+  const v = { memMb: text(limits.memoryMb), cpus: text(limits.cpus), image: image ?? '' } as Values;
   for (const k of KEYS) fill(v, k, resolved[k].value);
   return { ov: Object.fromEntries(KEYS.map((k) => [k, resolved[k].from === 'project'])) as Draft['ov'], v };
 }
@@ -99,6 +102,22 @@ export const toSettings = (d: Draft): Settings => Object.fromEntries(KEYS.map((k
 /** The repo's limits, for its `.lamproom.yaml`; an empty field is no limit. */
 export const toLimits = (d: Draft): Limits => ({ ...(d.v.memMb.trim() && { memoryMb: Number(d.v.memMb) }), ...(d.v.cpus.trim() && { cpus: Number(d.v.cpus) }) });
 
+/** Whether the page offers the box image: a project's own pages do (they set `autoImage`), the wizard and the app's page do not. */
+export const offersImage = (ctx: Ctx, mode: Mode): boolean => mode === 'project' && ctx.autoImage !== undefined;
+
+/**
+ * What the analysis card says of the box image the analysis picked (`picked`): a Trusted run uses this computer, an image
+ * the repo's `.lamproom.yaml` names (`override`) wins, and an Untrusted run with a project image is refused (`project-image.ts`).
+ */
+export function imageNote(trust: Trust, override: string | null, picked: string): { kind: 'host' } | { kind: 'override' | 'refused' | 'analysis'; image: string } {
+  if (trust === 'trusted') return { kind: 'host' };
+  if (trust === 'untrusted' && override !== 'lamproom:cli') return { kind: 'refused', image: override ?? picked };
+  return override ? { kind: 'override', image: override } : { kind: 'analysis', image: picked };
+}
+
+/** The repo's box image for its `.lamproom.yaml`; null removes it (an empty field). */
+export const toImage = (d: Draft): string | null => d.v.image.trim() || null;
+
 /** Each setting's value in effect: the draft's where it is overridden (always, for the app's own page). */
 export const effective = <K extends SettingKey>(d: Draft, ctx: Ctx, k: K, mode: Mode = 'project'): Settings[K] => (mode === 'app' || d.ov[k] ? valueOf(d.v, k) : ctx.base[k].value);
 
@@ -119,6 +138,7 @@ export function problems(d: Draft, ctx: Ctx, mode: Mode = 'project') {
   }
   if (v.memMb.trim() !== '' && !whole(v.memMb, 64, Infinity)) errors.memMb = 'a whole number of MB, 64 or more';
   else if (v.cpus.trim() !== '' && !positive(v.cpus)) errors.cpus = 'more than 0; 1.5 is a CPU and a half';
+  if (v.image.trim() !== '' && !IMAGE_REF.test(v.image.trim())) errors.image = IMAGE_REF_ERROR;
 
   const warns: { page: PageId; text: string; caution?: true }[] = [];
   const trust = effective(d, ctx, 'trust', mode);

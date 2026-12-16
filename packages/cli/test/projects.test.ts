@@ -1,16 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { homeOf } from '../src/project-image.ts';
 import { dayOf, startOf } from '../src/budget.ts';
 import { listRuns, type RunSummary } from '../src/flow-logs.ts';
-import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
+import { projectLimits, projectSettings, setCheckCommand, setImage, setLimits } from '../src/project.ts';
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
 import { getImport, listTasks, openDb, recordImport, upsertTasks } from '../src/storage.ts';
+import { readTypeFlows } from '../src/type-flows.ts';
 import { addApproval, createProject, ownerOf, type Project, projectByRef, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
@@ -217,6 +219,36 @@ test("purging a project deletes its run folders and knowledge assets, not a nest
   assert.equal(existsSync(join(data, 'internal', 'knowledge', again.id)), false);
 });
 
+test("purging a project deletes its home folder; without purge it stays, and a link in its place is removed, not followed", () => {
+  const data = temp();
+  const a = value(createProject(data, flows(), { type: 'software', name: 'A', repoPath: repo() }));
+  const home = homeOf(data, a.id);
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  writeFileSync(join(home, '.claude', 'login'), 'x');
+  assert.equal(removeProject(data, a.id, []).ok, true);
+  assert.equal(existsSync(join(home, '.claude', 'login')), true); // without purge: the home stays
+  const b = value(createProject(data, flows(), { type: 'software', name: 'B', repoPath: repo() }));
+  const away = temp();
+  writeFileSync(join(away, 'keep'), 'x');
+  mkdirSync(join(data, 'homes'), { recursive: true });
+  symlinkSync(away, homeOf(data, b.id));
+  assert.equal(removeProject(data, b.id, [], { runsDir: temp() }).ok, true);
+  assert.equal(existsSync(homeOf(data, b.id)), false);
+  assert.equal(existsSync(join(away, 'keep')), true); // the link went, not what it names
+  const c = value(createProject(data, flows(), { type: 'software', name: 'C', repoPath: repo() }));
+  mkdirSync(homeOf(data, c.id), { recursive: true });
+  assert.equal(removeProject(data, c.id, [], { runsDir: temp() }).ok, true);
+  assert.equal(existsSync(homeOf(data, c.id)), false);
+});
+
+test('a committed .lamproom.yaml with a bad sandbox.image reads as not ok, naming what an image reference looks like', () => {
+  const r = repo();
+  writeFileSync(join(r, '.lamproom.yaml'), 'sandbox:\n  image: bad image\n');
+  const got = projectSettings(r);
+  assert.equal(got.ok, false);
+  if (!got.ok) assert.match(got.errors.join('\n'), /an image reference such as python:3\.12-slim/);
+});
+
 test('a project whose tasks cannot be deleted stays, with its memories and tasks', () => {
   const data = temp();
   const p = value(createProject(data, flows(), { type: 'software', name: 'A', repoPath: repo() }));
@@ -383,6 +415,54 @@ test('limits go into the repo file next to the check command, and an empty one i
   value(asResult(setLimits(r, {})));
   assert.doesNotMatch(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), /sandbox/);
   value(asResult(setCheckCommand(r, undefined)));
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
+});
+
+test('sandbox.image is read beside the limits', () => {
+  const r = repo();
+  writeFileSync(join(r, '.lamproom.yaml'), 'sandbox:\n  image: python:3.12-slim\n  memory_mb: 2048\n');
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: { memoryMb: 2048 }, image: 'python:3.12-slim' } });
+});
+
+test('setImage sets, then clearing it leaves the limits and drops an empty sandbox', () => {
+  const r = repo();
+  const text = () => readFileSync(join(r, '.lamproom.yaml'), 'utf8');
+  value(asResult(setLimits(r, { cpus: 2 })));
+  value(asResult(setImage(r, 'rust:1-slim')));
+  assert.match(text(), /image: rust:1-slim/);
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: { cpus: 2 }, image: 'rust:1-slim' } });
+  value(asResult(setLimits(r, { memoryMb: 512 }))); // setLimits keeps the image
+  assert.match(text(), /image: rust:1-slim/);
+  value(asResult(setImage(r, undefined)));
+  assert.doesNotMatch(text(), /image/);
+  assert.match(text(), /memory_mb: 512/);
+  value(asResult(setLimits(r, {})));
+  value(asResult(setImage(r, 'rust:1-slim')));
+  value(asResult(setImage(r, undefined)));
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false); // no sandbox: left, so the file is gone
+});
+
+test('setImage refuses a reference with a space or a scheme', () => {
+  const r = repo();
+  assert.equal(setImage(r, 'python 3').ok, false);
+  assert.equal(setImage(r, 'https://x/y').ok, false);
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
+});
+
+test('saving a project image commits .lamproom.yaml on the base branch, and null or empty clears it', () => {
+  const data = temp();
+  const lib = flows();
+  const r = repo();
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r }));
+  const last = () => git(r, 'log', '-1', '--format=%s', '--name-status').stdout.split('\n').filter(Boolean);
+  value(updateProject(data, lib, p.id, { image: 'rust:1-slim' }));
+  assert.deepEqual(last(), ["Add .lamproom.yaml, Lamproom's project settings", 'A\t.lamproom.yaml']);
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {}, image: 'rust:1-slim' } });
+  assert.equal(updateProject(data, lib, p.id, { image: 'bad image' }).ok, false);
+  value(updateProject(data, lib, p.id, { image: '' }));
+  assert.deepEqual(last(), ["Remove .lamproom.yaml, Lamproom's project settings", 'D\t.lamproom.yaml']);
+  value(updateProject(data, lib, p.id, { image: 'go:1' }));
+  value(updateProject(data, lib, p.id, { image: null }));
   assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
 });
 
@@ -704,4 +784,36 @@ test('.lamproom.yaml app: command and paths, paths default to /, and a path that
   for (const c of ['\\x1b', '\\r', '\\x7f', '\\b']) assert.equal(accepted(`app:\n  command: "a${c}b"\n`), false, c); // any control character but a tab or a newline
   assert.equal(accepted('app:\n  command: "a\\tb"\n'), true);
   assert.equal(accepted('app:\n  command: |\n    pnpm install\n    pnpm dev --port $PORT\n'), true); // a script may have lines
+});
+
+test('type flows: a new software project runs feature for tasks and bugfix for bugs, when the library has them', () => {
+  const data = temp();
+  const lib = flows();
+  const db = () => openDb(join(data, 'lamproom.db'));
+  const bare = value(createProject(data, lib, { type: 'software', name: 'Bare', repoPath: repo() }));
+  assert.deepEqual(readTypeFlows(db(), bare.id), {}); // neither in the library: every card runs the default flow
+  writeFileSync(join(lib, 'feature.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
+  writeFileSync(join(lib, 'bugfix.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: repo() }));
+  assert.deepEqual(readTypeFlows(db(), p.id), { task: 'feature', bug: 'bugfix' });
+  assert.equal(p.defaultFlow, 'delivery'); // the fallback stays the type's first flow
+
+  value(updateProject(data, lib, p.id, { typeFlows: { bug: 'delivery' } }));
+  assert.deepEqual(readTypeFlows(db(), p.id), { task: 'feature', bug: 'delivery' });
+  assert.deepEqual(updateProject(data, lib, p.id, { typeFlows: { task: 'gone' } }), { ok: false, status: 400, error: 'tasks: no flow "gone" in the library' });
+  value(updateProject(data, lib, p.id, { typeFlows: { task: null } }));
+  assert.deepEqual(readTypeFlows(db(), p.id), { bug: 'delivery' });
+  value(removeProject(data, p.id, []));
+  assert.deepEqual(readTypeFlows(db(), p.id), {});
+});
+
+test("type flows: the view carries them, and a type's flow that runs the check command, in a repo that sets none, is a problem", () => {
+  const data = temp();
+  const lib = flows();
+  writeFileSync(join(lib, 'checked.yaml'), 'budget_usd: 0\nsteps:\n  test: { shell: }\n');
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: repo() }));
+  const [view] = viewProjects([p], [], lib, APP_DEFAULTS, Date.now(), undefined, undefined, undefined, undefined, undefined, () => ({ bug: 'checked' }));
+  assert.deepEqual(view.typeFlows, { bug: 'checked' });
+  assert.deepEqual(view.problems, ["checked's test runs the project's check command, and none is set; set one, or a run will be refused"]);
+  assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].typeFlows, {});
 });

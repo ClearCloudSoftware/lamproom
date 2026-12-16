@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { dockerArgs, dockerExecHost } from '../src/exec/docker.ts';
+import { AGENT_STATE, BOX_HOME, KIT_DIR, KIT_ENV, KIT_IMAGE, dockerArgs, dockerExecHost } from '../src/exec/docker.ts';
 
 const PROFILE = { tier: 'container' as const, image: 'alpine:latest', egressAllow: [] };
 const noDocker = spawnSync('docker', ['info'], { stdio: 'ignore' }).status !== 0 && 'docker is not running';
@@ -38,6 +38,82 @@ test('dockerArgs: a box on the proxy joins the run network under its name and pu
 test('dockerArgs refuses an allowlist without the run proxy', () => {
   assert.throws(() => dockerArgs({ ...PROFILE, egressAllow: ['api.anthropic.com'] }, 'sh', [], '/w', []), /egress proxy/);
   assert.throws(() => dockerArgs({ ...PROFILE, image: undefined }, 'sh', [], '/w', []), /no image/);
+});
+
+// What a base profile produced before kits and homes existed: no kit and no home must keep it exactly.
+const TODAY = [
+  'run', '--rm', '-i', '--init', '--label', 'lamproom=sandbox', '--label', 'com.docker.compose.project=lamproom', '--network', 'none',
+  '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp', '--user', '1000:1000', '-e', 'HOME=/tmp',
+  '--pids-limit', '512', '-v', '/w:/w', '-w', '/w', '--entrypoint', 'sh', 'alpine:latest', '-c', 'true',
+];
+const KIT_PATH = '/usr/local/bin:/usr/bin:/bin';
+const withKit = { ...PROFILE, kit: { path: KIT_PATH } };
+
+test('dockerArgs: no kit and no home, the arguments are unchanged', () => {
+  assert.deepEqual(dockerArgs(PROFILE, 'sh', ['-c', 'true'], '/w', []), TODAY);
+});
+
+test('dockerArgs: a kit mounts lamproom:kit read-only, appends its bin to the image PATH, and starts Lamproom node from the kit', () => {
+  const a = dockerArgs(withKit, 'node', ['x.ts'], '/w', []);
+  assert.ok(a.join(' ').includes(`--mount type=image,source=${KIT_IMAGE},target=${KIT_DIR},readonly`));
+  assert.ok(a.includes(`PATH=${KIT_PATH}:${KIT_DIR}/bin`));
+  for (const [k, v] of Object.entries(KIT_ENV)) assert.ok(a.includes(`${k}=${v}`), k);
+  assert.equal(Object.keys(KIT_ENV).length, 5);
+  assert.equal(a[a.indexOf('--entrypoint') + 1], '/opt/lrkit/bin/node');
+  assert.equal(a[a.indexOf('--entrypoint') + 2], 'alpine:latest');
+});
+
+test('dockerArgs: a kit leaves other commands to PATH', () => {
+  for (const c of ['claude', 'sh', 'git']) assert.equal(dockerArgs(withKit, c, [], '/w', [])[dockerArgs(withKit, c, [], '/w', []).indexOf('--entrypoint') + 1], c);
+});
+
+test("dockerArgs: with a kit, the caller's PATH or kit-variable names never reach the box, and the host's values never appear", () => {
+  const path = process.env.PATH;
+  try {
+    process.env.PATH = `/host/secret/bin:${path}`;
+    const a = dockerArgs(withKit, 'sh', [], '/w', ['PATH', 'SHELL', 'GIT_EXEC_PATH', 'TOKEN']);
+    assert.ok(!a.includes('PATH') && !a.includes('SHELL') && !a.includes('GIT_EXEC_PATH'));
+    assert.ok(a.includes('TOKEN'));
+    assert.equal(a.filter((x) => x.startsWith('PATH=')).length, 1);
+    assert.ok(!a.join(' ').includes('/host/secret/bin'));
+  } finally {
+    process.env.PATH = path;
+  }
+  // without a kit, a PATH named by the caller still goes through, as it did
+  assert.ok(dockerArgs(PROFILE, 'sh', [], '/w', ['PATH']).includes('PATH'));
+});
+
+test('dockerArgs: a home is mounted as HOME, with agent state on tmpfs', () => {
+  const a = dockerArgs({ ...PROFILE, home: '/data/homes/p1' }, 'sh', [], '/w', []);
+  assert.ok(a.includes(`/data/homes/p1:${BOX_HOME}`) && a.includes('HOME=/home/lamproom') && !a.includes('HOME=/tmp'));
+  assert.equal(a.filter((x) => x.startsWith('HOME=')).length, 1);
+  for (const d of AGENT_STATE) assert.ok(a.some((x, i) => x === `${BOX_HOME}/${d}:uid=1000,gid=1000` && a[i - 1] === '--tmpfs'), d);
+  // OpenCode installs provider and plugin packages into ~/.cache/opencode and loads them in-process; Claude caches into
+  // ~/.cache/claude-cli-nodejs: shared, a step running repo code could plant code there for the next agent
+  assert.deepEqual(AGENT_STATE, ['.claude', '.config/opencode', '.local/share/opencode', '.local/state/opencode', '.cache/opencode', '.cache/claude-cli-nodejs']);
+});
+
+test("dockerArgs: with a home, Cargo's and Go's downloads go in it: the images' own CARGO_HOME and GOPATH are on the read-only root", () => {
+  const a = dockerArgs({ ...PROFILE, home: '/data/homes/p1' }, 'sh', [], '/w', ['CARGO_HOME', 'GOPATH']);
+  assert.ok(a.includes('CARGO_HOME=/home/lamproom/.cargo') && a.includes('GOPATH=/home/lamproom/go'));
+  assert.ok(!a.includes('CARGO_HOME') && !a.includes('GOPATH')); // a caller's names can't replace them
+  const none = dockerArgs(PROFILE, 'sh', [], '/w', ['GOPATH']);
+  assert.ok(!none.some((x) => x.startsWith('CARGO_HOME=') || x.startsWith('GOPATH=')) && none.includes('GOPATH'));
+});
+
+test("dockerArgs: with a home, a caller's HOME or CLAUDE_CONFIG_DIR name can't replace the box's own, and Claude's config stays in the per-box .claude", () => {
+  const a = dockerArgs({ ...PROFILE, home: '/data/homes/p1' }, 'sh', [], '/w', ['HOME', 'CLAUDE_CONFIG_DIR', 'TOKEN']);
+  assert.ok(!a.includes('HOME') && !a.includes('CLAUDE_CONFIG_DIR') && a.includes('TOKEN'));
+  assert.equal(a.filter((x) => x.startsWith('HOME=')).length, 1);
+  assert.equal(a.filter((x) => x.startsWith('CLAUDE_CONFIG_DIR=')).length, 1);
+  assert.ok(a.includes('CLAUDE_CONFIG_DIR=/home/lamproom/.claude'));
+  // without a home, a caller's HOME name still goes through, as it did
+  assert.ok(dockerArgs(PROFILE, 'sh', [], '/w', ['HOME']).includes('HOME'));
+});
+
+test('dockerArgs: a home on a root box is not mounted', () => {
+  const a = dockerArgs({ ...PROFILE, nonRoot: false, home: '/data/homes/p1' }, 'sh', [], '/w', []);
+  assert.ok(!a.some((x) => x.includes('/home/lamproom')) && !a.some((x) => x.startsWith('HOME=')));
 });
 
 /** stdout and exit code of one spawn. */

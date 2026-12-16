@@ -5,7 +5,7 @@ module: Board
 
 # Task Types And Statuses
 
-> **Proposal, 2026-11-17; open questions decided 2026-11-19; epic added 2026-11-27** (see [Decisions](#decisions-2026-11-19)). Built: the four task types, epics and stories grouped on the board, the ten fixed statuses with their category, owner and move rules (`packages/core/src/board.ts`), **Start** on a task's sheet, and Jira write-back by status name. Not built, and kept here: the triage agent and the `ready-for-agent` check, the task types page (which flow each type runs), `story-breakdown`, `story-land` and story branches, the wontfix question for a story's or epic's open children, custom statuses ([still open](#open-question-should-you-be-able-to-create-statuses-2026-11-27)), drag and drop and keyboard navigation, `## status` sections in `BACKLOG.md`, GitHub write-back, and creating a card by hand. Mocked up in [`types.html`](../../mockups/types.html) and [`board.html`](../../mockups/board.html).
+> **Proposal, 2026-11-17; open questions decided 2026-11-19; epic added 2026-11-27** (see [Decisions](#decisions-2026-11-19)). Built: the four task types, epics and stories grouped on the board, the ten fixed statuses with their category, owner and move rules (`packages/core/src/board.ts`), **Start** on a card and its sheet, drag and drop between columns, a flow for tasks and one for bugs (`task_type_flows`), cards in `ready-for-agent` that start by themselves, a card the flow's first step turns away going to `needs-context`, and Jira write-back by status name. Not built, and kept here: the triage agent for `needs-triage`, a story's flows (`story-breakdown`, `story-land`) and story branches, the wontfix question for a story's or epic's open children, custom statuses ([still open](#open-question-should-you-be-able-to-create-statuses-2026-11-27)) and custom types, keyboard navigation, `## status` sections in `BACKLOG.md`, GitHub write-back, and creating a card by hand. Mocked up in [`types.html`](../../mockups/types.html) and [`board.html`](../../mockups/board.html).
 
 **Short answer.**
 
@@ -37,24 +37,18 @@ The exact `bd` commands are illustrative, as in the board mockup.
 
 ## Move rules: open by default
 
-Free moves between your statuses, *Start run* and landing are built (`canMove`). The rules left are the triage agent's, and they are what the status graph draws:
+Free moves between your statuses, *Start run*, the dispatcher, landing, and a run the flow's first step turns away going to `needs-context` are built (`canMove`, `app/api/runs/dispatch.ts`, `settleTaskRuns` in `packages/cli/src/storage.ts`). The rule left is the triage agent's, and it is what the status graph draws:
 
 - `needs-triage → *`: the triage agent.
-- `ready-for-agent → needs-context`: the check fails.
 - The status graph hides free moves. A toggle draws them, which shows why Jira users stop drawing them.
 
 ## Task types
 
-| Type | Default flow | What it is |
-|---|---|---|
-| `bug` | `bugfix` (proposed: reproduce with a failing test → fix → check → review ✋) | Something is broken. The flow proves it before fixing it. |
-| `task` | `software-delivery` v4 | A change with a clear ask |
-| `story` | `story-breakdown` (proposed: research → split → approve ✋), then `story-land` (acceptance, if on → land ✋) | User-facing value too big for one run. It never builds code itself. |
-| `epic` | none | A goal bigger than one story. It only groups stories. |
+Tasks and bugs pick their flow on the project's General settings page (a new software project gets `feature` and `bugfix`), and an epic runs no flow. What is left:
 
-- **Four types.** A spike is a task whose flow ends in a report, and a chore is a task. Types are rows, so a project can add one later.
+- **A story runs `story-breakdown`** (proposed: research → split → approve ✋), **then `story-land`** (acceptance, if on → land ✋). A story is user-facing value too big for one run, and it never builds code itself. Today a story runs no flow.
+- **Types are rows**, so a project can add one later. A spike is a task whose flow ends in a report, and a chore is a task.
 - **Who sets the type:** you, when you create a card. Otherwise the importer, or the triage agent while it reads `needs-triage`, decides it along with where the card goes.
-- **The project's `default_flow_id`** stays as the fallback for a type without its own flow.
 
 ## Should Lamproom have a story type?
 
@@ -62,7 +56,7 @@ Free moves between your statuses, *Start run* and landing are built (`canMove`).
 
 For:
 
-- **Agents do best on small, well-scoped tasks.** A story is the unit people think in. Splitting it into tasks the agents can run is real planning work, and it's the work the plan step of `software-delivery` already does, only one level up.
+- **Agents do best on small, well-scoped tasks.** A story is the unit people think in. Splitting it into tasks the agents can run is real planning work, the work the `plan` flow's `breakdown` step already does.
 - **Parallel runs.** Each task gets its own worktree and branch, cut from the story branch, so independent tasks run side by side. Each one lands into the story branch as a small change that's easy to review.
 - **Every provider already has parent and child issues.** GitHub has sub-issues, Beads has epics with `parent-child`, Jira has sub-tasks and epic children, and Linear has sub-issues. Lamproom doesn't invent a structure, it maps onto one.
 - **A role flow already writes stories.** The business-analyst flow in [[Role Starter Flows]] ends with *"write user stories with acceptance criteria"*. A story type gives that output somewhere to go.
@@ -138,6 +132,7 @@ CREATE TABLE task_types (               -- which flow each type runs; statuses a
 ```
 
 - `tasks.status` keeps its column. Its values become this table's names, not a fixed list.
+- `task_types` is built smaller, as `task_type_flows` (project, type, flow) for tasks and bugs. A story's flows would add `land_flow_id` to it.
 - **Move rules** stay in code for the built-in statuses. Custom statuses get free moves plus the "where cards come from" list. Turning rules into data is premature until custom rules exist.
 
 ## Decisions (2026-11-19)
@@ -164,7 +159,7 @@ Raised 2026-11-27. Not decided, and the mockups keep the **New status** form unt
 
 **Keep types.** Everything else on the board depends on them:
 
-- A type picks the flow a run uses: `bugfix`, `software-delivery`, `story-breakdown` then `story-land`, or none for an epic.
+- A type picks the flow a run uses: `feature`, `bugfix`, `story-breakdown` then `story-land`, or none for an epic.
 - Type plus `parent_id` is what the board's epic → story → task groups, the epic picker and `in tasks` are built on.
 - Every provider already has types (GitHub issue types, Beads `--type`, Jira issue types, a markdown class), so they map rather than invent.
 

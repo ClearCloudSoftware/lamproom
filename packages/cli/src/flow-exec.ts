@@ -85,6 +85,8 @@ export interface ExecContext {
    * Its presence means the box holds Lamproom's own code and reaches lr-run-flow only through a tunnel.
    */
   pull?(files: string[]): Promise<void>;
+  /** The `node` Lamproom's own processes in a docker box run on (the ask shim, the app check): a kit box's, not its image's. Absent: `node` from PATH. */
+  node?: string;
   // ai steps:
   makeProvider(adapter: Adapter): AgentProvider;
   answer: Answerer;
@@ -151,7 +153,7 @@ function setupFailure(code: number | null, sig: NodeJS.Signals | null, exec?: Ex
   // docker run's own failure (no image, no daemon): the container never ran. On the host 125 is the check's own.
   if (code === 125 && sandboxed) return 'exit code 125: the sandbox could not start the command';
   // 128 + SIGKILL: something in the check was killed from outside (the OOM killer, a sandbox limit). A container
-  // and a shell that ran it in a child both hand on a signal as this code, not as a signal (Open Questions #41).
+  // and a shell that ran it in a child both hand on a signal as this code, not as a signal.
   // ponytail: only SIGKILL; 139 (SIGSEGV) and the like are the code under test crashing, which is its fail
   const mb = exec?.profile?.limits?.memoryMb;
   if (code === 137) return `exit code 137: killed by SIGKILL, out of memory most likely${mb ? ` (the sandbox's limit is ${mb} MB; see .lamproom.yaml)` : ''}`;
@@ -171,9 +173,10 @@ function missingInputs(run: RunCommand, ctx: ExecContext): string[] {
  * An app step's command, built as it runs from this checkout's app-check and the step's pinned argument, never from the
  * pinned `command`, which names the checkout that started the run. The runner is named by its path in the box when one
  * maps Lamproom's code (`mapPath`), and by its host path when the box mounts the code there (docker) or none runs it.
+ * `node`: what runs it (`ExecContext.node`).
  */
-export function appStepCommand(step: ShellStep, box?: ExecHost): string {
-  return step.app && step.appArg !== undefined ? appCheckCommand(box?.mapPath?.(APP_CHECK) ?? APP_CHECK, step.appArg) : step.command;
+export function appStepCommand(step: ShellStep, box?: ExecHost, node?: string): string {
+  return step.app && step.appArg !== undefined ? appCheckCommand(box?.mapPath?.(APP_CHECK) ?? APP_CHECK, step.appArg, node) : step.command;
 }
 
 /**
@@ -542,7 +545,7 @@ export function execAi(
           spec.exec = exec;
         } else if (token) {
           // A box behind its run's egress proxy dials the proxy, which forwards the broker's port to this machine.
-          spec = await withAsking(config, `${ctx.sandbox!({ online: true }).hostName ?? DOCKER_HOST_NAME}:${broker.port}`, tmp, { ...outcome, LAMPROOM_ASK_TOKEN: token }, 'node');
+          spec = await withAsking(config, `${ctx.sandbox!({ online: true }).hostName ?? DOCKER_HOST_NAME}:${broker.port}`, tmp, { ...outcome, LAMPROOM_ASK_TOKEN: token }, ctx.node ?? 'node');
         } else {
           spec = await withAsking(config, askAddress(tmp), tmp, outcome);
         }

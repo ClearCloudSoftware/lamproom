@@ -12,8 +12,10 @@ import { useParams } from 'next/navigation';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader } from '@/components/loader';
 import { libraryQuery } from '../flows/api.ts';
+import { imageFor } from '../../packages/cli/src/box-image.ts';
 import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
 import { syncText } from '../../packages/cli/src/task-source-rules.ts';
 import { type Section, SettingsNav } from '../settings/nav.tsx';
@@ -22,7 +24,7 @@ import { appSettingsQuery, importQuery, previewBacklog, projectMarkdownFilesQuer
 import { FlowSelect } from './flow-select.tsx';
 import { ProjectNotices } from './notices.tsx';
 import { Problems } from './project.tsx';
-import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toLimits, toOverrides } from './settings-model.ts';
+import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toImage, toLimits, toOverrides } from './settings-model.ts';
 import { NotCommitted, SettingPage } from './settings-pages.tsx';
 import { Topbar } from './topbar.tsx';
 import { ago } from './wizard/repo-step.tsx';
@@ -87,12 +89,12 @@ export function ProjectSettingsFrame({ children }: { children: ReactNode }) {
   );
 }
 
-/** `/p/<slug>/settings`: what is the project's own: its name, the flow runs start on, its check command and base branch. */
+/** `/p/<slug>/settings`: what is the project's own: its name, its flows (the default and each task type's), its check command and base branch. */
 export function ProjectGeneral() {
   const { p } = useProject();
   // Kept here: a save remounts the form below, which would lose it.
   const [notCommitted, setNotCommitted] = useState<string>();
-  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.checkCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
+  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.typeFlows.task}\n${p.typeFlows.bug}\n${p.readyStart.auto}\n${p.readyStart.cap}\n${p.checkCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
 }
 
 function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: string; onSaved: (saved: Saved) => void }) {
@@ -105,7 +107,7 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
       return queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
-  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
+  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', taskFlow: p.typeFlows.task ?? '', bugFlow: p.typeFlows.bug ?? '', autoStart: p.readyStart.auto ? 'auto' : 'wait', cap: String(p.readyStart.cap), checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
   const form = useForm({
     defaultValues: initial,
     // Only what changed is sent: the check command is a file in the repo, written only when it is edited.
@@ -113,6 +115,18 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
       save.mutate({
         ...(value.name !== initial.name && { name: value.name }),
         ...(value.defaultFlow !== initial.defaultFlow && { defaultFlow: value.defaultFlow || null }),
+        ...((value.taskFlow !== initial.taskFlow || value.bugFlow !== initial.bugFlow) && {
+          typeFlows: {
+            ...(value.taskFlow !== initial.taskFlow && { task: value.taskFlow || null }),
+            ...(value.bugFlow !== initial.bugFlow && { bug: value.bugFlow || null }),
+          },
+        }),
+        ...((value.autoStart !== initial.autoStart || value.cap !== initial.cap) && {
+          readyStart: {
+            ...(value.autoStart !== initial.autoStart && { auto: value.autoStart === 'auto' }),
+            ...(value.cap !== initial.cap && { cap: Number(value.cap) }),
+          },
+        }),
         ...(value.checkCommand.trim() !== initial.checkCommand && { checkCommand: value.checkCommand.trim() || null }),
         ...(value.baseBranch.trim() !== initial.baseBranch && { baseBranch: value.baseBranch.trim() || null }),
       }),
@@ -138,10 +152,53 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
         </form.Field>
         <form.Field name="defaultFlow">
           {(f) => (
-            <Field title="Default flow" htmlFor="ps-flow" text="The flow a new run of this project starts on.">
+            <Field title="Default flow" htmlFor="ps-flow" text="What a task type with no flow of its own runs, and what New run on the project's page starts on.">
               <div className="max-w-md">
                 <FlowSelect id="ps-flow" value={f.state.value} onChange={f.handleChange} flows={library.data?.flows} />
               </div>
+            </Field>
+          )}
+        </form.Field>
+        {/* Each task type's own flow. Stories and epics run none, so they have no field. */}
+        <form.Subscribe selector={(s) => s.values.defaultFlow}>
+          {(fallback) =>
+            (['task', 'bug'] as const).map((type) => (
+              <form.Field key={type} name={type === 'task' ? 'taskFlow' : 'bugFlow'}>
+                {(f) => (
+                  <Field
+                    title={type === 'task' ? 'Flow for tasks' : 'Flow for bugs'}
+                    htmlFor={`ps-${type}-flow`}
+                    text={type === 'task' ? 'What Start runs for a task on the board.' : 'What Start runs for a bug on the board. Stories and epics run no flow.'}
+                  >
+                    <div className="max-w-md">
+                      <FlowSelect id={`ps-${type}-flow`} value={f.state.value} onChange={f.handleChange} flows={library.data?.flows} noneLabel={`The default flow${fallback ? `: ${fallback}` : ', none set'}`} />
+                    </div>
+                  </Field>
+                )}
+              </form.Field>
+            ))
+          }
+        </form.Subscribe>
+        <form.Field name="autoStart">
+          {(f) => (
+            <Field title="When a card enters ready-for-agent" htmlFor="ps-auto" text="Started by itself, a card runs its flow as soon as fewer than the runs at once below are in progress. Start now on a card always starts it.">
+              <Select value={f.state.value} onValueChange={f.handleChange}>
+                <SelectTrigger id="ps-auto" className="max-w-md">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Start it by itself</SelectItem>
+                  <SelectItem value="wait">Wait for me to press Start</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+        </form.Field>
+        <form.Field name="cap" validators={{ onChange: ({ value }) => (/^([1-9]|10)$/.test(value.trim()) ? undefined : 'a whole number from 1 to 10') }}>
+          {(f) => (
+            <Field title="Runs at once" htmlFor="ps-cap" text="How many of the project's cards may be in progress before the next one waits.">
+              <Input id="ps-cap" type="number" min={1} max={10} value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} aria-invalid={f.state.meta.errors.length > 0 || undefined} className="w-24" />
+              {f.state.meta.errors.length > 0 && <em className="text-[11px] text-fail not-italic">{String(f.state.meta.errors[0])}</em>}
             </Field>
           )}
         </form.Field>
@@ -318,18 +375,18 @@ export function ProjectSection() {
   const def = SETTING_PAGES.find((x) => x.id === section && x.id !== 'overview');
   if (!p) return null;
   if (!def) return <p className="m-0">No settings section <code>{section}</code>.</p>;
-  return <Inherited key={JSON.stringify([p.overrides, p.limits])} p={p} page={def.id} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} />;
+  return <Inherited key={JSON.stringify([p.overrides, p.limits, p.image])} p={p} page={def.id} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} />;
 }
 
 function Inherited({ p, page, notCommitted, onSaved }: { p: ProjectView; page: PageId; notCommitted?: string; onSaved: (saved: Saved) => void }) {
   const queryClient = useQueryClient();
   const app = useQuery(appSettingsQuery);
-  const [draft, setDraft] = useState<Draft>(() => draftFrom(p.settings, p.limits));
+  const [draft, setDraft] = useState<Draft>(() => draftFrom(p.settings, p.limits, p.image));
   const save = useMutation({
     mutationFn: () => {
       const limits = toLimits(draft);
-      // The limits are a file in the repo: written only when they changed.
-      return updateProject(p.id, { overrides: toOverrides(draft), ...(JSON.stringify(limits) !== JSON.stringify(p.limits) && { limits }) });
+      // The limits and the image are a file in the repo: written only when they changed.
+      return updateProject(p.id, { overrides: toOverrides(draft), ...(JSON.stringify(limits) !== JSON.stringify(p.limits) && { limits }), ...(toImage(draft) !== (p.image ?? null) && { image: toImage(draft) }) });
     },
     onSuccess: (saved) => {
       onSaved(saved);
@@ -339,8 +396,8 @@ function Inherited({ p, page, notCommitted, onSaved }: { p: ProjectView; page: P
   const def = SETTING_PAGES.find((x) => x.id === page)!;
   if (!app.data) return <Loader />;
   const type = Object.hasOwn(PROJECT_TYPES, p.type) ? PROJECT_TYPES[p.type] : null; // a hand-edited record can name a type that does not exist
-  const ctx = { base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type?.name ?? p.type, flows: type?.flows ?? [], repo: { name: p.name, branch: p.baseBranch } };
-  const dirty = JSON.stringify(toOverrides(draft)) !== JSON.stringify(p.overrides) || JSON.stringify(toLimits(draft)) !== JSON.stringify(p.limits);
+  const ctx = { autoImage: imageFor(p.analysed?.proposal?.toolchains ?? [])?.image ?? null, base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type?.name ?? p.type, flows: type?.flows ?? [], repo: { name: p.name, branch: p.baseBranch } };
+  const dirty = JSON.stringify(toOverrides(draft)) !== JSON.stringify(p.overrides) || JSON.stringify(toLimits(draft)) !== JSON.stringify(p.limits) || toImage(draft) !== (p.image ?? null);
   const ok = problems(draft, ctx).ok;
   return (
     <>
@@ -356,11 +413,11 @@ function Inherited({ p, page, notCommitted, onSaved }: { p: ProjectView; page: P
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
             {dirty && (
-              <Button size="sm" variant="ghost" onClick={() => setDraft(draftFrom(p.settings, p.limits))}>
+              <Button size="sm" variant="ghost" onClick={() => setDraft(draftFrom(p.settings, p.limits, p.image))}>
                 Discard
               </Button>
             )}
-            <span className="text-xs text-muted-foreground">{!ok ? 'fix the fields marked in red' : page === 'sandbox' ? 'limits go into the repo’s .lamproom.yaml, committed on the base branch' : ''}</span>
+            <span className="text-xs text-muted-foreground">{!ok ? 'fix the fields marked in red' : page === 'sandbox' ? 'limits and the box image go into the repo’s .lamproom.yaml, committed on the base branch' : ''}</span>
           </div>
         </>
       )}

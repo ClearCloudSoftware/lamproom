@@ -57,6 +57,8 @@ export interface TaskRow {
   workspace: string | null;
   run: string | null;
   pr: string | null;
+  /** Why the card isn't running: a start the dispatcher was refused, or a run whose triage turned it away. */
+  held: string | null;
   /** How the run is doing; left off a closed card and a card with no run, or whose run folder is gone. */
   runStatus?: RunStatus | 'dismissed';
 }
@@ -131,6 +133,8 @@ export const forgetMemory = (id: string, memoryId: string) => call<{ ok: true }>
 export const forgetAllMemory = (id: string) => call<{ ok: true }>(`/api/projects/${id}/memory`, { method: 'DELETE', body: '{}' });
 /** Dismisses one of the project's notices (`ProjectView.notices`). */
 export const dismissNotice = (projectId: string, id: string) => call<{ ok: true }>(`/api/projects/${projectId}/notices/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' });
+/** Deletes a repo notice's backlog file and commits that on the base branch, then dismisses the notice. */
+export const deleteBacklogFile = (projectId: string, id: string) => call<{ ok: true }>(`/api/projects/${projectId}/notices/${encodeURIComponent(id)}`, { method: 'POST', body: '{}' });
 /** `purge` deletes its runs and knowledge assets too. */
 export const removeProject = (id: string, purge: boolean) => call<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE', body: JSON.stringify({ purge }) });
 

@@ -5,7 +5,7 @@ module: Execution
 
 # Execution Controls
 
-The controls in the sources that start, stop or redirect execution and that no screen has yet. Built: **Start** on a card's sheet and **+ New run**; a gate's Approve (`a`), Send back (`r`), Retry, Fail and Allow host & retry on `/runs` and `/inbox`; and, per run on `/runs`, **Stop run**, **Stop this run**, **Pause** and **Resume**. Screen-by-screen control lists live with each screen: [[Monitor Controls]], [[Task Detail Controls]] and [[Flow Design Controls]].
+The controls in the sources that start, stop or redirect execution and that no screen has yet. Built: **Start** on a `ready-for-agent` card and on a card's sheet, cards that start by themselves, and **+ New run**; a gate's Approve (`a`), Send back (`r`), Retry, Fail and Allow host & retry on `/runs` and `/inbox`; and, per run on `/runs`, **Stop run**, **Stop this run**, **Pause** and **Resume**. Screen-by-screen control lists live with each screen: [[Monitor Controls]], [[Task Detail Controls]] and [[Flow Design Controls]].
 
 ## Start and go back
 

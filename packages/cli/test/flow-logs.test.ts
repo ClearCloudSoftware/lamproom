@@ -5,7 +5,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, mkdtempSync, readFileSyn
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, keepArtifacts, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, runStatus, stopRun, waitingOf } from '../src/flow-logs.ts';
+import { ARTIFACT_MAX_BYTES, answerAsk, builtOf, dismissRun, isDismissed, keepArtifacts, listArtifacts, readArtifact, listRuns, liveRuns, planOf, pauseRun, readBrief, readLogs, readRun, runStatus, stopRun, turnedAwayAt, waitingOf } from '../src/flow-logs.ts';
 
 test('runs are listed newest first, and each step log is read line by line, a half-written line left out', () => {
   const runs = mkdtempSync(join(tmpdir(), 'lr-runs-'));
@@ -773,4 +773,18 @@ test('runStatus: the run as statusOf reads it (the runs page too), dismissed onc
   assert.equal(runStatus(runs, 'r1'), 'failed');
   rmSync(dir, { recursive: true });
   assert.equal(runStatus(runs, 'r1'), undefined);
+});
+
+test('turnedAwayAt names the one step a failed run ran, and nothing for a run that got further or did not fail', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-turned-'));
+  const run = (name: string, status: string, steps: string[]) => {
+    mkdirSync(join(runs, name));
+    writeFileSync(join(runs, name, 'state.json'), JSON.stringify({ status, runs: steps.map((step) => ({ step })) }));
+    return name;
+  };
+  assert.equal(turnedAwayAt(runs, run('2026-12-16T10-00-00-feature', 'failed', ['triage', 'triage'])), 'triage');
+  assert.equal(turnedAwayAt(runs, run('2026-12-16T10-01-00-feature', 'failed', ['triage', 'implement'])), undefined);
+  assert.equal(turnedAwayAt(runs, run('2026-12-16T10-02-00-feature', 'done', ['triage'])), undefined);
+  assert.equal(turnedAwayAt(runs, run('2026-12-16T10-03-00-feature', 'failed', [])), undefined);
+  assert.equal(turnedAwayAt(runs, '../etc'), undefined);
 });

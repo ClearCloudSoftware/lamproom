@@ -101,11 +101,32 @@ export function flowFix(ready: FlowReady, slug: string): { href: string; text: s
  * What a card in `ready-for-agent` says, and its one fix: Start, or pick a flow. `wants` marks a card that can't go on
  * without you. Every project waits for Start until the dispatcher (stage 3 of the Ready For Agent plan) is built.
  */
-export function readyLine(type: TaskType, ready: FlowReady): { wants: boolean; text: string; fix: 'start' | 'flow' | undefined } {
+/** How a ready card starts: when you press Start, by itself, or by itself once one of the project's runs ends (its cap is full). */
+export type StartMode = 'wait' | 'auto' | 'full';
+const START_WORDS: Record<StartMode, string> = { wait: 'Waits for Start', auto: 'Starts by itself', full: 'Starts when a run ends' };
+
+export function readyLine(type: TaskType, ready: FlowReady, start: StartMode = 'wait', held: string | null = null): { wants: boolean; text: string; fix: 'start' | 'flow' | undefined } {
   if (type === 'story') return { wants: true, text: 'Won’t run: a story runs no flow yet. Split it into tasks', fix: undefined };
   if (type === 'epic') return { wants: true, text: 'Won’t run: an epic runs no flow', fix: undefined };
   if (!ready.ok) return { wants: true, text: `Won’t run: ${ready.why}`, fix: 'flow' };
-  return { wants: false, text: `Waits for Start · runs ${ready.flow}`, fix: 'start' };
+  if (held) return { wants: true, text: `Held: ${held}`, fix: 'start' };
+  return { wants: false, text: `${START_WORDS[start]} · runs ${ready.flow}`, fix: 'start' };
+}
+
+/**
+ * What the strip above the board says, from the readiness of tasks and of bugs: the flows they run, said once when
+ * they share one; or each type that can't run and why, said once when both fail for the same reason.
+ */
+export function readyStrip(
+  task: FlowReady,
+  bug: FlowReady,
+): { ok: true; runs: { who: string; flow: string }[] } | { ok: false; problems: { text: string; ready: FlowReady }[] } {
+  if (task.ok && bug.ok) return { ok: true, runs: task.flow === bug.flow ? [{ who: 'tasks and bugs', flow: task.flow }] : [{ who: 'tasks', flow: task.flow }, { who: 'bugs', flow: bug.flow }] };
+  if (!task.ok && !bug.ok && task.why === bug.why) return { ok: false, problems: [{ text: `Nothing in ready-for-agent can run: ${task.why}`, ready: task }] };
+  return {
+    ok: false,
+    problems: ([['Tasks', task], ['Bugs', bug]] as const).flatMap(([who, r]) => (r.ok ? [] : [{ text: `${who} won’t run: ${r.why}`, ready: r }])),
+  };
 }
 
 export const taskId = (t: TaskRow): string => `${t.sourceId}:${t.importKey}`;

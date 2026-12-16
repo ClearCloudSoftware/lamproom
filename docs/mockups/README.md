@@ -110,19 +110,21 @@ browser, or run `python3 -m http.server` in this folder.
   `backlog`, `needs-context` and Lamproom's own `in progress` and `done`.
   `/p/[slug]/tasks` already has these statuses split by who manages them, the
   agents' statuses behind a toggle, epic and story groups that fold, the epic
-  picker, the type filter, *Move to*, and *Start*, which opens New run for the
-  card. **Not built:**
-  - **Drag and the keyboard.** You can drag a card out of an agent status but
-    never into one. While the agents' statuses are hidden, the strip still
+  picker, the type filter, *Move to*, dragging a card between columns,
+  *Start*, which opens New run for the card, and cards in `ready-for-agent`
+  that start by themselves. **Not built:**
+  - **The keyboard.** While the agents' statuses are hidden, the strip still
     counts their cards and anything waiting on you.
     Keys: `h`/`l` move between columns, `j`/`k` between cards, `↵` opens a card,
     `[`/`]` move the card to the next status you manage, `v` shows or hides
     agent statuses, `t` cycles the type filter, `e` cycles the epic picker,
     `s` syncs, `a` approves at a gate, `Esc` closes.
   - **The triage agent.** It reads new issues in `needs-triage` and sorts them
-    into `backlog` or `needs-info`. It also checks every card you move to
-    `ready-for-agent`: drag *Sunset the v1 /charges endpoint* there and it
-    bounces to `needs-context`, with what's missing. `needs-context` means the
+    into `backlog` or `needs-info`. The mockup also has it check every card
+    you move to `ready-for-agent` (drag *Sunset the v1 /charges endpoint* there
+    and it bounces to `needs-context`). That check was dropped on 2026-12-16:
+    the flow's own first step does it, and a run it turns away sends its card
+    to `needs-context`. `needs-context` means the
     ask is clear, but the agent couldn't find where in the code to start or
     which rule applies. That differs from `needs-info`, which waits on the
     person who filed it. *Gather with repo-analyst* attaches a `context.md` but
@@ -147,7 +149,8 @@ browser, or run `python3 -m http.server` in this folder.
 - **[`types.html`](./types.html)**: a proposal for statuses and task
   types (`/p/[slug]/settings/types`), following
   [Task Types And Statuses](../Lamproom/Board/Task%20Types%20And%20Statuses.md).
-  **Not built:** all of it; there is no types page.
+  **Not built:** the page. Tasks and bugs pick their flow on the project's
+  General settings page instead; the rest is unbuilt.
   - **Task types:** Bug, Task, Story and Epic are on the left. Each one picks only
     the **flow** its runs use: `bugfix`, `software-delivery`, or
     `story-breakdown` then `story-land`. An epic runs no flow, so the statuses
@@ -179,23 +182,6 @@ browser, or run `python3 -m http.server` in this folder.
     review if ticked, then a land gate for the story branch.
   Keys: `1` to `4` switch types, `n` adds a status, `f` toggles free moves,
   `Esc` closes.
-
-- **[`ready-for-agent.html`](./ready-for-agent.html)**: a proposal for what
-  happens when you move a card to `ready-for-agent`; the plan is
-  [Ready For Agent Plan](../Lamproom/Board/Ready%20For%20Agent%20Plan.md). A
-  readiness strip over the board names the flow each type runs and how cards
-  start; it turns ochre, with one fix, when the column can't do what it says.
-  Each `ready-for-agent` card carries one reason and one action (*Won't run: no
-  flow · Pick a flow*, *Waits for Start*, *Queued · next*, *Held: budget spent*).
-  The task sheet says what a move will do before you make it. Cards drag between
-  columns (native drag events), and `in progress` refuses a drop. **Flows &
-  starting** (`f`) picks a flow per type and the start mode, with a run cap. A
-  small engine runs `delivery`'s real steps: a dispatcher claims the oldest card
-  while a slot is free, each run stops at the plan gate for *Approve plan*, then
-  goes on to `ready-for-human` with *Land*. The mockup control switches between
-  *No flow (today)*, *Wait for Start* and *Starts by itself*, and can spend the
-  budget. `?s=auto` opens on the dispatcher.
-  Keys: `f` flows, `[`/`]` move the open card, `Esc` closes.
 
 ## Conventions
 

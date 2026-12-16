@@ -17,7 +17,10 @@ import { budgetState, monthName, monthOf, startOf, windowDays } from './budget.t
 import { expandHome, isDir, isFile, writeJsonFile } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
-import { forgetProjectRows } from './storage.ts';
+import { forgetProjectRows, openDb } from './storage.ts';
+import { writeTypeFlows } from './type-flows.ts';
+import { NEW_PROJECT, WAIT, readyStartError, writeReadyStart, type ReadyStart } from './ready-starts.ts';
+import { RUNNABLE_TYPES, type RunnableType, type TypeFlows } from '@lamproom/core';
 import { projectSlug } from './slug.ts';
 import { type AnalysisView, HOST, MAX_HOSTS } from './analysis.ts';
 import type { KnowledgeView } from './knowledge.ts';
@@ -25,7 +28,8 @@ import type { Notice } from './notices.ts';
 import type { ImportRow } from './schema.ts';
 import type { TaskSource } from './task-source-rules.ts';
 import { LIVE, type RunStatus, type RunSummary } from './flow-logs.ts';
-import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
+import { homeOf } from './project-image.ts';
+import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setImage, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
 export { startOf };
@@ -162,7 +166,7 @@ const gitOut = (repo: string, ...args: string[]) => {
   return 'refused' in r || r.status !== 0 ? undefined : r.stdout.trim();
 };
 /** The branch checked out, even in a repo with no commits yet; undefined when HEAD is detached. */
-const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', '-q', 'HEAD');
+export const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', '-q', 'HEAD');
 
 const REASON_MAX = 2000; // characters of git's reason a save answers with
 
@@ -273,14 +277,20 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
     overrides: input.overrides ?? platformOverrides(os), // recorded here, not resolved by OS: existing projects never change
   };
   writeProjects(dataDir, [...projects, project]);
+  // Each task type's own flow, where the library has it; a type left out runs the default flow.
+  const typeFlows = Object.entries(type.typeFlows ?? {}).filter(([, f]) => isFile(join(flowsDir, `${f}.yaml`)));
+  const db = openDb(join(dataDir, 'lamproom.db'));
+  if (typeFlows.length) writeTypeFlows(db, project.id, Object.fromEntries(typeFlows));
+  writeReadyStart(db, project.id, NEW_PROJECT); // a new project's ready-for-agent cards start by themselves; an older one's wait for Start
   return { ok: true, value: { ...project, ...(notCommitted && { notCommitted }) } };
 }
 
-/** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `approvals` replaces the list. */
-export interface ProjectEdit { name?: string; defaultFlow?: string | null; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; approvals?: ApprovalRule[]; networkHosts?: string[] }
+/** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `image` is the box image the repo names (null or empty removes it); `approvals` replaces the list. */
+export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; image?: string | null; approvals?: ApprovalRule[]; networkHosts?: string[] }
 
 /**
- * Renames, moves the default flow, sets the check command (null or empty removes it), the base branch (a branch of
+ * Renames, moves the default flow, sets the check command (null or empty removes it), the box image (an image reference,
+ * as `.lamproom.yaml`'s `sandbox.image`; null or empty removes it), the base branch (a branch of
  * the repo, or the one checked out before its first commit), the overrides, the limits or the approvals. The slug and
  * repo stay.
  */
@@ -291,8 +301,15 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
   if (edit.name !== undefined && !edit.name.trim()) return fail(400, 'name the project');
   const badFlow = flowCheck(flowsDir, edit.defaultFlow);
   if (badFlow) return fail(400, badFlow);
+  for (const [type, flow] of Object.entries(edit.typeFlows ?? {})) {
+    if (!(RUNNABLE_TYPES as readonly string[]).includes(type)) return fail(400, `a ${type} runs no flow of its own; only tasks and bugs do`);
+    const bad = flowCheck(flowsDir, flow);
+    if (bad) return fail(400, `${type}s: ${bad}`);
+  }
   const badOverrides = edit.overrides !== undefined ? overridesError(edit.overrides) : undefined;
   if (badOverrides) return badOverrides;
+  const badStart = edit.readyStart && readyStartError(edit.readyStart);
+  if (badStart) return fail(400, badStart);
   // A rule on the record that no longer passes (a runner list that grew) is dead: an edit drops it instead of failing on it.
   const approvals = edit.approvals !== undefined
     ? z.array(ApprovalRuleSchema).safeParse(edit.approvals.filter((r) => ApprovalRuleSchema.safeParse(r).success || !(projects[at].approvals ?? []).some((h) => isDeepStrictEqual(h, r))))
@@ -317,7 +334,11 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     const set = setLimits(projects[at].repoPath, edit.limits);
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
-  const notCommitted = edit.checkCommand !== undefined || edit.limits !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
+  if (edit.image !== undefined) {
+    const set = setImage(projects[at].repoPath, edit.image?.trim() || undefined);
+    if (!set.ok) return fail(400, set.errors.join('\n'));
+  }
+  const notCommitted = edit.checkCommand !== undefined || edit.limits !== undefined || edit.image !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
   const p = {
     ...projects[at],
     ...(edit.name !== undefined && { name: edit.name.trim() }),
@@ -329,6 +350,8 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
   };
   projects[at] = p;
   writeProjects(dataDir, projects);
+  if (edit.typeFlows) writeTypeFlows(openDb(join(dataDir, 'lamproom.db')), id, edit.typeFlows);
+  if (edit.readyStart) writeReadyStart(openDb(join(dataDir, 'lamproom.db')), id, edit.readyStart);
   return { ok: true, value: { ...p, ...(notCommitted && { notCommitted }) } };
 }
 
@@ -355,7 +378,9 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
  *
  * With `purge`, its run folders in `purge.runsDir` (logs, artifacts and the costs the cost page reads) and its knowledge
  * assets go too, before the rows: a folder that cannot be deleted throws with the project still there, and removing it
- * again finishes the job. A run in a repo nested inside this one belongs to that project and stays.
+ * again finishes the job. A run in a repo nested inside this one belongs to that project and stays. Its home folder
+ * (`<data>/homes/<id>`, mounted in its boxes) goes too, and stays without `purge`: it holds the tools' downloads and caches
+ * (the agents' own state is a fresh tmpfs in each box, never in the home).
  */
 export function removeProject(dataDir: string, id: string, runs: RunSummary[], purge?: { runsDir: string }): Result<Project> {
   const projects = readProjects(dataDir);
@@ -366,6 +391,7 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
   if (purge) {
     for (const r of runs) if (ownerOf(projects, r.folder) === p) rmSync(join(purge.runsDir, r.name), { recursive: true, force: true });
     rmSync(join(dataDir, 'internal', 'knowledge', id), { recursive: true, force: true });
+    rmSync(homeOf(dataDir, id), { recursive: true, force: true }); // a link in its place goes, not what it names
   }
   forgetAll(dataDir, id, (db) => forgetProjectRows(db, id));
   writeProjects(dataDir, projects.filter((x) => x !== p));
@@ -375,8 +401,14 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
 /** A project as the projects page shows it: its runs counted by status and what they cost in the last seven days. */
 export interface ProjectView extends Project {
   checkCommand: string | null;
+  /** The flow each task type runs, where the project set one (`type-flows.ts`); any other type runs `defaultFlow`. */
+  typeFlows: TypeFlows;
+  /** Whether its ready-for-agent cards start by themselves, and how many of its cards may be in progress at once (`ready-starts.ts`). */
+  readyStart: ReadyStart;
   /** The repo's sandbox limits; none when its `.lamproom.yaml` sets none or does not pass. */
   limits: Limits;
+  /** The box image the repo's `.lamproom.yaml` names; null when it names none. */
+  image: string | null;
   /** Every setting's value for this project, and where it came from. */
   settings: Resolved;
   /** What needs a look: the repo is gone, its `.lamproom.yaml` does not pass, or its checkout is not where work starts. */
@@ -469,7 +501,7 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
  * `flow-logs.ts` and `isolation.ts` to this module.
  */
 // ponytail: "this week" is the last seven calendar days, as on the Cost page, and each step run's cost counts on the day it was spent
-export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt, noticesOf: (id: string) => Notice[] = () => [], taskSourceOf: (id: string) => ProjectView['taskSource'] = () => null, lastImportOf: (id: string) => ProjectView['lastImport'] = () => null): ProjectView[] {
+export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt, noticesOf: (id: string) => Notice[] = () => [], taskSourceOf: (id: string) => ProjectView['taskSource'] = () => null, lastImportOf: (id: string) => ProjectView['lastImport'] = () => null, typeFlowsOf: (id: string) => TypeFlows = () => ({}), readyStartOf: (id: string) => ReadyStart = () => WAIT): ProjectView[] {
   const week = windowDays(7, now);
   return projects.map((p) => {
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
@@ -485,17 +517,25 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
     const budget = b.over ? [`spent $${monthSpendUsd.toFixed(2)} of ${of}; new runs ${cap.onLimit === 'ask' ? 'ask first' : 'are paused'}`] : b.alert ? [`spent ${b.pct}% of ${of}`] : [];
     const settings = isDir(p.repoPath) ? projectSettings(p.repoPath) : { ok: false as const, errors: [`${p.repoPath}: the repo is gone; it moved or was deleted`] };
     const checkCommand = settings.ok ? (settings.settings.checkCommand ?? null) : null;
-    // Projects OQ 6: a default flow that needs the check command, in a repo that sets none, is said here, before a run.
-    const needsCheck = settings.ok && !checkCommand && p.defaultFlow ? projectCheckSteps(flowsDir, p.defaultFlow) : [];
-    const problems = needsCheck.length
-      ? [`${p.defaultFlow}'s ${needsCheck.join(', ')} run${needsCheck.length === 1 ? 's' : ''} the project's check command, and none is set; set one, or a run will be refused`]
+    // Projects OQ 6: a flow the project runs (its default, or a task type's) that needs the check command, in a repo
+    // that sets none, is said here, before a run.
+    const typeFlows = typeFlowsOf(p.id);
+    const runsFlows = [...new Set([p.defaultFlow, ...Object.values(typeFlows)].filter((f): f is string => !!f))];
+    const problems = settings.ok && !checkCommand
+      ? runsFlows.flatMap((flow) => {
+          const needsCheck = projectCheckSteps(flowsDir, flow);
+          return needsCheck.length ? [`${flow}'s ${needsCheck.join(', ')} run${needsCheck.length === 1 ? 's' : ''} the project's check command, and none is set; set one, or a run will be refused`] : [];
+        })
       : [];
     const typeProblem = Object.hasOwn(PROJECT_TYPES, p.type) ? [] : [`the project's type "${p.type}" is not one Lamproom knows; its settings are the app's`];
     return {
       ...p,
       baseBranch: p.baseBranch ?? null, // a record from before base branches has none
       checkCommand,
+      typeFlows,
+      readyStart: readyStartOf(p.id),
       limits: settings.ok ? settings.settings.limits : {},
+      image: settings.ok ? settings.settings.image ?? null : null,
       settings: resolved,
       problems: [...typeProblem, ...(settings.ok ? [] : settings.errors), ...problems, ...budget, ...(isDir(p.repoPath) ? repoProblems(p) : [])],
       runs: counts,

@@ -27,7 +27,7 @@ lr-run-flow stays on this machine; each step runs in a throwaway `docker run --r
 same paths. `sandbox.env` names the variables passed in; nothing else from this machine's env goes in.
 
 - **Shell steps** are offline (`--network none`).
-- **AI steps** run on the run's own internal Docker network (`lr-net-<id>`), with a proxy container (`lr-proxy-<id>`)
+- **AI steps** run on the run's own internal Docker network (`lr-net-<id>`), with a proxy container (`lr-proxy-<id>.internal`)
   as their only way out. The proxy lets through the agents' model APIs and the hosts in `sandbox.egress` (default
   `[]`) and refuses the rest, and it holds the real `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY`: the box
   gets fakes, and the proxy adds the real key on the way out. The ask broker and Ollama on this machine are reached
@@ -36,7 +36,7 @@ same paths. `sandbox.env` names the variables passed in; nothing else from this 
   Lamproom's `packages/` and `node_modules/` read-only (the ask_user shim, OpenCode's guard plugin, and their
   dependencies, which pnpm links inside those two), the step's plugin folders, and a per-run temp folder.
   The rest of the repo root, the run folder and `runs/` are not mounted. `ask_user` reaches lr-run-flow over TCP through the proxy's forward
-  (`lr-proxy-<id>:<port>`) with a per-run token: Docker Desktop cannot pass a Unix socket through a bind mount.
+  (`lr-proxy-<id>.internal:<port>`) with a per-run token: Docker Desktop cannot pass a Unix socket through a bind mount.
 - **OpenCode** listens inside its box, behind its password; the host reaches it through the proxy, as a box on an internal network can't publish a port.
 - **Auth:** your Claude login is in the macOS keychain, which a container cannot read. Run `claude
   setup-token` and export the token as `CLAUDE_CODE_OAUTH_TOKEN`. OpenCode needs `OPENROUTER_API_KEY` (or
@@ -61,6 +61,27 @@ point runs at it:
 docker build -f docker/Dockerfile -t lamproom:cli-knowledge .     # from the repo root
 LAMPROOM_IMAGE=lamproom:cli-knowledge pnpm dev                   # or lr-run-flow; the box image is boxImage() in isolation.ts
 ```
+
+### The kit: `lamproom:kit`
+
+A box can run on a project's own image instead of `lamproom:cli`. Lamproom's programs then come from the kit, an
+image mounted read-only at `/opt/lrkit` (`--mount type=image`, Docker 28 or later). It works in glibc images
+(Debian, Ubuntu) and musl ones (Alpine). Build it after `lamproom:cli`, which it copies from:
+
+```sh
+docker build -f docker/kit.Dockerfile -t lamproom:kit .          # from the repo root
+```
+
+- `bin/`: `node`, `git`, `rg` and `bash` from `lamproom:cli`, patched to use the kit's own glibc loader and
+  `lib/` (`libexec/git-core/` likewise). `claude` and `opencode` are `#!/bin/sh` wrappers that run their binaries
+  through that loader, since patching breaks them. `pnpm` and `npm` run on the kit's `node`.
+- `lib/`: the loader and exactly the libraries those programs load; `etc/ssl/certs/`: the CA bundle; `share/git-core/templates/`: git's templates.
+- `env`: the variables a box needs (`GIT_EXEC_PATH`, `GIT_TEMPLATE_DIR`, `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `SHELL`), for debugging; Lamproom
+  sets them itself. The box's `PATH` is the image's with `/opt/lrkit/bin` last, so the image's own tools win.
+- Under the loader, Claude Code and OpenCode see the loader as their own executable. The `claude` wrapper sets
+  `USE_BUILTIN_RIPGREP=0`, so Claude Code's Grep runs the `rg` on `PATH`, not itself.
+
+`packages/adapters/test/kit.test.ts` checks the kit in `alpine:3.20`, `debian:bookworm-slim` and `python:3.12-slim`.
 
 ## 2. The whole CLI in one container
 

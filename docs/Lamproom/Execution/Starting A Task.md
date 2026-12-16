@@ -5,7 +5,7 @@ module: Execution
 
 # Starting A Task
 
-**Start** on a card's sheet exists: it opens **New run** with the project's default flow, a task workspace named after the card's key and the card's text, and links the run to the card, which moves to `in progress` (`app/projects/task-sheet.tsx`, `app/api/runs/linked.ts`). Moving a card back to `backlog` keeps its workspace, and **Start** picks it up again. Not built: promote, pinning a flow version on the task, and sending a running task back to the backlog.
+**Start**, on a card in `ready-for-agent` or on a card's sheet, exists: it opens **New run** with the card's flow (its type's, else the project's default), a task workspace named after the card's key and the card's text, and links the run to the card, which moves to `in progress` (`app/projects/tasks-board.tsx`, `app/projects/task-sheet.tsx`, `app/api/runs/linked.ts`). A project can also start its `ready-for-agent` cards by itself (`app/api/runs/dispatch.ts`). Moving a card back to `backlog` keeps its workspace, and **Start** picks it up again. Not built: promote, pinning a flow version on the task, and sending a running task back to the backlog.
 
 ## Promote
 
@@ -39,7 +39,7 @@ The task-detail mockup's **Send to backlog** is a wider move: *"Returns the task
 
 ## On the screens
 
-- Board: *"Drag is enabled only between Backlog and Todo — everything downstream is driven by the engine, and dragging there would lie about what the system does."* (PRD §13).
+- Board: *"Drag is enabled only between Backlog and Todo — everything downstream is driven by the engine, and dragging there would lie about what the system does."* (PRD §13). As built (2026-12-15), drag follows the move rules instead: free between your statuses, never out of `in progress`.
 - The monitor has no promote or Start control ([[Monitor Open Questions]] #24).
 - Task sheet: backlog 2.3 lists *"Retry, Cancel, Cleanup, Promote, Start, Demote."* (**PRD/GAP**). Backlog 9.4 asks for a *"keyboard equivalent for promote/demote"*; no key is named.
 

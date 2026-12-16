@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
 import { TASK_ID } from '../../packages/adapters/src/workspace/worktree.ts';
 import type { TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, prUrl, readyLine, runLine, taskText, workspaceIdOf } from './board-model.ts';
+import { countedKids, effectiveFilters, flowFix, flowReady, readyStrip, groupColumn, indexTasks, kidsWord, prUrl, readyLine, runLine, taskText, workspaceIdOf } from './board-model.ts';
 
 const t = (key: string, type: TaskType, status: StatusId, parent?: string): TaskRow => ({
   projectId: 'p',
@@ -25,6 +25,7 @@ const t = (key: string, type: TaskType, status: StatusId, parent?: string): Task
   workspace: null,
   run: null,
   pr: null,
+  held: null,
 });
 
 const ix = indexTasks([
@@ -220,4 +221,18 @@ test('readyLine: a ready task waits for Start; no flow or a container says it wo
   assert.deepEqual(readyLine('task', ok), { wants: false, text: 'Waits for Start · runs delivery', fix: 'start' });
   assert.deepEqual(readyLine('bug', { ok: false, why: 'this project has no flow', fix: 'pick' }), { wants: true, text: 'Won’t run: this project has no flow', fix: 'flow' });
   assert.deepEqual(readyLine('story', ok), { wants: true, text: 'Won’t run: a story runs no flow yet. Split it into tasks', fix: undefined });
+  assert.deepEqual(readyLine('task', ok, 'auto'), { wants: false, text: 'Starts by itself · runs delivery', fix: 'start' });
+  assert.deepEqual(readyLine('task', ok, 'full', 'Docker is not running'), { wants: true, text: 'Held: Docker is not running', fix: 'start' });
+});
+
+test('readyStrip: one line when tasks and bugs share a flow or a reason, a line per type when they differ', () => {
+  const ok = (flow: string) => ({ ok: true, flow }) as const;
+  const none = { ok: false, why: 'this project has no flow', fix: 'pick' } as const;
+  assert.deepEqual(readyStrip(ok('delivery'), ok('delivery')), { ok: true, runs: [{ who: 'tasks and bugs', flow: 'delivery' }] });
+  assert.deepEqual(readyStrip(ok('feature'), ok('bugfix')), { ok: true, runs: [{ who: 'tasks', flow: 'feature' }, { who: 'bugs', flow: 'bugfix' }] });
+  assert.deepEqual(readyStrip(none, none), { ok: false, problems: [{ text: 'Nothing in ready-for-agent can run: this project has no flow', ready: none }] });
+  const check = { ok: false, why: 'its flow, bugfix, runs the project’s check command, and none is set', fix: 'check' } as const;
+  assert.deepEqual(readyStrip(ok('feature'), check), { ok: false, problems: [{ text: 'Bugs won’t run: its flow, bugfix, runs the project’s check command, and none is set', ready: check }] });
+  const both = readyStrip(none, check);
+  assert.deepEqual(both.ok ? [] : both.problems.map((x) => x.text.split(':')[0]), ['Tasks won’t run', 'Bugs won’t run']);
 });

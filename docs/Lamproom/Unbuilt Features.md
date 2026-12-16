@@ -1,11 +1,11 @@
 ---
 tags: [lamproom, todo, roadmap]
-date: 2026-12-15
+date: 2026-12-16
 ---
 
 # Unbuilt Features
 
-Features the vault designs that the code does not have yet. It comes from comparing every area's Roadmap, Overview and screen notes with `dev` at `ef6fae6` (2026-12-09). It was checked again on 2026-12-15, when the notes about built features were deleted; the area notes now hold only the designs for what is listed here.
+Features the vault designs that the code does not have yet. It comes from comparing every area's Roadmap, Overview and screen notes with `dev` at `ef6fae6` (2026-12-09). It was checked again on 2026-12-15, when the notes about built features were deleted, and against `dev` at `461f198` on 2026-12-16 (ready-for-agent stages 2 and 3, per-project box images); the area notes now hold only the designs for what is listed here.
 
 - **Not here:** anything in [[Deferred Work]] (leftovers and known problems in built parts), and each Roadmap's *Ideas* and *Out of scope* lists (about 100 items).
 - **Tick** an item when it is built, and delete it once the tick is in `dev`. Add a newly found gap under its section.
@@ -48,11 +48,9 @@ No page renders it. Pieces live on `/runs`, `/costs` and `/inbox`. ([[Monitor Sc
 
 ## 4. Board
 
-- [ ] Keyboard model and sort. Drag and drop between columns is built (2026-12-15, [[Ready For Agent Plan]] stage 1). ([[Intake In The UI]], [[Task Types And Statuses]])
-- [ ] Triage agent and the `ready-for-agent` check. ([[Task Types And Statuses]], [[Ready For Agent Plan]] stage 4)
-- [ ] Cards in `ready-for-agent` start by themselves: the dispatcher. ([[Ready For Agent Plan]] stage 3)
+- [ ] Keyboard model and sort. Drag and drop between columns is built. ([[Intake In The UI]], [[Task Types And Statuses]])
+- [ ] Triage agent for `needs-triage`. The `ready-for-agent` check is built as the flow's own first step: a run it turns away sends its card to `needs-context`. ([[Task Types And Statuses]])
 - [ ] `story-breakdown`, `story-land`, story branches, the wontfix question for a story's or epic's children. ([[Task Types And Statuses]])
-- [ ] Task types settings page (type → flow). ([[Task Types And Statuses]], [[Ready For Agent Plan]] stage 2)
 - [ ] `## status` sections in `BACKLOG.md`. ([[Task Types And Statuses]])
 
 ## 5. Flow design

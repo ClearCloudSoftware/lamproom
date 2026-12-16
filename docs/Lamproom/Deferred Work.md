@@ -37,6 +37,7 @@ Items were checked against the code on 2026-12-15.
 - [[#Real runs]]
 - [[#Inbox]]
 - [[#Docker egress proxy leftovers]]
+- [[#Per-project box images]]
 - [[#Cost page]]
 - [[#SDLC flow]]
 - [[#Command line]]
@@ -241,6 +242,11 @@ The review's deferred findings, lower priority.
 - **An invalid `trust` or `budget` key in `settings.json` falls back to its default** (Normal, no cap), which lowers protection. The run says so (`-- settings.json: …; this run uses Lamproom's default for each`, `settingsRefused` in `packages/cli/src/flow-run.ts`) and goes on. A key that guards something could refuse the run instead of falling back.
 
 ## Analysis agent
+
+### Seen in a real run (2026-12-16)
+
+- **A local model can answer in chat instead of writing the proposal.** `ollama/qwen3-coder:30b` found the stack and `pnpm lint`, put the JSON in its last message, and never wrote its output file, so the step stopped at "did not write: proposal". Options: retry with a note, take the JSON from the last message when the file is missing, or run the analyst on a stronger model.
+- **The skill's example names `.github/workflows/ci.yml:31-38`,** and the same model went to read that exact file in a repo with no `.github`. A placeholder path would not send it looking.
 
 ### Set aside by the analysis review
 
@@ -593,6 +599,52 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Pat
 - **One test changes `process.env` and puts it back** (`run-proxy.test.ts`, the `routesFor(run)` test), which is safe only while `node:test` runs a file's tests one at a time.
 - **Untested from Batch 2:** a route call's connect timeout (the tunnel's has a test), and booking an answer cut by backpressure as `cut` (the race needs the box's socket to fill while the answer's end is already read).
 
+## Per-project box images
+
+From `feature/project-box-images` (2026-12-16).
+
+- **An Untrusted project with a project image is refused** until gVisor with image mounts is tested.
+- **Kit gaps.** The x86_64 kit build has never run (only arm64). The kit has no gconv modules. Bun programs (`claude`, `opencode`) see the loader as their `execPath`, so Claude's built-in ripgrep is disabled for that. OpenCode plugin installs and Claude's Grep in a logged-in session are unproven. The kit test has no Ubuntu image.
+- **No digest pinning of project images.** Only a project's first analysis runs on `lamproom:cli` (it has no toolchains yet); a re-analysis runs in the project's image.
+- **Untrusted boxes and the home.** Untrusted (gVisor) boxes also get the home mount and `--tmpfs …:uid=1000,gid=1000` for agent state, untested under `runsc`. An Untrusted project whose re-analysis finds a non-Node toolchain is refused from then on, until its image is set to `lamproom:cli` in Settings → Sandbox.
+- **Purge on native Linux.** `--purge` can fail to delete the home when the host's uid isn't 1000: folders a box made are 0755 and owned by uid 1000.
+- **The kit's git and node in a project image.** The image's own `git` runs with the kit's `GIT_EXEC_PATH` helpers: fine with Debian bookworm's 2.39, but a trixie image mixes versions. Fix: a kit `bin/git` wrapper that sets `GIT_EXEC_PATH` for itself only. Only `node` is pinned to the kit; an image's own `claude`, `opencode` or `git` wins on `PATH`.
+- **No `/bin/sh` check at run start.** A distroless override fails at its first step with Docker's message, not refused up front.
+- **Small leftovers from the final review.** A pull that times out or is killed is refused as `could not pull X: Command failed: docker pull --quiet X`, without saying the 30-minute limit was hit (`packages/cli/src/project-image.ts`; check `killed`). With `GOPATH` and `CARGO_HOME` in the home, `go install` and `cargo install` put tools in `~/go/bin` and `~/.cargo/bin`, which aren't on the box's `PATH`. The doctor counts a missing image as pullable when a project image is also a `runtime: docker` flow's own `sandbox.image`.
+- **Home folder.** A parent swapped for a link between the check and the child's `mkdir` can still create one new empty folder through the link. `process.umask` throws in workers. An existing loose `homes/` mode isn't tightened. On Windows, `unlinkSync` on a junction needs `rmdirSync`.
+- **Tests not written.** No resume test for a kit pin after a trust change. A mode assert in `flow-run.test.ts` lacks a `win32` skip. No route test for a bad image answering 400.
+- **Messages and writes.** The Docker 28 refusal reads "of an unknown version" when `docker version` fails. An unreadable analysis run is silent on the status page. The project's `limits` and `image` writes aren't atomic.
+
+### Box image rulings to review
+
+What Claude decided on Alex's behalf while designing, building and reviewing `feature/project-box-images`, in the order made: what was decided, why, and what it costs if wrong. Remove an item once it is reviewed.
+
+Design calls (the spec stays out of git, so they are recorded here):
+
+1. **The kit carries only programs; Lamproom's code is still mounted from the checkout**, as boxes already do, so the kit can't fall out of step with the code. If wrong: a kit rebuild per Lamproom upgrade.
+2. **The image's own tools come first on `PATH`; the kit only fills gaps.** A `node:20` project keeps Node 20 for its checks; Lamproom's own scripts use `/opt/lrkit/bin/node`. If wrong: a project's old tool runs where the kit's was wanted.
+3. **Trusted projects run on this computer and ignore the image**; the Settings field and the analysis card say so. If wrong: Trusted runs need a box to use an image.
+4. **Untrusted projects with a project image are refused** (gVisor with image mounts is untested); setting the image to `lamproom:cli` clears it. If wrong: Untrusted projects need that override after every analysis that finds a non-Node language.
+5. **A flow's own `sandbox.image` beats the project's**, OpenSandbox flows included (ignored, not refused). If wrong: a flow silently runs without the project's toolchain.
+6. **Every Docker box of a project gets the persistent home**, also projects on the default `lamproom:cli`. If wrong: a run can leave files that later runs of the same project pick up (accepted by Alex for package caches).
+7. **Images are pulled automatically at run start, by tag, without pinning a digest.** If wrong: an upstream tag change alters a project's box between runs.
+8. **The analyst reports languages and versions, never an image name**; a fixed table in `packages/cli/src/box-image.ts` maps them to official images, applied without an Accept click. If two non-Node languages are found, the first listed wins and the card names the other. If wrong: a mixed repo needs an override.
+9. **The automatic choice isn't stored**: it is worked out from the project's latest analysis run. If that run's folder is deleted, runs go back to `lamproom:cli` until the next analysis.
+10. **No `/bin/sh` check at run start** (it would mean starting a container). If wrong: a distroless override fails at its first step instead of up front.
+
+Build and review calls:
+
+11. **Languages get display names** (`LANGUAGE_LABEL`: ".NET", "C/C++") for the log line and the card. If wrong: a rename.
+12. **The image-name check lives in a Node-free module** so the pages can use it. Names with `://` are refused. If wrong: none known.
+13. **One bad entry in the analyst's language list is dropped, not the whole proposal**; Java `1.8` becomes `8` (tag `1.8` doesn't exist); a C/C++ version is ignored (always `gcc:14`); .NET `8` becomes `8.0`. If wrong: a project gets the default version.
+14. **The kit sets `GIT_TEMPLATE_DIR`** so agents don't see a git warning on every clone (`KIT_ENV` has 5 entries). If wrong: none known.
+15. **Each box gets its own Claude settings file** (`CLAUDE_CONFIG_DIR` inside per-box state), so parallel runs can't corrupt a shared `.claude.json`. Agent caches (`.cache/opencode`, `.cache/claude-cli-nodejs`, OpenCode's state) are per box too, so a run can't plant code the next agent loads. If wrong: agents re-download their plugins each box.
+16. **Preparing the home folder never follows links and never changes the mode of an existing folder**, closing a way for a box to change permissions on any host folder. A narrow race remains (see "Home folder" above). If wrong: none known.
+17. **The new-project wizard doesn't offer the Image field**: there is no analysis before the clone. If wrong: the image is set in Settings afterwards.
+18. **Pages were not checked in a browser from the worktree** (a second dev server can stall Alex's). They are checked on Alex's server after the merge. If wrong: a visual fix later.
+19. **Some commits credit Sonnet 5.5 and others Opus 5.5**, after the model that wrote them. If wrong: cosmetic.
+20. **Three final-review findings were parked here instead of fixed**: the kit's git helpers in images with their own git, the image's own `claude`/`opencode` winning on `PATH`, and the small leftovers listed above. Each works today; the first two need a kit rebuild. If wrong: a future Debian-trixie image mixes git versions.
+
 ## Cost page
 
 Built on `feature/costs-page` (2026-12-08). Left open:
@@ -617,7 +669,7 @@ What `feature/sdlc-flow` (2026-12-08) left for later.
 
 4. **`implement` may run only `pnpm`**, and so may `implement`, `fix` and `reproduce` in `feature.yaml` and `bugfix.yaml`. A project on npm or yarn needs its own `Bash(...)` pattern in the flow. Alex wants the flow to build more than Node apps; which kinds, and the commands each needs, is a discussion item in [[#Questions for Alex]].
 7. **OpenSandbox runs' work is not committed per step.** Lamproom commits an agent step's work in a task workspace on the host, but an OpenSandbox run's work comes back as `changes.patch` when the run ends, so nothing is committed for it (`packages/cli/src/flow-run.ts`, `drive`).
-8. **A card settles only when something reads it.** A card whose run ended goes back to ready-for-human when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. If that matters, add a tick in `instrumentation-node.ts`.
+8. **In a project that waits for Start, a card settles only when something reads it.** A card whose run ended goes on to `ready-for-human` (or `needs-context`) when the board or a move reads it (or a Start is pressed). Any other reader sees a stale `in progress` until then. A project whose cards start by themselves settles every 20 seconds, in the dispatcher's pass (`app/api/runs/dispatch.ts`); that pass could settle every project.
 9. **A run started by hand isn't linked to its card.** A run started from **New run** in a task's workspace is not linked to the task, so the card doesn't follow it. Only Start on the card links.
 10. **A pushed task branch holds unsigned commits.** Lamproom makes each step's commit with `--no-gpg-sign`, so a signer that waits for a person can't freeze a run. A pull request opened from a task branch therefore has unsigned commits, and a repo that requires signed commits rejects it. Fixing it means signing with a key that never asks (or re-signing at push time).
 11. **A stacked task can get stuck when its parent landed outside Lamproom.** If the first task landed from a pull request merged on GitHub and pulled, and the base then changed the same lines before the second task was updated, Lamproom can't see that it landed. Land says `builds on lr/task-<A>, which hasn't landed; land it first`, landing the first task again conflicts, and Update keeps the second task on the first. The way out is by hand: find the newest of the first task's commits in `git -C <workspace> log --oneline`, run `git -C <workspace> rebase --onto <base> <that commit>`, then `git -C <workspace> branch --unset-upstream lr/task-<B>`. A task landed through Lamproom is not affected: Lamproom records the land. If git refused that record, the land warned you, and the task counts as landed elsewhere.
@@ -627,7 +679,6 @@ What `feature/sdlc-flow` (2026-12-08) left for later.
 16. **The app step can't prepare what the app needs.** In a box the step is offline, and in any case it installs nothing: it uses the dependencies `implement` was told to install in the task's workspace. The demo app's check is only lint and a typecheck, so the app step is where a trial sees whether it starts. An app that can't start without something else (a font or remote config fetched at start, a database or other service, a download) fails, and the report shows it. Nothing in the flow starts a service or lets the step reach the network. The way out today is an app that starts without them. A fix would be a step before it that prepares the app, or a project's allowed hosts for this step.
 17. **A task's commits take whatever a check or app step wrote that `.gitignore` misses.** After each AI step in a task workspace, Lamproom commits everything but its own `.lamproom` folder. A build folder, log or database file that the check or the app wrote, and the project's `.gitignore` doesn't list, is therefore committed onto the task's branch by the next AI step (the review, or `implement` on a rework). Whether Lamproom should drop or list such files is question 24 in [[#Questions for Alex]].
 18. **The `feature`, `bugfix` and `plan` flows and their skills haven't run against a real model** (2026-12-15). Only `lr-run-flow --check` and the flow-loading test ran. The first real runs: a feature and a bug on the demo app, and a small plan.
-19. **A bug card starts the project's default flow.** **Start** fills in one flow for every card, so a bug needs `bugfix` picked by hand in **New run**. A flow for each task type is the proposal in [[Task Types And Statuses]].
 20. **`plan`'s task list is imported by hand.** After the run, you land its branch and import `specs/<slug>/TASKS.md`. A story's flow ending in its tasks, as [[Task Types And Statuses]] proposes, would do it.
 21. **Nothing keeps a spec current.** A change to a feature that has a spec gets a spec of its own that names the rules it replaces; the old spec isn't updated.
 
@@ -729,6 +780,7 @@ What the test files themselves leave for later, found on `feature/deferred-answe
 
 - **Runs cut off in tests can leave folders in `/tmp`.** A run's own temp folders sit in `/tmp` itself on macOS and Linux, not `TMPDIR`, to keep a Unix socket's path short (`runTemp`, `packages/cli/src/ask/broker.ts`), so `scripts/test-temp.mjs` doesn't take them. A run removes them as it ends; one a test cuts off may not. Not counted: other sessions use `/tmp` too.
 - **A test file run on its own still leaves its temp folders.** `pnpm test:packages` and `pnpm test:app` give each test process a temp folder of its own, removed as it exits (`scripts/test-temp.mjs`, since Batch 7), but `node --test <file>` alone loads no such clean-up, and most older test files don't remove what they make. Add `--import ./scripts/test-temp.mjs` to such a run, or an `after()` to the file, if the leftovers bite.
+- **The inbox dismiss test in `runs-cli.test.ts` fails now and then** (seen 2026-12-16): it checks the output doesn't mention run `r1`, and the output names the test's random temp folder, which can contain `r1` (`lr-runs-cli-7r1jUU`). Match the run's row, not any `r1`.
 - **The open pull request test can time out on this Mac** when its file runs together with others in one `node --test`: macOS's first-launch check (`syspolicyd`) stalls the first start of a new program. `pnpm test:packages` passes.
 
 ## Deferred fixes review
@@ -1174,8 +1226,15 @@ Calls Claude made while building, each marked open to Alex's review, that this n
 
 ## Ready for agent
 
-Left over from stage 1 of [[Ready For Agent Plan]] (2026-12-15).
+Left over from stages 1 to 3 of the ready-for-agent plan (2026-12-15 and 2026-12-16). The plan, `docs/Lamproom/Board/Ready For Agent Plan.md`, and its mockup, `docs/mockups/ready-for-agent.html`, are in git at 461f198.
 
-1. **The project page and the projects list warn only when there's no flow.** A flow that's missing from the library, or that fails its check, still reads "starts on delivery" there. The board says why it won't run.
+1. **The project page and the projects list warn only when there's no flow, or a flow without a check command.** A flow that's missing from the library, or that fails its check, still reads "starts on delivery" there. The board says why it won't run. The check-command case is a problem line on the project page, covering the default flow and each type's flow (stage 2).
 2. **Every card in `ready-for-agent` repeats the strip's reason** when the project has no flow. With many cards that's noisy. A shorter line (*Won't run*), with the full reason only in the strip, may read better.
 3. **Drag and drop has no keyboard path.** The sheet's Move to row is the accessible way to move a card, as before.
+4. **No cap for the whole machine.** Each project has its own runs at once, so several projects that start by themselves can together move more cards to `in progress` than the machine runs: the app's **Runs at once** (`maxRuns`, default 4) still caps their steps, and the rest wait in the run queue. The plan named an app-wide cap. Stage 3, 2026-12-16.
+5. **A held card is retried every 5 minutes, even for a problem the board already knows**, such as a flow that needs a check command when none is set. Each retry starts `lr-run-flow`, which refuses before any AI runs, so it costs no money. The dispatcher could check the flow's readiness first, as the board does.
+6. **A turned-away card says only "triage turned it away: its run says why".** Triage's own words (its output file, or the note you gave with *Fail the flow*) aren't copied onto the card.
+7. **A restart while a card is starting** sends the card to `backlog`. The run may have started anyway, unlinked from the card. Its note says to check Runs.
+8. **The cap counts runs waiting on you.** Two runs paused at *Approve plan* hold both slots of a cap of 2, so nothing else starts until you answer one.
+9. **The strip doesn't know the budget.** The plan had the strip turn ochre with *Raise the cap* when the project's budget is spent. As built, each card that tries to start is held with lr-run-flow's reason (*Held: …*), and the strip says nothing.
+10. **No *Pause starting* on the board.** The mockup's strip paused and resumed starting. As built, *Wait for me to press Start* on the project's General settings page stops cards starting by themselves.

@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { analysisAccepted, parseProposal } from '../src/analysis.ts';
+import { analysisAccepted, analysisPending, parseProposal } from '../src/analysis.ts';
 import { spawnSync } from 'node:child_process';
 import { listRuns } from '../src/flow-logs.ts';
 import { ANALYST_TASK, analysisView, startAnalysis } from '../src/analysis-run.ts';
 import type { startRun } from '../src/flow-start.ts';
 import { createProject, type ProjectView, readProjects } from '../src/projects.ts';
 import { loadFlow } from '../src/flow-config.ts';
+import { analystRun } from './fixtures/flow.ts';
 import { modelRules } from '../src/models.ts';
-import { internalFlowText } from '../src/internal-steps.ts';
 import { APP_DEFAULTS } from '../src/settings.ts';
 import { updateAppSettings } from '../src/app-settings.ts';
 import { parse } from 'yaml';
@@ -45,6 +45,7 @@ test("a proposal in the skill's shape is read, snake_case to camelCase", () => {
         { host: 'registry.npmjs.org', evidence: ['pnpm-lock.yaml'], custom: false },
         { host: 'npm.internal.example.com', evidence: ['.npmrc:1'], custom: true },
       ],
+      toolchains: [],
       evidence: { stack: ['package.json', 'pnpm-lock.yaml'], checkCommand: ['.github/workflows/ci.yml:31-38'] },
       confidence: { stack: 'high', checkCommand: 'high', networkHosts: 'medium' },
       notes: 'Two test suites; CI runs only the unit one.',
@@ -55,6 +56,36 @@ test("a proposal in the skill's shape is read, snake_case to camelCase", () => {
   assert.ok(none.ok, JSON.stringify(none));
   assert.equal(none.ok && none.proposal.checkCommand, null);
   assert.equal(none.ok && none.proposal.networkHosts, null);
+});
+
+test('toolchains: known languages with plain versions kept, the rest dropped', () => {
+  const r = parseProposal(JSON.stringify({ ...EXAMPLE, toolchains: [
+    { language: 'python', version: '3.12', evidence: ['pyproject.toml'] },
+    { language: 'cobol', version: '1', evidence: [] },
+    { language: 'Rust', version: 'latest; curl evil', evidence: [] },
+    { language: 'dotnet', evidence: [] },
+  ] }));
+  assert.ok(r.ok);
+  assert.deepEqual(r.proposal.toolchains.map((t) => [t.language, t.version]), [['python', '3.12'], ['rust', null], ['dotnet', null]]);
+});
+
+test('toolchains that are not a list are none; more than 12 keep the first 12; evidence is kept or falls back to none', () => {
+  const tc = (toolchains: unknown) => {
+    const r = parseProposal(JSON.stringify({ ...EXAMPLE, toolchains }));
+    assert.ok(r.ok);
+    return r.proposal.toolchains;
+  };
+  assert.deepEqual(tc(null), []);
+  assert.deepEqual(tc('python'), []);
+  assert.equal(tc(Array.from({ length: 13 }, () => ({ language: 'go', version: '1.23', evidence: [] }))).length, 12);
+  assert.deepEqual(tc([{ language: 'go', version: '1.23', evidence: ['go.mod'] }])[0].evidence, ['go.mod']);
+  assert.deepEqual(tc([{ language: 'go', version: '1.23', evidence: 'go.mod' }])[0].evidence, []);
+});
+
+test('a proposal without toolchains parses with none', () => {
+  const r = parseProposal(JSON.stringify(EXAMPLE));
+  assert.ok(r.ok);
+  assert.deepEqual(r.proposal.toolchains, []);
 });
 
 test('a proposal outside the shape is refused whole, with the first thing wrong', () => {
@@ -75,23 +106,6 @@ test('a proposal outside the shape is refused whole, with the first thing wrong'
   }
   assert.equal(parseProposal(JSON.stringify({ ...EXAMPLE, notes: 'n'.repeat(5000) })).ok && (parseProposal(JSON.stringify({ ...EXAMPLE, notes: 'n'.repeat(5000) })) as { proposal: { notes: string } }).proposal.notes.length, 1000);
 });
-
-/** A repo-analyst run folder as lr-run-flow leaves it: its pin, its state, and its proposal when given. */
-function analystRun(runsDir: string, name: string, state: { status: string; costUsd?: number } | null, proposal?: string, host?: number) {
-  const repo = temp();
-  writeFileSync(join(repo, 'task.md'), 'Analyse this.\n');
-  writeFileSync(join(repo, 'repo-analyst.yaml'), internalFlowText('repo-analyst', APP_DEFAULTS.internal['repo-analyst']));
-  const loaded = loadFlow('repo-analyst.yaml', repo, { folder: repo, task: 'task.md' }, undefined, modelRules(temp()));
-  assert.ok(loaded.ok, loaded.ok ? '' : loaded.errors.join('\n'));
-  const dir = join(runsDir, name);
-  const artifactsDir = join(repo, '.lamproom', name);
-  mkdirSync(dir, { recursive: true });
-  mkdirSync(artifactsDir, { recursive: true });
-  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: loaded.config, artifactsDir }));
-  if (state) writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: state.status, steps: {}, runs: state.costUsd === undefined ? [] : [{ id: 1, step: 'analyse', costUsd: state.costUsd }] }));
-  if (host !== undefined) writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: host, page: true }));
-  if (proposal !== undefined) writeFileSync(join(artifactsDir, 'proposal.md'), proposal);
-}
 
 test("an analysis is read from its run: running, done with its proposal, failed, paused, gone", () => {
   const runs = temp();
@@ -159,6 +173,19 @@ test('a proposal is accepted once the project holds it: the same check command, 
   assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['npm.internal.example.com', 'pypi.org', 'registry.npmjs.org'])), { checkCommand: true, networkHosts: true });
   assert.deepEqual(analysisAccepted(view('pnpm test', ['registry.npmjs.org'])), { checkCommand: false, networkHosts: false });
   assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['NPM.internal.example.com', 'Registry.npmjs.org'])), { checkCommand: true, networkHosts: true });
+});
+
+test('analysisPending names what the proposal holds that the project does not, and nothing before the analysis is done', () => {
+  const p = parseProposal(JSON.stringify(EXAMPLE));
+  assert.ok(p.ok);
+  const view = (checkCommand: string | null, networkHosts?: string[], status: 'done' | 'running' = 'done') =>
+    ({ checkCommand, networkHosts, analysed: { run: 'r', status, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
+  const all = p.proposal.networkHosts!.map((h) => h.host);
+  assert.deepEqual(analysisPending(view(null)), { checkCommand: 'pnpm lint && pnpm test', hosts: all });
+  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', ['Registry.npmjs.org'])), { hosts: all.filter((h) => h !== 'registry.npmjs.org') });
+  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', all)), { hosts: [] });
+  assert.deepEqual(analysisPending(view(null, [], 'running')), { hosts: [] });
+  assert.deepEqual(analysisPending({ checkCommand: null, analysed: null } as unknown as ProjectView), { hosts: [] });
 });
 
 test("Lamproom decides which hosts are custom, from the skill's registry table, whatever the agent says", () => {
