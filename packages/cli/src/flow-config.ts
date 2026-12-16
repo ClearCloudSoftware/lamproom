@@ -37,8 +37,8 @@ export interface AiStep { kind: 'ai'; run: RunConfig; timeoutMinutes?: number; v
 export interface ShellStep { kind: 'shell'; command: string; timeoutMinutes: number; fromProject?: true; app?: true; appArg?: string }
 /** The app check's runner: it starts the project's `app:` and fetches its pages. */
 export const APP_CHECK = resolve(dirname(fileURLToPath(import.meta.url)), 'app-check.ts'); // not new URL(…): Turbopack bundles this file and reads that form as an asset
-/** The command that runs app-check from `path` on the app `arg` (base64url JSON); each word goes through `q` once. */
-export const appCheckCommand = (path: string, arg: string) => `node ${q(path)} ${q(arg)}`;
+/** The command that runs app-check from `path` on the app `arg` (base64url JSON) with `node`; each word but `node` (Lamproom's own) goes through `q` once. */
+export const appCheckCommand = (path: string, arg: string, node = 'node') => `${node} ${q(path)} ${q(arg)}`;
 const NO_APP = 'no app: in .lamproom.yaml; not run';
 
 /** A person does it: asked Done or Not done, their note is the step's one output. No cost, no timeout. */
@@ -49,9 +49,10 @@ export interface ManualStep { kind: 'manual'; instructions: string }
  * `opensandbox`: one OpenSandbox box per run holding the folder; only `egress` hosts are reachable, and `credentials` are injected on the way out, never put in the box.
  * `limits` are the project's (`.lamproom.yaml`), set as a run starts and pinned with it; a recipe has none.
  * `gvisor`: the containers run under gVisor's runsc, as an Untrusted project's do (`isolation.ts`); a recipe sets none.
+ * `kit` and `home`: the project's image gets Lamproom's kit, and every box of a project its home (`project-image.ts`); set as a run starts, a recipe sets none.
  */
 export type Sandbox =
-  | { runtime: 'docker'; image: string; env: string[]; egress: string[]; limits?: Limits; gvisor?: true }
+  | { runtime: 'docker'; image: string; env: string[]; egress: string[]; limits?: Limits; gvisor?: true; kit?: { path: string }; home?: string }
   | { runtime: 'opensandbox'; image: string; egress: string[]; credentials: string[]; limits?: Limits };
 /**
  * `folder`: the run's; `budgetUsd`: the most the whole flow may spend, 0 for no ceiling; `isolation`: where the run

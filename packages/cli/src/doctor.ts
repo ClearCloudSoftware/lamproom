@@ -9,7 +9,7 @@ import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { hostCommand, OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
+import { hostCommand, KIT_IMAGE, OPENSANDBOX_DEFAULT_DOMAIN } from '@lamproom/adapters';
 import { defaultDataDir, defaultFlowsDir } from './app-settings.ts';
 import { doctorNeeds, type FlowNeed, type Need, NO_SANDBOXES, readSetup } from './doctor-needs.ts';
 import { type GhStatus, ghStatusAsync } from './github.ts';
@@ -57,7 +57,7 @@ export interface DoctorReport {
 
 export const CHECK_IDS = [
   'node', 'pnpm', 'git', 'data',
-  'docker', 'docker.image', 'docker.gvisor', 'token.claude',
+  'docker', 'docker.image', 'docker.version', 'docker.gvisor', 'token.claude',
   'claude', 'opencode', 'uv',
   'openrouter', 'ollama',
   'github', 'slack', 'opensandbox',
@@ -68,6 +68,8 @@ export interface Probes {
   version(bin: string): Promise<{ ok: true; version: string } | { ok: false; missing: boolean; error: string }>;
   docker(): Promise<{ up: true; memoryMb?: number } | { up: false; error: string }>;
   image(name: string): Promise<{ created: string; sizeBytes: number } | null>;
+  /** The Docker server's version (`docker version --format {{.Server.Version}}`), or undefined when it does not say. */
+  dockerServer(): Promise<string | undefined>;
   gvisor(): Promise<boolean>;
   harness(id: Harness, path: string | null): Promise<HarnessStatus>;
   openrouter(key: string): Promise<KeyTest>;
@@ -108,6 +110,14 @@ export const realProbes: Probes = {
       return null;
     }
   },
+  async dockerServer() {
+    try {
+      const r = await exec('docker', ['version', '--format', '{{.Server.Version}}'], { timeout: 10_000, windowsHide: true });
+      return r.stdout.trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  },
   gvisor: () => dockerHasGvisorAsync(),
   harness: harnessStatus,
   openrouter: (key) => testKey(key),
@@ -128,6 +138,8 @@ export interface DoctorOptions {
   runner: 'terminal' | 'app';
   dataDir?: string;
   flowsDir?: string;
+  /** Where runs are kept, for the analyses the projects' images come from; the CLIs' default when missing. */
+  runsDir?: string;
   env?: NodeJS.ProcessEnv;
   probes?: Partial<Probes>;
   timeoutMs?: number;
@@ -169,7 +181,7 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
   const platform = o.platform ?? process.platform;
   const timeoutMs = o.timeoutMs ?? 30_000;
   const p: Probes = { ...realProbes, ...o.probes };
-  const setup = readSetup(dataDir, flowsDir, platform);
+  const setup = readSetup(dataDir, flowsDir, platform, o.runsDir);
   const needs = doctorNeeds(setup, undefined, platform);
   const notNeeded = (id: string) => skip(`not needed: ${needs.why[id]}`);
 
@@ -271,12 +283,24 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
         const down = await dockerDown();
         if (down) return skip(down);
         const found = await Promise.all(needs.images.map(async (name) => ({ name, img: await p.image(name) })));
-        const missing = found.filter((f) => !f.img).map((f) => f.name);
+        const missing = found.filter((f) => !f.img && !needs.pullable.includes(f.name)).map((f) => f.name);
         if (missing.length) {
-          const fix = missing.map((m) => (m === boxImage() ? `docker build -f docker/Dockerfile -t ${m} .` : `build or pull ${m}`)).join('; ');
+          const fix = missing.map((m) => (m === boxImage() ? `docker build -f docker/Dockerfile -t ${m} .` : m === KIT_IMAGE ? `docker build -f docker/kit.Dockerfile -t ${m} .` : `build or pull ${m}`)).join('; ');
           return broken(`${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not built`, fix);
         }
-        return ok(found.map((f) => `${f.name}, built ${f.img!.created.slice(0, 10)}, ${(f.img!.sizeBytes / 1e9).toFixed(2)} GB`).join('; '));
+        return ok(found.map((f) => (f.img ? `${f.name}, built ${f.img.created.slice(0, 10)}, ${(f.img.sizeBytes / 1e9).toFixed(2)} GB` : `${f.name} not pulled yet; the first run pulls it`)).join('; '));
+      },
+    },
+    'docker.version': {
+      group: 'container', label: 'Docker 28', need: needs.dockerVersion, why: needs.why['docker.version'],
+      run: async () => {
+        if (needs.dockerVersion === 'no') return notNeeded('docker.version');
+        const down = await dockerDown();
+        if (down) return skip(down);
+        const v = await p.dockerServer();
+        const fix = 'update Docker to 28 or later';
+        if (!v) return broken('the Docker server did not say its version', fix);
+        return Number(v.split('.')[0]) >= 28 ? ok(v, v) : broken(`${v}: image mounts need Docker 28 or later`, fix);
       },
     },
     'docker.gvisor': {

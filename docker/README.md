@@ -62,6 +62,27 @@ docker build -f docker/Dockerfile -t lamproom:cli-knowledge .     # from the rep
 LAMPROOM_IMAGE=lamproom:cli-knowledge pnpm dev                   # or lr-run-flow; the box image is boxImage() in isolation.ts
 ```
 
+### The kit: `lamproom:kit`
+
+A box can run on a project's own image instead of `lamproom:cli`. Lamproom's programs then come from the kit, an
+image mounted read-only at `/opt/lrkit` (`--mount type=image`, Docker 28 or later). It works in glibc images
+(Debian, Ubuntu) and musl ones (Alpine). Build it after `lamproom:cli`, which it copies from:
+
+```sh
+docker build -f docker/kit.Dockerfile -t lamproom:kit .          # from the repo root
+```
+
+- `bin/`: `node`, `git`, `rg` and `bash` from `lamproom:cli`, patched to use the kit's own glibc loader and
+  `lib/` (`libexec/git-core/` likewise). `claude` and `opencode` are `#!/bin/sh` wrappers that run their binaries
+  through that loader, since patching breaks them. `pnpm` and `npm` run on the kit's `node`.
+- `lib/`: the loader and exactly the libraries those programs load; `etc/ssl/certs/`: the CA bundle; `share/git-core/templates/`: git's templates.
+- `env`: the variables a box needs (`GIT_EXEC_PATH`, `GIT_TEMPLATE_DIR`, `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `SHELL`), for debugging; Lamproom
+  sets them itself. The box's `PATH` is the image's with `/opt/lrkit/bin` last, so the image's own tools win.
+- Under the loader, Claude Code and OpenCode see the loader as their own executable. The `claude` wrapper sets
+  `USE_BUILTIN_RIPGREP=0`, so Claude Code's Grep runs the `rg` on `PATH`, not itself.
+
+`packages/adapters/test/kit.test.ts` checks the kit in `alpine:3.20`, `debian:bookworm-slim` and `python:3.12-slim`.
+
 ## 2. The whole CLI in one container
 
 ```sh

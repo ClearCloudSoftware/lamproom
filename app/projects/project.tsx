@@ -132,7 +132,7 @@ function Remove({ p, live, runs }: { p: ProjectView; live: number; runs: { spent
         <div className="grid gap-3">
           <Fate title="Deleted">
             <li>its memory, imported tasks and import history</li>
-            {purge && <li>{runsLine} and its knowledge assets</li>}
+            {purge && <li>{runsLine}, its knowledge assets and its box home</li>}
           </Fate>
           <Fate title="Kept">
             <li>

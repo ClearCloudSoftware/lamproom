@@ -1,6 +1,6 @@
 import { connection } from 'next/server';
 import { runDoctor } from '../../../packages/cli/src/doctor.ts';
-import { dataDir, flowsDir, refused } from '../flows/local.ts';
+import { dataDir, flowsDir, refused, runsDir } from '../flows/local.ts';
 
 /**
  * The doctor's report on this machine, checked in the app's own environment and folders: what `pnpm lr-doctor --json`
@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   if (no) return no;
   await connection();
   try {
-    return Response.json(await runDoctor({ runner: 'app', dataDir: dataDir(), flowsDir: flowsDir() }));
+    return Response.json(await runDoctor({ runner: 'app', dataDir: dataDir(), flowsDir: flowsDir(), runsDir: runsDir() }));
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 500 });
   }

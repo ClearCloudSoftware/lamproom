@@ -44,8 +44,8 @@ several fields (budget, escalation, knowledge) keeps the fields you don't give a
 --memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
 --drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files
 or run commands starting with <prefix> without asking; --revoke-edits, --revoke-shell and --clear-approvals take them
-away. --clear-approvals cannot go with another approvals flag. remove --purge deletes the project's runs and knowledge
-assets too.
+away. --clear-approvals cannot go with another approvals flag. remove --purge deletes the project's runs, knowledge
+assets and box home too.
 memory lists what runs saved about a project, newest first. forget takes one memory by its id or the first 8 or more
 characters of it, or every memory with --all --yes, which cannot be undone.`;
 /** The repo's check command as `.lamproom.yaml` holds it; `bad` heads the reason when the file does not pass. */

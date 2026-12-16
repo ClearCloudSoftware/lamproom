@@ -95,6 +95,18 @@ const tick = setInterval(() => {
   assert.equal('ready' in r ? r.ready?.[1] : undefined, 'x', JSON.stringify(r));
 });
 
+test("a start pulling a big image is not stopped: the pull says it is still going, past the quiet limit", { timeout: 30_000 }, async (t) => {
+  // As lr-run-flow pulls a project image: a 1.5 s pull, said every 100 ms, against a 400 ms quiet limit.
+  const said = new URL('../src/project-image.ts', import.meta.url).href;
+  const f = fake(`const { pullSaying } = await import(${JSON.stringify(said)});
+await pullSaying(() => new Promise((r) => setTimeout(() => r(undefined), 1500)), 'big:1', (l) => console.log(l), 100);
+console.log('-- run folder x');`);
+  t.after(f.end);
+  const r = await f.start(400);
+  assert.equal('ready' in r ? r.ready?.[1] : undefined, 'x', JSON.stringify(r));
+  assert.match(readFileSync(f.log, 'utf8'), /^-- still pulling big:1 \(\d+s\)$/m);
+});
+
 test('a start that goes quiet is stopped, and what it waits on finishes', { timeout: 30_000, skip: process.platform === 'win32' && 'needs sh, sleep and touch' }, async (t) => {
   // An ordinary child, so in the fake's process group, as `git worktree add` is in lr-run-flow's; then it hangs.
   const f = fake("spawn('sh', ['-c', 'sleep 1; touch done'], { stdio: 'ignore' });\nsetInterval(() => {}, 60_000);");

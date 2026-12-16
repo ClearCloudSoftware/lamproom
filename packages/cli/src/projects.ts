@@ -28,7 +28,8 @@ import type { Notice } from './notices.ts';
 import type { ImportRow } from './schema.ts';
 import type { TaskSource } from './task-source-rules.ts';
 import { LIVE, type RunStatus, type RunSummary } from './flow-logs.ts';
-import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
+import { homeOf } from './project-image.ts';
+import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setImage, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
 export { startOf };
@@ -284,11 +285,12 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
   return { ok: true, value: { ...project, ...(notCommitted && { notCommitted }) } };
 }
 
-/** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `approvals` replaces the list. */
-export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; approvals?: ApprovalRule[]; networkHosts?: string[] }
+/** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `image` is the box image the repo names (null or empty removes it); `approvals` replaces the list. */
+export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; image?: string | null; approvals?: ApprovalRule[]; networkHosts?: string[] }
 
 /**
- * Renames, moves the default flow, sets the check command (null or empty removes it), the base branch (a branch of
+ * Renames, moves the default flow, sets the check command (null or empty removes it), the box image (an image reference,
+ * as `.lamproom.yaml`'s `sandbox.image`; null or empty removes it), the base branch (a branch of
  * the repo, or the one checked out before its first commit), the overrides, the limits or the approvals. The slug and
  * repo stay.
  */
@@ -332,7 +334,11 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     const set = setLimits(projects[at].repoPath, edit.limits);
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
-  const notCommitted = edit.checkCommand !== undefined || edit.limits !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
+  if (edit.image !== undefined) {
+    const set = setImage(projects[at].repoPath, edit.image?.trim() || undefined);
+    if (!set.ok) return fail(400, set.errors.join('\n'));
+  }
+  const notCommitted = edit.checkCommand !== undefined || edit.limits !== undefined || edit.image !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
   const p = {
     ...projects[at],
     ...(edit.name !== undefined && { name: edit.name.trim() }),
@@ -372,7 +378,9 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
  *
  * With `purge`, its run folders in `purge.runsDir` (logs, artifacts and the costs the cost page reads) and its knowledge
  * assets go too, before the rows: a folder that cannot be deleted throws with the project still there, and removing it
- * again finishes the job. A run in a repo nested inside this one belongs to that project and stays.
+ * again finishes the job. A run in a repo nested inside this one belongs to that project and stays. Its home folder
+ * (`<data>/homes/<id>`, mounted in its boxes) goes too, and stays without `purge`: it holds the tools' downloads and caches
+ * (the agents' own state is a fresh tmpfs in each box, never in the home).
  */
 export function removeProject(dataDir: string, id: string, runs: RunSummary[], purge?: { runsDir: string }): Result<Project> {
   const projects = readProjects(dataDir);
@@ -383,6 +391,7 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
   if (purge) {
     for (const r of runs) if (ownerOf(projects, r.folder) === p) rmSync(join(purge.runsDir, r.name), { recursive: true, force: true });
     rmSync(join(dataDir, 'internal', 'knowledge', id), { recursive: true, force: true });
+    rmSync(homeOf(dataDir, id), { recursive: true, force: true }); // a link in its place goes, not what it names
   }
   forgetAll(dataDir, id, (db) => forgetProjectRows(db, id));
   writeProjects(dataDir, projects.filter((x) => x !== p));
@@ -398,6 +407,8 @@ export interface ProjectView extends Project {
   readyStart: ReadyStart;
   /** The repo's sandbox limits; none when its `.lamproom.yaml` sets none or does not pass. */
   limits: Limits;
+  /** The box image the repo's `.lamproom.yaml` names; null when it names none. */
+  image: string | null;
   /** Every setting's value for this project, and where it came from. */
   settings: Resolved;
   /** What needs a look: the repo is gone, its `.lamproom.yaml` does not pass, or its checkout is not where work starts. */
@@ -524,6 +535,7 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       typeFlows,
       readyStart: readyStartOf(p.id),
       limits: settings.ok ? settings.settings.limits : {},
+      image: settings.ok ? settings.settings.image ?? null : null,
       settings: resolved,
       problems: [...typeProblem, ...(settings.ok ? [] : settings.errors), ...problems, ...budget, ...(isDir(p.repoPath) ? repoProblems(p) : [])],
       runs: counts,

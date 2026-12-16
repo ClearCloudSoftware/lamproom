@@ -37,6 +37,7 @@ Items were moved from their notes word for word on 2026-11-17 and not checked ag
 - [[#Real runs]]
 - [[#Inbox]]
 - [[#Docker egress proxy leftovers]]
+- [[#Per-project box images]]
 - [[#Cost page]]
 - [[#SDLC flow]]
 - [[#Command line]]
@@ -605,6 +606,52 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Pat
 - **For one loop pass, a superseded run is counted by neither budget condition;** the next pass counts it.
 - **One test changes `process.env` and puts it back** (`run-proxy.test.ts`, the `routesFor(run)` test), which is safe only while `node:test` runs a file's tests one at a time.
 - **Untested from Batch 2:** a route call's connect timeout (the tunnel's has a test), and booking an answer cut by backpressure as `cut` (the race needs the box's socket to fill while the answer's end is already read).
+
+## Per-project box images
+
+From `feature/project-box-images` (2026-12-16).
+
+- **An Untrusted project with a project image is refused** until gVisor with image mounts is tested.
+- **Kit gaps.** The x86_64 kit build has never run (only arm64). The kit has no gconv modules. Bun programs (`claude`, `opencode`) see the loader as their `execPath`, so Claude's built-in ripgrep is disabled for that. OpenCode plugin installs and Claude's Grep in a logged-in session are unproven. The kit test has no Ubuntu image.
+- **No digest pinning of project images.** Only a project's first analysis runs on `lamproom:cli` (it has no toolchains yet); a re-analysis runs in the project's image.
+- **Untrusted boxes and the home.** Untrusted (gVisor) boxes also get the home mount and `--tmpfs …:uid=1000,gid=1000` for agent state, untested under `runsc`. An Untrusted project whose re-analysis finds a non-Node toolchain is refused from then on, until its image is set to `lamproom:cli` in Settings → Sandbox.
+- **Purge on native Linux.** `--purge` can fail to delete the home when the host's uid isn't 1000: folders a box made are 0755 and owned by uid 1000.
+- **The kit's git and node in a project image.** The image's own `git` runs with the kit's `GIT_EXEC_PATH` helpers: fine with Debian bookworm's 2.39, but a trixie image mixes versions. Fix: a kit `bin/git` wrapper that sets `GIT_EXEC_PATH` for itself only. Only `node` is pinned to the kit; an image's own `claude`, `opencode` or `git` wins on `PATH`.
+- **No `/bin/sh` check at run start.** A distroless override fails at its first step with Docker's message, not refused up front.
+- **Small leftovers from the final review.** A pull that times out or is killed is refused as `could not pull X: Command failed: docker pull --quiet X`, without saying the 30-minute limit was hit (`packages/cli/src/project-image.ts`; check `killed`). With `GOPATH` and `CARGO_HOME` in the home, `go install` and `cargo install` put tools in `~/go/bin` and `~/.cargo/bin`, which aren't on the box's `PATH`. The doctor counts a missing image as pullable when a project image is also a `runtime: docker` flow's own `sandbox.image`.
+- **Home folder.** A parent swapped for a link between the check and the child's `mkdir` can still create one new empty folder through the link. `process.umask` throws in workers. An existing loose `homes/` mode isn't tightened. On Windows, `unlinkSync` on a junction needs `rmdirSync`.
+- **Tests not written.** No resume test for a kit pin after a trust change. A mode assert in `flow-run.test.ts` lacks a `win32` skip. No route test for a bad image answering 400.
+- **Messages and writes.** The Docker 28 refusal reads "of an unknown version" when `docker version` fails. An unreadable analysis run is silent on the status page. The project's `limits` and `image` writes aren't atomic.
+
+### Box image rulings to review
+
+What Claude decided on Alex's behalf while designing, building and reviewing `feature/project-box-images`, in the order made: what was decided, why, and what it costs if wrong. Remove an item once it is reviewed.
+
+Design calls (the spec stays out of git, so they are recorded here):
+
+1. **The kit carries only programs; Lamproom's code is still mounted from the checkout**, as boxes already do, so the kit can't fall out of step with the code. If wrong: a kit rebuild per Lamproom upgrade.
+2. **The image's own tools come first on `PATH`; the kit only fills gaps.** A `node:20` project keeps Node 20 for its checks; Lamproom's own scripts use `/opt/lrkit/bin/node`. If wrong: a project's old tool runs where the kit's was wanted.
+3. **Trusted projects run on this computer and ignore the image**; the Settings field and the analysis card say so. If wrong: Trusted runs need a box to use an image.
+4. **Untrusted projects with a project image are refused** (gVisor with image mounts is untested); setting the image to `lamproom:cli` clears it. If wrong: Untrusted projects need that override after every analysis that finds a non-Node language.
+5. **A flow's own `sandbox.image` beats the project's**, OpenSandbox flows included (ignored, not refused). If wrong: a flow silently runs without the project's toolchain.
+6. **Every Docker box of a project gets the persistent home**, also projects on the default `lamproom:cli`. If wrong: a run can leave files that later runs of the same project pick up (accepted by Alex for package caches).
+7. **Images are pulled automatically at run start, by tag, without pinning a digest.** If wrong: an upstream tag change alters a project's box between runs.
+8. **The analyst reports languages and versions, never an image name**; a fixed table in `packages/cli/src/box-image.ts` maps them to official images, applied without an Accept click. If two non-Node languages are found, the first listed wins and the card names the other. If wrong: a mixed repo needs an override.
+9. **The automatic choice isn't stored**: it is worked out from the project's latest analysis run. If that run's folder is deleted, runs go back to `lamproom:cli` until the next analysis.
+10. **No `/bin/sh` check at run start** (it would mean starting a container). If wrong: a distroless override fails at its first step instead of up front.
+
+Build and review calls:
+
+11. **Languages get display names** (`LANGUAGE_LABEL`: ".NET", "C/C++") for the log line and the card. If wrong: a rename.
+12. **The image-name check lives in a Node-free module** so the pages can use it. Names with `://` are refused. If wrong: none known.
+13. **One bad entry in the analyst's language list is dropped, not the whole proposal**; Java `1.8` becomes `8` (tag `1.8` doesn't exist); a C/C++ version is ignored (always `gcc:14`); .NET `8` becomes `8.0`. If wrong: a project gets the default version.
+14. **The kit sets `GIT_TEMPLATE_DIR`** so agents don't see a git warning on every clone (`KIT_ENV` has 5 entries). If wrong: none known.
+15. **Each box gets its own Claude settings file** (`CLAUDE_CONFIG_DIR` inside per-box state), so parallel runs can't corrupt a shared `.claude.json`. Agent caches (`.cache/opencode`, `.cache/claude-cli-nodejs`, OpenCode's state) are per box too, so a run can't plant code the next agent loads. If wrong: agents re-download their plugins each box.
+16. **Preparing the home folder never follows links and never changes the mode of an existing folder**, closing a way for a box to change permissions on any host folder. A narrow race remains (see "Home folder" above). If wrong: none known.
+17. **The new-project wizard doesn't offer the Image field**: there is no analysis before the clone. If wrong: the image is set in Settings afterwards.
+18. **Pages were not checked in a browser from the worktree** (a second dev server can stall Alex's). They are checked on Alex's server after the merge. If wrong: a visual fix later.
+19. **Some commits credit Sonnet 5.5 and others Opus 5.5**, after the model that wrote them. If wrong: cosmetic.
+20. **Three final-review findings were parked here instead of fixed**: the kit's git helpers in images with their own git, the image's own `claude`/`opencode` winning on `PATH`, and the small leftovers listed above. Each works today; the first two need a kit rebuild. If wrong: a future Debian-trixie image mixes git versions.
 
 ## Cost page
 

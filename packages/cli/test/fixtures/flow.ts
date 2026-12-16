@@ -2,6 +2,11 @@
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import assert from 'node:assert/strict';
+import { loadFlow } from '../../src/flow-config.ts';
+import { internalFlowText } from '../../src/internal-steps.ts';
+import { modelRules } from '../../src/models.ts';
+import { APP_DEFAULTS } from '../../src/settings.ts';
 
 /** A recipe: each run gives it a folder and a task (RUN). */
 export const DELIVERY = `
@@ -57,4 +62,23 @@ export function registerProject(base: string, repoPath: string, trust: 'trusted'
   const project = { id: 'p-1', name: 'proj', slug: 'proj', repoPath, defaultFlow: null, baseBranch: null, createdAt: '2026-11-13T00:00:00.000Z', type: 'software', source: { kind: 'local' }, overrides: { trust } };
   mkdirSync(join(base, 'data'), { recursive: true });
   writeFileSync(join(base, 'data', 'projects.json'), JSON.stringify(trust === null ? [] : [project]));
+}
+
+const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-analysis-')));
+
+/** A repo-analyst run folder as lr-run-flow leaves it: its pin, its state, and its proposal when given. */
+export function analystRun(runsDir: string, name: string, state: { status: string; costUsd?: number } | null, proposal?: string, host?: number) {
+  const repo = temp();
+  writeFileSync(join(repo, 'task.md'), 'Analyse this.\n');
+  writeFileSync(join(repo, 'repo-analyst.yaml'), internalFlowText('repo-analyst', APP_DEFAULTS.internal['repo-analyst']));
+  const loaded = loadFlow('repo-analyst.yaml', repo, { folder: repo, task: 'task.md' }, undefined, modelRules(temp()));
+  assert.ok(loaded.ok, loaded.ok ? '' : loaded.errors.join('\n'));
+  const dir = join(runsDir, name);
+  const artifactsDir = join(repo, '.lamproom', name);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(artifactsDir, { recursive: true });
+  writeFileSync(join(dir, 'flow.json'), JSON.stringify({ version: 1, config: loaded.config, artifactsDir }));
+  if (state) writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: state.status, steps: {}, runs: state.costUsd === undefined ? [] : [{ id: 1, step: 'analyse', costUsd: state.costUsd }] }));
+  if (host !== undefined) writeFileSync(join(dir, 'host.json'), JSON.stringify({ pid: host, page: true }));
+  if (proposal !== undefined) writeFileSync(join(artifactsDir, 'proposal.md'), proposal);
 }

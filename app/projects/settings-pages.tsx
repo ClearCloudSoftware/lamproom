@@ -18,6 +18,7 @@ import {
   limitsText,
   type Mode,
   note,
+  offersImage,
   ON_LIMIT,
   type PageId,
   problems,
@@ -134,7 +135,7 @@ const PAGES: Record<Exclude<PageId, 'overview'>, (p: PageProps) => ReactNode> = 
           <p className={desc}>{TRUST[p.draft.v.trust].text}</p>
         </Setting>
         {p.mode === 'project' && (
-          <section className="grid gap-2 px-3.5 py-3">
+          <section className={`grid gap-2 px-3.5 py-3 ${offersImage(p.ctx, p.mode) ? 'border-b border-border' : ''}`}>
             <div className="flex flex-wrap items-center gap-2.5">
               <b className="font-sans text-sm font-semibold">Resource limits</b>
               <span className="border border-border px-1.5 text-[11px] text-muted-foreground">{limitsText(p.draft.v) ? 'this repo' : 'Docker’s defaults'}</span>
@@ -145,6 +146,17 @@ const PAGES: Record<Exclude<PageId, 'overview'>, (p: PageProps) => ReactNode> = 
             </div>
             <Errors p={p} fields={['memMb', 'cpus']} />
             <p className={desc}>Per container, for every sandboxed step. Kept in the repo&apos;s .lamproom.yaml, so they travel with the code.</p>
+          </section>
+        )}
+        {offersImage(p.ctx, p.mode) && (
+          <section className="grid gap-2 px-3.5 py-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <b className="font-sans text-sm font-semibold">Box image</b>
+              <span className="border border-border px-1.5 text-[11px] text-muted-foreground">{p.draft.v.image.trim() ? 'this repo' : p.ctx.autoImage ? 'chosen by the analysis' : 'Lamproom’s default'}</span>
+            </div>
+            <NumField field="image" label="image" p={p} placeholder={p.ctx.autoImage ?? 'lamproom:cli'} className="h-8 w-full max-w-[420px] font-mono text-[13px] text-foreground" />
+            <Errors p={p} fields={['image']} />
+            <p className={desc}>Every sandboxed step runs in this image, with Lamproom&apos;s tools added. Empty: Lamproom picks it from the repo analysis. Trusted projects run on this computer and ignore it.</p>
           </section>
         )}
       </Sets>

@@ -20,9 +20,11 @@ Lamproom turns these on per project; when one is off, it is simply not there. Ch
 
 Neither there? Use Glob, Grep and Read. Either way, every claim you make must point at a file you read, not at the map.
 
-## 2. Find the three settings
+## 2. Find the four things
 
 **Stack.** Languages, frameworks and package manager, from manifests and lockfiles (`package.json` + `pnpm-lock.yaml` → TypeScript, pnpm; `pyproject.toml` + `uv.lock` → Python, uv). A lockfile names the package manager; trust it over the README.
+
+**Toolchains.** The languages the project builds and tests with, in order of importance, each with the version the repo pins: `requires-python` or `.python-version` (Python), `<TargetFramework>net9.0</TargetFramework>` → `9.0` (.NET), `rust-toolchain.toml` (Rust), `go 1.23` in `go.mod` (Go), `.nvmrc`, `.node-version` or `engines` (Node), the Maven or Gradle Java release (Java). A C or C++ repo is `c`, always with version `null` (a language standard such as C++17 is not a compiler version). No pinned version: `null`. Never name an image: Lamproom picks it from this list.
 
 **Check command.** The one command that says the code still works. In order, take the first that answers:
 
@@ -54,6 +56,7 @@ Write one JSON object into your output file, nothing else:
 ```json
 {
   "stack": { "value": ["TypeScript", "Next.js", "pnpm"], "evidence": ["package.json", "pnpm-lock.yaml"], "confidence": "high" },
+  "toolchains": [{ "language": "node", "version": "24", "evidence": [".nvmrc"] }],
   "check_command": { "value": "pnpm lint && pnpm test", "evidence": [".github/workflows/ci.yml:31-38"], "confidence": "high" },
   "network_hosts": {
     "value": [
@@ -69,5 +72,6 @@ Write one JSON object into your output file, nothing else:
 
 - `confidence`: `high` when a lockfile or CI says it outright, `medium` when you combined evidence, `low` when you inferred.
 - Nothing found? `"value": null` and say why in `notes`. A null is better than a guess: the person can fill it in.
+- `toolchains[].language`: one of `node`, `python`, `dotnet`, `rust`, `go`, `java`, `c`; `version` a plain number such as `3.12` or `9.0`, else `null`. `[]` when there is no code to build.
 - `knowledge_used`: the maps you actually used, `[]` for none.
 - Evidence is a path, with lines (`file:12` or `file:31-38`) when one part of the file decides it.
