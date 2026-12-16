@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, lstatSync, mkdirSync, rmSync, mkdtempSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import type { Toolchain } from '../src/analysis.ts';
 import { chooseImage, type DockerProbe, ensureHome, homeOf, prepareImage, pullSaying } from '../src/project-image.ts';
@@ -137,4 +138,22 @@ test("a home ensureHome cannot finish is said, not thrown", { skip: process.plat
   const why = ensureHome(home);
   assert.match(why ?? '', /^the project's home .+ could not be prepared \(EACCES: .+\); remove it to start afresh$/);
   assert.ok(why?.startsWith(`the project's home ${home} could not be prepared (`), why);
+});
+
+test("two runs of a new project starting at once both get its home: neither is refused for the other's folder", { skip: process.platform === 'win32', timeout: 60_000 }, async () => {
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-home-')));
+  const src = new URL('../src/project-image.ts', import.meta.url).href;
+  // each process makes 40 new homes, the same 40 in the same order, so their mkdirs meet
+  const code = `const { ensureHome, homeOf } = await import(${JSON.stringify(src)});
+const bad = []; for (let i = 0; i < 40; i++) { const why = ensureHome(homeOf(${JSON.stringify(data)}, 'p-' + i)); if (why) bad.push(why); }
+console.log(JSON.stringify(bad));`;
+  const one = () => new Promise<string>((done) => {
+    const c = spawn(process.execPath, ['--input-type=module', '-e', code]);
+    let out = '';
+    c.stdout.on('data', (d) => (out += d));
+    c.stderr.on('data', (d) => (out += d));
+    c.on('exit', () => done(out.trim()));
+  });
+  const outs = await Promise.all(Array.from({ length: 6 }, one));
+  assert.deepEqual(outs, outs.map(() => '[]'));
 });

@@ -131,7 +131,10 @@ export function ensureHome(dir: string): string | undefined {
   }
 }
 
-/** `path` as a real folder: anything else there (a link, a file) is removed, the link itself, not what it names; one made gets `mode`. */
+/**
+ * `path` as a real folder: anything else there (a link, a file) is removed, the link itself, not what it names; one made
+ * gets `mode`. Another run of the project starting at once may make it first: a folder is fine, anything else refuses.
+ */
 function realDir(path: string, mode: number): void {
   const st = lstatSync(path, { throwIfNoEntry: false });
   if (st?.isDirectory()) return; // as an earlier call made it: never chmodded, which a link swapped in meanwhile would redirect
@@ -139,6 +142,8 @@ function realDir(path: string, mode: number): void {
   const umask = process.umask(0); // else the umask takes bits from `mode`; sync, so nothing else runs meanwhile
   try {
     mkdirSync(path, { mode });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || !lstatSync(path).isDirectory()) throw e;
   } finally {
     process.umask(umask);
   }
