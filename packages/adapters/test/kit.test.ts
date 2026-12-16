@@ -16,7 +16,8 @@ function imagePath(image: string): string {
 }
 
 function run(image: string, script: string): string {
-  const r = spawnSync('docker', ['run', '--rm', '--user', '1000:1000', '-e', 'HOME=/tmp', '-e', `PATH=${imagePath(image)}:/opt/lrkit/bin`,
+  const r = spawnSync('docker', ['run', '--rm', '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+    '--user', '1000:1000', '-e', 'HOME=/tmp', '-e', `PATH=${imagePath(image)}:/opt/lrkit/bin`,
     '--mount', `type=image,source=${KIT},target=/opt/lrkit`, '--entrypoint', 'sh', image, '-c', script], { encoding: 'utf8' });
   return r.stdout + r.stderr;
 }
@@ -24,12 +25,13 @@ function run(image: string, script: string): string {
 for (const image of ['alpine:3.20', 'debian:bookworm-slim', 'python:3.12-slim']) {
   test(`the kit runs in ${image}`, { skip: noKit }, () => {
     // The box's env comes from the kit's env file, as Task 4's constant gives it to a real box.
-    const out = run(image, `set -a && . /opt/lrkit/env && set +a && node -e "require('child_process').fork('/dev/null').on('exit',c=>console.log('fork',c))" && git --version && rg --version | head -1 && claude --version && opencode --version && pnpm --version && npm --version && bash -c 'echo bash ok' && git ls-remote https://github.com/git/git HEAD >/dev/null 2>&1; echo net=$?`);
+    const out = run(image, `set -a && . /opt/lrkit/env && set +a && node -e "require('child_process').fork('/dev/null').on('exit',c=>console.log('fork',c))" && git --version && rg --version | head -1 && claude --version && opencode --version && pnpm --version && npm --version && bash -c 'echo bash ok' && echo "init[$(git init -q /tmp/r 2>&1)]" && git ls-remote https://github.com/git/git HEAD >/dev/null 2>&1; echo net=$?`);
     assert.match(out, /fork 0/, out);
     assert.match(out, /git version/, out);
     assert.match(out, /ripgrep/, out);
     assert.match(out, /Claude Code/, out);
     assert.match(out, /bash ok/, out); // also proves opencode, pnpm and npm exited 0 (the && chain)
+    assert.match(out, /init\[\]/, out); // no "templates not found" warning
     if (online) assert.match(out, /net=0/, out);
   });
 }

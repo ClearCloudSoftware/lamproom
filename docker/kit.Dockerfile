@@ -14,6 +14,7 @@ COPY --from=src /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude
 COPY --from=src /usr/local/lib/node_modules/npm/ /k/lib/node_modules/npm/
 COPY --from=src /usr/local/lib/node_modules/pnpm/ /k/lib/node_modules/pnpm/
 COPY --from=src /etc/ssl/certs/ca-certificates.crt /k/etc/ssl/certs/
+COPY --from=src /usr/share/git-core/templates/ /k/share/git-core/templates/
 RUN <<'EOF'
 set -eu
 case "$(uname -m)" in
@@ -50,6 +51,7 @@ cat > /k/env <<ENV
 GIT_EXEC_PATH=$K/libexec/git-core
 SSL_CERT_FILE=$K/etc/ssl/certs/ca-certificates.crt
 GIT_SSL_CAINFO=$K/etc/ssl/certs/ca-certificates.crt
+GIT_TEMPLATE_DIR=$K/share/git-core/templates
 SHELL=$K/bin/bash
 ENV
 EOF

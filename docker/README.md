@@ -75,8 +75,8 @@ docker build -f docker/kit.Dockerfile -t lamproom:kit .          # from the repo
 - `bin/`: `node`, `git`, `rg` and `bash` from `lamproom:cli`, patched to use the kit's own glibc loader and
   `lib/` (`libexec/git-core/` likewise). `claude` and `opencode` are `#!/bin/sh` wrappers that run their binaries
   through that loader, since patching breaks them. `pnpm` and `npm` run on the kit's `node`.
-- `lib/`: the loader and exactly the libraries those programs load; `etc/ssl/certs/`: the CA bundle.
-- `env`: the variables a box needs (`GIT_EXEC_PATH`, `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `SHELL`), for debugging; Lamproom
+- `lib/`: the loader and exactly the libraries those programs load; `etc/ssl/certs/`: the CA bundle; `share/git-core/templates/`: git's templates.
+- `env`: the variables a box needs (`GIT_EXEC_PATH`, `GIT_TEMPLATE_DIR`, `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `SHELL`), for debugging; Lamproom
   sets them itself. The box's `PATH` is the image's with `/opt/lrkit/bin` last, so the image's own tools win.
 - Under the loader, Claude Code and OpenCode see the loader as their own executable. The `claude` wrapper sets
   `USE_BUILTIN_RIPGREP=0`, so Claude Code's Grep runs the `rg` on `PATH`, not itself.
