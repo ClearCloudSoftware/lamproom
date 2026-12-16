@@ -3,23 +3,25 @@
  * kit mounted (`prepareImage`). A project image that cannot be used refuses the run: it never falls back to `lamproom:cli`.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { AGENT_STATE, KIT_IMAGE } from '@lamproom/adapters';
 import type { Toolchain } from './analysis.ts';
 import { imageFor, LANGUAGE_LABEL } from './box-image.ts';
+import { boxImage } from './isolation.ts';
 
 /**
- * The image a run's boxes use, and why (the run log's words); null keeps `lamproom:cli`: the flow named its own image,
- * or neither the project's `.lamproom.yaml` nor its analysis names one.
+ * The image a run's boxes use, why (the run log's words) and whether the analysis picked it; null keeps `lamproom:cli`:
+ * the flow named its own image, `.lamproom.yaml` names Lamproom's, or neither it nor the analysis names one.
  */
-export function chooseImage(o: { flowImage: boolean; override?: string; toolchains: Toolchain[] }): { image: string; why: string } | null {
+export function chooseImage(o: { flowImage: boolean; override?: string; toolchains: Toolchain[] }): { image: string; why: string; analysis: boolean } | null {
   if (o.flowImage) return null;
-  if (o.override) return { image: o.override, why: `from .lamproom.yaml` };
+  if (o.override && [boxImage(), 'lamproom:cli'].includes(o.override)) return null;
+  if (o.override) return { image: o.override, why: `from .lamproom.yaml`, analysis: false };
   const found = imageFor(o.toolchains);
   if (!found) return null;
   const { language, version, evidence } = found.from;
-  return { image: found.image, why: `for ${LANGUAGE_LABEL[language]}${version ? ` ${version}` : ''}${evidence.length ? `, from ${evidence[0]}` : ''}` };
+  return { image: found.image, why: `for ${LANGUAGE_LABEL[language]}${version ? ` ${version}` : ''}${evidence.length ? `, from ${evidence[0]}` : ''}`, analysis: true };
 }
 
 /** What `prepareImage` asks Docker: its server's version, an image's architecture and PATH, and a pull (its error, or undefined). */
@@ -60,10 +62,14 @@ const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/b
 
 /**
  * Whether `image` can be a box here with Lamproom's kit mounted: the kit for it (the image's PATH, which the box keeps),
- * or why not. An image not here yet is pulled. `trust`: the run's tier.
+ * or why not. An image not here yet is pulled. `trust`: the run's tier; `analysis`: the analysis picked the image.
  */
-export function prepareImage(image: string, trust: 'gvisor' | 'container', probe: DockerProbe): { kit: { path: string } } | { refused: string } {
-  if (trust === 'gvisor') return { refused: `a project image (${image}) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or clear the image in Settings → Sandbox` };
+export function prepareImage(image: string, trust: 'gvisor' | 'container', probe: DockerProbe, analysis = false): { kit: { path: string } } | { refused: string } {
+  if (trust === 'gvisor') {
+    return analysis
+      ? { refused: `a project image (${image}, picked by the analysis) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or set the image to lamproom:cli in Settings → Sandbox` }
+      : { refused: `a project image (${image}) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or clear the image in Settings → Sandbox` };
+  }
   const v = probe.version();
   if (!v || !(Number(v.split('.')[0]) >= 28)) return { refused: `a project image needs Docker 28 or later (image mounts); this Docker is ${v ?? 'of an unknown version'}` };
   const kit = probe.inspect(KIT_IMAGE);
@@ -86,15 +92,26 @@ export const homeOf = (dataDir: string, projectId: string) => join(dataDir, 'hom
 /**
  * Makes the project's home: writable by anyone (a box's user is uid 1000, maybe not this one), under a `homes/` folder
  * only this user can enter. The agents' state folders are made too, so they are not mount points Docker makes, root-owned.
+ * A box writes in the home: a link or a file it left where a folder goes is removed, never followed, so this never makes
+ * or opens up anything outside it.
  */
+// ponytail: lstat then mkdir/chmod is not atomic; a box of the project running meanwhile could swap a folder for a link
+// in between. Closing that needs openat-style walking (fd-relative mkdir/fchmod), which Node lacks.
 export function ensureHome(dir: string): void {
-  mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
-  chmodSync(dirname(dir), 0o700);
-  mkdirSync(dir, { recursive: true });
-  chmodSync(dir, 0o777); // chmod, not mkdir's mode: the umask takes bits from that
+  const homes = dirname(dir);
+  mkdirSync(dirname(homes), { recursive: true }); // the data folder: this machine's, no box writes there
+  realDir(homes, 0o700);
+  realDir(dir, 0o777);
   for (const d of AGENT_STATE) {
-    mkdirSync(join(dir, d), { recursive: true });
-    const parts = d.split('/');
-    parts.forEach((_, i) => chmodSync(join(dir, ...parts.slice(0, i + 1)), 0o777));
+    let at = dir;
+    for (const part of d.split('/')) realDir((at = join(at, part)), 0o777);
   }
+}
+
+/** `path` as a real folder of `mode`: anything else there (a link, a file) is removed first, the link itself, not what it names. */
+function realDir(path: string, mode: number): void {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (st && !st.isDirectory()) unlinkSync(path); // unlink, not rmSync: rmSync looks through a link to a folder and refuses
+  if (!st?.isDirectory()) mkdirSync(path);
+  chmodSync(path, mode); // chmod, not mkdir's mode: the umask takes bits from that
 }

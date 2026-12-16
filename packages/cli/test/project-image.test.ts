@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, rmSync, mkdtempSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Toolchain } from '../src/analysis.ts';
@@ -24,15 +24,19 @@ function fake(o: Partial<DockerProbe> = {}): DockerProbe & { calls: string[] } {
 }
 
 test("the flow's own image wins", () => assert.equal(chooseImage({ flowImage: true, override: 'x:1', toolchains: [py] }), null));
-test('the override beats the analysis', () => assert.deepEqual(chooseImage({ flowImage: false, override: 'x:1', toolchains: [py] }), { image: 'x:1', why: 'from .lamproom.yaml' }));
-test('the analysis, with its evidence', () => assert.deepEqual(chooseImage({ flowImage: false, toolchains: [py] }), { image: 'python:3.12-slim', why: 'for Python 3.12, from pyproject.toml' }));
+test('the override beats the analysis', () => assert.deepEqual(chooseImage({ flowImage: false, override: 'x:1', toolchains: [py] }), { image: 'x:1', why: 'from .lamproom.yaml', analysis: false }));
+test('the analysis, with its evidence', () => assert.deepEqual(chooseImage({ flowImage: false, toolchains: [py] }), { image: 'python:3.12-slim', why: 'for Python 3.12, from pyproject.toml', analysis: true }));
 test('the analysis without a version or evidence says so', () =>
-  assert.deepEqual(chooseImage({ flowImage: false, toolchains: [{ language: 'c', version: null, evidence: [] }] }), { image: 'gcc:14', why: 'for C/C++' }));
+  assert.deepEqual(chooseImage({ flowImage: false, toolchains: [{ language: 'c', version: null, evidence: [] }] }), { image: 'gcc:14', why: 'for C/C++', analysis: true }));
 test('node only: nothing', () => assert.equal(chooseImage({ flowImage: false, toolchains: [node] }), null));
+test("an override of Lamproom's own image is no project image, whatever the analysis found", () => assert.equal(chooseImage({ flowImage: false, override: 'lamproom:cli', toolchains: [py] }), null));
 test('nothing at all: nothing', () => assert.equal(chooseImage({ flowImage: false, toolchains: [] }), null));
 
 test('refusals', () => {
   assert.deepEqual(prepareImage('x:1', 'gvisor', fake()), { refused: "a project image (x:1) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or clear the image in Settings → Sandbox" });
+  assert.deepEqual(prepareImage('x:1', 'gvisor', fake(), true), {
+    refused: "a project image (x:1, picked by the analysis) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or set the image to lamproom:cli in Settings → Sandbox",
+  });
   assert.deepEqual(prepareImage('x:1', 'container', fake({ version: () => '27.5.1' })), { refused: 'a project image needs Docker 28 or later (image mounts); this Docker is 27.5.1' });
   assert.deepEqual(prepareImage('x:1', 'container', fake({ inspect: (i) => (i === 'lamproom:kit' ? undefined : { arch: 'arm64' }) })), {
     refused: 'lamproom:kit is missing: build it with docker build -f docker/kit.Dockerfile -t lamproom:kit .',
@@ -67,3 +71,36 @@ test("a project's home: a folder anyone may write in, under a homes folder only 
   assert.equal(mode(join(data, 'homes')), 0o700);
   for (const d of ['', '.claude', '.config', '.config/opencode', '.local', '.local/share', '.local/share/opencode']) assert.equal(mode(join(home, d)), 0o777, d);
 });
+
+test("a link or a file planted in a project's home is removed, never followed: what it points at is left as it was", { skip: process.platform === 'win32' }, () => {
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-home-')));
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'lr-outside-')));
+  writeFileSync(join(outside, 'secret'), 'x');
+  const before = () => [statSync(outside).mode & 0o777, statSync(join(outside, 'secret')).mode & 0o777, readdirSync(outside).sort().join()];
+  const was = before();
+  const home = homeOf(data, 'p-1');
+  ensureHome(home);
+  for (const d of ['.local', '.config', '.claude']) rmDir(join(home, d)); // as a box can
+  symlinkSync(outside, join(home, '.local'), 'dir');
+  symlinkSync(outside, join(home, '.config'), 'dir');
+  writeFileSync(join(home, '.claude'), 'a file');
+  ensureHome(home);
+  assert.deepEqual(before(), was);
+  for (const d of ['.claude', '.config', '.config/opencode', '.local', '.local/share', '.local/share/opencode']) assert.ok(lstatSync(join(home, d)).isDirectory(), d);
+  // the home itself a link
+  rmDir(home);
+  symlinkSync(outside, home, 'dir');
+  ensureHome(home);
+  assert.deepEqual(before(), was);
+  assert.ok(lstatSync(home).isDirectory());
+  // and the homes folder
+  rmDir(join(data, 'homes'));
+  mkdirSync(join(outside, 'p-1'));
+  symlinkSync(outside, join(data, 'homes'), 'dir');
+  ensureHome(home);
+  assert.ok(lstatSync(join(data, 'homes')).isDirectory() && lstatSync(home).isDirectory());
+  assert.equal(statSync(join(outside, 'p-1')).isDirectory() && readdirSync(join(outside, 'p-1')).length, 0); // nothing made through it
+  assert.equal(statSync(outside).mode & 0o777, was[0]);
+});
+
+const rmDir = (p: string) => rmSync(p, { recursive: true, force: true });

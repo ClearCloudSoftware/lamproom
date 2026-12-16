@@ -2980,17 +2980,48 @@ test("a flow's own sandbox image wins over the project's", async (t) => {
   assert.deepEqual([s.script.specs[0].exec?.profile?.image, s.script.specs[0].exec?.profile?.kit], ['other:1', undefined]);
 });
 
-test('an Untrusted run with a project image is refused', async (t) => {
+/** An Untrusted project with gVisor whose analysis found Python, and `.lamproom.yaml` holding `file` when given. */
+function untrustedPython(t: { after: (fn: () => void) => void }, file?: string) {
   withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
   const s = setup(ONE_BUILD);
   registerProject(s.base, join(s.base, 'proj'), 'untrusted');
   analysed(s, PYTHON);
+  if (file !== undefined) writeFileSync(join(s.base, 'proj', '.lamproom.yaml'), file);
   s.deps.docker = fakeDocker({ gvisor: true }).docker;
   s.deps.dockerMemoryMb = () => undefined;
   s.deps.probe = fakeProbe().probe;
+  return s;
+}
+
+test('an Untrusted run with a project image is refused, saying where the image came from', async (t) => {
+  const s = untrustedPython(t);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
-  assert.deepEqual(s.err, ["a project image (python:3.12-slim) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or clear the image in Settings → Sandbox"]);
+  assert.deepEqual(s.err, ["a project image (python:3.12-slim, picked by the analysis) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or set the image to lamproom:cli in Settings → Sandbox"]);
   assert.deepEqual(readdirSync(join(s.base, 'runs')), ['2026-11-13T10-00-00-repo-analyst']); // no run folder of its own
+  const f = untrustedPython(t, 'sandbox: { image: "x:1" }\n');
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], f.deps), 2);
+  assert.deepEqual(f.err, ["a project image (x:1) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or clear the image in Settings → Sandbox"]);
+});
+
+test("an Untrusted run whose .lamproom.yaml names lamproom:cli runs in it, whatever the analysis found", async (t) => {
+  const s = untrustedPython(t, 'sandbox: { image: "lamproom:cli" }\n');
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  const profile = s.script.specs[0].exec?.profile;
+  assert.deepEqual([profile?.tier, profile?.image, profile?.kit], ['gvisor', 'lamproom:cli', undefined]);
+});
+
+test('an analysis run that cannot be read is warned of, and the run goes on without toolchains', async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(ONE_BUILD);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  analysed(s, PYTHON);
+  mkdirSync(join(s.base, 'runs', '2026-11-13T10-00-00-repo-analyst', '001-analyse.jsonl')); // a log that can't be read
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  s.deps.probe = fakeProbe().probe;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 0, s.err.join('\n'));
+  assert.ok(s.out.some((l) => l.startsWith('-- warning: the analysis run could not be read (') && l.endsWith('); using no toolchains')), s.out.join('\n'));
+  assert.equal(s.script.specs[0].exec?.profile?.image, 'lamproom:cli');
 });
 
 test('a project image built for another architecture is refused at the start, both named', async (t) => {
@@ -3048,6 +3079,24 @@ test('a resumed run keeps the image it was pinned with, though the analysis has 
   assert.equal(fp.calls.length, asked); // nothing chosen again
   const profile = s.script.specs.at(-1)?.exec?.profile;
   assert.deepEqual([profile?.image, profile?.kit, profile?.home], ['python:3.12-slim', { path: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' }, join(s.base, 'data', 'homes', 'p-1')]);
+});
+
+test("a resume whose pinned home is not its project's is refused", { timeout: 10_000 }, async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(GATE, { review: ['none'] });
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => 2048;
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.err.join('\n'));
+  const elsewhere = join(s.base, 'elsewhere');
+  const pin = join(s.runDir, 'flow.json');
+  const pinned = JSON.parse(readFileSync(pin, 'utf8'));
+  pinned.config.sandbox.home = elsewhere;
+  signed(s, JSON.stringify(pinned));
+  s.deps.answer = deciding('approve').answer;
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the run's home ${elsewhere} is not this project's (${join(s.base, 'data', 'homes', 'p-1')}); start a new run`]);
+  assert.equal(existsSync(elsewhere), false);
 });
 
 const NOT_OURS = `${RUN_DIR}: cannot resume: flow.json is not the one this run wrote (edited, or from before runs were signed); start the flow again`;

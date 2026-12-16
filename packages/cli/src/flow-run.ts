@@ -23,6 +23,7 @@ import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
 import { baseProjectFile, dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectSettings } from './project.ts';
 import { chooseImage, dockerProbe, ensureHome, homeOf, prepareImage } from './project-image.ts';
 import { analysisView } from './analysis-run.ts';
+import type { Toolchain } from './analysis.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
@@ -277,12 +278,17 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     // project, whichever image, gets its home. Both are pinned with the run, so a resume keeps them.
     if (config.sandbox.runtime === 'docker') {
       const owner = readProjects(dataDir).find((p) => p.id === config.isolation!.projectId)!;
-      const analysis = owner.analysis && analysisView(runsDirOf(deps), owner.analysis.run);
-      const chosen = chooseImage({ flowImage: !!config.isolation!.flowSandbox, override: project.settings.image, toolchains: analysis?.proposal?.toolchains ?? [] });
+      let toolchains: Toolchain[] = [];
+      try {
+        toolchains = (owner.analysis && analysisView(runsDirOf(deps), owner.analysis.run).proposal?.toolchains) || [];
+      } catch (e) {
+        print(`-- warning: the analysis run could not be read (${(e as Error).message}); using no toolchains`);
+      }
+      const chosen = chooseImage({ flowImage: !!config.isolation!.flowSandbox, override: project.settings.image, toolchains });
       if (chosen) {
         const probe = deps.probe ?? dockerProbe;
         const pull = (image: string) => (print(`-- pulling ${image}`), probe.pull(image));
-        const ready = prepareImage(chosen.image, config.sandbox.gvisor ? 'gvisor' : 'container', { ...probe, pull });
+        const ready = prepareImage(chosen.image, config.sandbox.gvisor ? 'gvisor' : 'container', { ...probe, pull }, chosen.analysis);
         if ('refused' in ready) {
           printErr(ready.refused);
           return 2;
@@ -996,8 +1002,13 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const mute = noOneAsks(now.isolation, pinned.config.steps, !!given.page, deps);
   if (mute) return refuse(mute);
   const config = { ...pinned.config, isolation: now.isolation, budgetUsd: given.budget ?? pinned.config.budgetUsd ?? 0 };
-  // Deleted since (by hand, say): Docker would make it again, root-owned.
-  if (config.sandbox?.runtime === 'docker' && config.sandbox.home) ensureHome(config.sandbox.home);
+  // The home is its project's, made again should it have gone (Docker would make it root-owned): a pin naming another
+  // folder would have this host make and open one up wherever it says.
+  if (config.sandbox?.runtime === 'docker' && config.sandbox.home) {
+    const expected = homeOf(dataDir, project.id);
+    if (config.sandbox.home !== expected) return refuse(`the run's home ${config.sandbox.home} is not this project's (${expected}); start a new run`);
+    ensureHome(expected);
+  }
   const held = parseJson(readText(join(runDir, 'sandbox.json'))) as { id?: unknown; token?: unknown } | undefined;
   const recorded = typeof held?.id === 'string' && typeof held.token === 'string' ? { id: held.id, token: held.token } : undefined;
   // Only docker boxes each step itself; any other sandbox without its box would run the steps on this machine.
