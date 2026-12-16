@@ -623,6 +623,36 @@ From `feature/project-box-images` (2026-12-16).
 - **Tests not written.** No resume test for a kit pin after a trust change. A mode assert in `flow-run.test.ts` lacks a `win32` skip. No route test for a bad image answering 400.
 - **Messages and writes.** The Docker 28 refusal reads "of an unknown version" when `docker version` fails. An unreadable analysis run is silent on the status page. The project's `limits` and `image` writes aren't atomic.
 
+### Box image rulings to review
+
+What Claude decided on Alex's behalf while designing, building and reviewing `feature/project-box-images`, in the order made: what was decided, why, and what it costs if wrong. Remove an item once it is reviewed.
+
+Design calls (the spec stays out of git, so they are recorded here):
+
+1. **The kit carries only programs; Lamproom's code is still mounted from the checkout**, as boxes already do, so the kit can't fall out of step with the code. If wrong: a kit rebuild per Lamproom upgrade.
+2. **The image's own tools come first on `PATH`; the kit only fills gaps.** A `node:20` project keeps Node 20 for its checks; Lamproom's own scripts use `/opt/lrkit/bin/node`. If wrong: a project's old tool runs where the kit's was wanted.
+3. **Trusted projects run on this computer and ignore the image**; the Settings field and the analysis card say so. If wrong: Trusted runs need a box to use an image.
+4. **Untrusted projects with a project image are refused** (gVisor with image mounts is untested); setting the image to `lamproom:cli` clears it. If wrong: Untrusted projects need that override after every analysis that finds a non-Node language.
+5. **A flow's own `sandbox.image` beats the project's**, OpenSandbox flows included (ignored, not refused). If wrong: a flow silently runs without the project's toolchain.
+6. **Every Docker box of a project gets the persistent home**, also projects on the default `lamproom:cli`. If wrong: a run can leave files that later runs of the same project pick up (accepted by Alex for package caches).
+7. **Images are pulled automatically at run start, by tag, without pinning a digest.** If wrong: an upstream tag change alters a project's box between runs.
+8. **The analyst reports languages and versions, never an image name**; a fixed table in `packages/cli/src/box-image.ts` maps them to official images, applied without an Accept click. If two non-Node languages are found, the first listed wins and the card names the other. If wrong: a mixed repo needs an override.
+9. **The automatic choice isn't stored**: it is worked out from the project's latest analysis run. If that run's folder is deleted, runs go back to `lamproom:cli` until the next analysis.
+10. **No `/bin/sh` check at run start** (it would mean starting a container). If wrong: a distroless override fails at its first step instead of up front.
+
+Build and review calls:
+
+11. **Languages get display names** (`LANGUAGE_LABEL`: ".NET", "C/C++") for the log line and the card. If wrong: a rename.
+12. **The image-name check lives in a Node-free module** so the pages can use it. Names with `://` are refused. If wrong: none known.
+13. **One bad entry in the analyst's language list is dropped, not the whole proposal**; Java `1.8` becomes `8` (tag `1.8` doesn't exist); a C/C++ version is ignored (always `gcc:14`); .NET `8` becomes `8.0`. If wrong: a project gets the default version.
+14. **The kit sets `GIT_TEMPLATE_DIR`** so agents don't see a git warning on every clone (`KIT_ENV` has 5 entries). If wrong: none known.
+15. **Each box gets its own Claude settings file** (`CLAUDE_CONFIG_DIR` inside per-box state), so parallel runs can't corrupt a shared `.claude.json`. Agent caches (`.cache/opencode`, `.cache/claude-cli-nodejs`, OpenCode's state) are per box too, so a run can't plant code the next agent loads. If wrong: agents re-download their plugins each box.
+16. **Preparing the home folder never follows links and never changes the mode of an existing folder**, closing a way for a box to change permissions on any host folder. A narrow race remains (see "Home folder" above). If wrong: none known.
+17. **The new-project wizard doesn't offer the Image field**: there is no analysis before the clone. If wrong: the image is set in Settings afterwards.
+18. **Pages were not checked in a browser from the worktree** (a second dev server can stall Alex's). They are checked on Alex's server after the merge. If wrong: a visual fix later.
+19. **Some commits credit Sonnet 5.5 and others Opus 5.5**, after the model that wrote them. If wrong: cosmetic.
+20. **Three final-review findings were parked here instead of fixed**: the kit's git helpers in images with their own git, the image's own `claude`/`opencode` winning on `PATH`, and the small leftovers listed above. Each works today; the first two need a kit rebuild. If wrong: a future Debian-trixie image mixes git versions.
+
 ## Cost page
 
 Built on `feature/costs-page` (2026-12-08). Left open:
