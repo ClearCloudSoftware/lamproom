@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { imageFor, LANGUAGE_LABEL } from '../../packages/cli/src/box-image.ts';
 import { analysisAccepted } from '../../packages/cli/src/analysis.ts';
 import { appSettingsQuery, projectsQuery, startAnalysis, updateProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
@@ -136,6 +137,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
         <small className={`block ${small}`}>nothing to go on{pr.notes ? `: ${pr.notes}` : ''}. Set one in the project settings.</small>
       </div>
     );
+    const img = imageFor(pr.toolchains);
     const replaces = !!p.checkCommand && p.checkCommand !== pr.checkCommand;
     const custom = pr.networkHosts?.filter((h) => h.custom) ?? [];
     body = (
@@ -169,6 +171,22 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
               )
             : nothing('Network access')}
         </div>
+        {img && (
+          <div className="grid gap-0.5">
+            <small className={small}>
+              Runs use <code className="font-mono">{img.image}</code> ({LANGUAGE_LABEL[img.from.language]}{img.from.version ? ` ${img.from.version}` : ''}, from {img.from.evidence[0] ?? 'the repo'}). Change it in{' '}
+              <Link href={`/p/${p.slug}/settings/sandbox`} className="underline underline-offset-[3px]">
+                Settings → Sandbox
+              </Link>
+              .
+            </small>
+            {img.others.length > 0 && (
+              <small className={small}>
+                Also found: {img.others.map((t) => LANGUAGE_LABEL[t.language]).join(', ')}. An image with both can be set in Settings → Sandbox.
+              </small>
+            )}
+          </div>
+        )}
         {mode === 'project' && <div className="flex items-center gap-3">{again('Analyse again')}</div>}
       </div>
     );

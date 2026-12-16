@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader } from '@/components/loader';
 import { libraryQuery } from '../flows/api.ts';
+import { imageFor } from '../../packages/cli/src/box-image.ts';
 import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
 import { syncText } from '../../packages/cli/src/task-source-rules.ts';
 import { type Section, SettingsNav } from '../settings/nav.tsx';
@@ -23,7 +24,7 @@ import { appSettingsQuery, importQuery, previewBacklog, projectMarkdownFilesQuer
 import { FlowSelect } from './flow-select.tsx';
 import { ProjectNotices } from './notices.tsx';
 import { Problems } from './project.tsx';
-import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toLimits, toOverrides } from './settings-model.ts';
+import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toImage, toLimits, toOverrides } from './settings-model.ts';
 import { NotCommitted, SettingPage } from './settings-pages.tsx';
 import { Topbar } from './topbar.tsx';
 import { ago } from './wizard/repo-step.tsx';
@@ -374,18 +375,18 @@ export function ProjectSection() {
   const def = SETTING_PAGES.find((x) => x.id === section && x.id !== 'overview');
   if (!p) return null;
   if (!def) return <p className="m-0">No settings section <code>{section}</code>.</p>;
-  return <Inherited key={JSON.stringify([p.overrides, p.limits])} p={p} page={def.id} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} />;
+  return <Inherited key={JSON.stringify([p.overrides, p.limits, p.image])} p={p} page={def.id} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} />;
 }
 
 function Inherited({ p, page, notCommitted, onSaved }: { p: ProjectView; page: PageId; notCommitted?: string; onSaved: (saved: Saved) => void }) {
   const queryClient = useQueryClient();
   const app = useQuery(appSettingsQuery);
-  const [draft, setDraft] = useState<Draft>(() => draftFrom(p.settings, p.limits));
+  const [draft, setDraft] = useState<Draft>(() => draftFrom(p.settings, p.limits, p.image));
   const save = useMutation({
     mutationFn: () => {
       const limits = toLimits(draft);
-      // The limits are a file in the repo: written only when they changed.
-      return updateProject(p.id, { overrides: toOverrides(draft), ...(JSON.stringify(limits) !== JSON.stringify(p.limits) && { limits }) });
+      // The limits and the image are a file in the repo: written only when they changed.
+      return updateProject(p.id, { overrides: toOverrides(draft), ...(JSON.stringify(limits) !== JSON.stringify(p.limits) && { limits }), ...(toImage(draft) !== (p.image ?? null) && { image: toImage(draft) }) });
     },
     onSuccess: (saved) => {
       onSaved(saved);
@@ -395,8 +396,8 @@ function Inherited({ p, page, notCommitted, onSaved }: { p: ProjectView; page: P
   const def = SETTING_PAGES.find((x) => x.id === page)!;
   if (!app.data) return <Loader />;
   const type = Object.hasOwn(PROJECT_TYPES, p.type) ? PROJECT_TYPES[p.type] : null; // a hand-edited record can name a type that does not exist
-  const ctx = { base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type?.name ?? p.type, flows: type?.flows ?? [], repo: { name: p.name, branch: p.baseBranch } };
-  const dirty = JSON.stringify(toOverrides(draft)) !== JSON.stringify(p.overrides) || JSON.stringify(toLimits(draft)) !== JSON.stringify(p.limits);
+  const ctx = { autoImage: imageFor(p.analysed?.proposal?.toolchains ?? [])?.image ?? null, base: resolveSettings(app.data.app, p.type, {}), os: app.data.machine.os, typeName: type?.name ?? p.type, flows: type?.flows ?? [], repo: { name: p.name, branch: p.baseBranch } };
+  const dirty = JSON.stringify(toOverrides(draft)) !== JSON.stringify(p.overrides) || JSON.stringify(toLimits(draft)) !== JSON.stringify(p.limits) || toImage(draft) !== (p.image ?? null);
   const ok = problems(draft, ctx).ok;
   return (
     <>
@@ -412,11 +413,11 @@ function Inherited({ p, page, notCommitted, onSaved }: { p: ProjectView; page: P
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
             {dirty && (
-              <Button size="sm" variant="ghost" onClick={() => setDraft(draftFrom(p.settings, p.limits))}>
+              <Button size="sm" variant="ghost" onClick={() => setDraft(draftFrom(p.settings, p.limits, p.image))}>
                 Discard
               </Button>
             )}
-            <span className="text-xs text-muted-foreground">{!ok ? 'fix the fields marked in red' : page === 'sandbox' ? 'limits go into the repo’s .lamproom.yaml, committed on the base branch' : ''}</span>
+            <span className="text-xs text-muted-foreground">{!ok ? 'fix the fields marked in red' : page === 'sandbox' ? 'limits and the box image go into the repo’s .lamproom.yaml, committed on the base branch' : ''}</span>
           </div>
         </>
       )}

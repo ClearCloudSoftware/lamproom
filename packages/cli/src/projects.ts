@@ -406,6 +406,8 @@ export interface ProjectView extends Project {
   readyStart: ReadyStart;
   /** The repo's sandbox limits; none when its `.lamproom.yaml` sets none or does not pass. */
   limits: Limits;
+  /** The box image the repo's `.lamproom.yaml` names; null when it names none. */
+  image: string | null;
   /** Every setting's value for this project, and where it came from. */
   settings: Resolved;
   /** What needs a look: the repo is gone, its `.lamproom.yaml` does not pass, or its checkout is not where work starts. */
@@ -532,6 +534,7 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       typeFlows,
       readyStart: readyStartOf(p.id),
       limits: settings.ok ? settings.settings.limits : {},
+      image: settings.ok ? settings.settings.image ?? null : null,
       settings: resolved,
       problems: [...typeProblem, ...(settings.ok ? [] : settings.errors), ...problems, ...budget, ...(isDir(p.repoPath) ? repoProblems(p) : [])],
       runs: counts,

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { IMAGE_REF_ERROR } from '../../packages/cli/src/box-image.ts';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, SETTING_PAGES, summary, toggle, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, SETTING_PAGES, summary, toggle, toImage, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -143,4 +144,17 @@ test('the app-wide settings pages never talk about one repo or project: there is
   // Network is a project's page only; the app-wide settings leave it out.
   for (const page of SETTING_PAGES.filter((x) => x.id !== 'network')) assert.doesNotMatch(page.appIntro ?? page.intro, one, page.id);
   assert.doesNotMatch(describe('memory', true), one); // its summary line shows on both
+});
+
+test('the box image: a draft holds the repo\'s, an empty field sends null, a bad reference is an error', () => {
+  const d = draftFrom(base, {}, 'rust:1-slim');
+  assert.equal(d.v.image, 'rust:1-slim');
+  assert.equal(toImage(d), 'rust:1-slim');
+  assert.equal(draftFrom(base, {}).v.image, '');
+  assert.equal(toImage({ ...d, v: { ...d.v, image: '  ' } }), null);
+  const e = (image: string) => problems({ ...d, v: { ...d.v, image } }, ctx()).errors;
+  assert.deepEqual(e('python 3'), { image: IMAGE_REF_ERROR });
+  assert.deepEqual(e('https://example.com/x'), { image: IMAGE_REF_ERROR });
+  assert.deepEqual(e('ghcr.io/org/image@sha256:abc'), {});
+  assert.deepEqual(e(''), {});
 });
