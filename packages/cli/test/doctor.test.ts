@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Sandbox } from '../src/flow-config.ts';
@@ -299,6 +299,20 @@ test('runDoctor: every check id, in order, schema 1', async () => {
   assert.equal(r.schema, 1);
   assert.deepEqual(r.checks.map((c) => c.id), [...CHECK_IDS]);
   assert.equal(r.runner, 'terminal');
+});
+
+test('readSetup: a .lamproom.yaml that cannot be read means no override, not a thrown error', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-repo-'));
+  const file = join(dir, '.lamproom.yaml');
+  writeFileSync(file, 'sandbox:\n  image: rust:1-slim\n');
+  chmodSync(file, 0o000);
+  try {
+    if (process.getuid?.() === 0) return; // root reads it anyway
+    const [a] = readSetup(data([{ ...pj('a', 'normal'), repoPath: dir }]), '/no/flows', 'linux', mkdtempSync(join(tmpdir(), 'lr-doctor-runs-'))).projects;
+    assert.equal(a.image, undefined);
+  } finally {
+    chmodSync(file, 0o600);
+  }
 });
 
 test('runDoctor: docker.version fails below 28 only when a project needs a project image, and the kit is built by its own command', async () => {

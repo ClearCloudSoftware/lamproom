@@ -76,8 +76,12 @@ export function readSetup(dataDir: string, flowsDir: string, os: string = proces
     const r = resolveSettings(app, p.type, p.overrides);
     const img: { image?: string; toolchains?: Toolchain[] } = {};
     if (r.trust.value === 'normal') {
-      const file = projectSettings(p.repoPath); // a file that does not pass means no override, as a run refuses it for its own reason
-      if (file.ok && file.settings.image) img.image = file.settings.image;
+      try {
+        const file = projectSettings(p.repoPath); // a file that does not pass means no override, as a run refuses it for its own reason
+        if (file.ok && file.settings.image) img.image = file.settings.image;
+      } catch {
+        // a file that cannot be read (no permission, gone meanwhile) means no override
+      }
       try {
         img.toolchains = (p.analysis && analysisView(runsDir, p.analysis.run).proposal?.toolchains) || [];
       } catch {
