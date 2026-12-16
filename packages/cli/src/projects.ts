@@ -28,6 +28,7 @@ import type { Notice } from './notices.ts';
 import type { ImportRow } from './schema.ts';
 import type { TaskSource } from './task-source-rules.ts';
 import { LIVE, type RunStatus, type RunSummary } from './flow-logs.ts';
+import { homeOf } from './project-image.ts';
 import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setImage, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
@@ -288,7 +289,8 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
 export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; image?: string | null; approvals?: ApprovalRule[]; networkHosts?: string[] }
 
 /**
- * Renames, moves the default flow, sets the check command (null or empty removes it), the base branch (a branch of
+ * Renames, moves the default flow, sets the check command (null or empty removes it), the box image (an image reference,
+ * as `.lamproom.yaml`'s `sandbox.image`; null or empty removes it), the base branch (a branch of
  * the repo, or the one checked out before its first commit), the overrides, the limits or the approvals. The slug and
  * repo stay.
  */
@@ -376,7 +378,8 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
  *
  * With `purge`, its run folders in `purge.runsDir` (logs, artifacts and the costs the cost page reads) and its knowledge
  * assets go too, before the rows: a folder that cannot be deleted throws with the project still there, and removing it
- * again finishes the job. A run in a repo nested inside this one belongs to that project and stays.
+ * again finishes the job. A run in a repo nested inside this one belongs to that project and stays. Its home folder
+ * (`<data>/homes/<id>`, mounted in its boxes) goes too, and stays without `purge`: it holds the agents' logins.
  */
 export function removeProject(dataDir: string, id: string, runs: RunSummary[], purge?: { runsDir: string }): Result<Project> {
   const projects = readProjects(dataDir);
@@ -387,6 +390,7 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
   if (purge) {
     for (const r of runs) if (ownerOf(projects, r.folder) === p) rmSync(join(purge.runsDir, r.name), { recursive: true, force: true });
     rmSync(join(dataDir, 'internal', 'knowledge', id), { recursive: true, force: true });
+    rmSync(homeOf(dataDir, id), { recursive: true, force: true }); // a link in its place goes, not what it names
   }
   forgetAll(dataDir, id, (db) => forgetProjectRows(db, id));
   writeProjects(dataDir, projects.filter((x) => x !== p));

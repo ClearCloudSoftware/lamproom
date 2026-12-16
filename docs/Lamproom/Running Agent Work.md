@@ -77,14 +77,15 @@ The doctor first works out what your setup needs, from what Lamproom already kno
 - **Windows.** No sandbox can start there, so the doctor asks for no image, gVisor, Claude token or OpenSandbox, and doesn't run Docker. Its `docker` check says `sandboxes aren't available on Windows`: skipped when nothing needs a sandbox, and a `fail` when a Normal or Untrusted project or a flow's `sandbox:` (Docker or OpenSandbox) would, since those runs are refused there. For projects its fix says to set them to Trusted or run Lamproom inside WSL2. A flow's own `sandbox:` is refused at any trust, so for a flow it says to run Lamproom inside WSL2 or take `sandbox:` out of that flow.
 - **Your flows.** The agents the flows in the flows folder use decide whether OpenRouter, Ollama, Claude Code and OpenCode count. A flow's own `sandbox:` counts as it does when a run starts: a Docker sandbox makes Docker needed and adds its image, and a credential is needed in a container only when a step that uses it runs in one. A flow file that doesn't load is listed and skipped. In a project in draft mode, a flow with an AI step needs only OpenRouter, with OpenCode to reach it, since draft mode runs every AI step there; it needs neither Claude Code nor Ollama.
 
-Then it runs 16 checks, each through the function the runs or the Settings pages already use, each with a 30-second timeout:
+Then it runs 17 checks, each through the function the runs or the Settings pages already use, each with a 30-second timeout:
 
 | Group | Check | What it probes |
 |---|---|---|
 | Core | `node`, `pnpm`, `git` | The version. Node below 22.18 fails, below 24 warns. pnpm warns when its major version isn't the pinned one. git below 2.38 warns: landing a workspace needs 2.38 or later. |
 | Core | `data` | The data folder exists and is writable, and `settings.json` and `projects.json` parse. |
 | Containers | `docker` | Docker is installed and its daemon answers; shows Docker's memory. On Windows it says sandboxes aren't available there instead. |
-| Containers | `docker.image` | Each image a run would use exists: `lamproom:cli` (or `LAMPROOM_IMAGE`) and any image a flow's `sandbox:` names. |
+| Containers | `docker.image` | Each image a run would use exists: `lamproom:cli` (or `LAMPROOM_IMAGE`) and any image a flow's `sandbox:` names; with a Normal project on a project image, also `lamproom:kit` and that image. |
+| Containers | `docker.version` | Docker is 28 or later, needed only when a Normal project runs in a project image (image mounts). |
 | Containers | `docker.gvisor` | Docker has the `runsc` runtime. Never on macOS. |
 | Containers | `token.claude` | `CLAUDE_CODE_OAUTH_TOKEN` is set, or a token is saved in Settings → Agents, and it has the shape `claude setup-token` makes. Never shown. |
 | Agents on this machine | `claude` | Installed and logged in (`claude auth status`). |

@@ -50,6 +50,40 @@ test('doctorNeeds: Normal project needs Docker, image and token; Untrusted adds 
   assert.match(n.why.docker, /api, x/);
 });
 
+const py = [{ language: 'python' as const, version: '3.12', evidence: ['pyproject.toml'] }];
+const node = [{ language: 'node' as const, version: '24', evidence: ['package.json'] }];
+
+test('doctorNeeds: a Normal project the analysis found Python in needs its image and the kit, and Docker 28; a Node-only one needs neither', () => {
+  const n = doctorNeeds(setup({ projects: [{ ...proj('api', 'normal'), toolchains: py }], flows: [flow('a', ['claude'])] }), 'lamproom:cli');
+  assert.deepEqual(n.images, ['lamproom:cli', 'lamproom:kit', 'python:3.12-slim']);
+  assert.equal(n.dockerVersion, 'yes');
+  assert.match(n.why['docker.version'], /api/);
+  const plain = doctorNeeds(setup({ projects: [{ ...proj('web', 'normal'), toolchains: node }], flows: [flow('a', ['claude'])] }), 'lamproom:cli');
+  assert.deepEqual(plain.images, ['lamproom:cli']);
+  assert.equal(plain.dockerVersion, 'no');
+  // The repo's own image wins over the analysis, and Lamproom's own image is no project image.
+  assert.deepEqual(doctorNeeds(setup({ projects: [{ ...proj('api', 'normal'), toolchains: py, image: 'rust:1-slim' }] }), 'lamproom:cli').images, ['lamproom:cli', 'lamproom:kit', 'rust:1-slim']);
+  assert.deepEqual(doctorNeeds(setup({ projects: [{ ...proj('api', 'normal'), toolchains: py, image: 'lamproom:cli' }] }), 'lamproom:cli').images, ['lamproom:cli']);
+  // Trusted runs on the host and Untrusted is refused with an image: neither asks for one.
+  const other = doctorNeeds(setup({ projects: [{ ...proj('t', 'trusted'), toolchains: py }, { ...proj('u', 'untrusted'), toolchains: py }] }), 'lamproom:cli');
+  assert.deepEqual(other.images, ['lamproom:cli']);
+  assert.equal(other.dockerVersion, 'no');
+  assert.deepEqual(doctorNeeds(setup({ projects: [{ ...proj('api', 'normal'), toolchains: py }] }), 'lamproom:cli', 'win32').images, []);
+});
+
+test('readSetup: a Normal project gets the repo file\'s image and the latest analysis\'s toolchains; a file or run that cannot be read means none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-doctor-repo-'));
+  writeFileSync(join(dir, '.lamproom.yaml'), 'sandbox:\n  image: rust:1-slim\n');
+  const bad = mkdtempSync(join(tmpdir(), 'lr-doctor-repo-'));
+  writeFileSync(join(bad, '.lamproom.yaml'), 'sandbox:\n  image: bad image\n');
+  const row = (name: string, repoPath: string, extra = {}) => ({ ...pj(name, 'normal'), repoPath, ...extra });
+  const dataDir = data([row('a', dir, { analysis: { run: 'gone' } }), row('b', bad)]);
+  const [a, b] = readSetup(dataDir, '/no/flows', 'linux', mkdtempSync(join(tmpdir(), 'lr-doctor-runs-'))).projects;
+  assert.equal(a.image, 'rust:1-slim');
+  assert.deepEqual(a.toolchains, []); // its analysis run is gone
+  assert.equal(b.image, undefined); // a file that does not pass means no override
+});
+
 test('doctorNeeds: a flow docker sandbox makes Docker needed and adds its image', () => {
   const n = doctorNeeds(
     setup({ newProject: { trust: 'trusted', knowledge: KN }, projects: [proj('s', 'trusted')], flows: [flow('b', [], { runtime: 'docker', image: 'my:img', env: [], egress: [] })] }),
@@ -248,6 +282,7 @@ const fakeProbes = (over: Partial<Probes> = {}): Probes => ({
   version: async (bin) => ({ ok: true, version: bin === 'git' ? '2.47.1' : '1.2.3' }),
   docker: async () => ({ up: true, memoryMb: 7800 }),
   image: async () => ({ created: '2026-11-16T10:00:00Z', sizeBytes: 2_110_000_000 }),
+  dockerServer: async () => '28.0.1',
   gvisor: async () => true,
   harness: async (id) => ({ program: id === 'claude-code' ? 'claude' : 'opencode', installed: true, version: '2.3.1', signIn: { ok: true, text: 'logged in' } }),
   openrouter: async () => ({ ok: true, label: 'k', limitUsd: 10, usageUsd: 5.8, remainingUsd: 4.2 }),
@@ -264,6 +299,25 @@ test('runDoctor: every check id, in order, schema 1', async () => {
   assert.equal(r.schema, 1);
   assert.deepEqual(r.checks.map((c) => c.id), [...CHECK_IDS]);
   assert.equal(r.runner, 'terminal');
+});
+
+test('runDoctor: docker.version fails below 28 only when a project needs a project image, and the kit is built by its own command', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'lr-doctor-repo-'));
+  writeFileSync(join(repo, '.lamproom.yaml'), 'sandbox:\n  image: python:3.12-slim\n');
+  const withImage = (probes: Partial<Probes>) =>
+    runDoctor({ runner: 'terminal', dataDir: data([{ ...pj('api', 'normal'), repoPath: repo }]), flowsDir: flows(), env: {}, probes: fakeProbes(probes) });
+  const old = byId(await withImage({ dockerServer: async () => '27.5.1' }), 'docker.version');
+  assert.equal(old.status, 'fail');
+  assert.match(old.detail, /27\.5\.1/);
+  assert.equal(old.fix, 'update Docker to 28 or later');
+  assert.equal(byId(await withImage({}), 'docker.version').status, 'ok');
+  const unknown = byId(await withImage({ dockerServer: async () => undefined }), 'docker.version');
+  assert.equal(unknown.status, 'fail');
+  const missing = byId(await withImage({ image: async (n) => (n === 'lamproom:kit' ? null : { created: '2026-11-16T10:00:00Z', sizeBytes: 1e9 }) }), 'docker.image');
+  assert.equal(missing.status, 'fail');
+  assert.equal(missing.fix, 'docker build -f docker/kit.Dockerfile -t lamproom:kit .');
+  const none = await runDoctor({ runner: 'terminal', dataDir: data([pj('api', 'normal')]), flowsDir: flows(), env: {}, probes: fakeProbes({ dockerServer: async () => '27.5.1' }) });
+  assert.equal(byId(none, 'docker.version').status, 'skip');
 });
 
 test('runDoctor: fresh machine is ready with warnings', async () => {

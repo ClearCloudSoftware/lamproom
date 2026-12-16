@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { homeOf } from '../src/project-image.ts';
 import { dayOf, startOf } from '../src/budget.ts';
 import { listRuns, type RunSummary } from '../src/flow-logs.ts';
 import { projectLimits, projectSettings, setCheckCommand, setImage, setLimits } from '../src/project.ts';
@@ -216,6 +217,36 @@ test("purging a project deletes its run folders and knowledge assets, not a nest
   assert.equal(removeProject(data, again.id, listed, { runsDir: runs }).ok, true);
   assert.deepEqual(listRuns(runs).map((r) => r.name), ['2026-12-08T10-00-03-c', '2026-12-08T10-00-02-b']);
   assert.equal(existsSync(join(data, 'internal', 'knowledge', again.id)), false);
+});
+
+test("purging a project deletes its home folder; without purge it stays, and a link in its place is removed, not followed", () => {
+  const data = temp();
+  const a = value(createProject(data, flows(), { type: 'software', name: 'A', repoPath: repo() }));
+  const home = homeOf(data, a.id);
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  writeFileSync(join(home, '.claude', 'login'), 'x');
+  assert.equal(removeProject(data, a.id, []).ok, true);
+  assert.equal(existsSync(join(home, '.claude', 'login')), true); // without purge: the home stays
+  const b = value(createProject(data, flows(), { type: 'software', name: 'B', repoPath: repo() }));
+  const away = temp();
+  writeFileSync(join(away, 'keep'), 'x');
+  mkdirSync(join(data, 'homes'), { recursive: true });
+  symlinkSync(away, homeOf(data, b.id));
+  assert.equal(removeProject(data, b.id, [], { runsDir: temp() }).ok, true);
+  assert.equal(existsSync(homeOf(data, b.id)), false);
+  assert.equal(existsSync(join(away, 'keep')), true); // the link went, not what it names
+  const c = value(createProject(data, flows(), { type: 'software', name: 'C', repoPath: repo() }));
+  mkdirSync(homeOf(data, c.id), { recursive: true });
+  assert.equal(removeProject(data, c.id, [], { runsDir: temp() }).ok, true);
+  assert.equal(existsSync(homeOf(data, c.id)), false);
+});
+
+test('a committed .lamproom.yaml with a bad sandbox.image reads as not ok, naming what an image reference looks like', () => {
+  const r = repo();
+  writeFileSync(join(r, '.lamproom.yaml'), 'sandbox:\n  image: bad image\n');
+  const got = projectSettings(r);
+  assert.equal(got.ok, false);
+  if (!got.ok) assert.match(got.errors.join('\n'), /an image reference such as python:3\.12-slim/);
 });
 
 test('a project whose tasks cannot be deleted stays, with its memories and tasks', () => {
