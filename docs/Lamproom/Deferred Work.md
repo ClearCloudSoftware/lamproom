@@ -613,7 +613,11 @@ From `feature/project-box-images` (2026-12-16).
 
 - **An Untrusted project with a project image is refused** until gVisor with image mounts is tested.
 - **Kit gaps.** The x86_64 kit build has never run (only arm64). The kit has no gconv modules. Bun programs (`claude`, `opencode`) see the loader as their `execPath`, so Claude's built-in ripgrep is disabled for that. OpenCode plugin installs and Claude's Grep in a logged-in session are unproven. The kit test has no Ubuntu image.
-- **No digest pinning of project images.** And the analyst itself runs on `lamproom:cli`, so it can't run the project's own tools.
+- **No digest pinning of project images.** Only a project's first analysis runs on `lamproom:cli` (it has no toolchains yet); a re-analysis runs in the project's image.
+- **Untrusted boxes and the home.** Untrusted (gVisor) boxes also get the home mount and `--tmpfs …:uid=1000,gid=1000` for agent state, untested under `runsc`. An Untrusted project whose re-analysis finds a non-Node toolchain is refused from then on, until its image is set to `lamproom:cli` in Settings → Sandbox.
+- **Purge on native Linux.** `--purge` can fail to delete the home when the host's uid isn't 1000: folders a box made are 0755 and owned by uid 1000.
+- **The kit's git and node in a project image.** The image's own `git` runs with the kit's `GIT_EXEC_PATH` helpers: fine with Debian bookworm's 2.39, but a trixie image mixes versions. Fix: a kit `bin/git` wrapper that sets `GIT_EXEC_PATH` for itself only. Only `node` is pinned to the kit; an image's own `claude`, `opencode` or `git` wins on `PATH`.
+- **No `/bin/sh` check at run start.** A distroless override fails at its first step with Docker's message, not refused up front.
 - **Home folder.** A parent swapped for a link between the check and the child's `mkdir` can still create one new empty folder through the link. `process.umask` throws in workers. An existing loose `homes/` mode isn't tightened. On Windows, `unlinkSync` on a junction needs `rmdirSync`.
 - **Tests not written.** No resume test for a kit pin after a trust change. A mode assert in `flow-run.test.ts` lacks a `win32` skip. No route test for a bad image answering 400.
 - **Messages and writes.** The Docker 28 refusal reads "of an unknown version" when `docker version` fails. An unreadable analysis run is silent on the status page. The project's `limits` and `image` writes aren't atomic.

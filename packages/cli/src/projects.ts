@@ -379,7 +379,8 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
  * With `purge`, its run folders in `purge.runsDir` (logs, artifacts and the costs the cost page reads) and its knowledge
  * assets go too, before the rows: a folder that cannot be deleted throws with the project still there, and removing it
  * again finishes the job. A run in a repo nested inside this one belongs to that project and stays. Its home folder
- * (`<data>/homes/<id>`, mounted in its boxes) goes too, and stays without `purge`: it holds the agents' logins.
+ * (`<data>/homes/<id>`, mounted in its boxes) goes too, and stays without `purge`: it holds the tools' downloads and caches
+ * (the agents' own state is a fresh tmpfs in each box, never in the home).
  */
 export function removeProject(dataDir: string, id: string, runs: RunSummary[], purge?: { runsDir: string }): Result<Project> {
   const projects = readProjects(dataDir);
