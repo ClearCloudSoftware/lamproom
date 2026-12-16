@@ -165,7 +165,7 @@ const gitOut = (repo: string, ...args: string[]) => {
   return 'refused' in r || r.status !== 0 ? undefined : r.stdout.trim();
 };
 /** The branch checked out, even in a repo with no commits yet; undefined when HEAD is detached. */
-const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', '-q', 'HEAD');
+export const currentBranch = (repo: string) => gitOut(repo, 'symbolic-ref', '--short', '-q', 'HEAD');
 
 const REASON_MAX = 2000; // characters of git's reason a save answers with
 

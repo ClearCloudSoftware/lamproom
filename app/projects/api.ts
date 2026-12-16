@@ -133,6 +133,8 @@ export const forgetMemory = (id: string, memoryId: string) => call<{ ok: true }>
 export const forgetAllMemory = (id: string) => call<{ ok: true }>(`/api/projects/${id}/memory`, { method: 'DELETE', body: '{}' });
 /** Dismisses one of the project's notices (`ProjectView.notices`). */
 export const dismissNotice = (projectId: string, id: string) => call<{ ok: true }>(`/api/projects/${projectId}/notices/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' });
+/** Deletes a repo notice's backlog file and commits that on the base branch, then dismisses the notice. */
+export const deleteBacklogFile = (projectId: string, id: string) => call<{ ok: true }>(`/api/projects/${projectId}/notices/${encodeURIComponent(id)}`, { method: 'POST', body: '{}' });
 /** `purge` deletes its runs and knowledge assets too. */
 export const removeProject = (id: string, purge: boolean) => call<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE', body: JSON.stringify({ purge }) });
 
