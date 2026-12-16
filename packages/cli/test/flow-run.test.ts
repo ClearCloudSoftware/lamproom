@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -3097,6 +3097,36 @@ test("a resume whose pinned home is not its project's is refused", { timeout: 10
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
   assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the run's home ${elsewhere} is not this project's (${join(s.base, 'data', 'homes', 'p-1')}); start a new run`]);
   assert.equal(existsSync(elsewhere), false);
+});
+
+test("a run whose project home cannot be prepared is refused, after the folder's lock and before its run folder", { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  withEnv(t, 'CLAUDE_CODE_OAUTH_TOKEN', 'tok');
+  const s = setup(ONE_BUILD);
+  registerProject(s.base, join(s.base, 'proj'), 'normal');
+  s.deps.docker = fakeDocker().docker;
+  s.deps.dockerMemoryMb = () => undefined;
+  const home = join(s.base, 'data', 'homes', 'p-1');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(home, '.config'), { mode: 0o500 }); // as a box can leave it: a folder this user cannot write in
+  t.after(() => chmodSync(join(home, '.config'), 0o700));
+  assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 2);
+  assert.equal(s.err.length, 1);
+  assert.match(s.err[0], /^the project's home .+ could not be prepared \(EACCES: .+\); remove it to start afresh$/);
+  assert.ok(s.err[0].startsWith(`the project's home ${home} could not be prepared (`), s.err[0]);
+  assert.equal(existsSync(join(s.base, 'runs')), false);
+  assert.equal(existsSync(join(s.base, 'proj', '.lamproom', 'lock')), false); // released
+});
+
+test("a resume whose project home cannot be prepared is refused", { timeout: 10_000, skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const s = await pausedNormal(t);
+  const home = join(s.base, 'data', 'homes', 'p-1');
+  rmSync(join(home, '.config'), { recursive: true });
+  mkdirSync(join(home, '.config'), { mode: 0o500 });
+  t.after(() => chmodSync(join(home, '.config'), 0o700));
+  assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
+  assert.equal(s.err.length, 1);
+  assert.ok(s.err[0].startsWith(`${RUN_DIR}: cannot resume: the project's home ${home} could not be prepared (EACCES: `) && s.err[0].endsWith('); remove it to start afresh'), s.err[0]);
+  assert.ok(!s.script.timeline.includes('start:ship'));
 });
 
 const NOT_OURS = `${RUN_DIR}: cannot resume: flow.json is not the one this run wrote (edited, or from before runs were signed); start the flow again`;

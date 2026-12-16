@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lstatSync, mkdirSync, rmSync, mkdtempSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, rmSync, mkdtempSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Toolchain } from '../src/analysis.ts';
@@ -65,8 +65,8 @@ test("a project's home: a folder anyone may write in, under a homes folder only 
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-home-')));
   const home = homeOf(data, 'p-1');
   assert.equal(home, join(data, 'homes', 'p-1'));
-  ensureHome(home);
-  ensureHome(home); // again: it is there
+  assert.equal(ensureHome(home), undefined);
+  assert.equal(ensureHome(home), undefined); // again: it is there
   const mode = (p: string) => statSync(p).mode & 0o777;
   assert.equal(mode(join(data, 'homes')), 0o700);
   for (const d of ['', '.claude', '.config', '.config/opencode', '.local', '.local/share', '.local/share/opencode']) assert.equal(mode(join(home, d)), 0o777, d);
@@ -104,3 +104,26 @@ test("a link or a file planted in a project's home is removed, never followed: w
 });
 
 const rmDir = (p: string) => rmSync(p, { recursive: true, force: true });
+
+test("a folder already in the home keeps its mode: ensureHome opens only what it makes", { skip: process.platform === 'win32' }, () => {
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-home-')));
+  const home = homeOf(data, 'p-1');
+  ensureHome(home);
+  chmodSync(join(home, '.local'), 0o700);
+  rmDir(join(home, '.claude'));
+  assert.equal(ensureHome(home), undefined);
+  assert.equal(statSync(join(home, '.local')).mode & 0o777, 0o700);
+  assert.equal(statSync(join(home, '.claude')).mode & 0o777, 0o777); // made again, open
+});
+
+test("a home ensureHome cannot finish is said, not thrown", { skip: process.platform === 'win32' || process.getuid?.() === 0 }, (t) => {
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-home-')));
+  const home = homeOf(data, 'p-1');
+  ensureHome(home);
+  rmDir(join(home, '.config'));
+  mkdirSync(join(home, '.config'), { mode: 0o500 }); // as a box can leave it: a folder this user cannot write in
+  t.after(() => chmodSync(join(home, '.config'), 0o700));
+  const why = ensureHome(home);
+  assert.match(why ?? '', /^the project's home .+ could not be prepared \(EACCES: .+\); remove it to start afresh$/);
+  assert.ok(why?.startsWith(`the project's home ${home} could not be prepared (`), why);
+});

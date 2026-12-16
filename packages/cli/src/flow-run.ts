@@ -297,8 +297,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
         config.sandbox.kit = ready.kit;
         imageLine = `-- box image: ${chosen.image} (${chosen.why})`;
       }
-      config.sandbox.home = homeOf(dataDir, owner.id);
-      ensureHome(config.sandbox.home);
+      config.sandbox.home = homeOf(dataDir, owner.id); // made once the folder's lock is held
     }
   }
 
@@ -314,6 +313,12 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   let meter: Meter | undefined;
   try {
     await cleanUpAfter(taken.stale, deps.cwd, print);
+    // After the lock and the last host's leftovers: a start refused before this gives a box no turn at the home.
+    const homeWhy = config.sandbox?.runtime === 'docker' && config.sandbox.home ? ensureHome(config.sandbox.home) : undefined;
+    if (homeWhy) {
+      printErr(homeWhy);
+      return 2;
+    }
     // A .git a box could have written, --allow-dirty or not: Lamproom's own git calls in the folder would run its config.
     const { repoPath } = isolated!;
     const dirs = repoGitDirs(repoPath, config.folder);
@@ -1002,13 +1007,10 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   const mute = noOneAsks(now.isolation, pinned.config.steps, !!given.page, deps);
   if (mute) return refuse(mute);
   const config = { ...pinned.config, isolation: now.isolation, budgetUsd: given.budget ?? pinned.config.budgetUsd ?? 0 };
-  // The home is its project's, made again should it have gone (Docker would make it root-owned): a pin naming another
-  // folder would have this host make and open one up wherever it says.
-  if (config.sandbox?.runtime === 'docker' && config.sandbox.home) {
-    const expected = homeOf(dataDir, project.id);
-    if (config.sandbox.home !== expected) return refuse(`the run's home ${config.sandbox.home} is not this project's (${expected}); start a new run`);
-    ensureHome(expected);
-  }
+  // The home is its project's (made again once the lock is held): a pin naming another folder would have this host make
+  // and open one up wherever it says.
+  const boxHome = config.sandbox?.runtime === 'docker' ? config.sandbox.home : undefined;
+  if (boxHome !== undefined && boxHome !== homeOf(dataDir, project.id)) return refuse(`the run's home ${boxHome} is not this project's (${homeOf(dataDir, project.id)}); start a new run`);
   const held = parseJson(readText(join(runDir, 'sandbox.json'))) as { id?: unknown; token?: unknown } | undefined;
   const recorded = typeof held?.id === 'string' && typeof held.token === 'string' ? { id: held.id, token: held.token } : undefined;
   // Only docker boxes each step itself; any other sandbox without its box would run the steps on this machine.
@@ -1040,6 +1042,9 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
     const { stopped, unsure } = await stopLeftovers(runDir);
     if (stopped) print(`-- stopped ${plural(stopped, 'run')} the last lr-run-flow left running`);
     for (const u of unsure) print(`-- warning: ${u} is running but may not be the process its run started; check it yourself`);
+    // Made again should it have gone (Docker would make it root-owned).
+    const homeWhy = boxHome !== undefined ? ensureHome(boxHome) : undefined;
+    if (homeWhy) return refuse(homeWhy);
     // Before it says so: the runs page takes that line as success.
     let box: Box | undefined;
     if (recorded) {

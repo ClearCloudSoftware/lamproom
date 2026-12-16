@@ -3,7 +3,7 @@
  * kit mounted (`prepareImage`). A project image that cannot be used refuses the run: it never falls back to `lamproom:cli`.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { AGENT_STATE, KIT_IMAGE } from '@lamproom/adapters';
 import type { Toolchain } from './analysis.ts';
@@ -92,26 +92,34 @@ export const homeOf = (dataDir: string, projectId: string) => join(dataDir, 'hom
 /**
  * Makes the project's home: writable by anyone (a box's user is uid 1000, maybe not this one), under a `homes/` folder
  * only this user can enter. The agents' state folders are made too, so they are not mount points Docker makes, root-owned.
- * A box writes in the home: a link or a file it left where a folder goes is removed, never followed, so this never makes
- * or opens up anything outside it.
+ * A box writes in the home: a link or a file it left where a folder goes is removed, never followed, and a folder is only
+ * ever given its mode as it is made, never chmodded after, so nothing outside the home is made or opened up. Undefined
+ * when the home is ready, else why not (a box left a folder this user cannot write in, say).
  */
-// ponytail: lstat then mkdir/chmod is not atomic; a box of the project running meanwhile could swap a folder for a link
-// in between. Closing that needs openat-style walking (fd-relative mkdir/fchmod), which Node lacks.
-export function ensureHome(dir: string): void {
+export function ensureHome(dir: string): string | undefined {
   const homes = dirname(dir);
-  mkdirSync(dirname(homes), { recursive: true }); // the data folder: this machine's, no box writes there
-  realDir(homes, 0o700);
-  realDir(dir, 0o777);
-  for (const d of AGENT_STATE) {
-    let at = dir;
-    for (const part of d.split('/')) realDir((at = join(at, part)), 0o777);
+  try {
+    mkdirSync(dirname(homes), { recursive: true }); // the data folder: this machine's, no box writes there
+    realDir(homes, 0o700);
+    realDir(dir, 0o777);
+    for (const d of AGENT_STATE) {
+      let at = dir;
+      for (const part of d.split('/')) realDir((at = join(at, part)), 0o777);
+    }
+  } catch (e) {
+    return `the project's home ${dir} could not be prepared (${(e as Error).message}); remove it to start afresh`;
   }
 }
 
-/** `path` as a real folder of `mode`: anything else there (a link, a file) is removed first, the link itself, not what it names. */
+/** `path` as a real folder: anything else there (a link, a file) is removed, the link itself, not what it names; one made gets `mode`. */
 function realDir(path: string, mode: number): void {
   const st = lstatSync(path, { throwIfNoEntry: false });
-  if (st && !st.isDirectory()) unlinkSync(path); // unlink, not rmSync: rmSync looks through a link to a folder and refuses
-  if (!st?.isDirectory()) mkdirSync(path);
-  chmodSync(path, mode); // chmod, not mkdir's mode: the umask takes bits from that
+  if (st?.isDirectory()) return; // as an earlier call made it: never chmodded, which a link swapped in meanwhile would redirect
+  if (st) unlinkSync(path); // unlink, not rmSync: rmSync looks through a link to a folder and refuses
+  const umask = process.umask(0); // else the umask takes bits from `mode`; sync, so nothing else runs meanwhile
+  try {
+    mkdirSync(path, { mode });
+  } finally {
+    process.umask(umask);
+  }
 }
