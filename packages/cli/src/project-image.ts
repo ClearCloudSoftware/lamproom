@@ -2,9 +2,10 @@
  * A run's project image: which one its boxes use (`chooseImage`), and whether Docker here can run it with Lamproom's
  * kit mounted (`prepareImage`). A project image that cannot be used refuses the run: it never falls back to `lamproom:cli`.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { AGENT_STATE, KIT_IMAGE } from '@lamproom/adapters';
 import type { Toolchain } from './analysis.ts';
 import { imageFor, LANGUAGE_LABEL } from './box-image.ts';
@@ -28,7 +29,7 @@ export function chooseImage(o: { flowImage: boolean; override?: string; toolchai
 export interface DockerProbe {
   version(): string | undefined;
   inspect(image: string): { arch: string; path?: string } | undefined;
-  pull(image: string): string | undefined;
+  pull(image: string): Promise<string | undefined>;
 }
 
 const docker = (args: string[], timeout = 10_000) => spawnSync('docker', args, { encoding: 'utf8', timeout, windowsHide: true });
@@ -49,13 +50,32 @@ export const dockerProbe: DockerProbe = {
       return undefined;
     }
   },
-  // ponytail: a pull can take minutes and blocks the start meanwhile; the caller says so first
-  pull: (image) => {
-    const r = docker(['pull', '--quiet', image], 30 * 60_000);
-    if (r.status === 0) return undefined;
-    return r.stderr?.trim().split('\n').at(-1) || r.error?.message || `docker pull exited with ${r.status}`;
+  // Not spawnSync: a pull can take minutes, and the start says it is still pulling meanwhile (`pullSaying`).
+  pull: async (image) => {
+    try {
+      await promisify(execFile)('docker', ['pull', '--quiet', image], { timeout: 30 * 60_000, windowsHide: true });
+      return undefined;
+    } catch (e) {
+      const x = e as { stderr?: string; message: string };
+      return x.stderr?.trim().split('\n').at(-1) || x.message;
+    }
   },
 };
+
+/**
+ * `pull(image)`, said first and every `everyMs` while it lasts: a start from the app is given up after 60 s with no new
+ * output (flow-start.ts), and a big image's pull is silent for minutes.
+ */
+export async function pullSaying(pull: DockerProbe['pull'], image: string, say: (line: string) => void, everyMs = 15_000): Promise<string | undefined> {
+  say(`-- pulling ${image}`);
+  const from = performance.now();
+  const tick = setInterval(() => say(`-- still pulling ${image} (${Math.round((performance.now() - from) / 1000)}s)`), everyMs);
+  try {
+    return await pull(image);
+  } finally {
+    clearInterval(tick);
+  }
+}
 
 /** Docker's own PATH, for an image that sets none (`FROM scratch`, some distroless). */
 const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
@@ -64,7 +84,7 @@ const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/b
  * Whether `image` can be a box here with Lamproom's kit mounted: the kit for it (the image's PATH, which the box keeps),
  * or why not. An image not here yet is pulled. `trust`: the run's tier; `analysis`: the analysis picked the image.
  */
-export function prepareImage(image: string, trust: 'gvisor' | 'container', probe: DockerProbe, analysis = false): { kit: { path: string } } | { refused: string } {
+export async function prepareImage(image: string, trust: 'gvisor' | 'container', probe: DockerProbe, analysis = false): Promise<{ kit: { path: string } } | { refused: string }> {
   if (trust === 'gvisor') {
     return analysis
       ? { refused: `a project image (${image}, picked by the analysis) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or set the image to lamproom:cli in Settings → Sandbox` }
@@ -76,7 +96,7 @@ export function prepareImage(image: string, trust: 'gvisor' | 'container', probe
   if (!kit) return { refused: `${KIT_IMAGE} is missing: build it with docker build -f docker/kit.Dockerfile -t ${KIT_IMAGE} .` };
   let got = probe.inspect(image);
   if (!got) {
-    const err = probe.pull(image);
+    const err = await probe.pull(image);
     if (err) return { refused: `could not pull ${image}: ${err}` };
     got = probe.inspect(image);
     if (!got) return { refused: `could not pull ${image}: Docker does not have it after the pull` };

@@ -21,7 +21,7 @@ import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
 import { baseProjectFile, dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectSettings } from './project.ts';
-import { chooseImage, dockerProbe, ensureHome, homeOf, prepareImage } from './project-image.ts';
+import { chooseImage, dockerProbe, ensureHome, homeOf, prepareImage, pullSaying } from './project-image.ts';
 import { analysisView } from './analysis-run.ts';
 import type { Toolchain } from './analysis.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
@@ -287,8 +287,8 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       const chosen = chooseImage({ flowImage: !!config.isolation!.flowSandbox, override: project.settings.image, toolchains });
       if (chosen) {
         const probe = deps.probe ?? dockerProbe;
-        const pull = (image: string) => (print(`-- pulling ${image}`), probe.pull(image));
-        const ready = prepareImage(chosen.image, config.sandbox.gvisor ? 'gvisor' : 'container', { ...probe, pull }, chosen.analysis);
+        const pull = (image: string) => pullSaying(probe.pull, image, print);
+        const ready = await prepareImage(chosen.image, config.sandbox.gvisor ? 'gvisor' : 'container', { ...probe, pull }, chosen.analysis);
         if ('refused' in ready) {
           printErr(ready.refused);
           return 2;

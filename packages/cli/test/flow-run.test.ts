@@ -2906,7 +2906,7 @@ const PYTHON = [{ language: 'python', version: '3.12', evidence: ['pyproject.tom
 /** Docker 28, the kit and every image there, all on one architecture; `calls` lists what was asked. */
 function fakeProbe(o: Partial<DockerProbe> = {}) {
   const calls: string[] = [];
-  const p: DockerProbe = { version: () => '28.0.1', inspect: () => ({ arch: 'arm64' }), pull: () => undefined, ...o };
+  const p: DockerProbe = { version: () => '28.0.1', inspect: () => ({ arch: 'arm64' }), pull: async () => undefined, ...o };
   const probe: DockerProbe = { version: () => (calls.push('version'), p.version()), inspect: (i) => (calls.push(`inspect:${i}`), p.inspect(i)), pull: (i) => (calls.push(`pull:${i}`), p.pull(i)) };
   return { calls, probe };
 }
@@ -2940,7 +2940,7 @@ test("the override in .lamproom.yaml beats the analysis, and a missing image is 
   s.deps.docker = fakeDocker().docker;
   s.deps.dockerMemoryMb = () => undefined;
   let pulled = false;
-  const fp = fakeProbe({ inspect: (i) => (i === 'x:1' && !pulled ? undefined : { arch: 'arm64' }), pull: () => void (pulled = true) });
+  const fp = fakeProbe({ inspect: (i) => (i === 'x:1' && !pulled ? undefined : { arch: 'arm64' }), pull: async () => void (pulled = true) });
   s.deps.probe = fp.probe;
   assert.equal(await runFlow([...RUN, '--allow-dirty', 'flow.yaml'], s.deps), 0, s.err.join('\n'));
   assert.ok(s.out.includes('-- pulling x:1'), s.out.join('\n'));

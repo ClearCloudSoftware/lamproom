@@ -4,7 +4,7 @@ import { chmodSync, lstatSync, mkdirSync, rmSync, mkdtempSync, readdirSync, real
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Toolchain } from '../src/analysis.ts';
-import { chooseImage, type DockerProbe, ensureHome, homeOf, prepareImage } from '../src/project-image.ts';
+import { chooseImage, type DockerProbe, ensureHome, homeOf, prepareImage, pullSaying } from '../src/project-image.ts';
 
 const py: Toolchain = { language: 'python', version: '3.12', evidence: ['pyproject.toml'] };
 const node: Toolchain = { language: 'node', version: '24', evidence: ['package.json'] };
@@ -13,7 +13,7 @@ const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/b
 /** Docker 28 with the kit and every image on arm64; `o` replaces any of it. */
 function fake(o: Partial<DockerProbe> = {}): DockerProbe & { calls: string[] } {
   const calls: string[] = [];
-  const base: DockerProbe = { version: () => '28.0.1', inspect: () => ({ arch: 'arm64', path: '/usr/bin:/bin' }), pull: () => undefined };
+  const base: DockerProbe = { version: () => '28.0.1', inspect: () => ({ arch: 'arm64', path: '/usr/bin:/bin' }), pull: async () => undefined };
   const p = { ...base, ...o };
   return {
     calls,
@@ -32,33 +32,44 @@ test('node only: nothing', () => assert.equal(chooseImage({ flowImage: false, to
 test("an override of Lamproom's own image is no project image, whatever the analysis found", () => assert.equal(chooseImage({ flowImage: false, override: 'lamproom:cli', toolchains: [py] }), null));
 test('nothing at all: nothing', () => assert.equal(chooseImage({ flowImage: false, toolchains: [] }), null));
 
-test('refusals', () => {
-  assert.deepEqual(prepareImage('x:1', 'gvisor', fake()), { refused: "a project image (x:1) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or clear the image in Settings → Sandbox" });
-  assert.deepEqual(prepareImage('x:1', 'gvisor', fake(), true), {
+test('refusals', async () => {
+  assert.deepEqual(await prepareImage('x:1', 'gvisor', fake()), { refused: "a project image (x:1) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or clear the image in Settings → Sandbox" });
+  assert.deepEqual(await prepareImage('x:1', 'gvisor', fake(), true), {
     refused: "a project image (x:1, picked by the analysis) can't run Untrusted yet: gVisor with image mounts is untested; set the project to Normal, or set the image to lamproom:cli in Settings → Sandbox",
   });
-  assert.deepEqual(prepareImage('x:1', 'container', fake({ version: () => '27.5.1' })), { refused: 'a project image needs Docker 28 or later (image mounts); this Docker is 27.5.1' });
-  assert.deepEqual(prepareImage('x:1', 'container', fake({ inspect: (i) => (i === 'lamproom:kit' ? undefined : { arch: 'arm64' }) })), {
+  assert.deepEqual(await prepareImage('x:1', 'container', fake({ version: () => '27.5.1' })), { refused: 'a project image needs Docker 28 or later (image mounts); this Docker is 27.5.1' });
+  assert.deepEqual(await prepareImage('x:1', 'container', fake({ inspect: (i) => (i === 'lamproom:kit' ? undefined : { arch: 'arm64' }) })), {
     refused: 'lamproom:kit is missing: build it with docker build -f docker/kit.Dockerfile -t lamproom:kit .',
   });
-  assert.deepEqual(prepareImage('x:1', 'container', fake({ inspect: (i) => (i === 'lamproom:kit' ? { arch: 'arm64' } : undefined), pull: () => 'manifest unknown' })), { refused: 'could not pull x:1: manifest unknown' });
-  assert.deepEqual(prepareImage('x:1', 'container', fake({ inspect: (i) => ({ arch: i === 'lamproom:kit' ? 'arm64' : 'amd64' }) })), {
+  assert.deepEqual(await prepareImage('x:1', 'container', fake({ inspect: (i) => (i === 'lamproom:kit' ? { arch: 'arm64' } : undefined), pull: async () => 'manifest unknown' })), { refused: 'could not pull x:1: manifest unknown' });
+  assert.deepEqual(await prepareImage('x:1', 'container', fake({ inspect: (i) => ({ arch: i === 'lamproom:kit' ? 'arm64' : 'amd64' }) })), {
     refused: "x:1 is built for amd64, and this machine's boxes are arm64; pick an image for arm64",
   });
 });
 
-test('an image keeps its own PATH', () => assert.deepEqual(prepareImage('x', 'container', fake()), { kit: { path: '/usr/bin:/bin' } }));
+test('an image keeps its own PATH', async () => assert.deepEqual(await prepareImage('x', 'container', fake()), { kit: { path: '/usr/bin:/bin' } }));
 
-test("an image with no PATH gets Docker's default", () => {
-  const r = prepareImage('x', 'container', fake({ inspect: () => ({ arch: 'arm64' }) }));
+test("an image with no PATH gets Docker's default", async () => {
+  const r = await prepareImage('x', 'container', fake({ inspect: () => ({ arch: 'arm64' }) }));
   assert.deepEqual(r, { kit: { path: DEFAULT_PATH } });
 });
 
-test('a missing image is pulled, then inspected', () => {
+test('a missing image is pulled, then inspected', async () => {
   let pulled = false;
-  const p = fake({ inspect: (i) => (i === 'x:1' && !pulled ? undefined : { arch: 'arm64' }), pull: () => void (pulled = true) });
-  assert.deepEqual(prepareImage('x:1', 'container', p), { kit: { path: DEFAULT_PATH } });
+  const p = fake({ inspect: (i) => (i === 'x:1' && !pulled ? undefined : { arch: 'arm64' }), pull: async () => void (pulled = true) });
+  assert.deepEqual(await prepareImage('x:1', 'container', p), { kit: { path: DEFAULT_PATH } });
   assert.deepEqual(p.calls.filter((c) => c.endsWith('x:1')), ['inspect:x:1', 'pull:x:1', 'inspect:x:1']);
+});
+
+test('a long pull is said first and again while it lasts, so a start from the app is not given up on as quiet', async () => {
+  const said: string[] = [];
+  const slow = () => new Promise<string | undefined>((r) => setTimeout(() => r('manifest unknown'), 250));
+  assert.equal(await pullSaying(slow, 'x:1', (l) => said.push(l), 50), 'manifest unknown');
+  assert.equal(said[0], '-- pulling x:1');
+  assert.ok(said.length >= 3 && said.slice(1).every((l) => /^-- still pulling x:1 \(\d+s\)$/.test(l)), said.join('\n'));
+  const n = said.length;
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(said.length, n); // and quiet once it is done
 });
 
 test("a project's home: a folder anyone may write in, under a homes folder only this user reads, its agents' state folders made", { skip: process.platform === 'win32' }, () => {
