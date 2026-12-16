@@ -609,7 +609,7 @@ Minor findings from `feature/deferred-answers` (2026-12-10), left for later. Pat
 
 ## Per-project box images
 
-From `feature/project-box-images` (2026-12-16). Paths are under `packages/` unless noted.
+From `feature/project-box-images` (2026-12-16).
 
 - **An Untrusted project with a project image is refused** until gVisor with image mounts is tested.
 - **Kit gaps.** The x86_64 kit build has never run (only arm64). The kit has no gconv modules. Bun programs (`claude`, `opencode`) see the loader as their `execPath`, so Claude's built-in ripgrep is disabled for that. OpenCode plugin installs and Claude's Grep in a logged-in session are unproven. The kit test has no Ubuntu image.
