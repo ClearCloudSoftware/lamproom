@@ -52,7 +52,7 @@ export interface RunProxy {
   boxPrefix: string;
   /** A box's env: HTTPS_PROXY, HTTP_PROXY and NO_PROXY in both cases, ANTHROPIC_BASE_URL, the fakes, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1, NODE_USE_ENV_PROXY=1. */
   env: Record<string, string>;
-  /** By API host, for the credentials given: { 'api.anthropic.com': 'http://lr-proxy-<id>:8081', 'openrouter.ai': 'http://lr-proxy-<id>:8082' }. A priced route refuses a call without a step run's tag: see `routesFor`. */
+  /** By API host, for the credentials given: { 'api.anthropic.com': 'http://lr-proxy-<id>.internal:8081', 'openrouter.ai': 'http://lr-proxy-<id>.internal:8082' }. A priced route refuses a call without a step run's tag: see `routesFor`. */
   routes: Record<string, string>;
   /** `routes` for step run `run`: each ends `/s/<run>-<tag>`, the tag 8 hex characters of an HMAC of the run id, made with a key that never leaves this module (the proxy has it in memory). The proxy counts the call's spend against that run. */
   routesFor(run: number): Record<string, string>;
@@ -83,7 +83,8 @@ export async function openRunProxy(o: RunProxyOptions): Promise<RunProxy> {
   for (const c of o.credentials) if (!Object.hasOwn(ROUTES, c)) throw new Error(`egress proxy: no route for ${c}`);
   const id = randomBytes(4).toString('hex');
   const network = `lr-net-${id}`;
-  const hostName = `lr-proxy-${id}`;
+  // Under .internal: Ollama on 127.0.0.1 answers 403 to a forwarded call whose Host is a bare name like lr-proxy-<id>.
+  const hostName = `lr-proxy-${id}.internal`;
   const boxPrefix = `lr-box-${id}-`;
   const token = randomBytes(32).toString('hex');
   // The HMAC key of the step runs' tags. The proxy gets it over its stdin once it is up, so it is on no env, no command line and no `docker inspect`.

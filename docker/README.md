@@ -27,7 +27,7 @@ lr-run-flow stays on this machine; each step runs in a throwaway `docker run --r
 same paths. `sandbox.env` names the variables passed in; nothing else from this machine's env goes in.
 
 - **Shell steps** are offline (`--network none`).
-- **AI steps** run on the run's own internal Docker network (`lr-net-<id>`), with a proxy container (`lr-proxy-<id>`)
+- **AI steps** run on the run's own internal Docker network (`lr-net-<id>`), with a proxy container (`lr-proxy-<id>.internal`)
   as their only way out. The proxy lets through the agents' model APIs and the hosts in `sandbox.egress` (default
   `[]`) and refuses the rest, and it holds the real `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY`: the box
   gets fakes, and the proxy adds the real key on the way out. The ask broker and Ollama on this machine are reached
@@ -36,7 +36,7 @@ same paths. `sandbox.env` names the variables passed in; nothing else from this 
   Lamproom's `packages/` and `node_modules/` read-only (the ask_user shim, OpenCode's guard plugin, and their
   dependencies, which pnpm links inside those two), the step's plugin folders, and a per-run temp folder.
   The rest of the repo root, the run folder and `runs/` are not mounted. `ask_user` reaches lr-run-flow over TCP through the proxy's forward
-  (`lr-proxy-<id>:<port>`) with a per-run token: Docker Desktop cannot pass a Unix socket through a bind mount.
+  (`lr-proxy-<id>.internal:<port>`) with a per-run token: Docker Desktop cannot pass a Unix socket through a bind mount.
 - **OpenCode** listens inside its box, behind its password; the host reaches it through the proxy, as a box on an internal network can't publish a port.
 - **Auth:** your Claude login is in the macOS keychain, which a container cannot read. Run `claude
   setup-token` and export the token as `CLAUDE_CODE_OAUTH_TOKEN`. OpenCode needs `OPENROUTER_API_KEY` (or
