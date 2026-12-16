@@ -52,8 +52,8 @@ No page renders it. Pieces live on `/runs`, `/costs` and `/inbox`. ([[Monitor Sc
 
 - [ ] Columns from the flow's steps, not fixed `STATUSES` (`app/projects/tasks-board.tsx`). ([[Monitor Roadmap]])
 - [ ] Keyboard model and sort. Drag and drop between columns is built (2026-12-15, [[Ready For Agent Plan]] stage 1). ([[Intake In The UI]], [[Task Types And Statuses]])
-- [ ] Triage agent for `needs-triage`. The `ready-for-agent` check is now the flow's own triage step, wired up in [[Ready For Agent Plan]] stage 3. ([[Task Types And Statuses]])
-- [ ] Cards in `ready-for-agent` start by themselves: the dispatcher. ([[Ready For Agent Plan]] stage 3)
+- [ ] Triage agent for `needs-triage`. The `ready-for-agent` check is the flow's own triage step: a run it turns away sends its card to `needs-context` ([[Ready For Agent Plan]] stage 3). ([[Task Types And Statuses]])
+- [x] Cards in `ready-for-agent` start by themselves: the dispatcher, a cap per project, held cards (2026-12-16, [[Ready For Agent Plan]] stage 3).
 - [ ] `story-breakdown`, `story-land`, story branches, the wontfix question for a story's or epic's children. ([[Task Types And Statuses]])
 - [x] Type → flow for tasks and bugs: Flow for tasks and Flow for bugs on the project's General settings, `lr-project set --type-flow` (2026-12-15, [[Ready For Agent Plan]] stage 2). A story's flow is still to come.
 - [ ] `## status` sections in `BACKLOG.md`. ([[Task Types And Statuses]])

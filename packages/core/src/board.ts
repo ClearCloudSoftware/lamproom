@@ -32,7 +32,7 @@ export const STATUSES: readonly StatusDef[] = [
   { id: 'needs-triage', category: 'todo', owner: 'agent', who: 'triage agent', means: 'New issues land here; the triage agent reads each one and decides what it is.' },
   { id: 'needs-info', category: 'todo', owner: 'agent', who: 'triage agent → reporter', means: 'The agent asked whoever filed it for detail only they have.' },
   { id: 'needs-context', category: 'todo', owner: 'agent', who: 'triage agent, repo-analyst', means: 'The ask is clear, but the agent couldn’t find where in the code to start or which rule applies.' },
-  { id: 'ready-for-agent', category: 'todo', owner: 'you', who: 'you manage', means: 'You want an agent on it. Press Start on the card to run the project’s flow.' },
+  { id: 'ready-for-agent', category: 'todo', owner: 'you', who: 'you manage', means: 'You want an agent on it. It runs its flow by itself, or when you press Start, as the project’s settings say.' },
   { id: 'ready-for-human', category: 'todo', owner: 'you', who: 'you manage', means: 'Needs hands an agent shouldn’t have: secrets, production, a judgement call.' },
   { id: 'in tasks', category: 'doing', owner: 'tasks', who: 'its tasks', means: 'A story split into tasks, or an epic into stories. It moves on by itself when its last child is done.' },
   { id: 'in progress', category: 'doing', owner: 'agent', who: 'the run', means: 'A run is working through the flow. Cards come and go with the run.' },

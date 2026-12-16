@@ -1,11 +1,11 @@
 /**
  * Lamproom's SQLite schema.
  *
- * Nine tables: `tasks` (imported tickets), `imports` (history of import
+ * Ten tables: `tasks` (imported tickets), `imports` (history of import
  * runs, counters, state), `memories` (project memory, memory.ts), `run_queue` (run-queue.ts), `flow_versions` (flow-versions.ts)
  * `plugins` (the skills library, library.ts), `task_sources` (a project's one task source, task-sources.ts)
- * `project_notices` (things to tell the user about a project, notices.ts) and `task_type_flows` (the flow each task
- * type runs in a project, type-flows.ts). Everything else in Lamproom still lives in
+ * `project_notices` (things to tell the user about a project, notices.ts), `task_type_flows` (the flow each task
+ * type runs in a project, type-flows.ts) and `ready_starts` (whether its ready-for-agent cards start by themselves, ready-starts.ts). Everything else in Lamproom still lives in
  * JSON (projects.json, settings.json, flow YAMLs, runs/ folders).
  *
  * Primary key on tasks is `(project_id, source_id, import_key)` — matches
@@ -44,6 +44,8 @@ export const tasksTable = sqliteTable(
     workspace: text('workspace'),
     run: text('run'),
     pr: text('pr'),
+    /** Why the card isn't running: a start that was refused or a run that triage turned away. Cleared when the card starts or moves. */
+    held: text('held'),
     importedAt: text('imported_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -137,6 +139,13 @@ export const taskTypeFlowsTable = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.projectId, t.type] })],
 );
+
+/** Whether a project's ready-for-agent cards start by themselves, and how many of its cards may be in progress at once (ready-starts.ts). No row: they wait for Start. */
+export const readyStartsTable = sqliteTable('ready_starts', {
+  projectId: text('project_id').primaryKey(),
+  auto: integer('auto', { mode: 'boolean' }).notNull(),
+  cap: integer('cap').notNull(),
+});
 
 /** A project's one task source (task-sources.ts): where its tasks come from; no row means it has none yet. */
 export const taskSourcesTable = sqliteTable('task_sources', {

@@ -15,8 +15,8 @@
 import { join } from 'node:path';
 import { isClosed } from '../../../../../packages/core/src/board.ts';
 import { runStatus } from '../../../../../packages/cli/src/flow-logs.ts';
-import { deleteTasks, listTasks, openDb, settleTaskRuns } from '../../../../../packages/cli/src/storage.ts';
-import { followOnJira } from '../../../jira/follow.ts';
+import { deleteTasks, listTasks, openDb } from '../../../../../packages/cli/src/storage.ts';
+import { settleRuns } from '../../../runs/linked.ts';
 import { readProjects } from '../../../../../packages/cli/src/projects.ts';
 import { dataDir, refused, runsDir } from '../../../flows/local.ts';
 
@@ -41,7 +41,7 @@ export async function GET(request: Request, { params }: Params) {
 
   const db = openDb(join(dataDir(), 'lamproom.db'));
   // a card whose run ended goes back to ready-for-human before the board reads it; each row says how its run is doing
-  followOnJira(settleTaskRuns(db, id, (run) => runStatus(runsDir(), run)), 'ready-for-human');
+  settleRuns(db, id);
   const tasks = listTasks(db, id, { ...(sourceId !== undefined ? { sourceId } : {}), limit, offset }).map((t) => ({
     ...t,
     ...(t.run && !isClosed(t.status) && { runStatus: runStatus(runsDir(), t.run) }),

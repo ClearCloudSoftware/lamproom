@@ -52,7 +52,20 @@ The original list:
 - Add a **Flows & starting** page to project settings: one row per type. Task and bug each pick a flow. Story shows *soon* (story-breakdown). Epic shows *runs no flow*. `defaultFlow` stays as the fallback.
 - Add the `task_types` table (`packages/cli/src/schema.ts` + a migration). Start and the dispatcher look up the flow by the card's type.
 
-### Stage 3: ready means go (the dispatcher, gap 9)
+### Stage 3: ready means go (the dispatcher, gap 9). Built 2026-12-16
+
+Built on `feature/ready-dispatcher`:
+- **The setting** is the `ready_starts` table: *Start it by itself* or *Wait for me to press Start*, and *Runs at once* (1 to 10, default 2). Both are on the project's General settings page, under the flows. From the command line: `lr-project set --auto-start on|off --runs-at-once <n>`. A project created from now on starts by itself; an older one has no row, so its cards still wait for Start.
+- **The dispatcher** (`app/api/runs/dispatch.ts`) runs a pass every 20 seconds. For each project that starts by itself, it settles ended runs, then starts the tasks and bugs that have waited longest in `ready-for-agent` while fewer than the cap are in progress. The cap counts every in-progress card, including a run waiting on you at a gate.
+- **The claim**: `claimTask` moves the card to `in progress` with no run in one guarded UPDATE, and the in-memory `STARTING` set is gone. A press of Start and the dispatcher share `startCard`. At server start, a card a restart left starting goes to `backlog`, with a note to check Runs first.
+- **Held**: a refused start (budget spent, Docker down, a flow lr-run-flow won't run) puts the card back with lr-run-flow's reason in `tasks.held`. The card shows *Held: …*, and the dispatcher tries it again after 5 minutes. Moving the card clears the reason.
+- **Turned away**: a run that failed having run only its first step (you chose *Fail the flow* at triage's or reproduce's gate) sends its card to `needs-context`, which says so, and Jira follows.
+- **The board**: the strip says "cards start by themselves, 2 at a time (1 in progress)". A ready card says *Starts by itself*, or *Starts when a run ends* when the cap is full, and its button reads **Start now**. The column text no longer tells you to press Start.
+- **No new work for gates.** Cards already say "run waiting on you" with a link to the run.
+
+It was checked against a scratch data folder, using a shell-only flow library so nothing called an AI. Three ready cards with a cap of 2: two started in the first pass, and the third started in the pass after both runs ended. A flow failed at its first step and answered *Fail the flow* sent its card to `needs-context`. A flow refused for a missing check command left its card held with lr-run-flow's words. Saving *Wait for me to press Start* and 3 runs at once from the settings page was stored.
+
+The original list:
 
 - Add a project setting, **When a card enters ready-for-agent**, with two options: *Start it by itself* or *Wait for me to press Start*. It also takes a run cap for the project (default 2) and uses an app-wide cap for the machine.
 - **A dispatcher loop** in `instrumentation-node.ts`, beside the knowledge scheduler. On each pass it takes the oldest `ready-for-agent` card while there's a free slot, and starts the card's flow through the same path as `startLinked`.

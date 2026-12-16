@@ -893,7 +893,8 @@ Registers repos as projects, changes a project's settings, and lists or forgets 
 ```
 usage: pnpm lr-project list [--json]
        pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
-       pnpm lr-project set <project> [--name <name>] [--flow <flow>] [--type-flow task|bug=<flow>]... [--base-branch <branch>]
+       pnpm lr-project set <project> [--name <name>] [--flow <flow>] [--type-flow task|bug=<flow>]... [--auto-start on|off] [--runs-at-once <1-10>]
+            [--base-branch <branch>]
             [--trust trusted|normal|untrusted|inherit] [--check-command <command>]
             [--budget-usd <dollars>|inherit] [--budget-alert-at <1-100>] [--budget-on-limit pause|ask]
             [--memory on|off|inherit] [--draft on|off|inherit]
@@ -906,7 +907,9 @@ usage: pnpm lr-project list [--json]
        pnpm lr-project forget <project> <memory id> | --all --yes
        pnpm lr-project remove <project> --yes [--purge]
 <project>: its slug or id. An empty --check-command, --flow or --base-branch removes it; with no default flow, each run
-names one. --type-flow gives tasks or bugs their own flow; bug= with no flow sends bugs back to the default flow. inherit drops the project's own value; a setting of
+names one. --type-flow gives tasks or bugs their own flow; bug= with no flow sends bugs back to the default flow.
+--auto-start on starts a card moved to ready-for-agent by itself, while fewer than --runs-at-once of the project's
+cards are in progress; off leaves each for Start. inherit drops the project's own value; a setting of
 several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now.
 --memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
 --drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files

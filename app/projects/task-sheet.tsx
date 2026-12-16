@@ -11,7 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { canMove, canStart, STATUSES, type StatusId } from '../../packages/core/src/board.ts';
 import { moveTaskMutation, type TaskRow } from './api.ts';
-import { flowFix, parentOf, prUrl, readyLine, runLine, taskId, type BoardIndex, type FlowReady } from './board-model.ts';
+import { flowFix, parentOf, prUrl, readyLine, runLine, taskId, type BoardIndex, type FlowReady, type StartMode } from './board-model.ts';
 
 export function statusName(t: TaskRow): string | undefined {
   const raw = t.extras['statusName'];
@@ -41,6 +41,7 @@ export function TaskSheet({
   repoPath,
   slug,
   ready,
+  start,
   row,
   ix,
   onStart,
@@ -51,6 +52,8 @@ export function TaskSheet({
   slug: string;
   /** The project's flow, or why it has none: what ready-for-agent will do with this card. */
   ready: FlowReady;
+  /** How the project's ready-for-agent cards start. */
+  start: StartMode;
   row: TaskRow | undefined;
   ix: BoardIndex;
   /** Start was pressed: the board closes this sheet and opens New run for the task. */
@@ -86,7 +89,7 @@ export function TaskSheet({
             </SheetHeader>
             <div className="grid gap-4 overflow-y-auto px-4 pb-4 text-[13px]">
               {/* Keyed so a move's error belongs to the task it was made on. */}
-              <Placement key={taskId(row)} projectId={projectId} repoPath={repoPath} slug={slug} ready={ready} row={row} ix={ix} onStart={onStart} />
+              <Placement key={taskId(row)} projectId={projectId} repoPath={repoPath} slug={slug} ready={ready} start={start} row={row} ix={ix} onStart={onStart} />
               {row.labels.length > 0 && (
                 <section className="grid gap-1.5">
                   <h4 className={label}>labels</h4>
@@ -149,7 +152,7 @@ export function TaskSheet({
 }
 
 /** Where the task sits and where it can go. */
-function Placement({ projectId, repoPath, slug, ready, row, ix, onStart }: { projectId: string; repoPath: string; slug: string; ready: FlowReady; row: TaskRow; ix: BoardIndex; onStart: (t: TaskRow) => void }) {
+function Placement({ projectId, repoPath, slug, ready, start, row, ix, onStart }: { projectId: string; repoPath: string; slug: string; ready: FlowReady; start: StartMode; row: TaskRow; ix: BoardIndex; onStart: (t: TaskRow) => void }) {
   const move = useMutation(moveTaskMutation(projectId, useQueryClient()));
   // A task gone after a refetch keeps its last status, so the sheet can still say why the move failed.
   const column: StatusId = ix.column.get(taskId(row)) ?? row.status;
@@ -158,7 +161,7 @@ function Placement({ projectId, repoPath, slug, ready, row, ix, onStart }: { pro
   const run = runLine(row, repoPath);
   const pr = prUrl(row);
   // Said before the move, not after: what ready-for-agent will do with this card, here or once it is moved there.
-  const line = column === 'ready-for-agent' || canMove(row.type, column, 'ready-for-agent') === '' ? readyLine(row.type, ready) : undefined;
+  const line = column === 'ready-for-agent' || canMove(row.type, column, 'ready-for-agent') === '' ? readyLine(row.type, ready, start, column === 'ready-for-agent' ? row.held : null) : undefined;
   return (
     <section className="grid gap-2">
       <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-2 gap-y-1 text-xs">
@@ -196,9 +199,11 @@ function Placement({ projectId, repoPath, slug, ready, row, ix, onStart }: { pro
       {canStart(row.type, row.status) && (
         <Button size="xs" className="justify-self-start" onClick={() => onStart(row)}>
           <Play aria-hidden />
-          Start
+          {start === 'wait' ? 'Start' : 'Start now'}
         </Button>
       )}
+      {/* Held out of ready-for-agent: triage turned it away, or a restart cut its start off. */}
+      {row.held && column !== 'ready-for-agent' && <p className="m-0 border-l-2 border-wait bg-[var(--wait-soft)] px-3 py-2 text-xs text-wait">{row.held}.</p>}
       {line && (
         <p className={`m-0 border-l-2 px-3 py-2 text-xs ${line.wants ? 'border-wait bg-[var(--wait-soft)] text-wait' : 'border-border bg-secondary text-[var(--ink-2)]'}`}>
           {column === 'ready-for-agent' ? '' : 'In ready-for-agent: '}

@@ -13,6 +13,7 @@ import { projectCli, type ProjectDeps } from '../src/project-cli.ts';
 import { machineLimits } from '../src/project.ts';
 import { readProjects, updateProject } from '../src/projects.ts';
 import { memoriesTable } from '../src/schema.ts';
+import { readReadyStart } from '../src/ready-starts.ts';
 import { readTypeFlows } from '../src/type-flows.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-project-cli-'))); // macOS's temp folder is a link
@@ -349,6 +350,19 @@ test('set --type-flow gives a task type its own flow, again for the other; empty
   assert.match(cli(['set', slug, '--type-flow', 'story=feature'], d).err, /--type-flow: story runs no flow of its own; give task=<flow> or bug=<flow>/);
   assert.match(cli(['set', slug, '--type-flow', 'feature'], d).err, /--type-flow: give task=<flow> or bug=<flow>/);
   assert.match(cli(['set', slug, '--type-flow', 'task=nope'], d).err, /^lr-project: tasks: no flow "nope" in the library$/m);
+});
+
+test('set --auto-start and --runs-at-once save how ready-for-agent cards start; a new project starts them by itself', () => {
+  const { d, slug } = project();
+  const id = readProjects(d.dataDir)[0].id;
+  assert.deepEqual(readReadyStart(openDb(join(d.dataDir, 'lamproom.db')), id), { auto: true, cap: 2 });
+  const off = cli(['set', slug, '--auto-start', 'off'], d);
+  assert.equal(off.code, 0, off.err);
+  assert.match(off.out, /^-- ready-for-agent: each card waits for Start$/m);
+  assert.match(cli(['set', slug, '--auto-start', 'on', '--runs-at-once', '3'], d).out, /^-- ready-for-agent: cards start by themselves, 3 at a time$/m);
+  assert.deepEqual(readReadyStart(openDb(join(d.dataDir, 'lamproom.db')), id), { auto: true, cap: 3 });
+  assert.match(cli(['set', slug, '--runs-at-once', '0'], d).err, /--runs-at-once: a whole number from 1 to 10/);
+  assert.match(cli(['set', slug, '--auto-start', 'yes'], d).err, /--auto-start: on or off/);
 });
 
 test('add --check-command prints the check command, or that it was not saved when .lamproom.yaml does not pass', () => {

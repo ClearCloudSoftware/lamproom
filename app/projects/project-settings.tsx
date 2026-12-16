@@ -12,6 +12,7 @@ import { useParams } from 'next/navigation';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader } from '@/components/loader';
 import { libraryQuery } from '../flows/api.ts';
 import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
@@ -92,7 +93,7 @@ export function ProjectGeneral() {
   const { p } = useProject();
   // Kept here: a save remounts the form below, which would lose it.
   const [notCommitted, setNotCommitted] = useState<string>();
-  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.typeFlows.task}\n${p.typeFlows.bug}\n${p.checkCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
+  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.typeFlows.task}\n${p.typeFlows.bug}\n${p.readyStart.auto}\n${p.readyStart.cap}\n${p.checkCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
 }
 
 function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: string; onSaved: (saved: Saved) => void }) {
@@ -105,7 +106,7 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
       return queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
-  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', taskFlow: p.typeFlows.task ?? '', bugFlow: p.typeFlows.bug ?? '', checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
+  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', taskFlow: p.typeFlows.task ?? '', bugFlow: p.typeFlows.bug ?? '', autoStart: p.readyStart.auto ? 'auto' : 'wait', cap: String(p.readyStart.cap), checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
   const form = useForm({
     defaultValues: initial,
     // Only what changed is sent: the check command is a file in the repo, written only when it is edited.
@@ -117,6 +118,12 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
           typeFlows: {
             ...(value.taskFlow !== initial.taskFlow && { task: value.taskFlow || null }),
             ...(value.bugFlow !== initial.bugFlow && { bug: value.bugFlow || null }),
+          },
+        }),
+        ...((value.autoStart !== initial.autoStart || value.cap !== initial.cap) && {
+          readyStart: {
+            ...(value.autoStart !== initial.autoStart && { auto: value.autoStart === 'auto' }),
+            ...(value.cap !== initial.cap && { cap: Number(value.cap) }),
           },
         }),
         ...(value.checkCommand.trim() !== initial.checkCommand && { checkCommand: value.checkCommand.trim() || null }),
@@ -171,6 +178,29 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
             ))
           }
         </form.Subscribe>
+        <form.Field name="autoStart">
+          {(f) => (
+            <Field title="When a card enters ready-for-agent" htmlFor="ps-auto" text="Started by itself, a card runs its flow as soon as fewer than the runs at once below are in progress. Start now on a card always starts it.">
+              <Select value={f.state.value} onValueChange={f.handleChange}>
+                <SelectTrigger id="ps-auto" className="max-w-md">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Start it by itself</SelectItem>
+                  <SelectItem value="wait">Wait for me to press Start</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+        </form.Field>
+        <form.Field name="cap" validators={{ onChange: ({ value }) => (/^([1-9]|10)$/.test(value.trim()) ? undefined : 'a whole number from 1 to 10') }}>
+          {(f) => (
+            <Field title="Runs at once" htmlFor="ps-cap" text="How many of the project's cards may be in progress before the next one waits.">
+              <Input id="ps-cap" type="number" min={1} max={10} value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} aria-invalid={f.state.meta.errors.length > 0 || undefined} className="w-24" />
+              {f.state.meta.errors.length > 0 && <em className="text-[11px] text-fail not-italic">{String(f.state.meta.errors[0])}</em>}
+            </Field>
+          )}
+        </form.Field>
         <form.Field name="checkCommand">
           {(f) => (
             <Field
