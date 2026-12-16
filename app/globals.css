@@ -71,6 +71,13 @@
   --color-run: var(--run);
   --color-wait: var(--wait);
   --color-fail: var(--fail);
+  /* A busy run's square: Tailwind's pulse (to half, over 2 s) went unnoticed on 7 px. */
+  --animate-busy: busy 1s ease-in-out infinite;
+  @keyframes busy {
+    50% {
+      opacity: 0.15;
+    }
+  }
   --font-sans: var(--sans);
   --font-mono: var(--mono);
   --color-background: var(--background);
