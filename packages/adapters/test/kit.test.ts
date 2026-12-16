@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { dockerArgs } from '../src/exec/docker.ts';
 
 // lamproom:kit (docker/kit.Dockerfile) mounted at /opt/lrkit must run Lamproom's programs in any Linux image.
 const KIT = 'lamproom:kit';
@@ -35,3 +39,25 @@ for (const image of ['alpine:3.20', 'debian:bookworm-slim', 'python:3.12-slim'])
     if (online) assert.match(out, /net=0/, out);
   });
 }
+
+// The flags come from dockerArgs itself: this proves what a real box gets works.
+test('a project on node:20: Lamproom node is the kit, the shell finds the image node; boxes share a home but not agent state', { skip: noKit }, () => {
+  const image = 'node:20-slim';
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'lr-home-')));
+  chmodSync(home, 0o777); // the box runs as uid 1000
+  const profile = { tier: 'container' as const, image, egressAllow: [], kit: { path: imagePath(image) }, home };
+  const box = (command: string, args: string[]) => {
+    const r = spawnSync('docker', dockerArgs(profile, command, args, home, []), { encoding: 'utf8' });
+    return r.stdout + r.stderr;
+  };
+  try {
+    assert.match(box('sh', ['-c', 'node --version']), /^v20\./); // the image's node, found on PATH
+    assert.match(box('node', ['--version']), /^v24\.11\.1/); // Lamproom's node, from the kit
+    box('sh', ['-c', 'mkdir -p $HOME/cache && echo kept > $HOME/cache/x && echo secret > $HOME/.claude/token']);
+    assert.match(box('sh', ['-c', 'cat $HOME/cache/x']), /kept/); // a second box sees the first one's files
+    assert.equal(box('sh', ['-c', 'ls -A $HOME/.claude']), ''); // but not its agent state
+    assert.equal(box('sh', ['-c', 'echo $HOME']).trim(), '/home/lamproom');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

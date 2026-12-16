@@ -11,6 +11,22 @@ export const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project';
 /** The uid:gid a non-root container runs as. */
 export const SANDBOX_USER = '1000:1000';
 
+/** The image holding Lamproom's own programs, mounted into a box that has a `kit`. */
+export const KIT_IMAGE = 'lamproom:kit';
+export const KIT_DIR = '/opt/lrkit';
+/** Where a project's persistent home is mounted, and what HOME is in a box that has one. */
+export const BOX_HOME = '/home/lamproom';
+/** What the kit's programs need to find their files; the same as /opt/lrkit/env in the kit. Not secrets, so passed as literals. */
+export const KIT_ENV: Record<string, string> = {
+  GIT_EXEC_PATH: `${KIT_DIR}/libexec/git-core`,
+  SSL_CERT_FILE: `${KIT_DIR}/etc/ssl/certs/ca-certificates.crt`,
+  GIT_SSL_CAINFO: `${KIT_DIR}/etc/ssl/certs/ca-certificates.crt`,
+  GIT_TEMPLATE_DIR: `${KIT_DIR}/share/git-core/templates`,
+  SHELL: `${KIT_DIR}/bin/bash`,
+};
+/** Paths under HOME that hold an agent's own state: a fresh tmpfs in every box, never shared through the home folder. */
+export const AGENT_STATE = ['.claude', '.config/opencode', '.local/share/opencode'];
+
 /** What a box needs of its run's egress proxy. */
 export type BoxProxy = Pick<RunProxy, 'network' | 'hostName' | 'boxPrefix' | 'env' | 'routes' | 'inbound' | 'forward'>;
 
@@ -23,6 +39,10 @@ export function dockerArgs(profile: SandboxProfile, command: string, args: strin
   if (!profile.image) throw new Error('sandbox: no image');
   if (!box && profile.egressAllow.length) throw new Error("sandbox: egressAllow needs the run's egress proxy");
   const l = profile.limits ?? {};
+  const { kit } = profile;
+  const home = profile.home && profile.nonRoot !== false ? profile.home : undefined;
+  // with a kit its literals win: a caller's name for PATH or a kit variable would bring in this machine's value
+  const names = kit ? envNames.filter((k) => k !== 'PATH' && !(k in KIT_ENV)) : envNames;
   return [
     'run', '--rm', '-i', '--init', '--label', box ? 'lamproom=proxy' : 'lamproom=sandbox',
     // ponytail: Docker Desktop groups containers by compose project, so every box sits under one "lamproom" entry
@@ -33,15 +53,17 @@ export function dockerArgs(profile: SandboxProfile, command: string, args: strin
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
     '--read-only', '--tmpfs', '/tmp',
-    ...(profile.nonRoot === false ? [] : ['--user', SANDBOX_USER, '-e', 'HOME=/tmp']),
+    ...(profile.nonRoot === false ? [] : ['--user', SANDBOX_USER, '-e', `HOME=${home ? BOX_HOME : '/tmp'}`]),
+    ...(kit ? ['--mount', `type=image,source=${KIT_IMAGE},target=${KIT_DIR},readonly`, '-e', `PATH=${kit.path}:${KIT_DIR}/bin`, ...Object.entries(KIT_ENV).flatMap(([k, v]) => ['-e', `${k}=${v}`])] : []),
     '--pids-limit', String(l.pids ?? 512),
     ...(l.memoryMb ? ['--memory', `${l.memoryMb}m`] : []),
     ...(l.cpus ? ['--cpus', String(l.cpus)] : []),
     '-v', `${cwd}:${cwd}`, '-w', cwd,
+    ...(home ? ['-v', `${home}:${BOX_HOME}`, ...AGENT_STATE.flatMap((d) => ['--tmpfs', `${BOX_HOME}/${d}`])] : []),
     ...(profile.mounts ?? []).flatMap((m) => ['-v', `${m.source}:${m.target}${m.readOnly ? ':ro' : ''}`]),
     ...hidden(profile, cwd).flatMap((p) => ['--tmpfs', p]), // Docker mounts a deeper path over a shallower one, whatever the order
-    ...envNames.flatMap((k) => ['-e', k]),
-    '--entrypoint', command, // the image's own entrypoint would take `command` as its arguments
+    ...names.flatMap((k) => ['-e', k]),
+    '--entrypoint', kit && command === 'node' ? `${KIT_DIR}/bin/node` : command, // the image's own entrypoint would take `command` as its arguments
     profile.image,
     ...args,
   ];

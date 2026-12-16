@@ -32,6 +32,13 @@ export interface SandboxProfile {
   env?: string[];
   /** Default true; `bypassPermissions` requires this. */
   nonRoot?: boolean;
+  /**
+   * Present: mount `lamproom:kit` (Lamproom's own node, git, claude, ... under /opt/lrkit) into any Linux image and put its bin last on PATH.
+   * `path` is the image's own PATH, which the box then keeps. Lamproom's `node` runs from the kit; every other program is found on PATH.
+   */
+  kit?: { path: string };
+  /** A host folder mounted at /home/lamproom and used as HOME, so a project's caches survive between boxes. Agent state inside it (.claude, ...) is a fresh tmpfs per box. Ignored when `nonRoot` is false. */
+  home?: string;
 }
 
 export interface ExecHost {
