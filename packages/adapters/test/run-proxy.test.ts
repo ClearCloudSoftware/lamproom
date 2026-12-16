@@ -158,6 +158,23 @@ Promise.all(${JSON.stringify(ports)}.map(dial)).then((x) => console.log(x.join('
   return stdout.trim();
 }
 
+test("a forward passes a loopback-only server's Host check, as Ollama's on 127.0.0.1", { skip: noDocker }, async () => {
+  // Ollama bound to loopback answers 403 to a Host that is not localhost, an IP or under .localhost, .local or .internal.
+  const allowed = (h = '') => /^localhost$|\.(localhost|local|internal)$/.test(h.replace(/:\d+$/, ''));
+  const server = http.createServer((req, res) => res.writeHead(allowed(req.headers.host) ? 200 : 403).end());
+  const port = await listen(server);
+  const rp = await open();
+  try {
+    await rp.forward(port);
+    const script = `require('http').get(${JSON.stringify(`http://${rp.hostName}:${port}/`)}, (r) => console.log(r.statusCode)).on('error', (e) => console.log(e.code));`;
+    const { stdout } = await exec('docker', ['run', '--rm', '--network', rp.network, '--name', `${rp.boxPrefix}host`, ...LABELS, '--entrypoint', 'node', IMAGE, '-e', script]);
+    assert.equal(stdout.trim(), '200');
+  } finally {
+    await rp.close();
+    server.close();
+  }
+});
+
 test("a box reaches this machine's port only through a forward", { skip: noDocker }, async () => {
   const host = await hostServer('host-ok');
   const rp = await open();
