@@ -1071,6 +1071,10 @@
   }
   .lg-dot.live {
     background: var(--run);
+    /* Blinks like the project page's squares (globals.css @keyframes busy): petrol alone read as done. */
+    @media (prefers-reduced-motion: no-preference) {
+      animation: busy 1s ease-in-out infinite;
+    }
   }
   .lg-dot.bad {
     background: var(--fail);
