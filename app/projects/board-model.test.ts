@@ -25,6 +25,7 @@ const t = (key: string, type: TaskType, status: StatusId, parent?: string): Task
   workspace: null,
   run: null,
   pr: null,
+  held: null,
 });
 
 const ix = indexTasks([
@@ -220,6 +221,8 @@ test('readyLine: a ready task waits for Start; no flow or a container says it wo
   assert.deepEqual(readyLine('task', ok), { wants: false, text: 'Waits for Start · runs delivery', fix: 'start' });
   assert.deepEqual(readyLine('bug', { ok: false, why: 'this project has no flow', fix: 'pick' }), { wants: true, text: 'Won’t run: this project has no flow', fix: 'flow' });
   assert.deepEqual(readyLine('story', ok), { wants: true, text: 'Won’t run: a story runs no flow yet. Split it into tasks', fix: undefined });
+  assert.deepEqual(readyLine('task', ok, 'auto'), { wants: false, text: 'Starts by itself · runs delivery', fix: 'start' });
+  assert.deepEqual(readyLine('task', ok, 'full', 'Docker is not running'), { wants: true, text: 'Held: Docker is not running', fix: 'start' });
 });
 
 test('readyStrip: one line when tasks and bugs share a flow or a reason, a line per type when they differ', () => {

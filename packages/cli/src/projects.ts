@@ -19,6 +19,7 @@ import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
 import { forgetProjectRows, openDb } from './storage.ts';
 import { writeTypeFlows } from './type-flows.ts';
+import { NEW_PROJECT, WAIT, readyStartError, writeReadyStart, type ReadyStart } from './ready-starts.ts';
 import { RUNNABLE_TYPES, type RunnableType, type TypeFlows } from '@lamproom/core';
 import { projectSlug } from './slug.ts';
 import { type AnalysisView, HOST, MAX_HOSTS } from './analysis.ts';
@@ -277,12 +278,14 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
   writeProjects(dataDir, [...projects, project]);
   // Each task type's own flow, where the library has it; a type left out runs the default flow.
   const typeFlows = Object.entries(type.typeFlows ?? {}).filter(([, f]) => isFile(join(flowsDir, `${f}.yaml`)));
-  if (typeFlows.length) writeTypeFlows(openDb(join(dataDir, 'lamproom.db')), project.id, Object.fromEntries(typeFlows));
+  const db = openDb(join(dataDir, 'lamproom.db'));
+  if (typeFlows.length) writeTypeFlows(db, project.id, Object.fromEntries(typeFlows));
+  writeReadyStart(db, project.id, NEW_PROJECT); // a new project's ready-for-agent cards start by themselves; an older one's wait for Start
   return { ok: true, value: { ...project, ...(notCommitted && { notCommitted }) } };
 }
 
 /** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `approvals` replaces the list. */
-export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; approvals?: ApprovalRule[]; networkHosts?: string[] }
+export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; approvals?: ApprovalRule[]; networkHosts?: string[] }
 
 /**
  * Renames, moves the default flow, sets the check command (null or empty removes it), the base branch (a branch of
@@ -303,6 +306,8 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
   }
   const badOverrides = edit.overrides !== undefined ? overridesError(edit.overrides) : undefined;
   if (badOverrides) return badOverrides;
+  const badStart = edit.readyStart && readyStartError(edit.readyStart);
+  if (badStart) return fail(400, badStart);
   // A rule on the record that no longer passes (a runner list that grew) is dead: an edit drops it instead of failing on it.
   const approvals = edit.approvals !== undefined
     ? z.array(ApprovalRuleSchema).safeParse(edit.approvals.filter((r) => ApprovalRuleSchema.safeParse(r).success || !(projects[at].approvals ?? []).some((h) => isDeepStrictEqual(h, r))))
@@ -340,6 +345,7 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
   projects[at] = p;
   writeProjects(dataDir, projects);
   if (edit.typeFlows) writeTypeFlows(openDb(join(dataDir, 'lamproom.db')), id, edit.typeFlows);
+  if (edit.readyStart) writeReadyStart(openDb(join(dataDir, 'lamproom.db')), id, edit.readyStart);
   return { ok: true, value: { ...p, ...(notCommitted && { notCommitted }) } };
 }
 
@@ -388,6 +394,8 @@ export interface ProjectView extends Project {
   checkCommand: string | null;
   /** The flow each task type runs, where the project set one (`type-flows.ts`); any other type runs `defaultFlow`. */
   typeFlows: TypeFlows;
+  /** Whether its ready-for-agent cards start by themselves, and how many of its cards may be in progress at once (`ready-starts.ts`). */
+  readyStart: ReadyStart;
   /** The repo's sandbox limits; none when its `.lamproom.yaml` sets none or does not pass. */
   limits: Limits;
   /** Every setting's value for this project, and where it came from. */
@@ -482,7 +490,7 @@ function projectCheckSteps(flowsDir: string, flow: string): string[] {
  * `flow-logs.ts` and `isolation.ts` to this module.
  */
 // ponytail: "this week" is the last seven calendar days, as on the Cost page, and each step run's cost counts on the day it was spent
-export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt, noticesOf: (id: string) => Notice[] = () => [], taskSourceOf: (id: string) => ProjectView['taskSource'] = () => null, lastImportOf: (id: string) => ProjectView['lastImport'] = () => null, typeFlowsOf: (id: string) => TypeFlows = () => ({})): ProjectView[] {
+export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: string, app: AppSettings, now = Date.now(), analysisOf: (run: string) => AnalysisView = unread, knowledgeOf: (p: Project, kn: Knowledge) => KnowledgeView = unbuilt, noticesOf: (id: string) => Notice[] = () => [], taskSourceOf: (id: string) => ProjectView['taskSource'] = () => null, lastImportOf: (id: string) => ProjectView['lastImport'] = () => null, typeFlowsOf: (id: string) => TypeFlows = () => ({}), readyStartOf: (id: string) => ReadyStart = () => WAIT): ProjectView[] {
   const week = windowDays(7, now);
   return projects.map((p) => {
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
@@ -514,6 +522,7 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       baseBranch: p.baseBranch ?? null, // a record from before base branches has none
       checkCommand,
       typeFlows,
+      readyStart: readyStartOf(p.id),
       limits: settings.ok ? settings.settings.limits : {},
       settings: resolved,
       problems: [...typeProblem, ...(settings.ok ? [] : settings.errors), ...problems, ...budget, ...(isDir(p.repoPath) ? repoProblems(p) : [])],

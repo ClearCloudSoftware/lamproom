@@ -8,12 +8,11 @@
 
 import { join } from 'node:path';
 import { isStatus } from '../../../../../../../packages/core/src/board.ts';
-import { runStatus } from '../../../../../../../packages/cli/src/flow-logs.ts';
-import { moveTask, openDb, settleTaskRuns } from '../../../../../../../packages/cli/src/storage.ts';
+import { moveTask, openDb } from '../../../../../../../packages/cli/src/storage.ts';
 import { readProjects } from '../../../../../../../packages/cli/src/projects.ts';
 import { updateJira } from '../../../../../../../packages/cli/src/jira-comment.ts';
-import { followOnJira } from '../../../../../jira/follow.ts';
-import { dataDir, refused, runsDir } from '../../../../../flows/local.ts';
+import { settleRuns } from '../../../../../runs/linked.ts';
+import { dataDir, refused } from '../../../../../flows/local.ts';
 
 type Params = { params: Promise<{ id: string; source: string; key: string }> };
 
@@ -33,7 +32,7 @@ export async function PATCH(request: Request, { params }: Params) {
   }
 
   const db = openDb(join(dataDir(), 'lamproom.db'));
-  followOnJira(settleTaskRuns(db, id, (run) => runStatus(runsDir(), run)), 'ready-for-human'); // a card whose run ended is back in ready-for-human before the move is judged
+  settleRuns(db, id); // a card whose run ended is back in ready-for-human before the move is judged
   const moved = moveTask(db, id, source, key, status);
   if (!moved.ok) return Response.json({ error: moved.error }, { status: moved.code });
   const notes = moved.moved ? await updateJira(dataDir(), [moved.task], { status }) : [];

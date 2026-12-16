@@ -12,7 +12,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { canMove, columnOf } from '@lamproom/core';
 import type { ParsedTask, StatusId } from '@lamproom/core';
 import type { LamproomDb } from './db.ts';
@@ -22,6 +22,7 @@ import {
   importsTable,
   projectNoticesTable,
   taskTypeFlowsTable,
+  readyStartsTable,
   taskSourcesTable,
   tasksTable,
   type ImportRow,
@@ -197,20 +198,57 @@ export function linkTaskRun(
 ): number {
   return db
     .update(tasksTable)
-    .set({ workspace: link.workspace, run: link.run, status: 'in progress', updatedAt: new Date().toISOString() })
+    .set({ workspace: link.workspace, run: link.run, status: 'in progress', held: null, updatedAt: new Date().toISOString() })
     .where(taskIs(projectId, sourceId, importKey))
     .run().changes;
 }
 
 /**
- * Moves each `in progress` task whose run ended (done, failed, dismissed, or its folder gone) to `ready-for-human`.
- * Each move is its own guarded UPDATE, so a card someone moved, or linked to a newer run, while the status was read is left alone.
- * `runStatus` is `flow-logs.ts`'s, over the runs folder the run was started in. Returns the cards it moved.
+ * Takes the card `t` for a start: one guarded UPDATE to `in progress` with no run, which is how a starting card looks.
+ * Of two starts at once (a press of Start and the dispatcher) only one gets it. False when the card has left `t`'s status.
+ */
+export function claimTask(db: LamproomDb, t: TaskRow): boolean {
+  return db.update(tasksTable)
+    .set({ status: 'in progress', run: null, held: null, updatedAt: new Date().toISOString() })
+    .where(and(taskIs(t.projectId, t.sourceId, t.importKey), eq(tasksTable.status, t.status)))
+    .run().changes > 0;
+}
+
+/** Puts a card `claimTask` took back as `t` was, when its start was refused, saying why in `held`. */
+export function releaseTask(db: LamproomDb, t: TaskRow, held: string | null): void {
+  db.update(tasksTable)
+    .set({ status: t.status, run: t.run, held, updatedAt: new Date().toISOString() })
+    .where(and(taskIs(t.projectId, t.sourceId, t.importKey), eq(tasksTable.status, 'in progress'), isNull(tasksTable.run)))
+    .run();
+}
+
+/**
+ * At server start: a card left starting (claimed, never linked) by a restart goes to backlog, so nothing starts it
+ * again by itself. Its run may have started anyway, so `held` says to look at Runs first. Returns how many.
+ */
+export function releaseStarting(db: LamproomDb): number {
+  return db.update(tasksTable)
+    .set({ status: 'backlog', held: 'Lamproom restarted while starting it: check Runs before you start it again', updatedAt: new Date().toISOString() })
+    .where(and(eq(tasksTable.status, 'in progress'), isNull(tasksTable.run)))
+    .run().changes;
+}
+
+/** A project's cards in `status`, the longest there first (`updatedAt` changes on every move). */
+export function tasksIn(db: LamproomDb, projectId: string, status: StatusId): TaskRow[] {
+  return db.select().from(tasksTable).where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.status, status))).orderBy(asc(tasksTable.updatedAt)).all();
+}
+
+/**
+ * Moves each `in progress` task whose run ended (done, failed, dismissed, or its folder gone) to `ready-for-human`,
+ * or to `needs-context` when the run failed at its first step: the flow's triage turned the task away (`turnedAway`
+ * names that step). Each move is its own guarded UPDATE, so a card someone moved, or linked to a newer run, while the status was read is left alone.
+ * `runStatus` is `flow-logs.ts`'s, over the runs folder the run was started in. Returns the cards it moved, as they are now.
  */
 export function settleTaskRuns(
   db: LamproomDb,
   projectId: string,
   runStatus: (run: string) => RunStatus | 'dismissed' | undefined,
+  turnedAway: (run: string) => string | undefined = () => undefined,
 ): TaskRow[] {
   const rows = db
     .select()
@@ -221,7 +259,10 @@ export function settleTaskRuns(
   for (const t of rows) {
     const status = runStatus(t.run!);
     if (status !== undefined && status !== 'done' && status !== 'failed' && status !== 'dismissed') continue;
-    const set = { status: 'ready-for-human' as const, updatedAt: new Date().toISOString() };
+    const step = status === 'failed' ? turnedAway(t.run!) : undefined;
+    const set = step === undefined
+      ? { status: 'ready-for-human' as const, updatedAt: new Date().toISOString() }
+      : { status: 'needs-context' as const, held: `${step} turned it away: its run says why`, updatedAt: new Date().toISOString() };
     const changed = db.update(tasksTable)
       .set(set)
       .where(and(taskIs(projectId, t.sourceId, t.importKey), eq(tasksTable.status, 'in progress'), eq(tasksTable.run, t.run!)))
@@ -263,7 +304,7 @@ export function moveTask(
   if (why === 'same') return { ok: true, task: t, moved: false };
   if (why !== '') return { ok: false, code: 409, error: why };
   db.update(tasksTable)
-    .set({ status: to, updatedAt: new Date().toISOString() })
+    .set({ status: to, held: null, updatedAt: new Date().toISOString() })
     .where(
       and(
         eq(tasksTable.projectId, projectId),
@@ -290,6 +331,7 @@ export function forgetProjectRows(db: LamproomDb, projectId: string): void {
   db.delete(taskSourcesTable).where(eq(taskSourcesTable.projectId, projectId)).run();
   db.delete(projectNoticesTable).where(eq(projectNoticesTable.projectId, projectId)).run();
   db.delete(taskTypeFlowsTable).where(eq(taskTypeFlowsTable.projectId, projectId)).run();
+  db.delete(readyStartsTable).where(eq(readyStartsTable.projectId, projectId)).run();
 }
 
 // ---------------------------------------------------------------------------

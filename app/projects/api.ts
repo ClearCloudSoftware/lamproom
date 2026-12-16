@@ -57,6 +57,8 @@ export interface TaskRow {
   workspace: string | null;
   run: string | null;
   pr: string | null;
+  /** Why the card isn't running: a start the dispatcher was refused, or a run whose triage turned it away. */
+  held: string | null;
   /** How the run is doing; left off a closed card and a card with no run, or whose run folder is gone. */
   runStatus?: RunStatus | 'dismissed';
 }

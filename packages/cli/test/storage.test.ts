@@ -31,6 +31,10 @@ import {
   claimImport,
   recordImport,
   settleTaskRuns,
+  claimTask,
+  releaseTask,
+  releaseStarting,
+  tasksIn,
   updateImportProgress,
   upsertTask,
   upsertTasks,
@@ -513,6 +517,40 @@ test('settleTaskRuns skips a row someone moved, or linked to a newer run, in the
   const k2 = getTask(db, 'p', 's', 'k2');
   assert.deepEqual([k2?.status, k2?.run], ['in progress', 'new']);
   assert.deepEqual(settled, [], 'neither moved, so neither is returned');
+});
+
+test('settleTaskRuns sends a card to needs-context, saying why, when its run failed at its first step', async () => {
+  const db = await linked();
+  const settled = settleTaskRuns(db, 'p', () => 'failed', (run) => (run === 'r1' ? 'triage' : undefined));
+  assert.deepEqual(settled.map((t) => [t.status, t.held]), [['needs-context', 'triage turned it away: its run says why']]);
+  assert.equal(getTask(db, 'p', 's', 'k1')?.status, 'needs-context');
+  const done = await linked();
+  assert.equal(settleTaskRuns(done, 'p', () => 'done', () => 'triage')[0].status, 'ready-for-human', 'only a failed run is turned away');
+});
+
+test('claimTask takes a card once; releaseTask puts it back as it was, saying why', async () => {
+  const db = await linked();
+  db.run(sql`UPDATE tasks SET status = 'ready-for-agent'`);
+  const t = getTask(db, 'p', 's', 'k1')!;
+  assert.equal(claimTask(db, t), true);
+  assert.equal(claimTask(db, t), false, 'the second start finds it taken');
+  assert.deepEqual([getTask(db, 'p', 's', 'k1')?.status, getTask(db, 'p', 's', 'k1')?.run], ['in progress', null]);
+  releaseTask(db, t, 'Docker is not running');
+  const back = getTask(db, 'p', 's', 'k1');
+  assert.deepEqual([back?.status, back?.run, back?.held], ['ready-for-agent', 'r1', 'Docker is not running']);
+  assert.equal(claimTask(db, back!), true);
+  assert.equal(getTask(db, 'p', 's', 'k1')?.held, null, 'a claim clears why it was held');
+});
+
+test('releaseStarting sends a card a restart left starting to backlog; moveTask clears held', async () => {
+  const db = await linked();
+  db.run(sql`UPDATE tasks SET run = NULL`);
+  assert.equal(releaseStarting(db), 1);
+  assert.equal(getTask(db, 'p', 's', 'k1')?.status, 'backlog');
+  assert.match(getTask(db, 'p', 's', 'k1')?.held ?? '', /restarted/);
+  moveTask(db, 'p', 's', 'k1', 'ready-for-agent');
+  assert.equal(getTask(db, 'p', 's', 'k1')?.held, null);
+  assert.deepEqual(tasksIn(db, 'p', 'ready-for-agent').map((t) => t.importKey), ['k1']);
 });
 
 test('settleTaskRuns settles only its own project', async () => {

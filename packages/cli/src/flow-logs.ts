@@ -113,6 +113,17 @@ export function runStatus(runsDir: string, name: string): RunStatus | 'dismissed
   return statusOf(dir);
 }
 
+/**
+ * The step a failed run never got past, when it ran no other: a flow's first step (feature's triage, bugfix's
+ * reproduce) turned the task away. Undefined for any other run, or one that ran nothing.
+ */
+export function turnedAwayAt(runsDir: string, name: string): string | undefined {
+  if (!RUN.test(name) || name.startsWith('.')) return undefined;
+  const state = json(join(runsDir, name, 'state.json')) as { status?: string; runs?: { step: string }[] } | undefined;
+  const steps = new Set(state?.runs?.map((r) => r.step));
+  return state?.status === 'failed' && steps.size === 1 ? [...steps][0] : undefined;
+}
+
 /** Every step log of the run `name`, in run order; undefined when there is no such run. */
 export function readLogs(runsDir: string, name: string): StepLog[] | undefined {
   const dir = join(runsDir, name);

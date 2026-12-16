@@ -27,7 +27,8 @@ import { canMove, canStart, flowFor, STATUSES, TASK_TYPES, type StatusDef, type 
 import { libraryQuery } from '../flows/api.ts';
 import { Topbar } from './topbar.tsx';
 import { moveTaskMutation, projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, prUrl, readyLine, readyStrip, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type Filters, type FlowReady } from './board-model.ts';
+import type { ReadyStart } from '../../packages/cli/src/ready-starts.ts';
+import { countedKids, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, prUrl, readyLine, readyStrip, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type StartMode, type Filters, type FlowReady } from './board-model.ts';
 import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
 import { NewRun } from '../runs/new-run.tsx';
 import { ProjectNotices } from './notices.tsx';
@@ -50,6 +51,8 @@ export function TasksBoard() {
   const [agents, setAgents] = useState(false);
   const library = useQuery(libraryQuery);
   // Each card runs its type's flow, else the project's default; whether that flow can run is worked out per type.
+  const running = tasks.data?.tasks.filter((t) => t.status === 'in progress').length ?? 0;
+  const start: StartMode = !p?.readyStart.auto ? 'wait' : running >= p.readyStart.cap ? 'full' : 'auto';
   const readyOf = (type: TaskType) => flowReady(flowFor(type, p?.typeFlows ?? {}, p?.defaultFlow ?? null), library.data?.flows, p?.checkCommand ?? null);
   // A drop moves the card as its sheet's Move to does; the sheet keeps its own mutation for its own error.
   const move = useMutation(moveTaskMutation(p?.id ?? '', queryClient));
@@ -133,7 +136,7 @@ export function TasksBoard() {
               </Link>
             </header>
             <ProjectNotices project={p} where="project" />
-            {tasks.data && tasks.data.tasks.length > 0 && <ReadyStrip slug={p.slug} task={readyOf('task')} bug={readyOf('bug')} />}
+            {tasks.data && tasks.data.tasks.length > 0 && <ReadyStrip slug={p.slug} task={readyOf('task')} bug={readyOf('bug')} start={p.readyStart} running={running} />}
             {move.isError && (
               <p role="alert" className="m-0 border-l-2 border-fail bg-[var(--fail-soft)] px-3 py-2 text-xs text-fail">
                 {move.error.message}
@@ -164,7 +167,7 @@ export function TasksBoard() {
                     expanded={expanded}
                     onFold={fold}
                     onOpen={setOpen}
-                    card={{ slug: p.slug, readyOf, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
+                    card={{ slug: p.slug, readyOf, start, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
                     drop={
                       drag && {
                         over: drag.over === s.id,
@@ -189,6 +192,7 @@ export function TasksBoard() {
           repoPath={p.repoPath}
           slug={p.slug}
           ready={readyOf(openRow?.type ?? 'task')}
+          start={start}
           row={openRow}
           ix={ix}
           onStart={(t) => {
@@ -315,16 +319,19 @@ const RUN_ICONS: Record<NonNullable<TaskRow['runStatus']>, LucideIcon> = {
 interface CardExtras {
   slug: string;
   readyOf: (type: TaskType) => FlowReady;
+  /** How the project's ready-for-agent cards start; by themselves, Start reads Start now. */
+  start: StartMode;
   onStart: (t: TaskRow) => void;
   onDrag: (t: TaskRow | undefined) => void;
 }
 
-function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
+function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
   const column = ix.column.get(taskId(row)) ?? row.status;
   // A run owns an in-progress card, and a container in tasks moves with its children: neither drags.
   const draggable = column !== 'in progress' && column !== 'in tasks';
   const ready = readyOf(row.type);
-  const line = column === 'ready-for-agent' ? readyLine(row.type, ready) : undefined;
+  // Out of ready-for-agent a card can still be held: triage turned it away, or a restart cut its start off.
+  const line = column === 'ready-for-agent' ? readyLine(row.type, ready, start, row.held) : row.held ? { wants: true, text: row.held, fix: undefined } : undefined;
   const status = statusName(row);
   const labels = row.labels.slice(0, 3);
   const extraLabels = row.labels.length - labels.length;
@@ -406,7 +413,7 @@ function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, onStart, onDrag }:
           {line.fix === 'start' && canStart(row.type, column) && (
             <Button size="xs" variant="outline" onClick={() => onStart(row)}>
               <Play aria-hidden />
-              Start
+              {start === 'wait' ? 'Start' : 'Start now'}
             </Button>
           )}
           {line.fix === 'flow' && (
@@ -436,7 +443,7 @@ function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, onStart, onDrag }:
  * What `ready-for-agent` does in this project, above the board. Quiet when tasks and bugs have flows that can run; an
  * ochre bar with each type that can't, why, and its one fix (`readyStrip`).
  */
-function ReadyStrip({ slug, task, bug }: { slug: string; task: FlowReady; bug: FlowReady }) {
+function ReadyStrip({ slug, task, bug, start, running }: { slug: string; task: FlowReady; bug: FlowReady; start: ReadyStart; running: number }) {
   const settings = `/p/${encodeURIComponent(slug)}/settings`;
   const s = readyStrip(task, bug);
   if (!s.ok)
@@ -464,7 +471,15 @@ function ReadyStrip({ slug, task, bug }: { slug: string; task: FlowReady; bug: F
           </span>
         ))}
         <span className="px-[0.45em] text-input">·</span>
-        each card waits for you to press <b className="text-foreground">Start</b>
+        {start.auto ? (
+          <>
+            cards start by themselves, <b className="text-foreground">{start.cap}</b> at a time ({running} in progress)
+          </>
+        ) : (
+          <>
+            each card waits for you to press <b className="text-foreground">Start</b>
+          </>
+        )}
       </span>
       <span className="flex-1" />
       <Link href={settings} className="underline underline-offset-4">
