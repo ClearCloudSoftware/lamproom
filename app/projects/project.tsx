@@ -35,7 +35,8 @@ import { Figures } from './list.tsx';
 import { Topbar } from './topbar.tsx';
 import { Loader } from '@/components/loader';
 
-export const DOT: Record<RunStatus, string> = { starting: 'bg-run', running: 'bg-run', queued: 'bg-run', waiting: 'bg-wait', paused: 'bg-wait', done: 'bg-[var(--done)]', failed: 'bg-fail' };
+// A busy run's square pulses: petrol alone read as done.
+export const DOT: Record<RunStatus, string> = { starting: 'bg-run motion-safe:animate-pulse', running: 'bg-run motion-safe:animate-pulse', queued: 'bg-run motion-safe:animate-pulse', waiting: 'bg-wait', paused: 'bg-wait', done: 'bg-[var(--done)]', failed: 'bg-fail' };
 /** `2026-11-12T13-32-04-delivery` -> `2026-11-12 13:32:04`. */
 export const when = (run: string) => run.slice(0, 19).replace('T', ' ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2');
 
