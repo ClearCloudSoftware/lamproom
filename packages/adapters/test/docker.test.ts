@@ -88,7 +88,17 @@ test('dockerArgs: a home is mounted as HOME, with agent state on tmpfs', () => {
   assert.ok(a.includes(`/data/homes/p1:${BOX_HOME}`) && a.includes('HOME=/home/lamproom') && !a.includes('HOME=/tmp'));
   assert.equal(a.filter((x) => x.startsWith('HOME=')).length, 1);
   for (const d of AGENT_STATE) assert.ok(a.some((x, i) => x === `${BOX_HOME}/${d}:uid=1000,gid=1000` && a[i - 1] === '--tmpfs'), d);
-  assert.deepEqual(AGENT_STATE, ['.claude', '.config/opencode', '.local/share/opencode']);
+  // OpenCode installs provider and plugin packages into ~/.cache/opencode and loads them in-process; Claude caches into
+  // ~/.cache/claude-cli-nodejs: shared, a step running repo code could plant code there for the next agent
+  assert.deepEqual(AGENT_STATE, ['.claude', '.config/opencode', '.local/share/opencode', '.local/state/opencode', '.cache/opencode', '.cache/claude-cli-nodejs']);
+});
+
+test("dockerArgs: with a home, Cargo's and Go's downloads go in it: the images' own CARGO_HOME and GOPATH are on the read-only root", () => {
+  const a = dockerArgs({ ...PROFILE, home: '/data/homes/p1' }, 'sh', [], '/w', ['CARGO_HOME', 'GOPATH']);
+  assert.ok(a.includes('CARGO_HOME=/home/lamproom/.cargo') && a.includes('GOPATH=/home/lamproom/go'));
+  assert.ok(!a.includes('CARGO_HOME') && !a.includes('GOPATH')); // a caller's names can't replace them
+  const none = dockerArgs(PROFILE, 'sh', [], '/w', ['GOPATH']);
+  assert.ok(!none.some((x) => x.startsWith('CARGO_HOME=') || x.startsWith('GOPATH=')) && none.includes('GOPATH'));
 });
 
 test("dockerArgs: with a home, a caller's HOME or CLAUDE_CONFIG_DIR name can't replace the box's own, and Claude's config stays in the per-box .claude", () => {

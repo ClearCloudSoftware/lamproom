@@ -81,7 +81,7 @@ test("a project's home: a folder anyone may write in, under a homes folder only 
   assert.equal(ensureHome(home), undefined); // again: it is there
   const mode = (p: string) => statSync(p).mode & 0o777;
   assert.equal(mode(join(data, 'homes')), 0o700);
-  for (const d of ['', '.claude', '.config', '.config/opencode', '.local', '.local/share', '.local/share/opencode']) assert.equal(mode(join(home, d)), 0o777, d);
+  for (const d of ['', '.claude', '.config', '.config/opencode', '.local', '.local/share', '.local/share/opencode', '.local/state/opencode', '.cache', '.cache/opencode', '.cache/claude-cli-nodejs']) assert.equal(mode(join(home, d)), 0o777, d);
 });
 
 test("a link or a file planted in a project's home is removed, never followed: what it points at is left as it was", { skip: process.platform === 'win32' }, () => {

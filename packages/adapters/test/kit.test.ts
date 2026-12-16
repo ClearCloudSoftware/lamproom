@@ -63,3 +63,25 @@ test('a project on node:20: Lamproom node is the kit, the shell finds the image 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+// Real downloads, as a run's first build does them: the images keep Cargo's and Go's under / (read-only in a box), so
+// dockerArgs points them into the home. Plain network here, not the run's proxy.
+for (const [image, script, done] of [
+  ['rust:1-slim', 'cargo new -q --vcs none t && cd t && echo \'itoa = "1"\' >> Cargo.toml && cargo build -q && ls $HOME/.cargo/registry >/dev/null && echo built', /built/],
+  ['golang:1', 'mkdir g && cd g && go mod init x >/dev/null 2>&1 && go mod download github.com/google/uuid@v1.6.0 && ls $HOME/go/pkg/mod/github.com/google >/dev/null && echo got', /got/],
+] as const) {
+  test(`a ${image.split(':')[0]} project fetches its dependencies into the home`, { skip: noKit || (!online && 'offline'), timeout: 600_000 }, () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'lr-home-')));
+    const work = realpathSync(mkdtempSync(join(tmpdir(), 'lr-work-')));
+    chmodSync(home, 0o777);
+    chmodSync(work, 0o777);
+    const profile = { tier: 'container' as const, image, egressAllow: [], kit: { path: imagePath(image) }, home };
+    try {
+      const r = spawnSync('docker', dockerArgs(profile, 'sh', ['-c', script], work, [], [], { network: 'bridge', name: `lr-kit-test-${process.pid}` }), { encoding: 'utf8' });
+      assert.match(r.stdout + r.stderr, done, r.stdout + r.stderr);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+}
