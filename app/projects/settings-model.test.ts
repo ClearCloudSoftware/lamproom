@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IMAGE_REF_ERROR } from '../../packages/cli/src/box-image.ts';
 import { APP_DEFAULTS, resolveSettings } from '../../packages/cli/src/settings.ts';
-import { analysisPrice, analysisSettled, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, SETTING_PAGES, offersImage, summary, toggle, toImage, toLimits, toOverrides, type Ctx } from './settings-model.ts';
+import { analysisPrice, analysisSettled, imageNote, awaitingFollowUp, clonePollMs, describe, draftFrom, nextAfterClone, newProjectDraft, problems, SETTING_PAGES, offersImage, summary, toggle, toImage, toLimits, toOverrides, type Ctx } from './settings-model.ts';
 
 const base = resolveSettings(APP_DEFAULTS, 'software', {});
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ base, os: 'darwin', typeName: 'Software', flows: ['delivery', 'review-loop'], repo: { name: 'api', branch: 'main' }, ...over });
@@ -164,4 +164,13 @@ test('the box image is offered on a project\'s own pages only: not in the wizard
   assert.equal(offersImage(ctx({ autoImage: 'rust:1-slim' }), 'project'), true);
   assert.equal(offersImage(ctx(), 'project'), false);
   assert.equal(offersImage(ctx({ autoImage: null }), 'app'), false);
+});
+
+test("the analysis card's box image line: Trusted runs on this computer, an override wins, Untrusted refuses a project image", () => {
+  assert.deepEqual(imageNote('trusted', 'x:1', 'python:3.12-slim'), { kind: 'host' });
+  assert.deepEqual(imageNote('normal', 'x:1', 'python:3.12-slim'), { kind: 'override', image: 'x:1' });
+  assert.deepEqual(imageNote('untrusted', 'lamproom:cli', 'python:3.12-slim'), { kind: 'override', image: 'lamproom:cli' });
+  assert.deepEqual(imageNote('untrusted', 'x:1', 'python:3.12-slim'), { kind: 'refused', image: 'x:1' });
+  assert.deepEqual(imageNote('untrusted', null, 'python:3.12-slim'), { kind: 'refused', image: 'python:3.12-slim' });
+  assert.deepEqual(imageNote('normal', null, 'python:3.12-slim'), { kind: 'analysis', image: 'python:3.12-slim' });
 });

@@ -105,6 +105,16 @@ export const toLimits = (d: Draft): Limits => ({ ...(d.v.memMb.trim() && { memor
 /** Whether the page offers the box image: a project's own pages do (they set `autoImage`), the wizard and the app's page do not. */
 export const offersImage = (ctx: Ctx, mode: Mode): boolean => mode === 'project' && ctx.autoImage !== undefined;
 
+/**
+ * What the analysis card says of the box image the analysis picked (`picked`): a Trusted run uses this computer, an image
+ * the repo's `.lamproom.yaml` names (`override`) wins, and an Untrusted run with a project image is refused (`project-image.ts`).
+ */
+export function imageNote(trust: Trust, override: string | null, picked: string): { kind: 'host' } | { kind: 'override' | 'refused' | 'analysis'; image: string } {
+  if (trust === 'trusted') return { kind: 'host' };
+  if (trust === 'untrusted' && override !== 'lamproom:cli') return { kind: 'refused', image: override ?? picked };
+  return override ? { kind: 'override', image: override } : { kind: 'analysis', image: picked };
+}
+
 /** The repo's box image for its `.lamproom.yaml`; null removes it (an empty field). */
 export const toImage = (d: Draft): string | null => d.v.image.trim() || null;
 

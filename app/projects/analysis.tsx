@@ -13,7 +13,7 @@ import { imageFor, LANGUAGE_LABEL } from '../../packages/cli/src/box-image.ts';
 import { analysisAccepted } from '../../packages/cli/src/analysis.ts';
 import { appSettingsQuery, projectsQuery, startAnalysis, updateProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
-import { analysisPrice } from './settings-model.ts';
+import { analysisPrice, imageNote } from './settings-model.ts';
 import { NotCommitted, Warn } from './settings-pages.tsx';
 
 const small = 'text-[11px] text-muted-foreground';
@@ -144,6 +144,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
       </div>
     );
     const img = imageFor(pr.toolchains);
+    const note = img && imageNote(p.settings.trust.value, p.image, img.image);
     const replaces = !!p.checkCommand && p.checkCommand !== pr.checkCommand;
     const custom = pr.networkHosts?.filter((h) => h.custom) ?? [];
     body = (
@@ -177,12 +178,26 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
               )
             : nothing('Network access')}
         </div>
-        {img && (
+        {note && img && (
           <div className="grid gap-0.5">
             <small className={small}>
-              Runs use <code className="font-mono">{img.image}</code> ({LANGUAGE_LABEL[img.from.language]}{img.from.version ? ` ${img.from.version}` : ''}, from {img.from.evidence[0] ?? 'the repo'}). Change it in <SandboxLink slug={p.slug} />.
+              {note.kind === 'host' ? (
+                'Trusted: runs use this computer, not an image.'
+              ) : note.kind === 'override' ? (
+                <>
+                  Runs use <code className="font-mono">{note.image}</code>, set in <SandboxLink slug={p.slug} />.
+                </>
+              ) : note.kind === 'refused' ? (
+                <>
+                  Untrusted runs are refused with <code className="font-mono">{note.image}</code>; set the image to lamproom:cli in <SandboxLink slug={p.slug} />, or set the project to Normal.
+                </>
+              ) : (
+                <>
+                  Runs use <code className="font-mono">{img.image}</code> ({LANGUAGE_LABEL[img.from.language]}{img.from.version ? ` ${img.from.version}` : ''}, from {img.from.evidence[0] ?? 'the repo'}). Change it in <SandboxLink slug={p.slug} />.
+                </>
+              )}
             </small>
-            {img.others.length > 0 && (
+            {note.kind === 'analysis' && img.others.length > 0 && (
               <small className={small}>
                 Also found: {img.others.map((t) => LANGUAGE_LABEL[t.language]).join(', ')}. An image with both can be set in <SandboxLink slug={p.slug} />.
               </small>
