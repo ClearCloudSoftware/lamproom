@@ -1,6 +1,6 @@
 /**
- * The repo analyst's proposal (`internal/repo-analyst/SKILL.md` §3): its stack, its check command and the network
- * hosts its sandbox must reach. The agent read an untrusted repo, so its file is read as untrusted input: only the
+ * The repo analyst's proposal (`internal/repo-analyst/SKILL.md` §3): its stack, its toolchains, its check command and
+ * the network hosts its sandbox must reach. The agent read an untrusted repo, so its file is read as untrusted input: only the
  * skill's shape, one-line commands, plain host names, and short lists. No Node imports: the pages use this;
  * `analysis-run.ts` reads it from a run.
  */
@@ -71,11 +71,11 @@ const Shape = z.object({
   }),
   // per entry, never refusing the proposal: an unknown language drops its entry, a version that is not plain becomes null
   toolchains: z
-    .array(z.unknown())
-    .max(12)
-    .default([])
-    .transform((l): Toolchain[] =>
-      l.flatMap((e) => {
+    .unknown()
+    .optional()
+    // not an array: none; more than 12: the first 12
+    .transform((v): Toolchain[] =>
+      (Array.isArray(v) ? v.slice(0, 12) : []).flatMap((e: unknown) => {
         const t = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
         const language = typeof t.language === 'string' ? t.language.toLowerCase() : '';
         if (!(LANGUAGES as readonly string[]).includes(language)) return [];

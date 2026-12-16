@@ -20,7 +20,7 @@ Lamproom turns these on per project; when one is off, it is simply not there. Ch
 
 Neither there? Use Glob, Grep and Read. Either way, every claim you make must point at a file you read, not at the map.
 
-## 2. Find the three settings
+## 2. Find the four things
 
 **Stack.** Languages, frameworks and package manager, from manifests and lockfiles (`package.json` + `pnpm-lock.yaml` → TypeScript, pnpm; `pyproject.toml` + `uv.lock` → Python, uv). A lockfile names the package manager; trust it over the README.
 

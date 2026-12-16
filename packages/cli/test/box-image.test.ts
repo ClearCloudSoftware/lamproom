@@ -13,6 +13,10 @@ test('a missing version takes the default', () => {
 test('a version that is not plain takes the default', () => {
   assert.equal(imageFor([{ language: 'python', version: '3.12; rm', evidence: [] }])?.image, 'python:3.13-slim');
 });
+test("Java's legacy 1.8 maps to its major", () => {
+  assert.equal(imageFor([{ language: 'java', version: '1.8', evidence: [] }])?.image, 'eclipse-temurin:8-jdk');
+  assert.equal(imageFor([{ language: 'java', version: '17', evidence: [] }])?.image, 'eclipse-temurin:17-jdk');
+});
 test('node alone needs no project image; node beside python gives python', () => {
   assert.equal(imageFor([{ language: 'node', version: '24', evidence: [] }]), null);
   assert.equal(imageFor([{ language: 'node', version: null, evidence: [] }, { language: 'python', version: '3.11', evidence: [] }])?.image, 'python:3.11-slim');

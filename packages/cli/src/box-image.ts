@@ -35,6 +35,8 @@ export function imageFor(toolchains: Toolchain[]): { image: string; from: Toolch
   const from = rest[0];
   if (!from || from.language === 'node') return null;
   const row = TABLE[from.language];
-  const image = from.version && PLAIN_VERSION.test(from.version) ? row.image(from.version) : row.fallback;
+  // Java's legacy 1.8 is release 8: the tag is the major
+  const version = from.language === 'java' ? from.version?.replace(/^1\.(?=\d)/, '') : from.version;
+  const image = version && PLAIN_VERSION.test(version) ? row.image(version) : row.fallback;
   return { image, from, others: rest.slice(1) };
 }

@@ -69,6 +69,19 @@ test('toolchains: known languages with plain versions kept, the rest dropped', (
   assert.deepEqual(r.proposal.toolchains.map((t) => [t.language, t.version]), [['python', '3.12'], ['rust', null], ['dotnet', null]]);
 });
 
+test('toolchains that are not a list are none; more than 12 keep the first 12; evidence is kept or falls back to none', () => {
+  const tc = (toolchains: unknown) => {
+    const r = parseProposal(JSON.stringify({ ...EXAMPLE, toolchains }));
+    assert.ok(r.ok);
+    return r.proposal.toolchains;
+  };
+  assert.deepEqual(tc(null), []);
+  assert.deepEqual(tc('python'), []);
+  assert.equal(tc(Array.from({ length: 13 }, () => ({ language: 'go', version: '1.23', evidence: [] }))).length, 12);
+  assert.deepEqual(tc([{ language: 'go', version: '1.23', evidence: ['go.mod'] }])[0].evidence, ['go.mod']);
+  assert.deepEqual(tc([{ language: 'go', version: '1.23', evidence: 'go.mod' }])[0].evidence, []);
+});
+
 test('a proposal without toolchains parses with none', () => {
   const r = parseProposal(JSON.stringify(EXAMPLE));
   assert.ok(r.ok);
