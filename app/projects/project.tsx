@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LIVE, runsQuery } from '../runs/api.ts';
 import type { RunStatus } from '../runs/api.ts';
+import { analysisPending } from '../../packages/cli/src/analysis.ts';
 import { budgetState } from '../../packages/cli/src/budget.ts';
 import { PROJECT_TYPES } from '../../packages/cli/src/settings.ts';
 import { newRunHref, projectsQuery, removeProject, usd } from './api.ts';
@@ -40,9 +41,21 @@ export const DOT: Record<RunStatus, string> = { starting: 'bg-run motion-safe:an
 /** `2026-11-12T13-32-04-delivery` -> `2026-11-12 13:32:04`. */
 export const when = (run: string) => run.slice(0, 19).replace('T', ' ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2');
 
-/** What is wrong with the repo or the settings now, such as uncommitted changes that stop a run from starting. */
-export function Problems({ p }: { p: ProjectView }) {
-  if (!p.problems.length) return null;
+/**
+ * What is wrong with the repo or the settings now, such as uncommitted changes that stop a run from starting, and what
+ * the analysis proposes that is not accepted yet: it is accepted on the Overview only, so other pages link there.
+ */
+export function Problems({ p, overview = false }: { p: ProjectView; overview?: boolean }) {
+  const pending = analysisPending(p);
+  const offers = [
+    pending.checkCommand && (
+      <span key="check">
+        the check command <code className="font-mono">{pending.checkCommand}</code>
+      </span>
+    ),
+    pending.hosts.length > 0 && <span key="hosts">network access to {pending.hosts.length === 1 ? pending.hosts[0] : `${pending.hosts.length} hosts`}</span>,
+  ].filter(Boolean);
+  if (!p.problems.length && !offers.length) return null;
   return (
     <div className="grid gap-2">
       {p.problems.map((line) => (
@@ -50,6 +63,22 @@ export function Problems({ p }: { p: ProjectView }) {
           {line}
         </p>
       ))}
+      {offers.length > 0 && (
+        <p className="border-l-2 border-run bg-[var(--run-soft)] px-2 py-1 text-xs text-foreground">
+          The analysis agent proposes {offers[0]}
+          {offers[1] && <> and {offers[1]}</>}: accept {offers.length > 1 ? 'them' : 'it'}{' '}
+          {overview ? (
+            <a href="#analysis" className="font-medium text-run underline underline-offset-2">
+              in its card below
+            </a>
+          ) : (
+            <Link href={`/p/${p.slug}#analysis`} className="font-medium text-run underline underline-offset-2">
+              on the Overview
+            </Link>
+          )}
+          .
+        </p>
+      )}
     </div>
   );
 }
@@ -216,7 +245,7 @@ export function ProjectPage() {
               </span>
             </div>
             <ProjectNotices project={p} where="project" />
-            <Problems p={p} />
+            <Problems p={p} overview />
             <section className="flex min-w-0 flex-col gap-3" aria-labelledby="runs-h">
               <Figures runs={p.runs} />
               <div className="flex items-baseline gap-2">

@@ -58,7 +58,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
   );
   if (!p)
     return mode === 'wizard' ? (
-      <section className="grid gap-2" aria-label="analysis">
+      <section id="analysis" className="grid scroll-mt-4 gap-2" aria-label="analysis">
         <div className={head}>the analysis agent</div>
         <div className="flex flex-wrap items-center gap-3">{again('Analyse')}</div>
       </section>
@@ -174,7 +174,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
     );
   }
   return (
-    <section className="grid gap-2" aria-label="analysis">
+    <section id="analysis" className="grid scroll-mt-4 gap-2" aria-label="analysis">
       <div className={head}>
         the analysis agent{a?.status === 'done' ? ` proposes · ${usd(a.spentUsd)}` : ''}
       </div>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { analysisAccepted, parseProposal } from '../src/analysis.ts';
+import { analysisAccepted, analysisPending, parseProposal } from '../src/analysis.ts';
 import { spawnSync } from 'node:child_process';
 import { listRuns } from '../src/flow-logs.ts';
 import { ANALYST_TASK, analysisView, startAnalysis } from '../src/analysis-run.ts';
@@ -159,6 +159,19 @@ test('a proposal is accepted once the project holds it: the same check command, 
   assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['npm.internal.example.com', 'pypi.org', 'registry.npmjs.org'])), { checkCommand: true, networkHosts: true });
   assert.deepEqual(analysisAccepted(view('pnpm test', ['registry.npmjs.org'])), { checkCommand: false, networkHosts: false });
   assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['NPM.internal.example.com', 'Registry.npmjs.org'])), { checkCommand: true, networkHosts: true });
+});
+
+test('analysisPending names what the proposal holds that the project does not, and nothing before the analysis is done', () => {
+  const p = parseProposal(JSON.stringify(EXAMPLE));
+  assert.ok(p.ok);
+  const view = (checkCommand: string | null, networkHosts?: string[], status: 'done' | 'running' = 'done') =>
+    ({ checkCommand, networkHosts, analysed: { run: 'r', status, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
+  const all = p.proposal.networkHosts!.map((h) => h.host);
+  assert.deepEqual(analysisPending(view(null)), { checkCommand: 'pnpm lint && pnpm test', hosts: all });
+  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', ['Registry.npmjs.org'])), { hosts: all.filter((h) => h !== 'registry.npmjs.org') });
+  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', all)), { hosts: [] });
+  assert.deepEqual(analysisPending(view(null, [], 'running')), { hosts: [] });
+  assert.deepEqual(analysisPending({ checkCommand: null, analysed: null } as unknown as ProjectView), { hosts: [] });
 });
 
 test("Lamproom decides which hosts are custom, from the skill's registry table, whatever the agent says", () => {

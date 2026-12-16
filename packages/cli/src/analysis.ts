@@ -97,6 +97,17 @@ export function parseProposal(text: string): { ok: true; proposal: Proposal } | 
   };
 }
 
+/**
+ * What a finished analysis proposes that the project does not hold yet: its check command, when it differs, and the
+ * hosts not in the project's list. The warnings point here, as the proposal is accepted on the Overview only.
+ */
+export function analysisPending(p: Pick<ProjectView, 'checkCommand' | 'networkHosts' | 'analysed'>): { checkCommand?: string; hosts: string[] } {
+  const proposal = p.analysed?.status === 'done' ? p.analysed.proposal : undefined;
+  const have = new Set((p.networkHosts ?? []).map((h) => h.toLowerCase()));
+  const hosts = (proposal?.networkHosts ?? []).map((h) => h.host).filter((h) => !have.has(h.toLowerCase()));
+  return { ...(proposal?.checkCommand && proposal.checkCommand !== p.checkCommand && { checkCommand: proposal.checkCommand }), hosts };
+}
+
 /** Each proposal the project already holds: its check command equal, every proposed host in its list. */
 export function analysisAccepted(p: Pick<ProjectView, 'checkCommand' | 'networkHosts' | 'analysed'>): { checkCommand: boolean; networkHosts: boolean } {
   const proposal = p.analysed?.proposal;
