@@ -9,7 +9,10 @@ import { join, sep } from 'node:path';
 import { hostGit } from '@lamproom/adapters';
 import { type Document, isMap, isScalar, parseDocument, YAMLMap } from 'yaml';
 import { z } from 'zod';
+import { IMAGE_REF, IMAGE_REF_ERROR } from './box-image.ts';
 import { isFile, issueLines, readYaml } from './config.ts';
+
+export { IMAGE_REF, IMAGE_REF_ERROR };
 
 export const PROJECT_FILE = '.lamproom.yaml';
 
@@ -17,8 +20,8 @@ export const PROJECT_FILE = '.lamproom.yaml';
 export interface Limits { memoryMb?: number; cpus?: number }
 /** What `app-check.ts` starts: `command` serves on `$PORT`, and `paths` are fetched once it answers. */
 export interface AppSettings { command: string; paths: string[] }
-/** `checkCommand`: what a shell step with an empty `shell:` runs, such as `pnpm lint && pnpm test`. `app`: what the app check runs. */
-export interface ProjectSettings { limits: Limits; checkCommand?: string; app?: AppSettings }
+/** `checkCommand`: what a shell step with an empty `shell:` runs, such as `pnpm lint && pnpm test`. `app`: what the app check runs. `image`: the Docker image its boxes use in place of the analysis's (`sandbox.image`). */
+export interface ProjectSettings { limits: Limits; checkCommand?: string; app?: AppSettings; image?: string }
 
 const PATH_ERROR = 'a path on the app: starts with / (not // or a backslash), no control characters, at most 200 characters';
 const AppSchema = z
@@ -37,7 +40,7 @@ const Schema = z
   .object({
     check_command: z.string().trim().min(1).optional(),
     app: AppSchema.optional(),
-    sandbox: z.object({ memory_mb: z.number().int().min(64).optional(), cpus: z.number().positive().optional() }).strict().optional(),
+    sandbox: z.object({ memory_mb: z.number().int().min(64).optional(), cpus: z.number().positive().optional(), image: z.string().regex(IMAGE_REF, { error: IMAGE_REF_ERROR }).optional() }).strict().optional(),
   })
   .strict();
 
@@ -57,7 +60,7 @@ export function projectSettings(folder: string, file?: string | null): { ok: tru
   if (!r.success) return { ok: false, errors: r.error.issues.flatMap((i) => issueLines(i, read.raw)).map((l) => `${read.abs}: ${l}`) };
   const sb = r.data.sandbox ?? {};
   const limits = { ...(sb.memory_mb !== undefined && { memoryMb: sb.memory_mb }), ...(sb.cpus !== undefined && { cpus: sb.cpus }) };
-  return { ok: true, settings: { limits, ...(r.data.check_command && { checkCommand: r.data.check_command }), ...(r.data.app && { app: r.data.app }) } };
+  return { ok: true, settings: { limits, ...(r.data.check_command && { checkCommand: r.data.check_command }), ...(r.data.app && { app: r.data.app }), ...(sb.image && { image: sb.image }) } };
 }
 
 /**
@@ -133,6 +136,17 @@ export function limitsError(limits: Limits, machine = machineLimits()): string |
   if (bad) return bad;
   if (limits.memoryMb !== undefined && limits.memoryMb > machine.memoryMb) return `${MEMORY}, at most ${machine.memoryMb}: this machine's memory`;
   if (limits.cpus !== undefined && limits.cpus > machine.cpus) return `${CPUS}, at most ${machine.cpus}: this machine's CPUs`;
+}
+
+/** Sets or, with undefined, removes `sandbox.image`, and `sandbox:` once empty. */
+export function setImage(folder: string, image: string | undefined): { ok: true } | { ok: false; errors: string[] } {
+  if (image !== undefined && !IMAGE_REF.test(image)) return { ok: false, errors: [IMAGE_REF_ERROR] };
+  return editProjectFile(folder, (doc) => {
+    if (image !== undefined) doc.setIn(['sandbox', 'image'], image);
+    else if (doc.hasIn(['sandbox', 'image'])) doc.deleteIn(['sandbox', 'image']);
+    const sb = doc.get('sandbox');
+    if (isMap(sb) && sb.items.length === 0) doc.delete('sandbox');
+  });
 }
 
 /** Sets `sandbox.memory_mb` and `sandbox.cpus` to the limits given, removing those left out, and `sandbox:` once empty. */

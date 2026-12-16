@@ -28,7 +28,7 @@ import type { Notice } from './notices.ts';
 import type { ImportRow } from './schema.ts';
 import type { TaskSource } from './task-source-rules.ts';
 import { LIVE, type RunStatus, type RunSummary } from './flow-logs.ts';
-import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setLimits } from './project.ts';
+import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setImage, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
 export { startOf };
@@ -284,8 +284,8 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
   return { ok: true, value: { ...project, ...(notCommitted && { notCommitted }) } };
 }
 
-/** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `approvals` replaces the list. */
-export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; approvals?: ApprovalRule[]; networkHosts?: string[] }
+/** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `image` is the box image the repo names (null or empty removes it); `approvals` replaces the list. */
+export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; image?: string | null; approvals?: ApprovalRule[]; networkHosts?: string[] }
 
 /**
  * Renames, moves the default flow, sets the check command (null or empty removes it), the base branch (a branch of
@@ -332,7 +332,11 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     const set = setLimits(projects[at].repoPath, edit.limits);
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
-  const notCommitted = edit.checkCommand !== undefined || edit.limits !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
+  if (edit.image !== undefined) {
+    const set = setImage(projects[at].repoPath, edit.image?.trim() || undefined);
+    if (!set.ok) return fail(400, set.errors.join('\n'));
+  }
+  const notCommitted = edit.checkCommand !== undefined || edit.limits !== undefined || edit.image !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
   const p = {
     ...projects[at],
     ...(edit.name !== undefined && { name: edit.name.trim() }),

@@ -9,8 +9,8 @@ export type Language = (typeof LANGUAGES)[number];
 
 export const LANGUAGE_LABEL: Record<Language, string> = { node: 'Node', python: 'Python', dotnet: '.NET', rust: 'Rust', go: 'Go', java: 'Java', c: 'C/C++' };
 
-/** A Docker image reference: what the override may name (the table's images pass it too). */
-export const IMAGE_REF = /^[a-z0-9][a-z0-9._\/:@-]{0,254}$/i;
+/** A Docker image reference: what the override may name (the table's images pass it too). No `://`: a URL is not one. */
+export const IMAGE_REF = /^(?!.*:\/\/)[a-z0-9][a-z0-9._\/:@-]{0,254}$/i;
 export const IMAGE_REF_ERROR = 'an image reference such as python:3.12-slim or ghcr.io/org/image@sha256:…';
 
 /** A version the table will put into an image tag: digits and dots only, so a repo cannot steer the tag. */

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dayOf, startOf } from '../src/budget.ts';
 import { listRuns, type RunSummary } from '../src/flow-logs.ts';
-import { projectLimits, projectSettings, setCheckCommand, setLimits } from '../src/project.ts';
+import { projectLimits, projectSettings, setCheckCommand, setImage, setLimits } from '../src/project.ts';
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
@@ -384,6 +384,54 @@ test('limits go into the repo file next to the check command, and an empty one i
   value(asResult(setLimits(r, {})));
   assert.doesNotMatch(readFileSync(join(r, '.lamproom.yaml'), 'utf8'), /sandbox/);
   value(asResult(setCheckCommand(r, undefined)));
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
+});
+
+test('sandbox.image is read beside the limits', () => {
+  const r = repo();
+  writeFileSync(join(r, '.lamproom.yaml'), 'sandbox:\n  image: python:3.12-slim\n  memory_mb: 2048\n');
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: { memoryMb: 2048 }, image: 'python:3.12-slim' } });
+});
+
+test('setImage sets, then clearing it leaves the limits and drops an empty sandbox', () => {
+  const r = repo();
+  const text = () => readFileSync(join(r, '.lamproom.yaml'), 'utf8');
+  value(asResult(setLimits(r, { cpus: 2 })));
+  value(asResult(setImage(r, 'rust:1-slim')));
+  assert.match(text(), /image: rust:1-slim/);
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: { cpus: 2 }, image: 'rust:1-slim' } });
+  value(asResult(setLimits(r, { memoryMb: 512 }))); // setLimits keeps the image
+  assert.match(text(), /image: rust:1-slim/);
+  value(asResult(setImage(r, undefined)));
+  assert.doesNotMatch(text(), /image/);
+  assert.match(text(), /memory_mb: 512/);
+  value(asResult(setLimits(r, {})));
+  value(asResult(setImage(r, 'rust:1-slim')));
+  value(asResult(setImage(r, undefined)));
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false); // no sandbox: left, so the file is gone
+});
+
+test('setImage refuses a reference with a space or a scheme', () => {
+  const r = repo();
+  assert.equal(setImage(r, 'python 3').ok, false);
+  assert.equal(setImage(r, 'https://x/y').ok, false);
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
+});
+
+test('saving a project image commits .lamproom.yaml on the base branch, and null or empty clears it', () => {
+  const data = temp();
+  const lib = flows();
+  const r = repo();
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r }));
+  const last = () => git(r, 'log', '-1', '--format=%s', '--name-status').stdout.split('\n').filter(Boolean);
+  value(updateProject(data, lib, p.id, { image: 'rust:1-slim' }));
+  assert.deepEqual(last(), ["Add .lamproom.yaml, Lamproom's project settings", 'A\t.lamproom.yaml']);
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {}, image: 'rust:1-slim' } });
+  assert.equal(updateProject(data, lib, p.id, { image: 'bad image' }).ok, false);
+  value(updateProject(data, lib, p.id, { image: '' }));
+  assert.deepEqual(last(), ["Remove .lamproom.yaml, Lamproom's project settings", 'D\t.lamproom.yaml']);
+  value(updateProject(data, lib, p.id, { image: 'go:1' }));
+  value(updateProject(data, lib, p.id, { image: null }));
   assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
 });
 
