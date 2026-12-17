@@ -1238,3 +1238,7 @@ Left over from stages 1 to 3 of the ready-for-agent plan (2026-12-15 and 2026-12
 8. **The cap counts runs waiting on you.** Two runs paused at *Approve plan* hold both slots of a cap of 2, so nothing else starts until you answer one.
 9. **The strip doesn't know the budget.** The plan had the strip turn ochre with *Raise the cap* when the project's budget is spent. As built, each card that tries to start is held with lr-run-flow's reason (*Held: …*), and the strip says nothing.
 10. **No *Pause starting* on the board.** The mockup's strip paused and resumed starting. As built, *Wait for me to press Start* on the project's General settings page stops cards starting by themselves.
+
+## Workspace preview
+
+- **Services next to the app (Alex, 2026-12-17: later).** A preview first uses a database Alex already runs: its address is a project secret (`DATABASE_URL`) and its host goes on the project's Network list. Later: services listed in `.lamproom.yaml` (e.g. `postgres:16`) that Lamproom starts beside the preview box on the same closed network, a fresh empty copy per preview.
