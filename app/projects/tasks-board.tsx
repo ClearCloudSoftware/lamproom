@@ -53,7 +53,7 @@ export function TasksBoard() {
   // Each card runs its type's flow, else the project's default; whether that flow can run is worked out per type.
   const running = tasks.data?.tasks.filter((t) => t.status === 'in progress').length ?? 0;
   const start: StartMode = !p?.readyStart.auto ? 'wait' : running >= p.readyStart.cap ? 'full' : 'auto';
-  const readyOf = (type: TaskType) => flowReady(flowFor(type, p?.typeFlows ?? {}, p?.defaultFlow ?? null), library.data?.flows, p?.checkCommand ?? null);
+  const readyOf = (type: TaskType) => flowReady(flowFor(type, p?.typeFlows ?? {}, p?.defaultFlow ?? null), library.data?.flows, p?.checkUsed ?? null);
   // A drop moves the card as its sheet's Move to does; the sheet keeps its own mutation for its own error.
   const move = useMutation(moveTaskMutation(p?.id ?? '', queryClient));
   const [drag, setDrag] = useState<{ row: TaskRow; over?: StatusId } | undefined>(undefined);

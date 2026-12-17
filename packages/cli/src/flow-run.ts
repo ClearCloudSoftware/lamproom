@@ -23,6 +23,7 @@ import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
 import { baseProjectFile, dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectSettings } from './project.ts';
 import { ensureHome, homeOf, projectBox } from './project-image.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
+import { proposalOf } from './analysis-run.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
@@ -187,7 +188,10 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   const draft = !v.check && !v.mermaid && v.folder !== undefined && draftFor(dataDir, toAbs(v.folder, deps.cwd));
   // A run reads its recipe once: the text it is checked on, and the text its version is recorded for.
   const recipe = !v.check && !v.mermaid ? recipeText(yaml, deps.cwd) : undefined;
-  let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }) } : undefined, recipe, models);
+  // The check and app commands the project's analysis proposed apply where .lamproom.yaml sets none.
+  const ofProject = v.folder !== undefined ? findProject(dataDir, toAbs(v.folder, deps.cwd)) : undefined;
+  const proposed = ofProject ? proposalOf(runsDirOf(deps), ofProject) : undefined;
+  let loaded = loadFlow(yaml, deps.cwd, v.folder !== undefined && v.task !== undefined ? { folder: v.folder, task: v.task, budgetUsd: budget, ...(draft && { draft }), ...(proposed && { proposed }) } : undefined, recipe, models);
   // Where a run works is its project's to say, before a workspace changes the repo; a check or a diagram runs nothing.
   let isolated: Isolated | undefined;
   let capped: Capped | undefined;
@@ -230,7 +234,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
       return 2;
     }
     projectFile = base.file;
-    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }), projectFile }, recipe, models);
+    loaded = loadFlow(yaml, deps.cwd, { folder: ws.folder, task: v.task!, budgetUsd: budget, ...(draft && { draft }), projectFile, ...(proposed && { proposed }) }, recipe, models);
   }
   if (!loaded.ok) {
     loaded.errors.forEach((l) => printErr(l));

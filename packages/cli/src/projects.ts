@@ -30,7 +30,7 @@ import type { TaskSource } from './task-source-rules.ts';
 import { LIVE, type RunStatus, type RunSummary } from './flow-logs.ts';
 import { homeOf } from './project-image.ts';
 import { dropProjectSecrets } from './secrets.ts';
-import { type Limits, PROJECT_FILE, projectSettings, setAppCommand, setCheckCommand, setImage, setLimits } from './project.ts';
+import { type Limits, PROJECT_FILE, projectSettings, setAppCommand, setCheckCommand, setImage, setLimits, withAnalysis } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
 export { startOf };
@@ -406,9 +406,13 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
 
 /** A project as the projects page shows it: its runs counted by status and what they cost in the last seven days. */
 export interface ProjectView extends Project {
+  /** The repo's `.lamproom.yaml` `check_command`, which overrides the analysis's; null when it has none. */
   checkCommand: string | null;
-  /** The command that starts the app on `$PORT`, from the repo's `.lamproom.yaml` `app.command`; null when it has none. */
+  /** The command that starts the app on `$PORT`, from the repo's `.lamproom.yaml` `app.command`, which overrides the analysis's; null when it has none. */
   appCommand: string | null;
+  /** The check and app commands runs and previews use: the repo's, else the latest finished analysis's (`withAnalysis`); null for none. */
+  checkUsed: string | null;
+  appUsed: string | null;
   /** The flow each task type runs, where the project set one (`type-flows.ts`); any other type runs `defaultFlow`. */
   typeFlows: TypeFlows;
   /** Whether its ready-for-agent cards start by themselves, and how many of its cards may be in progress at once (`ready-starts.ts`). */
@@ -525,14 +529,17 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
     const budget = b.over ? [`spent $${monthSpendUsd.toFixed(2)} of ${of}; new runs ${cap.onLimit === 'ask' ? 'ask first' : 'are paused'}`] : b.alert ? [`spent ${b.pct}% of ${of}`] : [];
     const settings = isDir(p.repoPath) ? projectSettings(p.repoPath) : { ok: false as const, errors: [`${p.repoPath}: the repo is gone; it moved or was deleted`] };
     const checkCommand = settings.ok ? (settings.settings.checkCommand ?? null) : null;
+    const analysed = p.analysis ? analysisOf(p.analysis.run) : null;
+    const used = withAnalysis(settings, analysed?.status === 'done' ? analysed.proposal : undefined);
+    const checkUsed = used.ok ? (used.settings.checkCommand ?? null) : null;
     // Projects OQ 6: a flow the project runs (its default, or a task type's) that needs the check command, in a repo
     // that sets none, is said here, before a run.
     const typeFlows = typeFlowsOf(p.id);
     const runsFlows = [...new Set([p.defaultFlow, ...Object.values(typeFlows)].filter((f): f is string => !!f))];
-    const problems = settings.ok && !checkCommand
+    const problems = settings.ok && !checkUsed
       ? runsFlows.flatMap((flow) => {
           const needsCheck = projectCheckSteps(flowsDir, flow);
-          return needsCheck.length ? [`${flow}'s ${needsCheck.join(', ')} run${needsCheck.length === 1 ? 's' : ''} the project's check command, and none is set; set one, or a run will be refused`] : [];
+          return needsCheck.length ? [`${flow}'s ${needsCheck.join(', ')} run${needsCheck.length === 1 ? 's' : ''} the project's check command, and none is set; analyse the repo or set one, or a run will be refused`] : [];
         })
       : [];
     const typeProblem = Object.hasOwn(PROJECT_TYPES, p.type) ? [] : [`the project's type "${p.type}" is not one Lamproom knows; its settings are the app's`];
@@ -541,6 +548,8 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       baseBranch: p.baseBranch ?? null, // a record from before base branches has none
       checkCommand,
       appCommand: settings.ok ? (settings.settings.app?.command ?? null) : null,
+      checkUsed,
+      appUsed: used.ok ? (used.settings.app?.command ?? null) : null,
       typeFlows,
       readyStart: readyStartOf(p.id),
       limits: settings.ok ? settings.settings.limits : {},
@@ -550,7 +559,7 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       runs: counts,
       weekSpendUsd,
       monthSpendUsd,
-      analysed: p.analysis ? analysisOf(p.analysis.run) : null,
+      analysed,
       knowledge: knowledgeOf(p, resolved.knowledge.value),
       notices: noticesOf(p.id),
       taskSource: taskSourceOf(p.id),

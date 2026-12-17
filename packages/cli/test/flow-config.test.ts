@@ -333,6 +333,20 @@ test("an empty shell: runs the project's check_command, and a run in a folder wi
   assert.deepEqual(r.config.steps.check, { kind: 'shell', command: 'node --test', timeoutMinutes: 30, fromProject: true });
 });
 
+test("the analysis's check and app commands run where .lamproom.yaml sets none, and the file's own override them", () => {
+  const empty = change('{ shell: pnpm test,', '{ shell: null,');
+  const proposed = { checkCommand: 'pnpm lint', appCommand: 'pnpm dev --port $PORT' };
+  const fromAnalysis = loadFlow('flow.yaml', flowProject(empty), { ...RUN_IN, proposed });
+  assert.ok(fromAnalysis.ok, JSON.stringify(fromAnalysis));
+  assert.deepEqual(fromAnalysis.config.steps.check, { kind: 'shell', command: 'pnpm lint', timeoutMinutes: 30, fromProject: true });
+  const own = loadFlow('flow.yaml', flowProject(empty, { 'proj/.lamproom.yaml': 'check_command: node --test\n' }), { ...RUN_IN, proposed });
+  assert.ok(own.ok, JSON.stringify(own));
+  assert.deepEqual(own.config.steps.check, { kind: 'shell', command: 'node --test', timeoutMinutes: 30, fromProject: true });
+  const app = loadFlow('flow.yaml', flowProject(APP_FLOW()), { ...RUN_IN, proposed });
+  assert.ok(app.ok, JSON.stringify(app));
+  assert.deepEqual(decode((app.config.steps.run_app as { appArg: string }).appArg), { command: 'pnpm dev --port $PORT', paths: ['/'] });
+});
+
 // --- app: true, a step that runs the project's app check (app-check.ts)
 
 const APP_FLOW = (step = '{ app: true, produces: [app_output] }') => `budget_usd: 0\nsteps:\n  run_app: ${step}\n`;

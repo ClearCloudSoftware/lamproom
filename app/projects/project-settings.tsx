@@ -109,6 +109,8 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
       return queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
+  // The latest finished analysis's commands, shown greyed in the fields that override them.
+  const proposed = p.analysed?.status === 'done' ? p.analysed.proposal : undefined;
   const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', taskFlow: p.typeFlows.task ?? '', bugFlow: p.typeFlows.bug ?? '', autoStart: p.readyStart.auto ? 'auto' : 'wait', cap: String(p.readyStart.cap), checkCommand: p.checkCommand ?? '', appCommand: p.appCommand ?? '', baseBranch: p.baseBranch ?? '' };
   const form = useForm({
     defaultValues: initial,
@@ -212,11 +214,11 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
               htmlFor="ps-check"
               text={
                 <>
-                  What a shell step with an empty <code>shell:</code> runs. Kept in <code>.lamproom.yaml</code> in the repo, which Lamproom commits on the base branch.
+                  What a shell step with an empty <code>shell:</code> runs. Empty: the analysis&apos;s, shown greyed. A command here overrides it, kept in <code>.lamproom.yaml</code> in the repo, which Lamproom commits on the base branch.
                 </>
               }
             >
-              <Input id="ps-check" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder="none set" spellCheck={false} className="max-w-md font-mono" />
+              <Input id="ps-check" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder={proposed?.checkCommand ?? 'none set'} spellCheck={false} className="max-w-md font-mono" />
             </Field>
           )}
         </form.Field>
@@ -227,11 +229,11 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
               htmlFor="ps-app"
               text={
                 <>
-                  What starts the app for a task&apos;s preview. It serves on the port in <code>$PORT</code>, such as <code>pnpm dev --port $PORT</code>. Kept in <code>.lamproom.yaml</code> in the repo, which Lamproom commits on the base branch.
+                  What starts the app for a task&apos;s preview. It serves on the port in <code>$PORT</code>, such as <code>pnpm dev --port $PORT</code>. Empty: the analysis&apos;s, shown greyed. A command here overrides it, kept in <code>.lamproom.yaml</code> in the repo, which Lamproom commits on the base branch.
                 </>
               }
             >
-              <Input id="ps-app" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder="none set" spellCheck={false} className="max-w-md font-mono" />
+              <Input id="ps-app" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder={proposed?.appCommand ?? 'none set'} spellCheck={false} className="max-w-md font-mono" />
             </Field>
           )}
         </form.Field>

@@ -64,6 +64,23 @@ export function projectSettings(folder: string, file?: string | null): { ok: tru
 }
 
 /**
+ * The settings a run and a preview use: `.lamproom.yaml`'s, with the latest finished analysis's check and app commands
+ * where the file sets none. The file's own value is an override; the analysis's needs no Accept.
+ */
+export function withAnalysis<R extends ReturnType<typeof projectSettings>>(r: R, proposed?: { checkCommand: string | null; appCommand: string | null }): R {
+  if (!r.ok || !proposed) return r;
+  const s = r.settings;
+  return {
+    ...r,
+    settings: {
+      ...s,
+      ...(!s.checkCommand && proposed.checkCommand && { checkCommand: proposed.checkCommand }),
+      ...(!s.app && proposed.appCommand && { app: { command: proposed.appCommand, paths: ['/'] } }),
+    },
+  };
+}
+
+/**
  * `.lamproom.yaml` at `sub` (a folder relative to the repo's top, '' for the top) as committed on `branch` of the repo at
  * `root`, HEAD when null: its text, or null when that commit has none. A task workspace's run reads this, not its
  * worktree's copy, which the task's agents may have edited and committed.

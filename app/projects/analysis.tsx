@@ -1,8 +1,9 @@
 'use client';
 /**
- * The repo analyst's proposals for one project: its stack, its check and app commands and the hosts its sandbox must reach,
- * each accepted here or left for later. Shared by the wizard's done screen and the project page. Nothing is applied
- * without a click: the analyst read an untrusted repo.
+ * The repo analyst's proposals for one project: its stack, its check and app commands and the hosts its sandbox must reach.
+ * Shared by the wizard's done screen and the project page. The commands apply as they are, unless `.lamproom.yaml` sets
+ * its own (Settings → General); they run inside the project's sandbox. The hosts wait for a click: they open the sandbox
+ * to more of the network, and the analyst read an untrusted repo.
  */
 import Link from 'next/link';
 import { useState } from 'react';
@@ -10,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { imageFor, LANGUAGE_LABEL } from '../../packages/cli/src/box-image.ts';
-import { analysisAccepted } from '../../packages/cli/src/analysis.ts';
+import { hostsAccepted } from '../../packages/cli/src/analysis.ts';
 import { appSettingsQuery, projectsQuery, startAnalysis, updateProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
 import { analysisPrice, imageNote } from './settings-model.ts';
@@ -26,7 +27,6 @@ const SandboxLink = ({ slug }: { slug: string }) => (
   </Link>
 );
 
-type Key = 'checkCommand' | 'appCommand' | 'networkHosts';
 
 /**
  * `wizard`: offers Later, which leaves a proposal for the project page. `auto`: the wizard's box was ticked, so the analysis starts on its
@@ -38,18 +38,11 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
   // Polled fast while the analyst runs, so its proposals show as soon as it is done.
   const projects = useQuery({ ...projectsQuery, refetchInterval: (q) => (q.state.data?.find((x) => x.id === projectId)?.analysed?.status === 'running' ? 2000 : 10_000) });
   const app = useQuery(appSettingsQuery);
-  const [later, setLater] = useState<Key[]>([]);
+  const [later, setLater] = useState(false);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['projects'] });
   const start = useMutation({ mutationFn: () => startAnalysis(projectId), onSuccess: refresh });
   const accept = useMutation({
-    mutationFn: ({ p, key }: { p: ProjectView; key: Key }) => {
-      const proposal = p.analysed!.proposal!;
-      return key === 'checkCommand'
-        ? updateProject(p.id, { checkCommand: proposal.checkCommand })
-        : key === 'appCommand'
-          ? updateProject(p.id, { appCommand: proposal.appCommand })
-          : updateProject(p.id, { networkHosts: [...(p.networkHosts ?? []), ...proposal.networkHosts!.map((h) => h.host)] });
-    },
+    mutationFn: (p: ProjectView) => updateProject(p.id, { networkHosts: [...(p.networkHosts ?? []), ...p.analysed!.proposal!.networkHosts!.map((h) => h.host)] }),
     onSuccess: refresh,
   });
   const p = projects.data?.find((x) => x.id === projectId);
@@ -114,31 +107,41 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
     );
   } else {
     const pr = a.proposal!;
-    const done = analysisAccepted(p);
-    const row = (key: Key, title: string, value: React.ReactNode, why: React.ReactNode, label = 'Accept') =>
-      later.includes(key) ? null : (
-        <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b border-border px-3 py-2.5 last:border-b-0">
-          <div className="grid min-w-0 gap-1">
-            <b className="font-sans text-sm font-semibold">{title}</b>
-            {value}
-            <small className={small}>{why}</small>
-          </div>
-          {done[key] ? (
-            <span className="text-[11px] text-run">accepted</span>
-          ) : (
-            <span className="flex gap-1.5">
-              {mode === 'wizard' && (
-                <Button size="sm" variant="ghost" onClick={() => setLater([...later, key])}>
-                  Later
-                </Button>
-              )}
-              <Button size="sm" disabled={accept.isPending} onClick={() => accept.mutate({ p, key })}>
-                {label}
-              </Button>
-            </span>
-          )}
+    const done = hostsAccepted(p);
+    const row = (key: string, title: string, value: React.ReactNode, why: React.ReactNode, side: React.ReactNode) => (
+      <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b border-border px-3 py-2.5 last:border-b-0">
+        <div className="grid min-w-0 gap-1">
+          <b className="font-sans text-sm font-semibold">{title}</b>
+          {value}
+          <small className={small}>{why}</small>
         </div>
+        {side}
+      </div>
+    );
+    const generalLink = (
+      <Link href={`/p/${p.slug}/settings`} className="underline underline-offset-[3px]">
+        Settings → General
+      </Link>
+    );
+    // The analysis's command runs unless .lamproom.yaml sets another, which is the override.
+    const command = (key: string, title: string, proposed: string, evidence: string[], own: string | null, what: string) => {
+      const overridden = !!own && own !== proposed;
+      return row(
+        key,
+        title,
+        <code className="font-mono text-xs [overflow-wrap:anywhere]">{proposed}</code>,
+        overridden ? (
+          <>
+            from {evidence.join(', ') || 'the repo'}; {what} use <code className="font-mono">{own}</code> instead, set in {generalLink}.
+          </>
+        ) : (
+          <>
+            from {evidence.join(', ') || 'the repo'}; {what} use it. Change it in {generalLink}.
+          </>
+        ),
+        overridden ? <span className="text-[11px] text-muted-foreground">overridden</span> : <span className="text-[11px] text-run">in use</span>,
       );
+    };
     const nothing = (what: string) => (
       <div className="border-b border-border px-3 py-2.5 last:border-b-0">
         <b className="font-sans text-sm font-semibold">{what}</b>
@@ -147,8 +150,6 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
     );
     const img = imageFor(pr.toolchains);
     const note = img && imageNote(p.settings.trust.value, p.image, img.image);
-    const replaces = !!p.checkCommand && p.checkCommand !== pr.checkCommand;
-    const replacesApp = !!p.appCommand && p.appCommand !== pr.appCommand;
     const custom = pr.networkHosts?.filter((h) => h.custom) ?? [];
     body = (
       <div className="grid gap-2">
@@ -163,12 +164,12 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
         )}
         <div className="border border-border">
           {pr.checkCommand
-            ? row('checkCommand', 'Check command', <code className="font-mono text-xs [overflow-wrap:anywhere]">{pr.checkCommand}</code>, `from ${pr.evidence.checkCommand.join(', ') || 'the repo'}${replaces ? `; replaces \`${p.checkCommand}\`` : ''}; written to the repo’s .lamproom.yaml and committed on the base branch`, replaces ? 'Replace' : 'Accept')
+            ? command('checkCommand', 'Check command', pr.checkCommand, pr.evidence.checkCommand, p.checkCommand, 'check steps')
             : nothing('Check command')}
           {pr.appCommand
-            ? row('appCommand', 'App command', <code className="font-mono text-xs [overflow-wrap:anywhere]">{pr.appCommand}</code>, `from ${pr.evidence.appCommand.join(', ') || 'the repo'}${replacesApp ? `; replaces \`${p.appCommand}\`` : ''}; starts the app for a task's preview; written to the repo’s .lamproom.yaml and committed on the base branch`, replacesApp ? 'Replace' : 'Accept')
+            ? command('appCommand', 'App command', pr.appCommand, pr.evidence.appCommand, p.appCommand, 'previews and app checks')
             : nothing('App command')}
-          {pr.networkHosts?.length
+          {pr.networkHosts?.length && !later
             ? row(
                 'networkHosts',
                 'Network access',
@@ -181,8 +182,22 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
                   ))}
                 </span>,
                 custom.length ? 'not a public package registry: check it before you accept' : 'the registries its lockfiles name; boxes reach only these and the AI service',
+                done ? (
+                  <span className="text-[11px] text-run">accepted</span>
+                ) : (
+                  <span className="flex gap-1.5">
+                    {mode === 'wizard' && (
+                      <Button size="sm" variant="ghost" onClick={() => setLater(true)}>
+                        Later
+                      </Button>
+                    )}
+                    <Button size="sm" disabled={accept.isPending} onClick={() => accept.mutate(p)}>
+                      Accept
+                    </Button>
+                  </span>
+                ),
               )
-            : nothing('Network access')}
+            : !pr.networkHosts?.length && nothing('Network access')}
         </div>
         {note && img && (
           <div className="grid gap-0.5">

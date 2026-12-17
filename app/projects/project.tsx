@@ -43,21 +43,11 @@ export const when = (run: string) => run.slice(0, 19).replace('T', ' ').replace(
 
 /**
  * What is wrong with the repo or the settings now, such as uncommitted changes that stop a run from starting, and what
- * the analysis proposes that is not accepted yet: it is accepted on the Overview only, so other pages link there.
+ * network access the analysis proposes that is not accepted yet: it is accepted on the Overview only, so other pages link there.
  */
 export function Problems({ p, overview = false }: { p: ProjectView; overview?: boolean }) {
   const pending = analysisPending(p);
   const offers = [
-    pending.checkCommand && (
-      <span key="check">
-        the check command <code className="font-mono">{pending.checkCommand}</code>
-      </span>
-    ),
-    pending.appCommand && (
-      <span key="app">
-        the app command <code className="font-mono">{pending.appCommand}</code>
-      </span>
-    ),
     pending.hosts.length > 0 && <span key="hosts">network access to {pending.hosts.length === 1 ? pending.hosts[0] : `${pending.hosts.length} hosts`}</span>,
   ].filter(Boolean);
   if (!p.problems.length && !offers.length) return null;
