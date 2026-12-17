@@ -29,14 +29,14 @@ export const runsQuery = queryOptions({ queryKey: ['runs'], queryFn: () => call<
 
 /**
  * One run's steps, spend, artifacts and open questions. The run page refetches it on every pushed change
- * (`/events`); `poll` is for a view without the push, and a slow fallback with it.
+ * (`/events`); the 10 s poll is only a fallback for when the push drops.
  */
-export const runQuery = (run: string, poll: boolean) =>
-  queryOptions({ queryKey: ['run', run], queryFn: () => call<RunDetail>(at(run)), refetchInterval: poll ? 1500 : 10_000 });
+export const runQuery = (run: string) =>
+  queryOptions({ queryKey: ['run', run], queryFn: () => call<RunDetail>(at(run)), refetchInterval: 10_000 });
 
-/** One run's step logs; refetched on a pushed change, polled only when `poll`. */
-export const logsQuery = (run: string, poll: boolean) =>
-  queryOptions({ queryKey: ['logs', run], queryFn: () => call<StepLog[]>(`${at(run)}/logs`), refetchInterval: poll ? 1500 : 10_000 });
+/** One run's step logs; refetched on a pushed change, with the same slow fallback poll. */
+export const logsQuery = (run: string) =>
+  queryOptions({ queryKey: ['logs', run], queryFn: () => call<StepLog[]>(`${at(run)}/logs`), refetchInterval: 10_000 });
 
 /** Every artifact of a project's runs, newest run first; `gone` counts the runs whose artifacts folder was cleaned up. Polled so a new one shows up. */
 export const projectArtifactsQuery = (projectId: string) =>

@@ -40,11 +40,11 @@ export function RunView({ name }: { name: string }) {
     void queryClient.invalidateQueries({ queryKey: ['run', name] });
     void queryClient.invalidateQueries({ queryKey: ['logs', name] });
   });
-  const runs = useQuery(runQuery(name, false));
+  const runs = useQuery(runQuery(name));
   const run = runs.data;
   const live = !!run && LIVE.has(run.status);
   const now = useNow(1000, live);
-  const logs = useQuery({ ...logsQuery(name, false), enabled: !!run });
+  const logs = useQuery({ ...logsQuery(name), enabled: !!run });
   const [tab, setTab] = useState<number>();
   const [comparing, setComparing] = useState(false);
   const shown = logs.data?.find((l) => l.run === tab) ?? logs.data?.at(-1);

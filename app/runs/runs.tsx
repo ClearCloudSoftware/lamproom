@@ -25,7 +25,7 @@ export function Runs() {
   const params = useSearchParams();
   const router = useRouter();
   const picked = runs.data?.find((r) => r.name === params.get('run')) ?? runs.data?.[0];
-  const run = useQuery({ ...runQuery(picked?.name ?? '', true), enabled: !!picked });
+  const run = useQuery({ ...runQuery(picked?.name ?? ''), enabled: !!picked });
   // `?new=<flow>` (the designer's Run button, a project's New run) opens the New run sheet on that flow; `&folder=` fills the folder.
   const [creating, setCreating] = useState<string | boolean>(() => params.get('new') ?? false);
   const show = (name: string) => router.replace(`/runs?run=${encodeURIComponent(name)}`);
