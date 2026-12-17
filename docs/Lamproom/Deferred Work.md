@@ -55,6 +55,7 @@ Items were checked against the code on 2026-12-15.
 - [[#Batch 7 review]]
 - [[#Leftovers from the deleted design notes]]
 - [[#Ready for agent]]
+- [[#Workspace preview]]
 
 ## Questions for Alex
 
@@ -1241,4 +1242,54 @@ Left over from stages 1 to 3 of the ready-for-agent plan (2026-12-15 and 2026-12
 
 ## Workspace preview
 
+From `feature/workspace-preview` (2026-12-17). What is built: [[Running Agent Work#Workspace preview]].
+
+- **The desktop app's quit dialog doesn't list previews.** Quitting stops the previews the app started (each one watches the app's pid, `LAMPROOM_APP_PID`), but `electron/quit.js` names only runs.
+- **Not run on Windows.** There Stop writes `<data>/previews/<project id>/<task id>.stop` instead of sending SIGTERM, and a Trusted project's app starts through `posixShell`. Neither has run on Windows.
+- **A refused land still stops the preview.** `lr-workspace land` and the Land page stop it before the land's own checks, so a land that is then refused (a conflict, uncommitted files) leaves it stopped. Start it again.
+- **A secret shows in `docker inspect`.** Values go into the box by name, so they are on no command line, but Docker keeps the box's environment in its config while the box runs. Anyone who can use Docker on this machine can read it, as with a run step's `env`.
+- **Removing a project.** `lr-project remove` stops the project's previews without a `-- stopped the preview` line, which `land` and `clean` print. They are stopped before the check that refuses a project with a run going, so a refused removal can still have stopped them. A preview started while the removal stops the others can outlive the project.
+- **Races and leftovers of a start.** Two starts of one preview at once: the second can delete the first's log before `preview-main.ts` claims the state. A Stop during an image pull leaves the `docker pull` running until it ends.
+- **The orphan sweep isn't tied to the data folder.** It finds boxes by the label `lamproom.preview=<project id>/<task id>`, so two data folders (two checkouts) with the same ids could sweep each other's boxes. The Docker tests use fixed ids (`p1/t1`), so two worktrees running them at once can collide.
+- **Slow reads.** `previewOf` calls Docker synchronously when it finds a dead pid (the sweep), inside the page's 2-second poll. `watchStop` also polls a run's `stops` and `pause` files, which a preview never has.
+- **The log.** `plainLog` (`packages/cli/src/preview.ts`) leaves the payload of an unterminated OSC or DCS escape. `GET /api/workspaces/<id>/preview?log=1` needs no key, like the app's other reads, though the app's output may print a secret.
+- **The forwarder in the box** (`packages/cli/src/preview-box.ts`). A browser that disconnects before the app answers leaks the socket. An app that closes a connection without an error leaves the browser's side open. There is no `uncaughtException` handler, so a crash of the forwarder leaves the app running until the box goes. A process that leaves the app's process group (`setsid`) and keeps its output open keeps the forwarder from exiting.
+- **The relay** (`packages/adapters/src/exec/preview-relay.ts`) drops `CONNECT`, and refuses a `Host` with no port (port 80; nothing uses it).
+- **Workspaces page.** The row's hover tint stops short of the preview controls. The state text has no `role=status`. A note's colour can come from an earlier failed start. The Log dialog can flash the previous log. The link doesn't say it opens a new tab. The *Set the app command* hint ignores an `app:` that only the workspace's own `.lamproom.yaml` has; `lr-workspace preview` starts that workspace.
+- **Tests not written.** The refusal when a preview won't stop, in `lr-project remove` (the order of the stand-in's calls isn't checked) and in the API (`409`); the run's stop line on `--resume`; a preview that stops when the desktop app's pid goes, the 5-minute ready limit, and a Stop during a pull; a browser that disconnects, and a close while a request is in flight, on the relay. The relay's 5 MB test doesn't prove it streams. The forwarder's `::1` test doesn't skip without IPv6, its `p.done` wait has no time limit, and its import test checks little. Test cleanup misses a Trusted app, and kills process 0 when the pid file is empty.
 - **Services next to the app (Alex, 2026-12-17: later).** A preview first uses a database Alex already runs: its address is a project secret (`DATABASE_URL`) and its host goes on the project's Network list. Later: services listed in `.lamproom.yaml` (e.g. `postgres:16`) that Lamproom starts beside the preview box on the same closed network, a fresh empty copy per preview.
+
+### Workspace preview rulings to review
+
+What Claude decided on Alex's behalf while designing, building and reviewing `feature/workspace-preview`, in the order made: what was decided, why, and what it costs if wrong. Remove an item once it is reviewed. Alex's own calls (secrets reach the app on every trust level; a run and a preview never share a workspace; services later) are not listed.
+
+Design calls (the spec stays out of git, so they are recorded here):
+
+1. **`app:` comes from the workspace's `.lamproom.yaml`, else the base branch's.** The preview shows the app as it would land, and a workspace cut before the command was set can still preview. The sandbox settings and the Network list always come from the base branch, as for runs, so a branch can't widen its own preview's reach. If wrong: a branch that changes the app command previews with the old one.
+2. **Files a preview leaves are not cleaned.** Stop says how many files Git now sees that it didn't at the start (`filesAtStart` in the state file); landing already refuses a dirty workspace and lists them. If wrong: build output the `.gitignore` doesn't cover has to be deleted by hand.
+3. **The analyst proposes the app command**, accepted on the Overview like the check command, because Alex wants settings chosen from the analysis and only overridden in Settings. If wrong: one Overview row to drop.
+
+Build and review calls:
+
+4. **Quitting the desktop app stops its previews through their pid watch** (`LAMPROOM_APP_PID`), but the quit dialog doesn't list them (see above). If wrong: one small task on `electron/quit.js`.
+5. **The Workspaces list carries the base branch's app command once** (`appCommand` beside the rows), which greys out Preview. It doesn't read each workspace's own file. If wrong: a workspace with its own `app:` can't be previewed from the page, only from the terminal.
+6. **Secrets are their own page** (`/p/<slug>/settings/secrets`), like Task source, not one of the settings model's pages: the new-project wizard walks those with no project id yet, and each edits an inherited value. So there are no app-wide secrets and the wizard doesn't offer them. If wrong: move the page into the model.
+7. **`lr-project secret set` drops one trailing line break** from standard input, as `echo` adds one, and refuses an empty value. If wrong: a value that must end in a line break can't be set from the terminal.
+8. **There is no `lr-project` flag for the app command.** It is set in Settings → General, accepted from the analysis, or written in `.lamproom.yaml`. A new `app:` gets `paths: ['/']`, which the `app: true` step fetches. If wrong: one flag to add.
+9. **Fixed ports in the box:** the app gets `PORT=3000`, and the forwarder listens on `9100`. If wrong: an app that also opens 9100 collides with the forwarder.
+10. **The relay keeps the browser's `Host`,** so the app's links and redirects point at the relay. The proxy routes on Lamproom's own `x-lamproom-` headers only. If wrong: an app that checks `Host` against its own name refuses the preview.
+11. **The relay refuses any `Host` but `127.0.0.1:<port>` and `localhost:<port>`** with `403`, so another website can't read a preview, which holds the project's secrets, through DNS rebinding. If wrong: a browser that names this machine another way is refused.
+12. **A preview whose process is killed outright is swept**: its box carries `lamproom.preview=<project id>/<task id>`, and the next read of its state that finds the pid gone, or the next start, removes that box, its proxy and its network. If wrong: one Docker call per such read (see "Slow reads").
+13. **A preview's pid counts only with its start time** (`pidStart`, as runs use `processStart`), so a pid reused after a reboot is never taken for the preview nor signalled. If wrong: none known.
+14. **Only the project's subfolder of the workspace is mounted** in the box, as the box's folder and read-write mount. For a project at the top of its repo this is the whole workspace. If wrong: an app that reads files above its project folder can't.
+15. **A refusal during the start's Docker checks** (Docker not ready, the image refused, the home) leaves no *failed* state: the start refuses with one line, as for every other refusal. If wrong: the refusal isn't on the page after a reload.
+16. **"The app answered"** is any HTTP answer except the relay's own `502` (*the preview did not answer*) and the proxy's `lamproom_proxy` `502`. If wrong: an app whose own answer is one of those reads as not ready.
+17. **The preview's log names only the proxy's refusals**, host and reason, never paths, because a query string can carry a token. If wrong: less to debug a refused request with.
+18. **Stopping a failed preview, or one already gone, answers *not stopped*** and clears the failed state. If wrong: wording.
+19. **A Trusted project's app gets `HOST=127.0.0.1` as a hint only.** Lamproom can't force where a dev server listens on the Mac. If wrong: a Trusted app that ignores `HOST` is reachable from the network while it runs.
+20. **`lr-workspace preview` waits up to a minute**, then prints *starting… run again to see the address*. Run again while a preview is going, it prints the address instead of refusing. If wrong: wording.
+21. **Stopping and the log take the repo folder** (`DELETE` and `GET ?log=1` with `?folder=`): a task id alone doesn't name the project. If wrong: none known.
+22. **No answer carries the preview's pid start time, and the log comes back stripped** of control characters and escapes, on the page and in `--json`. If wrong: none known.
+23. **Removing a project stops every preview of it first**, refuses while one won't stop, and deletes its `previews/` folder. If wrong: removal waits for the stops.
+24. **With no app command, *Preview again* on a failed row is greyed out too**, by the same rule as Preview. If wrong: one condition.
+25. **The page was checked on a copy of the branch** in a scratch folder with the API faked, because a second dev server under the repo stalls Alex's. The preview itself was checked from the terminal on a Python and a Node project (2026-12-17). If wrong: a visual fix after the merge, on Alex's server.
