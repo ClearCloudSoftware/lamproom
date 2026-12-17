@@ -96,7 +96,7 @@ export function ProjectGeneral() {
   const { p } = useProject();
   // Kept here: a save remounts the form below, which would lose it.
   const [notCommitted, setNotCommitted] = useState<string>();
-  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.typeFlows.task}\n${p.typeFlows.bug}\n${p.readyStart.auto}\n${p.readyStart.cap}\n${p.checkCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
+  return p ? <General key={`${p.name}\n${p.defaultFlow}\n${p.typeFlows.task}\n${p.typeFlows.bug}\n${p.readyStart.auto}\n${p.readyStart.cap}\n${p.checkCommand}\n${p.appCommand}\n${p.baseBranch}`} p={p} notCommitted={notCommitted} onSaved={(s) => setNotCommitted(s.notCommitted)} /> : null;
 }
 
 function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: string; onSaved: (saved: Saved) => void }) {
@@ -109,7 +109,7 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
       return queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
-  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', taskFlow: p.typeFlows.task ?? '', bugFlow: p.typeFlows.bug ?? '', autoStart: p.readyStart.auto ? 'auto' : 'wait', cap: String(p.readyStart.cap), checkCommand: p.checkCommand ?? '', baseBranch: p.baseBranch ?? '' };
+  const initial = { name: p.name, defaultFlow: p.defaultFlow ?? '', taskFlow: p.typeFlows.task ?? '', bugFlow: p.typeFlows.bug ?? '', autoStart: p.readyStart.auto ? 'auto' : 'wait', cap: String(p.readyStart.cap), checkCommand: p.checkCommand ?? '', appCommand: p.appCommand ?? '', baseBranch: p.baseBranch ?? '' };
   const form = useForm({
     defaultValues: initial,
     // Only what changed is sent: the check command is a file in the repo, written only when it is edited.
@@ -130,6 +130,7 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
           },
         }),
         ...(value.checkCommand.trim() !== initial.checkCommand && { checkCommand: value.checkCommand.trim() || null }),
+        ...(value.appCommand.trim() !== initial.appCommand && { appCommand: value.appCommand.trim() || null }),
         ...(value.baseBranch.trim() !== initial.baseBranch && { baseBranch: value.baseBranch.trim() || null }),
       }),
   });
@@ -216,6 +217,21 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
               }
             >
               <Input id="ps-check" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder="none set" spellCheck={false} className="max-w-md font-mono" />
+            </Field>
+          )}
+        </form.Field>
+        <form.Field name="appCommand">
+          {(f) => (
+            <Field
+              title="App command"
+              htmlFor="ps-app"
+              text={
+                <>
+                  What starts the app for a task&apos;s preview. It serves on the port in <code>$PORT</code>, such as <code>pnpm dev --port $PORT</code>. Kept in <code>.lamproom.yaml</code> in the repo, which Lamproom commits on the base branch.
+                </>
+              }
+            >
+              <Input id="ps-app" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder="none set" spellCheck={false} className="max-w-md font-mono" />
             </Field>
           )}
         </form.Field>

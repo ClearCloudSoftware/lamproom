@@ -34,6 +34,8 @@ Neither there? Use Glob, Grep and Read. Either way, every claim you make must po
 
 It runs in a container with no network, after the dependencies are installed: prefer commands that download nothing (`pnpm test`, not `npx some-tool`).
 
+**App command.** The command that starts the app and serves it on the port in `$PORT`, so a person can open it in a browser. Take the project's own dev or serve script first (`dev`, `start`, `serve` in `package.json`, a `Makefile` or `justfile` target, `manage.py runserver`, `flask run`), and pass it `$PORT` the way that tool takes a port (`pnpm dev --port $PORT`, `PORT=$PORT node server.js`, `flask run --port $PORT`). The command must use `$PORT`: an app that listens on a fixed port cannot be reached. It runs after the dependencies are installed, so never install in it, unless the repo has no other way (then `pnpm install && pnpm dev --port $PORT`). One line. A library, a CLI or a repo with nothing to serve: `null`, and say why in `notes`.
+
 **Network hosts.** The registries an install needs, from manifests, lockfiles and registry config only:
 
 | Evidence | Hosts |
@@ -58,6 +60,7 @@ Write one JSON object into your output file, nothing else:
   "stack": { "value": ["TypeScript", "Next.js", "pnpm"], "evidence": ["package.json", "pnpm-lock.yaml"], "confidence": "high" },
   "toolchains": [{ "language": "node", "version": "24", "evidence": [".nvmrc"] }],
   "check_command": { "value": "pnpm lint && pnpm test", "evidence": [".github/workflows/ci.yml:31-38"], "confidence": "high" },
+  "app_command": { "value": "pnpm dev --port $PORT", "evidence": ["package.json:6"], "confidence": "high" },
   "network_hosts": {
     "value": [
       { "host": "registry.npmjs.org", "evidence": ["pnpm-lock.yaml"] },

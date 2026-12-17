@@ -30,7 +30,7 @@ import type { TaskSource } from './task-source-rules.ts';
 import { LIVE, type RunStatus, type RunSummary } from './flow-logs.ts';
 import { homeOf } from './project-image.ts';
 import { dropProjectSecrets } from './secrets.ts';
-import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setImage, setLimits } from './project.ts';
+import { type Limits, PROJECT_FILE, projectSettings, setAppCommand, setCheckCommand, setImage, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
 export { startOf };
@@ -287,7 +287,7 @@ export function createProject(dataDir: string, flowsDir: string, input: NewProje
 }
 
 /** `overrides` replaces the project's whole set; `limits` replaces the repo's (an empty one removes them); `image` is the box image the repo names (null or empty removes it); `approvals` replaces the list. */
-export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; image?: string | null; approvals?: ApprovalRule[]; networkHosts?: string[] }
+export interface ProjectEdit { name?: string; defaultFlow?: string | null; typeFlows?: Partial<Record<RunnableType, string | null>>; readyStart?: Partial<ReadyStart>; checkCommand?: string | null; appCommand?: string | null; baseBranch?: string | null; overrides?: Overrides; limits?: Limits; image?: string | null; approvals?: ApprovalRule[]; networkHosts?: string[] }
 
 /**
  * Renames, moves the default flow, sets the check command (null or empty removes it), the box image (an image reference,
@@ -331,6 +331,10 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     const set = setCheckCommand(projects[at].repoPath, edit.checkCommand ?? undefined);
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
+  if (edit.appCommand !== undefined) {
+    const set = setAppCommand(projects[at].repoPath, edit.appCommand ?? undefined);
+    if (!set.ok) return fail(400, set.errors.join('\n'));
+  }
   if (edit.limits !== undefined) {
     const set = setLimits(projects[at].repoPath, edit.limits);
     if (!set.ok) return fail(400, set.errors.join('\n'));
@@ -339,7 +343,7 @@ export function updateProject(dataDir: string, flowsDir: string, id: string, edi
     const set = setImage(projects[at].repoPath, edit.image?.trim() || undefined);
     if (!set.ok) return fail(400, set.errors.join('\n'));
   }
-  const notCommitted = edit.checkCommand !== undefined || edit.limits !== undefined || edit.image !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
+  const notCommitted = edit.checkCommand !== undefined || edit.appCommand !== undefined || edit.limits !== undefined || edit.image !== undefined ? commitProjectFile(projects[at].repoPath, edit.baseBranch !== undefined ? branch || null : projects[at].baseBranch) : undefined;
   const p = {
     ...projects[at],
     ...(edit.name !== undefined && { name: edit.name.trim() }),
@@ -403,6 +407,8 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
 /** A project as the projects page shows it: its runs counted by status and what they cost in the last seven days. */
 export interface ProjectView extends Project {
   checkCommand: string | null;
+  /** The command that starts the app on `$PORT`, from the repo's `.lamproom.yaml` `app.command`; null when it has none. */
+  appCommand: string | null;
   /** The flow each task type runs, where the project set one (`type-flows.ts`); any other type runs `defaultFlow`. */
   typeFlows: TypeFlows;
   /** Whether its ready-for-agent cards start by themselves, and how many of its cards may be in progress at once (`ready-starts.ts`). */
@@ -534,6 +540,7 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       ...p,
       baseBranch: p.baseBranch ?? null, // a record from before base branches has none
       checkCommand,
+      appCommand: settings.ok ? (settings.settings.app?.command ?? null) : null,
       typeFlows,
       readyStart: readyStartOf(p.id),
       limits: settings.ok ? settings.settings.limits : {},

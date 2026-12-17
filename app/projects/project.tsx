@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play, Trash2, TriangleAlert } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,6 +53,11 @@ export function Problems({ p, overview = false }: { p: ProjectView; overview?: b
         the check command <code className="font-mono">{pending.checkCommand}</code>
       </span>
     ),
+    pending.appCommand && (
+      <span key="app">
+        the app command <code className="font-mono">{pending.appCommand}</code>
+      </span>
+    ),
     pending.hosts.length > 0 && <span key="hosts">network access to {pending.hosts.length === 1 ? pending.hosts[0] : `${pending.hosts.length} hosts`}</span>,
   ].filter(Boolean);
   if (!p.problems.length && !offers.length) return null;
@@ -65,8 +70,14 @@ export function Problems({ p, overview = false }: { p: ProjectView; overview?: b
       ))}
       {offers.length > 0 && (
         <p className="border-l-2 border-run bg-[var(--run-soft)] px-2 py-1 text-xs text-foreground">
-          The analysis agent proposes {offers[0]}
-          {offers[1] && <> and {offers[1]}</>}: accept {offers.length > 1 ? 'them' : 'it'}{' '}
+          The analysis agent proposes{' '}
+          {offers.map((o, i) => (
+            <Fragment key={i}>
+              {i > 0 && (i === offers.length - 1 ? ' and ' : ', ')}
+              {o}
+            </Fragment>
+          ))}
+          : accept {offers.length > 1 ? 'them' : 'it'}{' '}
           {overview ? (
             <a href="#analysis" className="font-medium text-run underline underline-offset-2">
               in its card below

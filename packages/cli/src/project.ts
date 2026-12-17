@@ -117,6 +117,23 @@ function editProjectFile(folder: string, edit: (doc: Document) => void): { ok: t
 export const setCheckCommand = (folder: string, command: string | undefined) =>
   editProjectFile(folder, (doc) => (command?.trim() ? doc.set('check_command', command.trim()) : doc.delete('check_command')));
 
+/**
+ * Sets or, with undefined, removes `app:`. The command is `AppSchema`'s (no control character but a tab or a newline); an
+ * `app:` already there keeps its `paths`, a new one gets `/`.
+ */
+export function setAppCommand(folder: string, command: string | undefined): { ok: true } | { ok: false; errors: string[] } {
+  const c = command?.trim();
+  if (c) {
+    const bad = AppSchema.shape.command.safeParse(c).error;
+    if (bad) return { ok: false, errors: [bad.issues[0].message] };
+  }
+  return editProjectFile(folder, (doc) => {
+    if (!c) doc.delete('app');
+    else if (doc.hasIn(['app', 'command'])) doc.setIn(['app', 'command'], c);
+    else doc.set('app', doc.createNode({ command: c, paths: ['/'] }));
+  });
+}
+
 const MEMORY = 'a whole number of MB, 64 or more';
 const CPUS = 'more than 0; 1.5 is a CPU and a half';
 export const LimitsSchema = z.strictObject({

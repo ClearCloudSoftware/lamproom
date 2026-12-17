@@ -13,6 +13,7 @@ const Edit = z.object({
   typeFlows: z.object({ task: z.string().nullable().optional(), bug: z.string().nullable().optional() }).strict().optional(),
   readyStart: z.object({ auto: z.boolean().optional(), cap: z.number().optional() }).strict().optional(),
   checkCommand: z.string().nullable().optional(),
+  appCommand: z.string().nullable().optional(),
   baseBranch: z.string().nullable().optional(),
   overrides: z.record(z.string(), z.unknown()).optional(),
   approvals: z.array(z.unknown()).optional(),
@@ -22,7 +23,7 @@ const Edit = z.object({
 });
 
 /**
- * `{ name?, defaultFlow?, typeFlows?, readyStart?: { auto?, cap? }, checkCommand?, baseBranch?, overrides?, limits?, image?, approvals? }`; a null check command removes
+ * `{ name?, defaultFlow?, typeFlows?, readyStart?: { auto?, cap? }, checkCommand?, appCommand?, baseBranch?, overrides?, limits?, image?, approvals? }`; a null check command or app command removes
  * it from the repo's `.lamproom.yaml`, a null type flow sends that type back to the default flow, `overrides` replaces the project's whole set, `limits` the repo's, `image` the repo's box image (null or empty removes it), `approvals` the list of saved rules.
  */
 export async function PATCH(request: Request, { params }: Params) {
@@ -30,7 +31,7 @@ export async function PATCH(request: Request, { params }: Params) {
   const no = refused(request);
   if (no) return no;
   const input = Edit.safeParse(await body(request));
-  if (!input.success) return Response.json({ error: 'send { name?, defaultFlow?, typeFlows?: { task?, bug? }, readyStart?: { auto?, cap? }, checkCommand?, baseBranch?, overrides?, limits?, image?, approvals?, networkHosts? }' }, { status: 400 });
+  if (!input.success) return Response.json({ error: 'send { name?, defaultFlow?, typeFlows?: { task?, bug? }, readyStart?: { auto?, cap? }, checkCommand?, appCommand?, baseBranch?, overrides?, limits?, image?, approvals?, networkHosts? }' }, { status: 400 });
   const r = updateProject(dataDir(), flowsDir(), id, { ...input.data, overrides: input.data.overrides as Overrides | undefined, approvals: input.data.approvals as ApprovalRule[] | undefined });
   return r.ok ? Response.json(r.value) : Response.json({ error: r.error }, { status: r.status });
 }

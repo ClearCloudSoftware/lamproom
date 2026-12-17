@@ -16,11 +16,13 @@ export interface Toolchain { language: Language; version: string | null; evidenc
 export interface Proposal {
   stack: string[] | null;
   checkCommand: string | null;
+  /** What starts the app on `$PORT`; null when there is none, and for an analysis from before it was asked. */
+  appCommand: string | null;
   networkHosts: ProposedHost[] | null;
   /** In order of importance; `[]` when the file has none. */
   toolchains: Toolchain[];
-  evidence: { stack: string[]; checkCommand: string[] };
-  confidence: { stack?: Level; checkCommand?: Level; networkHosts?: Level };
+  evidence: { stack: string[]; checkCommand: string[]; appCommand: string[] };
+  confidence: { stack?: Level; checkCommand?: Level; appCommand?: Level; networkHosts?: Level };
   notes: string;
 }
 
@@ -60,6 +62,10 @@ const Shape = z.object({
     evidence,
     confidence: level,
   }),
+  // absent in an analysis from before the app command was asked: none
+  app_command: z
+    .object({ value: z.string().trim().min(1).max(500).regex(VISIBLE, { error: INVISIBLE }).nullable(), evidence, confidence: level })
+    .default({ value: null, evidence: [] }),
   network_hosts: z.object({
     value: z
       .array(z.object({ host: z.string().regex(HOST, { error: 'a host name, with no scheme, path or port' }).transform((h) => h.toLowerCase()), evidence, custom: z.boolean().default(false) }))
@@ -109,32 +115,38 @@ export function parseProposal(text: string): { ok: true; proposal: Proposal } | 
     proposal: {
       stack: p.stack.value,
       checkCommand: p.check_command.value,
+      appCommand: p.app_command.value,
       networkHosts: p.network_hosts.value?.map((h) => ({ ...h, custom: h.custom || !REGISTRY_HOSTS.has(h.host) })) ?? null,
       toolchains: p.toolchains,
-      evidence: { stack: p.stack.evidence, checkCommand: p.check_command.evidence },
-      confidence: { stack: p.stack.confidence, checkCommand: p.check_command.confidence, networkHosts: p.network_hosts.confidence },
+      evidence: { stack: p.stack.evidence, checkCommand: p.check_command.evidence, appCommand: p.app_command.evidence },
+      confidence: { stack: p.stack.confidence, checkCommand: p.check_command.confidence, appCommand: p.app_command.confidence, networkHosts: p.network_hosts.confidence },
       notes: p.notes.slice(0, 1000),
     },
   };
 }
 
 /**
- * What a finished analysis proposes that the project does not hold yet: its check command, when it differs, and the
+ * What a finished analysis proposes that the project does not hold yet: its check command and app command, when they differ, and the
  * hosts not in the project's list. The warnings point here, as the proposal is accepted on the Overview only.
  */
-export function analysisPending(p: Pick<ProjectView, 'checkCommand' | 'networkHosts' | 'analysed'>): { checkCommand?: string; hosts: string[] } {
+export function analysisPending(p: Pick<ProjectView, 'checkCommand' | 'appCommand' | 'networkHosts' | 'analysed'>): { checkCommand?: string; appCommand?: string; hosts: string[] } {
   const proposal = p.analysed?.status === 'done' ? p.analysed.proposal : undefined;
   const have = new Set((p.networkHosts ?? []).map((h) => h.toLowerCase()));
   const hosts = (proposal?.networkHosts ?? []).map((h) => h.host).filter((h) => !have.has(h.toLowerCase()));
-  return { ...(proposal?.checkCommand && proposal.checkCommand !== p.checkCommand && { checkCommand: proposal.checkCommand }), hosts };
+  return {
+    ...(proposal?.checkCommand && proposal.checkCommand !== p.checkCommand && { checkCommand: proposal.checkCommand }),
+    ...(proposal?.appCommand && proposal.appCommand !== p.appCommand && { appCommand: proposal.appCommand }),
+    hosts,
+  };
 }
 
-/** Each proposal the project already holds: its check command equal, every proposed host in its list. */
-export function analysisAccepted(p: Pick<ProjectView, 'checkCommand' | 'networkHosts' | 'analysed'>): { checkCommand: boolean; networkHosts: boolean } {
+/** Each proposal the project already holds: its check and app commands equal, every proposed host in its list. */
+export function analysisAccepted(p: Pick<ProjectView, 'checkCommand' | 'appCommand' | 'networkHosts' | 'analysed'>): { checkCommand: boolean; appCommand: boolean; networkHosts: boolean } {
   const proposal = p.analysed?.proposal;
   const hosts = new Set((p.networkHosts ?? []).map((h) => h.toLowerCase()));
   return {
     checkCommand: !!proposal?.checkCommand && proposal.checkCommand === p.checkCommand,
+    appCommand: !!proposal?.appCommand && proposal.appCommand === p.appCommand,
     networkHosts: !!proposal?.networkHosts?.length && proposal.networkHosts.every((h) => hosts.has(h.host.toLowerCase())),
   };
 }
