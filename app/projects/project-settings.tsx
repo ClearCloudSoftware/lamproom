@@ -6,21 +6,35 @@
  */
 import { useForm } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellRing, Brain, Coins, FlaskConical, Globe, KeyRound, ListTodo, type LucideIcon, MapIcon, Settings, Shield, X } from 'lucide-react';
+import { BellRing, Brain, Coins, FlaskConical, Globe, KeyRound, ListTodo, type LucideIcon, MapIcon, Settings, Shield, Trash2, TriangleAlert, X } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useState } from 'react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader } from '@/components/loader';
 import { libraryQuery } from '../flows/api.ts';
+import { LIVE, runsQuery } from '../runs/api.ts';
 import { imageFor } from '../../packages/cli/src/box-image.ts';
 import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
 import { syncText } from '../../packages/cli/src/task-source-rules.ts';
 import { type Section, SettingsNav } from '../settings/nav.tsx';
 import { ErrorLine, Field, Head, ul } from '../settings/settings.tsx';
-import { appSettingsQuery, importQuery, previewBacklog, projectMarkdownFilesQuery, projectsQuery, type ProjectView, type Saved, saveTaskSource, updateProject } from './api.ts';
+import { appSettingsQuery, importQuery, previewBacklog, projectMarkdownFilesQuery, projectsQuery, type ProjectView, removeProject, type Saved, saveTaskSource, updateProject, usd } from './api.ts';
 import { FlowSelect } from './flow-select.tsx';
 import { ProjectNotices } from './notices.tsx';
 import { Problems } from './project.tsx';
@@ -169,7 +183,7 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
         </form.Field>
         <form.Field name="defaultFlow">
           {(f) => (
-            <Field title="Default flow" htmlFor="ps-flow" text="What a task type with no flow of its own runs, and what New run on the project's page starts on.">
+            <Field title="Default flow" htmlFor="ps-flow" text="What a task type with no flow of its own runs.">
               <div className="max-w-md">
                 <FlowSelect id="ps-flow" value={f.state.value} onChange={f.handleChange} flows={library.data?.flows} />
               </div>
@@ -284,7 +298,126 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
         <dt className="text-muted-foreground">registered</dt>
         <dd className="m-0">{new Date(p.createdAt).toLocaleString()}</dd>
       </dl>
+      <DangerZone p={p} />
     </>
+  );
+}
+
+/** A list under a small heading in the Remove dialog. */
+function Fate({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1">
+      <h3 className="text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{title}</h3>
+      <ul className="grid list-disc gap-0.5 pl-4 text-xs">{children}</ul>
+    </div>
+  );
+}
+
+/** Asks for the project's name before forgetting it; its runs and knowledge assets go too only when ticked. */
+function Remove({ p, live, runs }: { p: ProjectView; live: number; runs: { spentUsd: number }[] }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [typed, setTyped] = useState('');
+  const [purge, setPurge] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => removeProject(p.id, purge),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      void queryClient.invalidateQueries({ queryKey: ['runs'] });
+      router.push('/');
+    },
+  });
+  const named = typed.trim() === p.name;
+  const spent = runs.reduce((n, r) => n + r.spentUsd, 0);
+  const runsLine = `its ${runs.length} run${runs.length === 1 ? '' : 's'} (logs, artifacts, ${usd(spent)} of costs)`;
+  return (
+    <AlertDialog
+      onOpenChange={(open) => {
+        if (open) return;
+        setTyped('');
+        setPurge(false);
+        remove.reset();
+      }}
+    >
+      <AlertDialogTrigger asChild>
+        <Button variant="outline" size="sm" className="border-fail text-fail hover:bg-[var(--fail-soft)] hover:text-fail" disabled={live > 0} title={live ? 'A run of it is still going' : undefined}>
+          <Trash2 aria-hidden /> Remove
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="font-sans">Remove {p.name}?</AlertDialogTitle>
+          <AlertDialogDescription>Lamproom forgets this project. This cannot be undone.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="grid gap-3">
+          <Fate title="Deleted">
+            <li>its memory, imported tasks and import history</li>
+            {purge && <li>{runsLine}, its knowledge assets and its box home</li>}
+          </Fate>
+          <Fate title="Kept">
+            <li>
+              the repo at <code className="break-all">{p.repoPath}</code> and its <code>.lamproom.yaml</code>
+            </li>
+            {!purge && <li>{runsLine}; adding the repo again brings them back</li>}
+          </Fate>
+          <Label className="flex items-start gap-2 text-xs font-normal">
+            <Checkbox checked={purge} onCheckedChange={(v) => setPurge(v === true)} className="mt-0.5" />
+            Also delete its runs and knowledge assets
+          </Label>
+          {purge && (
+            <p role="alert" className="flex items-start gap-2 border-l-2 border-fail bg-[var(--fail-soft)] px-2 py-1 text-xs text-fail">
+              <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              The usage reports lose this project&rsquo;s history: {usd(spent)} of spend disappears from the cost page, and its run logs are gone for good.
+            </p>
+          )}
+          <div className="grid gap-1.5">
+            <Label htmlFor="remove-name" className="text-xs font-normal">
+              Type <b className="font-semibold">{p.name}</b> to confirm
+            </Label>
+            <Input id="remove-name" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+          </div>
+        </div>
+        {remove.error && (
+          <p role="alert" className="text-xs text-fail">
+            {remove.error.message}
+          </p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep it</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={(e) => {
+              e.preventDefault(); // stay open until the server says yes, so a refusal can be read
+              remove.mutate();
+            }}
+            disabled={!named || remove.isPending}
+          >
+            {purge ? 'Remove project and runs' : 'Remove project'}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** The bottom of General: what cannot be undone, in red. */
+function DangerZone({ p }: { p: ProjectView }) {
+  const runs = useQuery(runsQuery);
+  const mine = (runs.data ?? []).filter((r) => r.project === p.id);
+  const live = mine.filter((r) => LIVE.has(r.status)).length;
+  return (
+    <section aria-labelledby="danger-h" className="grid gap-3 border border-fail p-4">
+      <h3 id="danger-h" className="m-0 flex items-center gap-2 font-sans text-sm font-semibold text-fail">
+        <TriangleAlert aria-hidden className="size-4" /> Danger zone
+      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-0.5">
+          <p className="m-0 font-sans text-sm font-semibold">Remove this project</p>
+          <p className="m-0 font-sans text-xs text-[var(--ink-2)]">Lamproom forgets it. The repo stays; its runs stay unless you choose to delete them too.{live > 0 && ' Wait for its running runs to end first.'}</p>
+        </div>
+        <Remove p={p} live={live} runs={mine} />
+      </div>
+    </section>
   );
 }
 
