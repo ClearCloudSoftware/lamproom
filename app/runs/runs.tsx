@@ -1,7 +1,8 @@
 'use client';
-/** The runs screen: every lr-run-flow run, newest first, and the picked one in full. */
+/** The runs screen: every lr-run-flow run, newest first, and the picked one in full. Under `/p/<slug>/runs`, only that project's runs. */
 import { useQuery } from '@tanstack/react-query';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { projectsQuery } from '../projects/api.ts';
 import { LIVE, runQuery, runsQuery } from './api.ts';
 import type { RunStatus } from './api.ts';
 import { useState } from 'react';
@@ -21,17 +22,23 @@ const PILL: Record<RunStatus, string> = {
 const tone = (s: RunStatus) => (s === 'waiting' || s === 'paused' ? 'wait' : s === 'failed' ? 'bad' : LIVE.has(s) ? 'live' : 'done');
 
 export function Runs() {
+  const { slug } = useParams<{ slug?: string }>();
   const runs = useQuery(runsQuery);
+  const projects = useQuery({ ...projectsQuery, enabled: !!slug });
+  const project = slug ? projects.data?.find((x) => x.slug === slug) : undefined;
+  // Under a project the list waits for the projects list, so it never flashes other projects' runs.
+  const list = slug ? (project ? runs.data?.filter((r) => r.project === project.id) : undefined) : runs.data;
+  const base = slug ? `/p/${encodeURIComponent(slug)}/runs` : '/runs';
   const params = useSearchParams();
   const router = useRouter();
-  const picked = runs.data?.find((r) => r.name === params.get('run')) ?? runs.data?.[0];
+  const picked = list?.find((r) => r.name === params.get('run')) ?? list?.[0];
   const run = useQuery({ ...runQuery(picked?.name ?? '', true), enabled: !!picked });
   // `?new=<flow>` (the designer's Run button, a project's New run) opens the New run sheet on that flow; `&folder=` fills the folder.
   const [creating, setCreating] = useState<string | boolean>(() => params.get('new') ?? false);
-  const show = (name: string) => router.replace(`/runs?run=${encodeURIComponent(name)}`);
+  const show = (name: string) => router.replace(`${base}?run=${encodeURIComponent(name)}`);
   const closeSheet = () => {
     setCreating(false);
-    if (params.has('new')) router.replace('/runs');
+    if (params.has('new')) router.replace(base);
   };
 
   return (
@@ -39,7 +46,7 @@ export function Runs() {
       <header className="topbar">
         <div className="brand">
           lamproom<em>/</em>
-          <span>runs</span>
+          <span>{slug ? `${slug}/runs` : 'runs'}</span>
         </div>
         {picked && (
           <span className="vchip">
@@ -62,12 +69,12 @@ export function Runs() {
           <div className="ph">
             <span className="lbl">runs</span>
             <span className="sp" />
-            <span className="lbl">{runs.data?.length ?? 0}</span>
+            <span className="lbl">{list?.length ?? 0}</span>
           </div>
-          {runs.isPending && <Loader label="Loading runs…" />}
+          {(runs.isPending || (!!slug && projects.isPending)) && <Loader label="Loading runs…" />}
           {runs.isError && <div className="in-empty">{runs.error.message}</div>}
-          {runs.data?.length === 0 && <div className="in-empty">No runs yet. Start one with + New run.</div>}
-          {runs.data?.map((r) => (
+          {list?.length === 0 && <div className="in-empty">No runs yet. Start one with + New run.</div>}
+          {list?.map((r) => (
             <button key={r.name} type="button" className="rn-row" aria-current={r.name === picked?.name} onClick={() => show(r.name)}>
               <i className={`lg-dot ${tone(r.status)}`} />
               <b>

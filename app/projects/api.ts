@@ -143,7 +143,9 @@ export const deleteBacklogFile = (projectId: string, id: string) => call<{ ok: t
 export const removeProject = (id: string, purge: boolean) => call<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE', body: JSON.stringify({ purge }) });
 
 /** `/runs` with the New run sheet open on this flow and folder. */
-export const newRunHref = (p: Project) => `/runs?new=${encodeURIComponent(p.defaultFlow ?? '')}&folder=${encodeURIComponent(p.repoPath)}`;
+export const newRunHref = (p: Project) => `/p/${encodeURIComponent(p.slug)}/runs?new=${encodeURIComponent(p.defaultFlow ?? '')}&folder=${encodeURIComponent(p.repoPath)}`;
+/** A run opened from inside a project stays in that project's scope; with no slug it opens under the app-wide runs. */
+export const runHref = (run: string, slug?: string) => `${slug ? `/p/${encodeURIComponent(slug)}` : ''}/runs?run=${encodeURIComponent(run)}`;
 
 export const usd = (n: number) => `$${n.toFixed(2)}`;
 

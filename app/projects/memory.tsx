@@ -19,7 +19,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { forgetAllMemory, forgetMemory, memoryQuery } from './api.ts';
+import { forgetAllMemory, forgetMemory, memoryQuery, runHref } from './api.ts';
 import type { ProjectView } from './api.ts';
 import { TRUST } from '../../packages/cli/src/settings.ts';
 
@@ -79,7 +79,7 @@ export function Memory({ p }: { p: ProjectView }) {
               <div className="grid min-w-0 gap-0.5">
                 <span className="text-xs break-words whitespace-pre-wrap">{m.text}</span>
                 <span className={small}>
-                  <Link href={`/runs?run=${encodeURIComponent(m.source.run)}`} className="underline underline-offset-[3px]">
+                  <Link href={runHref(m.source.run, p.slug)} className="underline underline-offset-[3px]">
                     run {m.source.run}
                   </Link>
                   {m.source.step && <> · {m.source.step}</>}

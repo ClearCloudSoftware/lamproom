@@ -26,7 +26,7 @@ import type { RunStatus } from '../runs/api.ts';
 import { analysisPending } from '../../packages/cli/src/analysis.ts';
 import { budgetState } from '../../packages/cli/src/budget.ts';
 import { PROJECT_TYPES } from '../../packages/cli/src/settings.ts';
-import { newRunHref, projectsQuery, removeProject, usd } from './api.ts';
+import { newRunHref, projectsQuery, runHref, removeProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
 import { Analysis } from './analysis.tsx';
 import { Knowledge } from './knowledge.tsx';
@@ -265,7 +265,7 @@ export function ProjectPage() {
                 <ul className="border border-border bg-card">
                   {mine.map((r) => (
                     <li key={r.name} className="border-b border-border last:border-b-0">
-                      <Link href={`/runs?run=${encodeURIComponent(r.name)}`} className="grid grid-cols-[8px_minmax(0,1fr)_auto_auto] items-center gap-3 px-3 py-2 hover:bg-secondary">
+                      <Link href={runHref(r.name, p.slug)} className="grid grid-cols-[8px_minmax(0,1fr)_auto_auto] items-center gap-3 px-3 py-2 hover:bg-secondary">
                         <i className={`size-[7px] ${DOT[r.status]}`} aria-hidden />
                         <span className="truncate">
                           <b className="font-semibold">{r.flow || '?'}</b>

@@ -170,8 +170,7 @@ function Rail({ path, folder = null }: { path: string; folder?: string | null })
               <Item href="/" icon={ArrowLeft} label="All projects" active={false} />
               <Item href={`/p/${enc(p.slug)}`} icon={LayoutDashboard} label="Overview" active={path === `/p/${enc(p.slug)}`} />
               <Item href={`/p/${enc(p.slug)}/tasks`} icon={Kanban} label="Board" active={path === `/p/${enc(p.slug)}/tasks`} />
-              {/* ponytail: Runs is a section of the project page until it gets a route of its own */}
-              <Item href={`/p/${enc(p.slug)}#runs-h`} icon={Activity} label="Runs" active={false}>
+              <Item href={`/p/${enc(p.slug)}/runs`} icon={Activity} label="Runs" active={path === `/p/${enc(p.slug)}/runs`}>
                 <Counts waiting={waiting} running={running} />
               </Item>
               <Item href={`/workspaces?folder=${enc(p.repoPath)}`} icon={GitBranch} label="Workspaces" active={path.startsWith('/workspaces')} />

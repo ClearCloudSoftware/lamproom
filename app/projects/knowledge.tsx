@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { projectsQuery, startKnowledgeBuild } from './api.ts';
+import { projectsQuery, runHref, startKnowledgeBuild } from './api.ts';
 import { knowledgeText } from './settings-model.ts';
 import { Warn } from './settings-pages.tsx';
 
@@ -26,7 +26,7 @@ export function Knowledge({ projectId }: { projectId: string }) {
   if (!p) return null;
   const k = p.knowledge;
   const run = k.run && (
-    <Link href={`/runs?run=${encodeURIComponent(k.run)}`} className={`${small} underline underline-offset-[3px]`}>
+    <Link href={runHref(k.run, p.slug)} className={`${small} underline underline-offset-[3px]`}>
       its run
     </Link>
   );
