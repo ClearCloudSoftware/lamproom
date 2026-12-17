@@ -30,6 +30,7 @@ const EXAMPLE = {
     ],
     confidence: 'medium',
   },
+  app_command: { value: 'pnpm dev --port $PORT', evidence: ['package.json:6'], confidence: 'high' },
   knowledge_used: ['serena', 'graphify'],
   notes: 'Two test suites; CI runs only the unit one.',
 };
@@ -45,9 +46,10 @@ test("a proposal in the skill's shape is read, snake_case to camelCase", () => {
         { host: 'registry.npmjs.org', evidence: ['pnpm-lock.yaml'], custom: false },
         { host: 'npm.internal.example.com', evidence: ['.npmrc:1'], custom: true },
       ],
+      appCommand: 'pnpm dev --port $PORT',
       toolchains: [],
-      evidence: { stack: ['package.json', 'pnpm-lock.yaml'], checkCommand: ['.github/workflows/ci.yml:31-38'] },
-      confidence: { stack: 'high', checkCommand: 'high', networkHosts: 'medium' },
+      evidence: { stack: ['package.json', 'pnpm-lock.yaml'], checkCommand: ['.github/workflows/ci.yml:31-38'], appCommand: ['package.json:6'] },
+      confidence: { stack: 'high', checkCommand: 'high', networkHosts: 'medium', appCommand: 'high' },
       notes: 'Two test suites; CI runs only the unit one.',
     },
   });
@@ -56,6 +58,19 @@ test("a proposal in the skill's shape is read, snake_case to camelCase", () => {
   assert.ok(none.ok, JSON.stringify(none));
   assert.equal(none.ok && none.proposal.checkCommand, null);
   assert.equal(none.ok && none.proposal.networkHosts, null);
+});
+
+test('an analysis from before the app command parses with none, and a null app command is none', () => {
+  const old: Record<string, unknown> = { ...EXAMPLE };
+  delete old.app_command;
+  const r = parseProposal(JSON.stringify(old));
+  assert.ok(r.ok);
+  assert.equal(r.proposal.appCommand, null);
+  assert.deepEqual(r.proposal.evidence.appCommand, []);
+  const none = parseProposal(JSON.stringify({ ...EXAMPLE, app_command: { value: null, evidence: [] } }));
+  assert.ok(none.ok);
+  assert.equal(none.proposal.appCommand, null);
+  assert.equal(parseProposal(JSON.stringify({ ...EXAMPLE, app_command: { value: 'pnpm dev\nrm -rf /', evidence: [] } })).ok, false);
 });
 
 test('toolchains: known languages with plain versions kept, the rest dropped', () => {
@@ -168,22 +183,23 @@ test('starting an analysis: the flow is written with the app’s settings, lr-ru
 test('a proposal is accepted once the project holds it: the same check command, every host in its list', () => {
   const p = parseProposal(JSON.stringify(EXAMPLE));
   assert.ok(p.ok);
-  const view = (checkCommand: string | null, networkHosts?: string[]) => ({ checkCommand, networkHosts, analysed: { run: 'r', status: 'done' as const, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
-  assert.deepEqual(analysisAccepted(view(null)), { checkCommand: false, networkHosts: false });
-  assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['npm.internal.example.com', 'pypi.org', 'registry.npmjs.org'])), { checkCommand: true, networkHosts: true });
-  assert.deepEqual(analysisAccepted(view('pnpm test', ['registry.npmjs.org'])), { checkCommand: false, networkHosts: false });
-  assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['NPM.internal.example.com', 'Registry.npmjs.org'])), { checkCommand: true, networkHosts: true });
+  const view = (checkCommand: string | null, networkHosts?: string[], appCommand: string | null = null) => ({ checkCommand, appCommand, networkHosts, analysed: { run: 'r', status: 'done' as const, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
+  assert.deepEqual(analysisAccepted(view(null)), { checkCommand: false, networkHosts: false, appCommand: false });
+  assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['npm.internal.example.com', 'pypi.org', 'registry.npmjs.org'], 'pnpm dev --port $PORT')), { checkCommand: true, networkHosts: true, appCommand: true });
+  assert.deepEqual(analysisAccepted(view('pnpm test', ['registry.npmjs.org'], 'pnpm start')), { checkCommand: false, networkHosts: false, appCommand: false });
+  assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['NPM.internal.example.com', 'Registry.npmjs.org'])), { checkCommand: true, networkHosts: true, appCommand: false });
 });
 
 test('analysisPending names what the proposal holds that the project does not, and nothing before the analysis is done', () => {
   const p = parseProposal(JSON.stringify(EXAMPLE));
   assert.ok(p.ok);
-  const view = (checkCommand: string | null, networkHosts?: string[], status: 'done' | 'running' = 'done') =>
-    ({ checkCommand, networkHosts, analysed: { run: 'r', status, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
+  const view = (checkCommand: string | null, networkHosts?: string[], status: 'done' | 'running' = 'done', appCommand: string | null = 'pnpm dev --port $PORT') =>
+    ({ checkCommand, appCommand, networkHosts, analysed: { run: 'r', status, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
   const all = p.proposal.networkHosts!.map((h) => h.host);
-  assert.deepEqual(analysisPending(view(null)), { checkCommand: 'pnpm lint && pnpm test', hosts: all });
+  assert.deepEqual(analysisPending(view(null, undefined, 'done', null)), { checkCommand: 'pnpm lint && pnpm test', appCommand: 'pnpm dev --port $PORT', hosts: all });
   assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', ['Registry.npmjs.org'])), { hosts: all.filter((h) => h !== 'registry.npmjs.org') });
-  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', all)), { hosts: [] });
+  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', all, 'done', 'node other.js')), { appCommand: 'pnpm dev --port $PORT', hosts: [] }); // a different one is offered too
+  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', all, 'done', 'pnpm dev --port $PORT')), { hosts: [] });
   assert.deepEqual(analysisPending(view(null, [], 'running')), { hosts: [] });
   assert.deepEqual(analysisPending({ checkCommand: null, analysed: null } as unknown as ProjectView), { hosts: [] });
 });

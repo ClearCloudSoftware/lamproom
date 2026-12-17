@@ -1,10 +1,10 @@
 ---
-tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design, execution, sandboxing, cost-and-control]
+tags: [lamproom, guide, doctor, agent-providers, capability-library, flow-design, execution, sandboxing, preview, cost-and-control]
 ---
 
 # Running agent work in Lamproom
 
-This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing, then what the runs cost. It ends with a reference for every `lr-` terminal command. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
+This page explains how Lamproom turns a task into finished work by running AI coding agents and shell checks through a flow. It starts with how to check that your machine is ready, then covers five components on one page: Flow Design, Execution, Agent Providers, Capability Library, and Sandboxing, then how to preview a task's app before you land it, and what the runs cost. It ends with a reference for every `lr-` terminal command. Each section distills the component's folder of notes. To go deeper, follow the links at the end of each section.
 
 > [!note] Design versus build
 > Much of Lamproom is designed further than it's built. Each section marks what is built, with the date it was built or corrected, and what is still design only. Where a note and the code disagree, the code-checked note wins.
@@ -51,8 +51,9 @@ Start by checking your machine, then follow one step from recipe to process:
 4. [Agent Providers](#agent-providers): how each agent step launches.
 5. [Capability Library](#capability-library): the plugin skills a step uses.
 6. [Sandboxing](#sandboxing): where the process runs.
-7. [Cost](#cost): what your runs spent, what is burning now, and what was thrown away.
-8. [Command line](#command-line): every `lr-` terminal command, what it changes and how it exits.
+7. [Workspace preview](#workspace-preview): start a workspace's app with the project's secrets and click through it before you land.
+8. [Cost](#cost): what your runs spent, what is burning now, and what was thrown away.
+9. [Command line](#command-line): every `lr-` terminal command, what it changes and how it exits.
 
 ## Check your machine
 
@@ -353,6 +354,7 @@ pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
 pnpm lr-workspace update <task id>
 pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run] [--json]
 pnpm lr-workspace clean <task id> [--force]
+pnpm lr-workspace preview <task id> [--stop] [--json]
 ```
 
 `list` shows each workspace's state, as the `/workspaces` page does, except that an unmerged workspace whose work is already in the base reads `landed`; the page doesn't check that, and still shows its commits as to land. `diff` shows the files a branch changes, and with `--patch` the patch. `update` replays the branch on the base. `land` merges the branch into the base branch of your checkout: `--strategy` is required, and `--message` defaults to the page's message. A land also marks the task's card done and ticks its box in the backlog file ; the box is in the card's own file (its recorded path, else `BACKLOG.md` at the top of the repo), and only a file inside the repo, tracked by git and in UTF-8 is ticked, in a commit `backlog: tick <key>` of that file alone; a card from Jira is left alone, a box already ticked is left without a word, and one that can't be committed is put back; a tick it skips is a `-- the backlog box for <key> was not ticked: <why>` line, or in the `--json` output. A land also comments on the Jira issue of a task that came from Jira (`Lamproom landed lr/task-<id> in <base> at <sha>`); a comment that fails is a `-- Jira <key> was not commented on: <why>` line and never undoes the land. `land --dry-run` prints the checks and any conflicts and changes nothing; with `--json` it prints the page's answer with the chosen strategy's own checks added, and exits 1 when landing would be refused. `clean` removes the workspace and keeps an unmerged branch. These commands refuse what the page refuses: a checkout with uncommitted changes, a run still working in the workspace (even one working in a subfolder of it), a broken workspace, uncommitted work in the workspace, a conflict (undone in full), and nothing to land. Neither `land` nor `clean` asks for `--yes`; a landed branch is a git commit you can undo with git.
@@ -739,6 +741,81 @@ A Normal project already runs each step in a local container (`lamproom:cli`, or
 
 - [[Sandboxing Open Questions|Every gap and contradiction in the sources]]
 
+## Workspace preview
+
+Before you land a task, you can start its workspace's app and click through it in your browser. **Preview** on the Workspaces page, or `pnpm lr-workspace preview <task id>`, starts the app from the task's workspace and gives you a link on `127.0.0.1`. It works for any language the project's box image has. The app gets the project's secrets as environment variables, so it can reach a database you already run.
+
+### Key concepts
+
+| Term | Meaning |
+|---|---|
+| App command | The command that starts the app, such as `pnpm dev --port $PORT`. It serves on the port in `$PORT`. It is `app:` in the repo's `.lamproom.yaml`, the same command an `app: true` step runs. |
+| Secret | An environment variable the project keeps for its previews, such as `DATABASE_URL`. Lamproom keeps it in `secrets.json` in the data folder, which only you can read. |
+| Preview | One task workspace's app, running in the background until you stop it. One preview a workspace; several workspaces can each have one, each on its own port. |
+
+### Set the app command
+
+Open the project's **Settings → General** and fill in **App command**. Lamproom saves it in the repo's `.lamproom.yaml` and commits it on the base branch, like the check command. When the project's analysis finds a command that starts the app, the project's Overview offers it with **Accept** (or **Replace**, when it differs from the one you set).
+
+A preview reads `app:` from the workspace's own `.lamproom.yaml`, so it shows the app as it would land. When that file has none, it uses the base branch's, so a workspace cut before you set the command can still preview. The sandbox settings and the Network list always come from the base branch, as for runs, so a task's branch can't widen what its preview may reach.
+
+### Set secrets
+
+Open the project's **Settings → Secrets**. Type a name and a value and click **Add**. A saved secret shows its name and *set*; Lamproom never sends its value back to the page. To change one, type a new value beside it and click **Replace**. To remove one, click its delete button. From a terminal, use `pnpm lr-project secret`:
+
+```
+echo -n 'postgres://me@db.local/app' | pnpm lr-project secret set my-app DATABASE_URL
+pnpm lr-project secret list my-app
+pnpm lr-project secret unset my-app DATABASE_URL
+```
+
+`set` reads the value from standard input, never from an argument, so it isn't in the process list. An `echo` you type is still in your shell history; to keep it out, give the value from a file: `pnpm lr-project secret set my-app DATABASE_URL < db-url.txt`.
+
+- **Names:** letters, digits and `_`, not starting with a digit, at most 64 characters. Lamproom refuses a name the preview sets itself: `PATH`, `HOME`, `PORT`, `SHELL`, `CLAUDE_CONFIG_DIR`, the proxy's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in any case, the variables of Lamproom's kit and the box's home, and anything starting with `LAMPROOM_`. It also refuses anything starting with `DOCKER_`, in any case, because such a variable would steer the Docker client that starts the box, and `__proto__`.
+- **Values:** 1 to 8192 characters, with no NUL.
+- **Who gets them:** only the app of a preview, on every trust level, Untrusted included. Lamproom never gives them to agent steps. An app can still write its own environment into a file in the workspace or the project's home; a later agent step can read that file, and a run's commit can take it. Lamproom passes them by name, so a value is never on a command line, in the preview's state file or in what Lamproom writes to its log, nor in a run folder. If the app prints one, it is in the app's output, which the log holds.
+- **What the app can reach with them:** every host on the project's **Network** list. In a box, that list is the only way out.
+
+Removing the project forgets its secrets.
+
+### Start, open and stop a preview
+
+On the **Workspaces** page, each task's row has **Preview**:
+
+1. Click **Preview**. The row shows a blinking square, *starting…*, and the app's last line of output.
+2. When the app answers, the row shows the link. Click it to open the app in a new tab.
+3. Click **Stop** when you are done. If the app left files that Git sees in the workspace, the row says how many. Landing refuses a workspace with uncommitted files, so commit them or delete them first. If the preview hasn't stopped after 10 seconds, the row says so; click **Stop** again.
+
+If the app exits, or doesn't answer within 5 minutes, the row shows *failed* and why, such as `the app exited (1)`. Click **Log** for the last 80 lines of the app's output, and **Preview again** to start over.
+
+**Preview** is greyed out while a run is using the workspace, and when the project has no app command; then the row links to Settings → General.
+
+From a terminal, `pnpm lr-workspace preview <task id>` starts the preview, waits up to a minute and prints the link. `--stop` stops it; if the preview hasn't stopped after 10 seconds, it says so and exits 1, and you run it again. See [lr-workspace](#command-line--lr-workspace).
+
+A preview stops by itself when:
+
+- you land or clean up the workspace. This happens even when the land is then refused.
+- a run starts or resumes in the workspace. The run's log says `-- stopped the preview of task <id>: a run uses the workspace`, and when the app left files that Git sees, how many: the run's first commit takes them. A run and a preview never share a workspace, because a step commits every file in it, the preview's build output too. If the preview hasn't stopped after 10 seconds, the run refuses to start: stop the preview, then start the run again.
+- you remove the project.
+- you quit the desktop app that started it. A preview started from a terminal or by `pnpm dev` keeps going until you stop it.
+
+### Where the app runs
+
+- **Normal and Untrusted projects:** in a box, built like a run's step box: the project's image, Lamproom's kit, the project's home, its memory and CPU limits, and gVisor for Untrusted. The task's workspace is mounted read-write, so the app can write caches and build output; nothing else of your Mac is. The box gets its own proxy, which lets it reach the hosts on the Network list and nothing else. It has no AI credentials. Inside the box, Lamproom forwards to the app's port, so an app that listens only on `localhost` works without a `--host 0.0.0.0` flag. The link is a relay on `127.0.0.1` that answers only requests addressed to `127.0.0.1:<port>` or `localhost:<port>`, and refuses any other name with `403`, so another website can't read the app through your browser.
+- **Trusted projects:** on your Mac, as their runs are, with `PORT` set to a free port and `HOST=127.0.0.1`. `HOST` is only a hint: a dev server that ignores it may listen on every address of your Mac. The link is a relay on `127.0.0.1` that answers only to `127.0.0.1` and `localhost`, so a website can't read the app through it. The app's own port isn't guarded: a dev server that ignores `HOST` listens on every address of your Mac, and anything that can reach that port reaches an app holding your secrets.
+
+A preview's state and the app's output are in `previews/<project id>/<task id>.json` and `.log` in the data folder. If the preview's background process is killed outright, the next look at the preview (the page, or `lr-workspace preview`) removes its box, proxy and network. A Trusted project's app has no box: it keeps running on your Mac, so stop it yourself.
+
+### Limits and status
+
+- **Built (2026-12-17):** the Preview button on the Workspaces page, `lr-workspace preview`, Settings → Secrets and `lr-project secret`, the App command field and the analysis's proposal.
+- **No live reload.** The proxy doesn't pass websockets, so a dev server's live reload doesn't work. To see a change, stop the preview and start it again.
+- **No services beside the app.** A preview uses a database you already run: put its address in a secret and its host on the Network list.
+- **Only task workspaces.** You can't preview the base branch or a run on a folder.
+- **This machine only.** The link is on `127.0.0.1`.
+- **Not run on Windows yet.**
+- The desktop app's quit dialog lists the runs it will stop, but not the previews.
+
 ## Cost
 
 The **Cost** page (`/costs`, in the rail's All projects scope) shows what your runs spent per day, what the agents running now spend per hour, and which step runs were thrown away. It reads the run folders, the same source as a project's monthly budget, so its numbers for a project agree with the budget's.
@@ -879,6 +956,9 @@ usage: pnpm lr-project list [--json]
             [--allow-edits] [--revoke-edits] [--allow-shell <prefix>]... [--revoke-shell <prefix>]... [--clear-approvals]
        pnpm lr-project memory <project> [--json]
        pnpm lr-project forget <project> <memory id> | --all --yes
+       pnpm lr-project secret list <project> [--json]
+       pnpm lr-project secret set <project> <NAME>     (the value comes on standard input)
+       pnpm lr-project secret unset <project> <NAME>
        pnpm lr-project remove <project> --yes [--purge]
 <project>: its slug or id. An empty --check-command, --flow or --base-branch removes it; with no default flow, each run
 names one. --type-flow gives tasks or bugs their own flow; bug= with no flow sends bugs back to the default flow.
@@ -888,10 +968,14 @@ several fields (budget, escalation, knowledge) keeps the fields you don't give a
 --memory-mb and --cpus are the repo's sandbox limits, saved in its .lamproom.yaml; none removes one. --allow-host and
 --drop-host edit the hosts a sandbox may reach. --allow-edits and --allow-shell save a rule that lets an agent edit files
 or run commands starting with <prefix> without asking; --revoke-edits, --revoke-shell and --clear-approvals take them
-away. --clear-approvals cannot go with another approvals flag. remove --purge deletes the project's runs and knowledge
-assets too.
+away. --clear-approvals cannot go with another approvals flag. remove --purge deletes the project's runs, knowledge
+assets and box home too.
 memory lists what runs saved about a project, newest first. forget takes one memory by its id or the first 8 or more
 characters of it, or every memory with --all --yes, which cannot be undone.
+secret keeps the variables a workspace preview's app starts with, such as DATABASE_URL, for every trust level and never for
+an agent. set reads the value from standard input, never from an argument:
+  echo -n 'postgres://...' | pnpm lr-project secret set <project> DATABASE_URL
+list prints names only. Removing a project forgets its secrets.
 ```
 
 | Command | What it does | What it changes |
@@ -902,7 +986,10 @@ characters of it, or every memory with --all --yes, which cannot be undone.
 | `memory` | Lists what runs saved about the project, newest first, each with its short id, date, run and whole note. The first line says how many there are and whether memory is on for the project. `--json` prints the notes. | Nothing. |
 | `forget <project> <memory id>` | Forgets one memory. Give its whole id, or the first 8 or more characters of it, in any case. A whole id wins over a longer one it starts, and a whole id shorter than 8 characters (from an older Lamproom) works too. | The project's memory. |
 | `forget <project> --all --yes` | Forgets every memory of the project. It can't be undone. The project stays. It also deletes the files the project's memory was kept in before Lamproom used a database (`<data>/memory/<project id>.json.imported` and `.corrupt`), even when no memory is left. | The project's memory. |
-| `remove` | Removes the project from Lamproom. | Deletes the project's record, its memory, its imported tasks and its import history. The repo and its `.lamproom.yaml` stay, and so do its runs unless you add `--purge`, which deletes the project's runs and its knowledge assets too: the Cost page loses their spend. It refuses while one of the project's runs is going in the runs folder the command reads. |
+| `secret list` | Lists the names of the project's secrets, one a line. `--json` prints `{ "names": [...] }`. It never prints a value. | Nothing. |
+| `secret set` | Saves a secret. The value comes on standard input, never from an argument, so it isn't in the process list: `echo -n 'postgres://…' \| pnpm lr-project secret set <project> DATABASE_URL`. One trailing line break is dropped. A name the box sets itself is refused (see [Workspace preview](#workspace-preview)). | `secrets.json` in the data folder. |
+| `secret unset` | Forgets one secret. | `secrets.json` in the data folder. |
+| `remove` | Removes the project from Lamproom. It stops the project's previews first, and refuses if one won't stop. | Deletes the project's record, its memory, its secrets, its imported tasks, its import history and its previews' files. The repo and its `.lamproom.yaml` stay, and so do its runs unless you add `--purge`, which deletes the project's runs, its knowledge assets and its box home too: the Cost page loses their spend. It refuses while one of the project's runs is going in the runs folder the command reads. |
 
 What `set` can change. A value of `inherit` drops the project's own value, so the project follows Lamproom's setting again. A setting that has several fields (budget, escalation, knowledge) keeps the fields you don't give at the values they have now. If a field was inherited, that saves it into the project, as the page does when you turn an override on.
 
@@ -924,8 +1011,8 @@ What `set` can change. A value of `inherit` drops the project's own value, so th
 | Exit | Meaning |
 |---|---|
 | 0 | Done. |
-| 1 | No project has that name. `add` of a folder that can't be registered. The app's rules refuse a value, such as `--escalation-channel` with a name that isn't a Slack channel, a `--flow` that isn't in the library, or a `--base-branch` the repo doesn't have. The repo's `.lamproom.yaml` doesn't pass, so its limits can't change. `--budget-alert-at` or `--budget-on-limit` for a project with no monthly cap, without `--budget-usd`. `remove` or `forget --all` without `--yes`. A memory id that matches none or several. A project that still has a run going, for `remove`. |
-| 2 | A flag value the command itself can't use, such as `--escalation-nudge-min 500`, a limit above this machine's, an empty `--name` or a rule that can't be saved. Flags that can't go together. `set` with nothing to set. `forget` with a memory id and `--all`, or with neither. A memory id shorter than 8 characters that is no memory's whole id. |
+| 1 | No project has that name. `add` of a folder that can't be registered. The app's rules refuse a value, such as `--escalation-channel` with a name that isn't a Slack channel, a `--flow` that isn't in the library, or a `--base-branch` the repo doesn't have. The repo's `.lamproom.yaml` doesn't pass, so its limits can't change. `--budget-alert-at` or `--budget-on-limit` for a project with no monthly cap, without `--budget-usd`. `remove` or `forget --all` without `--yes`. A memory id that matches none or several. A project that still has a run going, or a preview that won't stop, for `remove`. `secret set` with an empty value, a name that isn't a variable name or that the box sets itself, or a value over 8192 characters. |
+| 2 | A flag value the command itself can't use, such as `--escalation-nudge-min 500`, a limit above this machine's, an empty `--name` or a rule that can't be saved. Flags that can't go together. `set` with nothing to set. `forget` with a memory id and `--all`, or with neither. A memory id shorter than 8 characters that is no memory's whole id. `secret` without `list`, `set` or `unset`, or with a name missing. |
 
 ### lr-runs
 
@@ -987,6 +1074,7 @@ usage: pnpm lr-workspace list [--folder <dir>] [--project <p>] [--json]
        pnpm lr-workspace update <task id>
        pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run] [--json]
        pnpm lr-workspace clean <task id> [--force]
+       pnpm lr-workspace preview <task id> [--stop] [--json]
 Every command takes --folder <dir> (default: where you ran pnpm) or --project <slug|id>.
 ```
 
@@ -997,13 +1085,14 @@ Every command takes --folder <dir> (default: where you ran pnpm) or --project <s
 | `update` | Replays the branch on the base branch. A conflict is undone in full, and the files are named. | The task's branch. |
 | `land` | Merges the branch into the base branch of your checkout. `--strategy` is required. The commit message is the page's, unless `--message` gives one. `--dry-run` prints the checks and any conflicts and changes nothing. Its checks include the strategy's own: `ff` needs the workspace folder, a `--message` can't be empty, and a squash whose changes cancel out has nothing to land. | A commit on the base branch, in your checkout. With `ff` there is no commit of its own: the branch is replayed on the base, and the base moves forward to it. Then, for a task started from a markdown backlog card, a second commit `backlog: tick <key>` holds the card's box in the backlog file alone, and the card goes to done. A task from Jira gets a comment on its issue. `--json` prints the result, with any skipped tick or failed comment in `notes`. You can undo it with git. |
 | `clean` | Removes the workspace. It keeps a branch that has commits not merged yet, and says so. A squashed branch counts as not merged, because git can't tell. Like the page, it refuses while the repo's checkout is on no branch (a detached HEAD), since what counts as merged is judged against the branch checked out. | Deletes the workspace's folder, and its branch when it is merged. |
+| `preview` | Starts the task's preview and waits up to a minute for the app to answer, then prints its address: `-- preview of task <id>: http://127.0.0.1:<port>`. A slower app prints `starting… run again to see the address`. Run it again while a preview is going and it prints the address again. `--stop` stops it, and says when the app left files that Git sees in the workspace. `--json` prints the preview's state, or with `--stop` whether it stopped. See [Workspace preview](#workspace-preview). | Starts a background process, and with it a box, its proxy and a relay. Its state and the app's output are in `previews/` in the data folder. |
 
-Every command names a task's branch and the base branch in full (`refs/heads/…`), so a tag of the same name never stands in for either. These commands refuse what the pages refuse. That is a checkout with uncommitted changes to tracked files, a run still working in the workspace (even in a subfolder of it), a broken workspace, uncommitted work in the workspace, a branch with nothing to land, and a conflict. `clean` takes `--force` to remove a workspace that holds uncommitted work. Neither `land` nor `clean` asks for `--yes`, because a landed branch is a git commit you can undo.
+Every command names a task's branch and the base branch in full (`refs/heads/…`), so a tag of the same name never stands in for either. These commands refuse what the pages refuse. That is a checkout with uncommitted changes to tracked files, a run still working in the workspace (even in a subfolder of it), a broken workspace, uncommitted work in the workspace, a branch with nothing to land, and a conflict. `clean` takes `--force` to remove a workspace that holds uncommitted work. Neither `land` nor `clean` asks for `--yes`, because a landed branch is a git commit you can undo. `land` (not `--dry-run`) and `clean` stop the task's preview first, even when the land is then refused, and refuse if it won't stop.
 
 | Exit | Meaning |
 |---|---|
 | 0 | Done. |
-| 1 | A refusal from the list above, a `--folder` that is in no project, or a `--project` that doesn't exist. `land --dry-run` when a check fails. |
+| 1 | A refusal from the list above, a `--folder` that is in no project, or a `--project` that doesn't exist. `land --dry-run` when a check fails. A preview that may not start, or that failed: the line says why. `--stop` with nothing running is not a refusal: it says so and exits 0. A `--stop` whose preview hasn't stopped after 10 seconds exits 1. |
 | 2 | A bad argument: no `--strategy` for `land`, a malformed task id (it starts with a letter or digit, then letters, digits, `_` or `-`), or both `--folder` and `--project`. |
 
 ### lr-library

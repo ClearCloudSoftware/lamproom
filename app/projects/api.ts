@@ -131,6 +131,10 @@ export const startKnowledgeBuild = (id: string) => call<{ run: string }>(`/api/p
 export const memoryQuery = (id: string) => queryOptions({ queryKey: ['memory', id], queryFn: () => call<Memory[]>(`/api/projects/${id}/memory`), refetchInterval: 10_000 });
 export const forgetMemory = (id: string, memoryId: string) => call<{ ok: true }>(`/api/projects/${id}/memory/${encodeURIComponent(memoryId)}`, { method: 'DELETE', body: '{}' });
 export const forgetAllMemory = (id: string) => call<{ ok: true }>(`/api/projects/${id}/memory`, { method: 'DELETE', body: '{}' });
+/** A project's secrets: names only, the server never sends a value back. */
+export const secretsQuery = (id: string) => queryOptions({ queryKey: ['secrets', id], queryFn: () => call<{ names: string[] }>(`/api/projects/${id}/secrets`) });
+export const setSecret = (id: string, name: string, value: string) => call<{ names: string[] }>(`/api/projects/${id}/secrets`, { method: 'PUT', body: JSON.stringify({ name, value }) });
+export const deleteSecret = (id: string, name: string) => call<{ names: string[] }>(`/api/projects/${id}/secrets?name=${encodeURIComponent(name)}`, { method: 'DELETE', body: '{}' });
 /** Dismisses one of the project's notices (`ProjectView.notices`). */
 export const dismissNotice = (projectId: string, id: string) => call<{ ok: true }>(`/api/projects/${projectId}/notices/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' });
 /** Deletes a repo notice's backlog file and commits that on the base branch, then dismisses the notice. */

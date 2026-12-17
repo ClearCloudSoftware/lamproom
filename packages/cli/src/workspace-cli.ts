@@ -10,16 +10,20 @@ import { afterLand } from './backlog-tick.ts';
 import { cliKit, type Io, parse } from './cli-kit.ts';
 import { CUT, deleteBranchCommand, shown } from './page-shared.ts';
 import { toAbs } from './config.ts';
+import { findProject } from './isolation.ts';
+import { previewOf, previewView, startPreview, stopBeforeRemoval, stopPreview } from './preview.ts';
 import { projectByRef } from './projects.ts';
 import { branchOf, diffBase, diffOf, ID_RULE, dryRun, land, landMessage, listWorkspaces, openRepo, removeWorkspace, review, type Strategy, updateFromBase } from './workspace-git.ts';
 
-export interface WorkspaceDeps { cwd: string; dataDir: string; runsDir: string }
+/** `preview`: stand-ins for tests; `waitMs`: how long `preview` waits for the app (60 s). */
+export interface WorkspaceDeps { cwd: string; dataDir: string; runsDir: string; preview?: { start?: typeof startPreview; stop?: typeof stopPreview; waitMs?: number } }
 
 const USAGE = `usage: pnpm lr-workspace list [--folder <dir>] [--project <p>] [--json]
        pnpm lr-workspace diff <task id> [--commit <sha>] [--patch]
        pnpm lr-workspace update <task id>
        pnpm lr-workspace land <task id> --strategy merge|squash|ff [--message <text>] [--dry-run] [--json]
        pnpm lr-workspace clean <task id> [--force]
+       pnpm lr-workspace preview <task id> [--stop] [--json]
 Every command takes --folder <dir> (default: where you ran pnpm) or --project <slug|id>.`;
 const SCOPE = { folder: { type: 'string' }, project: { type: 'string' } } as const;
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
@@ -28,6 +32,7 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   update: SCOPE,
   land: { ...SCOPE, strategy: { type: 'string' }, message: { type: 'string' }, 'dry-run': { type: 'boolean' }, json: { type: 'boolean' } },
   clean: { ...SCOPE, force: { type: 'boolean' } },
+  preview: { ...SCOPE, stop: { type: 'boolean' }, json: { type: 'boolean' } },
 };
 const STRATEGIES: readonly string[] = ['merge', 'squash', 'ff'];
 
@@ -61,6 +66,9 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
     // openRepo, as the page: a detached HEAD is refused, since what counts as merged is judged against the branch checked out.
     const repo = openRepo(input, deps.dataDir);
     if ('error' in repo) return refused(repo.error);
+    const no = await stopBeforeRemoval(deps.dataDir, input, pos[0]); // its app has the folder open
+    if ('error' in no) return refused(no.error);
+    if (no.stopped) out(`-- stopped the preview of task ${pos[0]}`);
     const r = await removeWorkspace(repo.root, repo.sub, pos[0], !!v.force, deps.runsDir);
     if (!r.ok) return refused(r.error);
     out(`-- removed the workspace of task ${pos[0]}`);
@@ -71,6 +79,8 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   const repo = openRepo(input, deps.dataDir);
   if ('error' in repo) return refused(repo.error);
   const id = pos[0];
+
+  if (cmd === 'preview') return preview(id, repo.root, input, !!v.stop, !!v.json, kit, io, deps);
 
   if (cmd === 'list') {
     // ponytail: marking landed costs a few git calls a workspace (about 0.3 s each, measured on the app's list), fine for a one-shot command; the page's poll skips it.
@@ -131,6 +141,9 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
     if (rv && 'error' in rv) return refused(rv.error);
     message = rv ? landMessage(rv) : '';
   }
+  const no = await stopBeforeRemoval(deps.dataDir, input, id); // its app is running on the branch being landed
+  if ('error' in no) return refused(no.error);
+  if (no.stopped) out(`-- stopped the preview of task ${id}`);
   const r = land(input, id, strategy as Strategy, message, deps.runsDir, deps.dataDir);
   if (!r.ok) return fail(r.error, r.conflicts);
   const notes = await afterLand(deps.dataDir, input, id, repo, r.head); // the cards are done, their backlog boxes ticked, their Jira issues told
@@ -142,5 +155,41 @@ export async function workspaceCli(args: string[], io: Io, deps: WorkspaceDeps):
   if (r.note) out(`-- ${r.note}`);
   for (const n of notes) out(`-- ${n}`);
   out(`→ pnpm lr-workspace clean ${shown(id)}${scope}`);
+  return 0;
+}
+
+/** `preview`: starts task `id`'s preview and says where it is, or stops it. */
+async function preview(id: string, root: string, folder: string, stop: boolean, json: boolean, kit: ReturnType<typeof cliKit>, io: Io, deps: WorkspaceDeps): Promise<number> {
+  const { out, refused } = kit;
+  const say = (v: unknown) => io.out(printable(JSON.stringify(v, null, 2)));
+  const project = findProject(deps.dataDir, root);
+  if (stop) {
+    if (!project) return refused(`${root} is not in a Lamproom project`);
+    const r = await (deps.preview?.stop ?? stopPreview)(deps.dataDir, project.id, id);
+    if (json) say(r);
+    if (r.running) return refused(`the preview of task ${id} did not stop within 10 seconds; run --stop again`);
+    if (json) return 0;
+    if (!r.stopped) out(`-- no preview of task ${id} is running`);
+    else {
+      out(`-- stopped the preview of task ${id}`);
+      if (r.leftFiles) out(`-- it left ${r.leftFiles} ${r.leftFiles === 1 ? 'file' : 'files'} uncommitted in the workspace`);
+    }
+    return 0;
+  }
+  // One already running is shown, not refused: that is how a start that outlasted the wait is looked at again.
+  const running = project && previewOf(deps.dataDir, project.id, id);
+  if (!running || running.state === 'failed') {
+    const r = await (deps.preview?.start ?? startPreview)(deps.dataDir, deps.runsDir, folder, id);
+    if (!r.ok) return refused(r.error);
+  }
+  let s = project ? previewOf(deps.dataDir, project.id, id) : undefined;
+  for (const end = Date.now() + (deps.preview?.waitMs ?? 60_000); s?.state === 'starting' && Date.now() < end; ) {
+    await new Promise((r) => setTimeout(r, 200));
+    s = previewOf(deps.dataDir, project!.id, id);
+  }
+  if (!s) return refused(`the preview of task ${id} stopped as it started; its output is in ${deps.dataDir}/previews`);
+  if (json) say(previewView(s));
+  if (s.state === 'failed') return refused(`the preview of task ${id} failed: ${s.error ?? 'it did not start'}`);
+  if (!json) out(s.state === 'ready' ? `-- preview of task ${id}: ${s.url}` : 'starting… run again to see the address');
   return 0;
 }

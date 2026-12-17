@@ -7,12 +7,13 @@ import { join } from 'node:path';
 import { homeOf } from '../src/project-image.ts';
 import { dayOf, startOf } from '../src/budget.ts';
 import { listRuns, type RunSummary } from '../src/flow-logs.ts';
-import { projectLimits, projectSettings, setCheckCommand, setImage, setLimits } from '../src/project.ts';
+import { projectLimits, projectSettings, setAppCommand, setCheckCommand, setImage, setLimits } from '../src/project.ts';
 import { APP_DEFAULTS, type ProjectTypeId } from '../src/settings.ts';
 import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
 import { getImport, listTasks, openDb, recordImport, upsertTasks } from '../src/storage.ts';
 import { readTypeFlows } from '../src/type-flows.ts';
+import { projectSecrets, setProjectSecret } from '../src/secrets.ts';
 import { addApproval, createProject, ownerOf, type Project, projectByRef, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
@@ -816,4 +817,51 @@ test("type flows: the view carries them, and a type's flow that runs the check c
   assert.deepEqual(view.typeFlows, { bug: 'checked' });
   assert.deepEqual(view.problems, ["checked's test runs the project's check command, and none is set; set one, or a run will be refused"]);
   assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].typeFlows, {});
+});
+
+test('removing a project, with or without purge, forgets its secrets and keeps the others', () => {
+  const data = temp();
+  const a = value(createProject(data, flows(), { type: 'software', name: 'A', repoPath: repo() }));
+  const b = value(createProject(data, flows(), { type: 'software', name: 'B', repoPath: repo() }));
+  const c = value(createProject(data, flows(), { type: 'software', name: 'C', repoPath: repo() }));
+  for (const p of [a, b, c]) setProjectSecret(data, p.id, 'TOKEN_X', 'v');
+  assert.equal(removeProject(data, a.id, []).ok, true);
+  assert.equal(removeProject(data, b.id, [], { runsDir: temp() }).ok, true);
+  assert.deepEqual(projectSecrets(data, a.id), {});
+  assert.deepEqual(projectSecrets(data, b.id), {});
+  assert.deepEqual(projectSecrets(data, c.id), { TOKEN_X: 'v' });
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(data, 'secrets.json'), 'utf8')).projects), [c.id]);
+});
+
+test('the app command is saved beside the check command, keeps the app paths, and is committed on the base branch', () => {
+  const data = temp();
+  const lib = flows();
+  const r = repo();
+  const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r }));
+  const text = () => readFileSync(join(r, '.lamproom.yaml'), 'utf8');
+  const view = () => viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0];
+  assert.equal(view().appCommand, null);
+  value(updateProject(data, lib, p.id, { checkCommand: 'pnpm test', appCommand: 'pnpm dev --port $PORT' }));
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {}, checkCommand: 'pnpm test', app: { command: 'pnpm dev --port $PORT', paths: ['/'] } } });
+  assert.equal(view().appCommand, 'pnpm dev --port $PORT');
+  assert.equal(git(r, 'status', '--porcelain', '--', '.lamproom.yaml').stdout, ''); // committed
+  // a path list written by hand stays when the command changes
+  writeFileSync(join(r, '.lamproom.yaml'), text().replace("paths:\n    - /", 'paths:\n    - /\n    - /health'));
+  value(updateProject(data, lib, p.id, { appCommand: 'node server.js' }));
+  assert.deepEqual(projectSettings(r), { ok: true, settings: { limits: {}, checkCommand: 'pnpm test', app: { command: 'node server.js', paths: ['/', '/health'] } } });
+  // null (or empty) removes app:, and the file's other keys stay
+  value(updateProject(data, lib, p.id, { appCommand: null }));
+  assert.doesNotMatch(text(), /app:/);
+  assert.match(text(), /check_command: pnpm test/);
+  assert.equal(view().appCommand, null);
+});
+
+test('setAppCommand refuses a control character and leaves the file alone', () => {
+  const r = repo();
+  assert.equal(setAppCommand(r, 'pnpm dev\u0000').ok, false);
+  assert.equal(setAppCommand(r, 'a\u001bb').ok, false);
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false);
+  value(asResult(setAppCommand(r, 'sh -c "a\n\tb"'))); // a newline and a tab are part of a script
+  value(asResult(setAppCommand(r, undefined)));
+  assert.equal(existsSync(join(r, '.lamproom.yaml')), false); // nothing else in it: the file goes
 });

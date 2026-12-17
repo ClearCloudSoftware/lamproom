@@ -125,10 +125,10 @@ function took(path: string): boolean {
  * `on.pause` once `<runDir>/pause` appears (taken away too). A file is acted on only once it is taken away; a file call
  * that fails is tried again at the next poll, never thrown from the timer; a callback that throws is passed to `on.warn`
  * and the watch goes on. What a crashed host left is `clearStops`'s.
+ * `file`: the stop file, when it is not `<runDir>/stop` (a preview's `<state>.stop`).
  * Returns the function that stops watching.
  */
-export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void; warn?(e: unknown): void }, appPid = appPidOf()): () => void {
-  const file = join(runDir, 'stop');
+export function watchStop(runDir: string, on: { stop(): void; pause?(): void; run?(id: number): void; warn?(e: unknown): void }, appPid = appPidOf(), file = join(runDir, 'stop')): () => void {
   const stops = join(runDir, 'stops');
   const pause = join(runDir, 'pause');
   const safely = (f: () => void) => {

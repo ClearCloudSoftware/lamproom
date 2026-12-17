@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../../../../packages/cli/src/db.ts';
 import { addMemories } from '../../../../packages/cli/src/memory.ts';
+import { processStart } from '../../../../packages/cli/src/flow-exec.ts';
+import { alive } from '../../../../packages/cli/src/lock.ts';
 import { apiKey } from '../../flows/key.ts';
 
 const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-project-delete-')));
@@ -61,4 +64,16 @@ test("a project whose memory can't be forgotten answers 500 with the reason, and
   } finally {
     db.exec('DROP TRIGGER refuse');
   }
+});
+
+test('removing a project stops its live previews and deletes their files', async (t) => {
+  writeFileSync(join(data, 'projects.json'), JSON.stringify([{ id: 'shown', slug: 'shown', name: 'shown', repoPath: join(data, 'shown') }]));
+  const app = spawn('sleep', ['60']);
+  t.after(() => app.kill());
+  mkdirSync(join(data, 'previews', 'shown'), { recursive: true });
+  writeFileSync(join(data, 'previews', 'shown', 't1.json'), JSON.stringify({ pid: app.pid, state: 'ready', url: 'http://127.0.0.1:1', startedAt: '', pidStart: processStart(app.pid!) }));
+  writeFileSync(join(data, 'previews', 'shown', 't1.log'), 'hello\n');
+  assert.equal((await del('shown')).status, 200);
+  assert.equal(alive(app.pid!), false);
+  assert.deepEqual([projects(), existsSync(join(data, 'previews', 'shown'))], [[], false]);
 });

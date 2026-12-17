@@ -34,7 +34,7 @@ export const AGENT_STATE = ['.claude', '.config/opencode', '.local/share/opencod
  * Set in a box with a home: the official rust and golang images keep Cargo's and Go's downloads under /usr/local/cargo
  * and /go, on the box's read-only root. Not secrets, so literals.
  */
-const HOME_ENV: Record<string, string> = { CARGO_HOME: `${BOX_HOME}/.cargo`, GOPATH: `${BOX_HOME}/go` };
+export const HOME_ENV: Record<string, string> = { CARGO_HOME: `${BOX_HOME}/.cargo`, GOPATH: `${BOX_HOME}/go` };
 
 /** What a box needs of its run's egress proxy. */
 export type BoxProxy = Pick<RunProxy, 'network' | 'hostName' | 'boxPrefix' | 'env' | 'routes' | 'inbound' | 'forward'>;
@@ -43,8 +43,10 @@ export type BoxProxy = Pick<RunProxy, 'network' | 'hostName' | 'boxPrefix' | 'en
  * `docker run` arguments for one process in a throwaway container: `cwd` is mounted at the same path, so paths
  * mean the same inside and out; env is passed by name (`-e K`), so values never show in the process list.
  * `box`: the run's proxy network and this box's name; the box then publishes nothing (its inbound goes through the proxy).
+ * Its `label` names what the box is for (`lamproom=<label>`): `proxy` by default, `preview` for a workspace preview's;
+ * `labels`, more `key=value` labels (which preview it is, so one its process left behind can be found).
  */
-export function dockerArgs(profile: SandboxProfile, command: string, args: string[], cwd: string, envNames: string[], ports: number[] = [], box?: { network: string; name: string }): string[] {
+export function dockerArgs(profile: SandboxProfile, command: string, args: string[], cwd: string, envNames: string[], ports: number[] = [], box?: { network: string; name: string; label?: string; labels?: string[] }): string[] {
   if (!profile.image) throw new Error('sandbox: no image');
   if (!box && profile.egressAllow.length) throw new Error("sandbox: egressAllow needs the run's egress proxy");
   const l = profile.limits ?? {};
@@ -54,9 +56,10 @@ export function dockerArgs(profile: SandboxProfile, command: string, args: strin
   const fixed = new Set([...(kit ? ['PATH', ...Object.keys(KIT_ENV)] : []), ...(home ? ['HOME', 'CLAUDE_CONFIG_DIR', ...Object.keys(HOME_ENV)] : [])]);
   const names = envNames.filter((k) => !fixed.has(k));
   return [
-    'run', '--rm', '-i', '--init', '--label', box ? 'lamproom=proxy' : 'lamproom=sandbox',
+    'run', '--rm', '-i', '--init', '--label', box ? `lamproom=${box.label ?? 'proxy'}` : 'lamproom=sandbox',
     // ponytail: Docker Desktop groups containers by compose project, so every box sits under one "lamproom" entry
     '--label', `${COMPOSE_PROJECT_LABEL}=lamproom`,
+    ...(box?.labels ?? []).flatMap((l) => ['--label', l]),
     ...(box ? ['--network', box.network, '--name', box.name] : ['--network', 'none']),
     ...(box ? [] : ports).flatMap((p) => ['-p', `127.0.0.1:${p}:${p}`]),
     ...(profile.tier === 'gvisor' ? ['--runtime', 'runsc'] : []),
@@ -98,9 +101,10 @@ function hidden(profile: SandboxProfile, cwd: string): string[] {
  * client stops the container, and everything the process started goes with it.
  * Only env the caller set on top of this process's env goes in (plus the variables `profile.env` names): the host's PATH and HOME
  * mean nothing inside the image. With `proxy`, boxes join its network and its env (the credential fakes) wins over every other source.
+ * `label`, `labels`: a proxied box's labels (`dockerArgs`).
  */
-export function dockerExecHost(profile: SandboxProfile, opts: { tmpDir?: string; docker?: string; proxy?: BoxProxy } = {}): ExecHost {
-  const { tmpDir, docker = 'docker', proxy } = opts;
+export function dockerExecHost(profile: SandboxProfile, opts: { tmpDir?: string; docker?: string; proxy?: BoxProxy; label?: string; labels?: string[] } = {}): ExecHost {
+  const { tmpDir, docker = 'docker', proxy, label, labels } = opts;
   // ponytail: assumes one ExecHost per step (sandboxFor builds a fresh host per call), so endpoint names that step's own box
   let lastBox: string | undefined;
   const withTmp = tmpDir ? { ...profile, mounts: [...(profile.mounts ?? []), { source: tmpDir, target: tmpDir }] } : profile;
@@ -121,7 +125,7 @@ export function dockerExecHost(profile: SandboxProfile, opts: { tmpDir?: string;
       const extra = Object.fromEntries(Object.entries(env).filter(([k, v]) => process.env[k] !== v));
       // the docker client's env holds the values; `-e NAME` reads them there
       const envNames = [...new Set([...Object.keys(extra), ...(profile.env ?? []).filter((k) => process.env[k] !== undefined), ...Object.keys(proxy?.env ?? {})])];
-      const box = proxy && { network: proxy.network, name: `${proxy.boxPrefix}${randomBytes(3).toString('hex')}` };
+      const box = proxy && { network: proxy.network, name: `${proxy.boxPrefix}${randomBytes(3).toString('hex')}`, ...(label && { label }), ...(labels && { labels }) };
       if (box) lastBox = box.name;
       return spawn(docker, dockerArgs(withTmp, command, args, cwd, envNames, ports, box), {
         env: { ...process.env, ...extra, ...proxy?.env },

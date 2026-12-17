@@ -1,11 +1,13 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fakeGh } from '../../../../packages/cli/test/fake-gh.ts';
 import { worktreeWorkspace } from '../../../../packages/adapters/src/workspace/worktree.ts';
+import { processStart } from '../../../../packages/cli/src/flow-exec.ts';
+import { alive } from '../../../../packages/cli/src/lock.ts';
 import { getTask, linkTaskRun, openDb, upsertTask } from '../../../../packages/cli/src/storage.ts';
 import { apiKey } from '../../flows/key.ts';
 
@@ -192,4 +194,20 @@ test('landing ticks the markdown card\'s box on the base and the answer carries 
   assert.equal(readFileSync(join(o.repo, 'BACKLOG.md'), 'utf8'), backlog.replace('- [ ] **Card l1.**', '- [x] **Card l1.**'));
   assert.equal(git(o.repo, 'log', '-1', '--format=%s'), 'backlog: tick card-l1');
   assert.equal(getTask(o.db, 'q', 'markdown', 'card-l1')?.status, 'done');
+});
+
+test('landing and removing a workspace stop its preview first', unix, async (t) => {
+  withGh(t);
+  for (const [action, id] of [['land', 'v1'], ['clean', 'v2']] as const) {
+    const o = await prRepo(id, { trust: 'trusted' });
+    const app = spawn('sleep', ['60']);
+    t.after(() => app.kill());
+    const file = join(data, 'previews', 'q', `${id}.json`);
+    mkdirSync(join(data, 'previews', 'q'), { recursive: true });
+    writeFileSync(file, JSON.stringify({ pid: app.pid, state: 'ready', url: 'http://127.0.0.1:4321', startedAt: '', pidStart: processStart(app.pid!) }));
+    const res = await post(id, action === 'land' ? { action, folder: o.repo, strategy: 'merge', message: `Land ${id}` } : { action, folder: o.repo, force: true });
+    assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+    assert.equal(alive(app.pid!), false, `${action}: its app is still running`);
+    assert.equal(existsSync(file), false);
+  }
 });

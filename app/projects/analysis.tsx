@@ -1,6 +1,6 @@
 'use client';
 /**
- * The repo analyst's proposals for one project: its stack, its check command and the hosts its sandbox must reach,
+ * The repo analyst's proposals for one project: its stack, its check and app commands and the hosts its sandbox must reach,
  * each accepted here or left for later. Shared by the wizard's done screen and the project page. Nothing is applied
  * without a click: the analyst read an untrusted repo.
  */
@@ -26,7 +26,7 @@ const SandboxLink = ({ slug }: { slug: string }) => (
   </Link>
 );
 
-type Key = 'checkCommand' | 'networkHosts';
+type Key = 'checkCommand' | 'appCommand' | 'networkHosts';
 
 /**
  * `wizard`: offers Later, which leaves a proposal for the project page. `auto`: the wizard's box was ticked, so the analysis starts on its
@@ -46,7 +46,9 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
       const proposal = p.analysed!.proposal!;
       return key === 'checkCommand'
         ? updateProject(p.id, { checkCommand: proposal.checkCommand })
-        : updateProject(p.id, { networkHosts: [...(p.networkHosts ?? []), ...proposal.networkHosts!.map((h) => h.host)] });
+        : key === 'appCommand'
+          ? updateProject(p.id, { appCommand: proposal.appCommand })
+          : updateProject(p.id, { networkHosts: [...(p.networkHosts ?? []), ...proposal.networkHosts!.map((h) => h.host)] });
     },
     onSuccess: refresh,
   });
@@ -84,7 +86,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
     body = (
       <div className="flex flex-wrap items-center gap-3">
         {again('Analyse')}
-        <span className={small}>reads the repo and proposes its check command and network hosts{price ? `; ${price.text}` : ''}</span>
+        <span className={small}>reads the repo and proposes its check command, app command and network hosts{price ? `; ${price.text}` : ''}</span>
       </div>
     );
   } else if (a.status === 'running') {
@@ -146,6 +148,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
     const img = imageFor(pr.toolchains);
     const note = img && imageNote(p.settings.trust.value, p.image, img.image);
     const replaces = !!p.checkCommand && p.checkCommand !== pr.checkCommand;
+    const replacesApp = !!p.appCommand && p.appCommand !== pr.appCommand;
     const custom = pr.networkHosts?.filter((h) => h.custom) ?? [];
     body = (
       <div className="grid gap-2">
@@ -162,6 +165,9 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
           {pr.checkCommand
             ? row('checkCommand', 'Check command', <code className="font-mono text-xs [overflow-wrap:anywhere]">{pr.checkCommand}</code>, `from ${pr.evidence.checkCommand.join(', ') || 'the repo'}${replaces ? `; replaces \`${p.checkCommand}\`` : ''}; written to the repo’s .lamproom.yaml and committed on the base branch`, replaces ? 'Replace' : 'Accept')
             : nothing('Check command')}
+          {pr.appCommand
+            ? row('appCommand', 'App command', <code className="font-mono text-xs [overflow-wrap:anywhere]">{pr.appCommand}</code>, `from ${pr.evidence.appCommand.join(', ') || 'the repo'}${replacesApp ? `; replaces \`${p.appCommand}\`` : ''}; starts the app for a task's preview; written to the repo’s .lamproom.yaml and committed on the base branch`, replacesApp ? 'Replace' : 'Accept')
+            : nothing('App command')}
           {pr.networkHosts?.length
             ? row(
                 'networkHosts',

@@ -8,8 +8,11 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { AGENT_STATE, KIT_IMAGE } from '@lamproom/adapters';
 import type { Toolchain } from './analysis.ts';
+import { analysisView } from './analysis-run.ts';
 import { imageFor, LANGUAGE_LABEL } from './box-image.ts';
 import { boxImage } from './isolation.ts';
+import type { ProjectSettings } from './project.ts';
+import type { Project } from './projects.ts';
 
 /**
  * The image a run's boxes use, why (the run log's words) and whether the analysis picked it; null keeps `lamproom:cli`:
@@ -104,6 +107,36 @@ export async function prepareImage(image: string, trust: 'gvisor' | 'container',
   // The kit is built here, so it is this machine's architecture: an image of another would fail mid-run with "exec format error".
   if (got.arch !== kit.arch) return { refused: `${image} is built for ${got.arch}, and this machine's boxes are ${kit.arch}; pick an image for ${kit.arch}` };
   return { kit: { path: got.path ?? DEFAULT_PATH } };
+}
+
+/**
+ * What a project's boxes run in, as a run and a preview choose it: the image (`.lamproom.yaml`'s `settings`, else the
+ * project's latest analysis) with its kit and the run log's line, or none for `lamproom:cli`; and the project's home,
+ * which every box of the project gets (made later, by `ensureHome`). `gvisor`: the boxes run Untrusted; `flowImage`: the
+ * flow names its own image. A pull is said through `print`; an image that cannot be used refuses.
+ */
+export async function projectBox(
+  dataDir: string,
+  runsDir: string,
+  project: Project,
+  settings: ProjectSettings,
+  gvisor: boolean,
+  o: { print: (line: string) => void; flowImage?: boolean; probe?: DockerProbe },
+): Promise<{ home: string; image?: string; kit?: { path: string }; line?: string } | { refused: string }> {
+  let toolchains: Toolchain[] = [];
+  try {
+    toolchains = (project.analysis && analysisView(runsDir, project.analysis.run).proposal?.toolchains) || [];
+  } catch (e) {
+    o.print(`-- warning: the analysis run could not be read (${(e as Error).message}); using no toolchains`);
+  }
+  const home = homeOf(dataDir, project.id);
+  const chosen = chooseImage({ flowImage: !!o.flowImage, override: settings.image, toolchains });
+  if (!chosen) return { home };
+  const probe = o.probe ?? dockerProbe;
+  const pull = (image: string) => pullSaying(probe.pull, image, o.print);
+  const ready = await prepareImage(chosen.image, gvisor ? 'gvisor' : 'container', { ...probe, pull }, chosen.analysis);
+  if ('refused' in ready) return ready;
+  return { home, image: chosen.image, kit: ready.kit, line: `-- box image: ${chosen.image} (${chosen.why})` };
 }
 
 /** The project's home folder, mounted as HOME in each of its boxes. */

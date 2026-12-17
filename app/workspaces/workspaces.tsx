@@ -6,7 +6,9 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { cleanUp, cli, rememberedFolder, workspacesQuery } from './api.ts';
-import type { ActResult, WorkspaceRow, WorkspaceState } from './api.ts';
+import type { ActResult, PreviewRow, WorkspaceRow, WorkspaceState } from './api.ts';
+import { PreviewCell } from './preview-cell.tsx';
+import { projectsQuery } from '../projects/api.ts';
 import { deleteBranchCommand } from './land/commands.ts';
 import { shown } from '../../packages/cli/src/page-shared.ts';
 
@@ -30,6 +32,10 @@ export function Workspaces() {
   const [folder, setFolder] = useState(() => params.get('folder') || rememberedFolder());
   const [typed, setTyped] = useState(folder);
   const list = useQuery(workspacesQuery(folder));
+  // The project's settings page, for the disabled Preview's hint; the app-wide one while the project is not known.
+  const projects = useQuery(projectsQuery);
+  const slug = projects.data?.find((p) => p.repoPath === list.data?.repo.root)?.slug;
+  const settingsHref = slug ? `/p/${encodeURIComponent(slug)}/settings` : '/settings';
   const rows = list.data?.rows ?? [];
   const ordered = [...rows.filter((r) => NEEDS.has(r.state)), ...rows.filter((r) => r.state === 'running'), ...rows.filter((r) => !NEEDS.has(r.state) && r.state !== 'running')];
   const [pickedId, setPicked] = useState(() => params.get('id') ?? '');
@@ -72,7 +78,7 @@ export function Workspaces() {
 
   // An effect event reads the latest state, so the listener is added once rather than on every render.
   const keys = useEffectEvent((e: KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest('input, textarea, select, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if ((e.target as HTMLElement).closest('input, textarea, select, dialog, [role="dialog"]') || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = ordered.findIndex((r) => r.id === pickedId);
     if (e.key === 'j' || e.key === 'k') setPicked(ordered[Math.max(0, Math.min(ordered.length - 1, k + (e.key === 'j' ? 1 : -1)))]?.id ?? '');
     else if (e.key === 'Escape') setPicked('');
@@ -87,15 +93,19 @@ export function Workspaces() {
   const needs = ordered.filter((r) => NEEDS.has(r.state));
   const rest = ordered.filter((r) => !NEEDS.has(r.state));
   const merged = rows.filter((r) => r.state === 'merged').length;
-  const row = (r: WorkspaceRow) => (
-    <button key={r.id} type="button" className={`ws-row ${tone(r.state)}`} aria-current={r.id === pickedId} onClick={() => setPicked(r.id === pickedId ? '' : r.id)}>
-      <i className={`lg-dot ${tone(r.state)}`} />
-      <b>{r.id}</b>
-      <span className="ws-br">{r.branch}</span>
-      <span className="ws-n">{r.ahead ? `↑${r.ahead}` : ''}{r.behind ? ` ↓${r.behind}` : ''}</span>
-      <span className="ws-say">{SAYS[r.state](r)}</span>
-      <span className="ws-last">{r.lastRun ? `${r.lastRun.flow} · ${r.lastRun.status}` : r.lastCommit ? r.lastCommit.when : ''}</span>
-    </button>
+  // The preview controls sit beside the row's button, not in it: a button cannot hold buttons.
+  const row = (r: PreviewRow) => (
+    <div key={r.id} className="ws-line">
+      <button type="button" className={`ws-row ${tone(r.state)}`} aria-current={r.id === pickedId} onClick={() => setPicked(r.id === pickedId ? '' : r.id)}>
+        <i className={`lg-dot ${tone(r.state)}`} />
+        <b>{r.id}</b>
+        <span className="ws-br">{r.branch}</span>
+        <span className="ws-n">{r.ahead ? `↑${r.ahead}` : ''}{r.behind ? ` ↓${r.behind}` : ''}</span>
+        <span className="ws-say">{SAYS[r.state](r)}</span>
+        <span className="ws-last">{r.lastRun ? `${r.lastRun.flow} · ${r.lastRun.status}` : r.lastCommit ? r.lastCommit.when : ''}</span>
+      </button>
+      <PreviewCell r={r} folder={folder} appCommand={list.data?.appCommand ?? null} settingsHref={settingsHref} />
+    </div>
   );
 
   return (

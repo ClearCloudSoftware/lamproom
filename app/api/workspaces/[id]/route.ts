@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { afterLand, afterPullRequest } from '../../../../packages/cli/src/backlog-tick.ts';
 import { BODY_MAX } from '../../../../packages/cli/src/land-message.ts';
+import { stopBeforeRemoval } from '../../../../packages/cli/src/preview.ts';
 import { dryRun, land, openPullRequest, openRepo, removeWorkspace, review, updateFromBase } from '../../../../packages/cli/src/workspace-git.ts';
 import { body, dataDir, refused, runsDir } from '../../flows/local.ts';
 
@@ -41,6 +42,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     // The cards are done; a new pull request is told to Jira. A database error is logged and a failed comment is a note: the pull request stands.
     const jira = await afterPullRequest(dataDir(), a.folder, id, opened.url, opened.updated);
     return Response.json({ ok: true, url: opened.url, updated: opened.updated, ...(opened.base && { base: opened.base }), notes: [...(opened.notes ?? []), ...jira] });
+  }
+  if (a.action === 'land' || a.action === 'clean') {
+    const stopped = await stopBeforeRemoval(dataDir(), a.folder, id); // its app has the branch's folder open
+    if ('error' in stopped) return Response.json({ ok: false, error: stopped.error }, { status: 422 });
   }
   const r =
     a.action === 'update' ? updateFromBase(a.folder, id, runsDir(), dataDir())
