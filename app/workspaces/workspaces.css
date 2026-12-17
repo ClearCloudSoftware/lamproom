@@ -74,6 +74,61 @@
   .ws-body.with-side {
     grid-template-columns: 1fr 400px;
   }
+  .ws-line {
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid var(--line);
+  }
+  .ws-line > .ws-row {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    border-bottom: 0;
+    /* looser minimums than a row alone: the preview controls take the right of the line */
+    grid-template-columns: 10px minmax(90px, 1.2fr) minmax(100px, 1.4fr) 56px minmax(100px, 1fr) minmax(0, 1fr);
+  }
+  .ws-needs .ws-line {
+    border-bottom-color: var(--wait-edge);
+  }
+  .ws-pv {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 16px 0 0;
+    font-size: 12px;
+    max-width: 50%;
+  }
+  .ws-pv-sq {
+    flex-shrink: 0;
+    width: 7px;
+    height: 7px;
+  }
+  .ws-pv-t {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink-2);
+  }
+  .ws-pv-t em {
+    font-style: normal;
+    color: var(--ink-3);
+  }
+  .ws-pv-t.bad {
+    color: var(--fail);
+  }
+  .ws-pv-log {
+    max-height: 60vh;
+    overflow: auto;
+    margin: 0;
+    padding: 8px 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .ws-row {
     display: grid;
     grid-template-columns: 10px minmax(150px, 1.2fr) minmax(160px, 1.4fr) 70px minmax(150px, 1fr) minmax(120px, 1fr);
@@ -544,8 +599,16 @@
     .ws-body.with-side {
       grid-template-columns: 1fr;
     }
-    .ws-row {
+    .ws-row,
+    .ws-line > .ws-row {
       grid-template-columns: 10px 1fr auto;
+    }
+    .ws-line {
+      flex-wrap: wrap;
+    }
+    .ws-pv {
+      max-width: 100%;
+      padding: 0 16px 8px;
     }
     .ws-br,
     .ws-n,
