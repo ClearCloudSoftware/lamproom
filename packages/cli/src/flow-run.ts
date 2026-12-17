@@ -40,6 +40,7 @@ import { DRAFT_MODEL, isLocal, resolveSettings, TRUST } from './settings.ts';
 import { ollamaAddress } from './ollama.ts';
 import type { Budget, Knowledge, Trust } from './settings.ts';
 import { alive, linkRefusal, readLock } from './lock.ts';
+import { previewOf, stopPreview } from './preview.ts';
 import { openWorkspace } from './workspace.ts';
 import { claimStart, START_FILE } from './flow-start.ts';
 import { commitStep, snapshot } from './workspace-git.ts';
@@ -302,6 +303,7 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
   let meter: Meter | undefined;
   try {
     await cleanUpAfter(taken.stale, deps.cwd, print);
+    await stopPreviewHere(dataDir, isolated!.isolation.projectId, isolated!.repoPath, config.folder, print);
     // After the lock and the last host's leftovers: a start refused before this gives a box no turn at the home.
     const homeWhy = config.sandbox?.runtime === 'docker' && config.sandbox.home ? ensureHome(config.sandbox.home) : undefined;
     if (homeWhy) {
@@ -590,6 +592,16 @@ function inWorktree(repoPath: string, folder: string): boolean {
   const all = join(repoPath, '.lamproom', 'worktrees');
   // `folder` is a real path: a link in the way of `all` makes it differ from `all`, and the folder is then not trusted
   return folder !== all && inside(all, folder) && isDir(all) && realpathSync.native(all) === all;
+}
+
+/** A run takes the workspace `folder` is in: its preview, if it has a live one, stops first. */
+async function stopPreviewHere(dataDir: string, projectId: string, repoPath: string, folder: string, print: (line: string) => void): Promise<void> {
+  const wt = worktreeOf(repoPath, folder);
+  const id = wt && basename(wt).replace(/^task-/, '');
+  const live = id ? previewOf(dataDir, projectId, id) : undefined;
+  if (!id || !live || live.state === 'failed') return; // a failed one runs nothing
+  await stopPreview(dataDir, projectId, id);
+  print(`-- stopped the preview of task ${id}: a run uses the workspace`);
 }
 
 /** The task worktree `folder` is in (or is), `<repo>/.lamproom/worktrees/task-<id>`; none for any other folder. */
@@ -1027,6 +1039,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   try {
     publish(lockPath, JSON.stringify({ pid: process.pid, runDir }), true);
     await cleanUpAfter(taken.stale, deps.cwd, print);
+    await stopPreviewHere(dataDir, project.id, project.repoPath, config.folder, print);
     // Its own runs too, should the lock of the host that died with them have been deleted by hand.
     const { stopped, unsure } = await stopLeftovers(runDir);
     if (stopped) print(`-- stopped ${plural(stopped, 'run')} the last lr-run-flow left running`);

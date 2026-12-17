@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseMarkdown, worktreeWorkspace } from '@lamproom/adapters';
 import { getTask, linkTaskRun, openDb, upsertTasks } from '../src/storage.ts';
 import { landMessage, listWorkspaces, openRepo, type Repo, review } from '../src/workspace-git.ts';
-import { workspaceCli } from '../src/workspace-cli.ts';
+import { processStart } from '../src/flow-exec.ts';
+import { alive } from '../src/lock.ts';
+import type { PreviewState } from '../src/preview.ts';
+import { workspaceCli, type WorkspaceDeps } from '../src/workspace-cli.ts';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -35,13 +38,14 @@ function setup(repoName = 'repo') {
   };
   const at = (id: string) => join(root, '.lamproom', 'worktrees', `task-${id}`);
   const make = async (id: string) => void (await worktreeWorkspace(root).create({ id }));
-  const run = async (...args: string[]) => {
+  const runWith = async (extra: Partial<WorkspaceDeps>, ...args: string[]) => {
     const out: string[] = [];
     const err: string[] = [];
-    const code = await workspaceCli(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, { cwd: root, dataDir: data, runsDir: runs });
+    const code = await workspaceCli(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, { cwd: root, dataDir: data, runsDir: runs, ...extra });
     return { code, out, err };
   };
-  return { base, root, data, runs, commit, at, make, run };
+  const run = (...args: string[]) => runWith({}, ...args);
+  return { base, root, data, runs, commit, at, make, run, runWith };
 }
 
 test('list shows each workspace and its state; --json is what the page gets', async (t) => {
@@ -471,4 +475,73 @@ test('clean refuses a detached HEAD, as the page does', async (t) => {
   const r = await s.run('clean', 'd1');
   assert.deepEqual([r.code, r.err], [1, [`lr-workspace: ${s.root} is not on a branch; check out the branch tasks land in first`]]);
   assert.ok(existsSync(s.at('d1')));
+});
+
+/** A preview state file for task t1 of project p1, its process a `sleep` the test can see end. */
+function livePreview(data: string, state: Partial<PreviewState> = {}) {
+  const app = spawn('sleep', ['60']);
+  mkdirSync(join(data, 'previews', 'p1'), { recursive: true });
+  const file = join(data, 'previews', 'p1', 't1.json');
+  writeFileSync(file, JSON.stringify({ pid: app.pid, state: 'ready', url: 'http://127.0.0.1:4321', startedAt: '', pidStart: processStart(app.pid!), filesAtStart: 0, ...state }));
+  return { app, file };
+}
+
+test('preview: the usage line, an address once ready, --json without the pid check, and `starting…` when the app is slow', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('t1');
+  assert.match((await s.run('preview', '--help')).out.join('\n'), /pnpm lr-workspace preview <task id> \[--stop\] \[--json\]/);
+  assert.equal((await s.run('preview')).code, 2);
+  const ready = (state: Partial<PreviewState>) => async () => {
+    const { app } = livePreview(s.data, state);
+    t.after(() => app.kill());
+    return { ok: true as const, state: { pid: app.pid!, state: 'starting' as const, startedAt: '' } };
+  };
+  // a start that is ready by the time it is looked at
+  const a = await s.runWith({ preview: { start: ready({}) } }, 'preview', 't1');
+  assert.deepEqual([a.code, a.out], [0, ['-- preview of task t1: http://127.0.0.1:4321']]);
+  // run again: the one running is shown, not started twice
+  const again = await s.runWith({ preview: { start: () => assert.fail('started a second one') } }, 'preview', 't1', '--json');
+  assert.equal(again.code, 0);
+  assert.deepEqual(JSON.parse(again.out.join('')), { pid: JSON.parse(again.out.join('')).pid, state: 'ready', url: 'http://127.0.0.1:4321', startedAt: '', filesAtStart: 0 });
+  rmSync(join(s.data, 'previews'), { recursive: true });
+  // an app that has not answered after the wait
+  const slow = await s.runWith({ preview: { start: ready({ state: 'starting', url: undefined }), waitMs: 300 } }, 'preview', 't1');
+  assert.deepEqual([slow.code, slow.out], [0, ['starting… run again to see the address']]);
+  rmSync(join(s.data, 'previews'), { recursive: true });
+  // a refusal
+  const no = await s.runWith({ preview: { start: async () => ({ ok: false, error: 'Set the app command in Settings → General' }) } }, 'preview', 't1');
+  assert.deepEqual([no.code, no.err], [1, ['lr-workspace: Set the app command in Settings → General']]);
+});
+
+test('preview --stop stops it and says what it left; --json is { stopped }', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('t1');
+  const stop = (leftFiles?: number) => async () => ({ stopped: true, ...(leftFiles && { leftFiles }) });
+  const a = await s.runWith({ preview: { stop: stop(2) } }, 'preview', 't1', '--stop');
+  assert.deepEqual(a.out, ['-- stopped the preview of task t1', '-- it left 2 files uncommitted in the workspace']);
+  const j = await s.runWith({ preview: { stop: stop() } }, 'preview', 't1', '--stop', '--json');
+  assert.deepEqual(JSON.parse(j.out.join('')), { stopped: true });
+  const none = await s.runWith({ preview: { stop: async () => ({ stopped: false }) } }, 'preview', 't1', '--stop');
+  assert.deepEqual([none.code, none.out], [0, ['-- no preview of task t1 is running']]);
+});
+
+test('land and clean stop the workspace\'s preview first', async (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.base, { recursive: true, force: true }));
+  await s.make('t1');
+  s.commit(s.at('t1'), 'b.txt', 'b\n', 'add b');
+  const a = livePreview(s.data);
+  t.after(() => a.app.kill());
+  const land = await s.run('land', 't1', '--strategy', 'merge', '--message', 'Land t1');
+  assert.deepEqual([land.code, land.out[0]], [0, '-- stopped the preview of task t1']);
+  assert.equal(alive(a.app.pid!), false);
+  assert.equal(existsSync(a.file), false);
+  const b = livePreview(s.data);
+  t.after(() => b.app.kill());
+  const clean = await s.run('clean', 't1');
+  assert.deepEqual([clean.code, clean.out[0]], [0, '-- stopped the preview of task t1']);
+  assert.equal(alive(b.app.pid!), false);
+  assert.equal(existsSync(s.at('t1')), false);
 });

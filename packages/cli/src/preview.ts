@@ -187,3 +187,27 @@ export function previewLog(dataDir: string, projectId: string, workspaceId: stri
     closeSync(fd);
   }
 }
+
+/** The state as the page and the terminal get it: `pidStart` is this host's own check of the process, not theirs. */
+export const previewView = ({ pidStart: _, ...s }: PreviewState): Omit<PreviewState, 'pidStart'> => s;
+
+/** `previewLog` as text for a screen: colours, cursor moves and other control characters (a dev server writes them) are dropped. */
+export function plainLog(text: string): string {
+  return text
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g, '') // CSI, OSC, two-byte escapes
+    .replace(/\r\n/g, '\n')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+}
+
+/**
+ * Stops task `id`'s preview before its workspace is landed or removed, whichever repo of a project `folder` is in; a
+ * folder that is no repo of a project has none, and the land or removal says so itself. `error`: it would not stop.
+ */
+export async function stopBeforeRemoval(dataDir: string, folder: string, id: string): Promise<{ error: string } | { stopped: boolean }> {
+  const repo = openRepo(folder, dataDir);
+  const project = 'error' in repo ? undefined : findProject(dataDir, repo.root);
+  if (!project || !TASK_ID.test(id)) return { stopped: false };
+  const r = await stopPreview(dataDir, project.id, id);
+  const left = previewOf(dataDir, project.id, id);
+  return left && left.state !== 'failed' ? { error: `the preview of task ${id} would not stop; stop it first` } : { stopped: r.stopped };
+}

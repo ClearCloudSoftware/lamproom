@@ -19,6 +19,7 @@ import { loadFlow } from '../src/flow-config.ts';
 import { versionOf } from '../src/flow-files.ts';
 import { listVersions, recordVersion } from '../src/flow-versions.ts';
 import { openDb } from '../src/db.ts';
+import { alive } from '../src/lock.ts';
 import { CLAUDE_PRICES } from '../src/live-cost.ts';
 import { writePin } from '../src/pin.ts';
 import { openRunQueue } from '../src/run-queue.ts';
@@ -691,6 +692,23 @@ test('a snapshot that fails warns and the step launches anyway', async () => {
   assert.ok(out.some((l) => l.startsWith('-- warning: build: no snapshot: ')), out.join('\n'));
   assert.ok(out.includes('-- build attempt 1 (claude-code sonnet)'), out.join('\n'));
   assert.equal(out.some((l) => l.startsWith('-- snapshots: ')), false);
+});
+
+test('a run started in a workspace with a live preview stops the preview and says so; a failed one is left', async (t) => {
+  const { base, out, deps } = setup(SHELL_ONLY);
+  gitProj(base);
+  const app = spawn('sleep', ['60']);
+  t.after(() => app.kill());
+  const file = (id: string) => join(base, 'data', 'previews', 'p-1', `${id}.json`);
+  mkdirSync(join(base, 'data', 'previews', 'p-1'), { recursive: true });
+  writeFileSync(file('t1'), JSON.stringify({ pid: app.pid, state: 'ready', url: 'http://127.0.0.1:1', startedAt: '' }));
+  writeFileSync(file('t2'), JSON.stringify({ pid: 999999, state: 'failed', error: 'x', startedAt: '' }));
+  assert.equal(await runFlow([...RUN, '--workspace', 't2', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.equal(out.some((l) => l.startsWith('-- stopped the preview')), false, 'the failed one of t2 runs nothing');
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], deps), 0, out.join('\n'));
+  assert.ok(out.includes('-- stopped the preview of task t1: a run uses the workspace'), out.join('\n'));
+  assert.equal(existsSync(file('t1')), false);
+  assert.equal(alive(app.pid!), false);
 });
 
 test('--workspace runs each task in its own worktree, so two tasks run at once in one repo', async () => {
