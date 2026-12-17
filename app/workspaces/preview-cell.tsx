@@ -39,11 +39,7 @@ export function PreviewCell({ r, folder, appCommand, settingsHref }: { r: Previe
         <>
           <i className={`ws-pv-sq ${SQUARE[state]}`} />
           {state === 'starting' && <span className="ws-pv-t">starting…{lastLine(log.data?.log) && <em> {lastLine(log.data?.log)}</em>}</span>}
-          {state === 'ready' && r.preview?.url && (
-            <a className="ws-pv-t" href={r.preview.url} target="_blank" rel="noreferrer">
-              {r.preview.url} <ExternalLink size={12} aria-hidden />
-            </a>
-          )}
+          {state === 'ready' && <span className="ws-pv-t">ready</span>}
           {state === 'failed' && <span className="ws-pv-t bad">failed: {r.preview?.error ?? 'unknown'}</span>}
         </>
       )}
@@ -58,6 +54,13 @@ export function PreviewCell({ r, folder, appCommand, settingsHref }: { r: Previe
           <Square size={13} aria-hidden />
           Stop
         </button>
+      )}
+      {/* Last, where Preview was: a second click on that spot opens the app instead of stopping it. Never cut short. */}
+      {state === 'ready' && r.preview?.url && (
+        <a className="act primary" href={r.preview.url} target="_blank" rel="noreferrer" title={r.preview.url} aria-label={`Open the preview of ${r.id}, ${r.preview.url}`}>
+          <ExternalLink size={13} aria-hidden />
+          Open
+        </a>
       )}
       {state === 'failed' && (
         <button type="button" className="act" aria-label={`Log of ${r.id}`} onClick={() => setShowLog(true)}>
