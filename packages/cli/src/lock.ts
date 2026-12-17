@@ -1,4 +1,5 @@
 /** lr-run-flow's folder lock, as other readers see it: `<folder>/.lamproom/lock` holds the pid of the lr-run-flow working there. */
+import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 
 /** Why a run may not use `dir` (a `.lamproom` or its `worktrees`), when it is a link: a run writes and deletes through it. */
@@ -41,4 +42,19 @@ export function readLock(path: string): { pid?: unknown; runDir?: unknown } | nu
   } catch {
     return null;
   }
+}
+
+/**
+ * When process `pid` started: as `ps` prints it, or on Windows as PowerShell's ISO 8601 `StartTime`; undefined when
+ * it has gone or the tool cannot say. With the pid it tells a run's process from a later one given the same pid.
+ */
+export function processStart(pid: number, platform: NodeJS.Platform = process.platform, run = spawnSync): string | undefined {
+  if (!(pid > 0)) return undefined;
+  // A probe that stalls would block lr-run-flow, Stop included; past the timeout it has no status: unknown.
+  const timeout = 5000;
+  const ps =
+    platform === 'win32'
+      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).StartTime.ToString('o')`], { encoding: 'utf8', windowsHide: true, timeout })
+      : run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout });
+  return (ps.status === 0 && ps.stdout.trim()) || undefined;
 }

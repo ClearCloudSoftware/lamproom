@@ -20,6 +20,9 @@ import type { Choice } from './memory.ts';
 import { SECRET_NAME } from './secrets.ts';
 import { openLog, streamRun, summaryLines, withAsking, WITHDRAWN, WITHDRAWN_QUEUED } from './run.ts';
 import type { Log } from './run.ts';
+import { processStart } from './lock.ts';
+// processStart lives in lock.ts: the app imports it there, and this file pulls in run.ts, which the app's bundler can't load
+export { processStart };
 import { DRAFT_MODEL, isLocal } from './settings.ts';
 
 /** How much of a shell step's output its artifact keeps: the end, where failures are. */
@@ -117,21 +120,6 @@ export function shellEnv(env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; remo
     env: Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_NAME.test(k))),
     removed: Object.keys(env).filter((k) => SECRET_NAME.test(k)).sort(),
   };
-}
-
-/**
- * When process `pid` started: as `ps` prints it, or on Windows as PowerShell's ISO 8601 `StartTime`; undefined when
- * it has gone or the tool cannot say. With the pid it tells a run's process from a later one given the same pid.
- */
-export function processStart(pid: number, platform: NodeJS.Platform = process.platform, run = spawnSync): string | undefined {
-  if (!(pid > 0)) return undefined;
-  // A probe that stalls would block lr-run-flow, Stop included; past the timeout it has no status: unknown.
-  const timeout = 5000;
-  const ps =
-    platform === 'win32'
-      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).StartTime.ToString('o')`], { encoding: 'utf8', windowsHide: true, timeout })
-      : run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout });
-  return (ps.status === 0 && ps.stdout.trim()) || undefined;
 }
 
 /** `<NNN>-<step>`: the run id, zero-padded, and the step; names the run's files in the log folder. */
