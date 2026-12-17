@@ -33,6 +33,8 @@ test('dockerArgs: a box on the proxy joins the run network under its name and pu
   assert.ok(a.includes('--network lr-net-1') && a.includes('--name lr-box-1-aaaaaa'));
   assert.ok(!a.includes('-p ') && !a.includes('--network none'));
   assert.ok(a.includes('--label lamproom=proxy') && a.includes('--label com.docker.compose.project=lamproom') && !a.includes('lamproom=sandbox'));
+  const p = dockerArgs({ ...PROFILE, egressAllow: [] }, 'x', [], '/w', [], [], { network: 'lr-net-1', name: 'lr-box-1-aaaaaa', label: 'preview' }).join(' ');
+  assert.ok(p.includes('--label lamproom=preview') && !p.includes('lamproom=proxy'));
 });
 
 test('dockerArgs refuses an allowlist without the run proxy', () => {

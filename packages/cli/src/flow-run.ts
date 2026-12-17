@@ -21,9 +21,7 @@ import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
 import { baseProjectFile, dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady, PROJECT_FILE, projectSettings } from './project.ts';
-import { chooseImage, dockerProbe, ensureHome, homeOf, prepareImage, pullSaying } from './project-image.ts';
-import { analysisView } from './analysis-run.ts';
-import type { Toolchain } from './analysis.ts';
+import { ensureHome, homeOf, projectBox } from './project-image.ts';
 import { appSettingsFallback, appSettingsForRun, readAppSettings } from './app-settings.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
@@ -278,26 +276,17 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     // project, whichever image, gets its home. Both are pinned with the run, so a resume keeps them.
     if (config.sandbox.runtime === 'docker') {
       const owner = readProjects(dataDir).find((p) => p.id === config.isolation!.projectId)!;
-      let toolchains: Toolchain[] = [];
-      try {
-        toolchains = (owner.analysis && analysisView(runsDirOf(deps), owner.analysis.run).proposal?.toolchains) || [];
-      } catch (e) {
-        print(`-- warning: the analysis run could not be read (${(e as Error).message}); using no toolchains`);
+      const box = await projectBox(dataDir, runsDirOf(deps), owner, project.settings, !!config.sandbox.gvisor, { print, flowImage: !!config.isolation!.flowSandbox, ...(deps.probe && { probe: deps.probe }) });
+      if ('refused' in box) {
+        printErr(box.refused);
+        return 2;
       }
-      const chosen = chooseImage({ flowImage: !!config.isolation!.flowSandbox, override: project.settings.image, toolchains });
-      if (chosen) {
-        const probe = deps.probe ?? dockerProbe;
-        const pull = (image: string) => pullSaying(probe.pull, image, print);
-        const ready = await prepareImage(chosen.image, config.sandbox.gvisor ? 'gvisor' : 'container', { ...probe, pull }, chosen.analysis);
-        if ('refused' in ready) {
-          printErr(ready.refused);
-          return 2;
-        }
-        config.sandbox.image = chosen.image;
-        config.sandbox.kit = ready.kit;
-        imageLine = `-- box image: ${chosen.image} (${chosen.why})`;
+      if (box.image) {
+        config.sandbox.image = box.image;
+        config.sandbox.kit = box.kit;
+        imageLine = box.line;
       }
-      config.sandbox.home = homeOf(dataDir, owner.id); // made once the folder's lock is held
+      config.sandbox.home = box.home; // made once the folder's lock is held
     }
   }
 
