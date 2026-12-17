@@ -5,6 +5,7 @@
  * its output `….log` beside it; a state whose process is gone reads as stopped and is deleted, except a failed one,
  * which stays until the next start so the page can say why.
  */
+import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,29 @@ export function previewFiles(dataDir: string, projectId: string, workspaceId: st
   return { base, state: `${base}.json`, log: `${base}.log`, stop: `${base}.stop` };
 }
 
-/** The workspace's preview, or undefined when it has none or its process is gone (the file is then deleted); a failed one is kept. */
+/** The label on a preview's box that names its workspace (`lamproom.preview=<project id>/<task id>`). */
+export const previewLabel = (projectId: string, workspaceId: string) => `lamproom.preview=${projectId}/${workspaceId}`;
+
+/**
+ * Removes what a preview process that died without cleaning up left in Docker: its box, found by `previewLabel`, and the
+ * box's own proxy and network, named after it (`lr-box-<id>-…` → `lr-proxy-<id>.internal`, `lr-net-<id>`). Best effort:
+ * with no Docker (or none running) the first call fails fast and nothing else is tried.
+ */
+function sweep(projectId: string, workspaceId: string): void {
+  const docker = (...args: string[]) => spawnSync('docker', args, { encoding: 'utf8', timeout: 10_000, windowsHide: true });
+  const ps = docker('ps', '-a', '--format', '{{.Names}}', '--filter', `label=${previewLabel(projectId, workspaceId)}`);
+  if (ps.status !== 0) return;
+  for (const name of ps.stdout.split('\n').filter(Boolean)) {
+    const run = /^lr-box-(\w+)-/.exec(name)?.[1];
+    docker('rm', '-f', name, ...(run ? [`lr-proxy-${run}.internal`] : []));
+    if (run) docker('network', 'rm', `lr-net-${run}`);
+  }
+}
+
+/**
+ * The workspace's preview, or undefined when it has none or its process is gone: the file is then deleted, and what that
+ * process left in Docker is removed (`sweep`). A failed one is kept.
+ */
 export function previewOf(dataDir: string, projectId: string, workspaceId: string): PreviewState | undefined {
   const at = previewFiles(dataDir, projectId, workspaceId);
   if (!at) return undefined;
@@ -49,6 +72,7 @@ export function previewOf(dataDir: string, projectId: string, workspaceId: strin
   // ponytail: a pid the system gave a new process reads as running until Stop; processStart() would tell them apart
   if (s.state === 'failed' || alive(s.pid)) return s;
   rmSync(at.state, { force: true });
+  sweep(projectId, workspaceId);
   return undefined;
 }
 
@@ -91,6 +115,7 @@ export async function startPreview(dataDir: string, runsDir: string, folder: str
   if (!at) return { ok: false, error: `project id ${JSON.stringify(plan.project.id)} is no file name` };
   const now = previewOf(dataDir, plan.project.id, workspaceId);
   if (now && now.state !== 'failed') return { ok: false, error: already(workspaceId, now) };
+  sweep(plan.project.id, workspaceId); // a box whose process died with no state file left (deleted by hand, or never read)
   mkdirSync(dirname(at.state), { recursive: true });
   for (const f of [now ? at.state : '', at.log, at.stop]) if (f) rmSync(f, { force: true }); // a failed one's, replaced
   const r = await launch([folder, workspaceId], dataDir, dataDir, at.log, new RegExp(`^${STARTING_LINE}$`, 'm'), undefined, false, PREVIEW_MAIN, runsDir);

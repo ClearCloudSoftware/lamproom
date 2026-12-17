@@ -20,7 +20,7 @@ import { LAMPROOM_CODE, shellEnv } from './flow-exec.ts';
 import { boxImage, isolationFor } from './isolation.ts';
 import { publish } from './pin.ts';
 import { PREVIEW_PORTS } from './preview-box.ts';
-import { previewFiles, previewOf, previewPlan, STARTING_LINE } from './preview.ts';
+import { previewFiles, previewLabel, previewOf, previewPlan, STARTING_LINE } from './preview.ts';
 import type { PreviewState } from './preview.ts';
 import { dockerDefaultMemoryMb, dockerHasGvisor, dockerNotReady } from './project.ts';
 import { ensureHome, projectBox } from './project-image.ts';
@@ -184,7 +184,7 @@ async function main(): Promise<number> {
           hide,
           env: Object.keys(secrets), // a secret equal to this process's own variable is passed by this name
         },
-        { proxy, label: 'preview' },
+        { proxy, label: 'preview', labels: [previewLabel(project.id, id)] },
       );
       if (!host.endpoint) throw new Error('the box host has no endpoint to reach the box by');
       const arg = Buffer.from(JSON.stringify({ command: plan.app.command, ...PREVIEW_PORTS })).toString('base64url');

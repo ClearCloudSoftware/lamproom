@@ -134,6 +134,24 @@ for (const when of ['at once', 'once the box is up'] as const)
     }
   });
 
+test("a preview process killed outright leaves nothing behind: the next read of its state removes its box, proxy and network", { skip: noDocker || sh.skip, timeout: 180_000 }, async (t) => {
+  const s = await setup('node server.js');
+  t.after(() => cleanup(s));
+  const r = await startPreview(s.data, s.runs, s.root, 't1');
+  assert.ok(r.ok, JSON.stringify(r));
+  await ready(s.data);
+  const { box, proxy } = named(previewLog(s.data, 'p1', 't1'));
+  assert.ok(box && proxy);
+  const labelled = () => docker('ps', '-a', '-q', '--filter', 'label=lamproom.preview=p1/t1').stdout.trim();
+  assert.ok(labelled(), 'the box carries no label naming its workspace');
+  process.kill(r.state.pid, 'SIGKILL');
+  await until(() => previewOf(s.data, 'p1', 't1') === undefined || undefined, 'the dead preview to read as stopped', 10_000);
+  assert.ok(!existsSync(join(s.data, 'previews', 'p1', 't1.json')));
+  await until(() => !labelled() || undefined, 'the box to go', 15_000);
+  assert.ok(!containerExists(`lr-proxy-${proxy}.internal`), 'the proxy is still there');
+  await until(() => !networkExists(`lr-net-${proxy}`) || undefined, 'the proxy network to go', 15_000);
+});
+
 test('a Trusted preview runs on this machine: ready on 127.0.0.1, the secret in its env, Stop ends it and counts the files it left', { ...sh, timeout: 60_000 }, async (t) => {
   const s = await setup('echo made > made.txt; node server.js', 'trusted');
   t.after(() => cleanup(s));
