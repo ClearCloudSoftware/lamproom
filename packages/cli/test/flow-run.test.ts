@@ -4024,16 +4024,6 @@ test("memory: Lamproom's own runs neither recall nor save", { timeout: 10_000 },
   assert.deepEqual(listVersions(s.data, join(s.base, 'data/internal/x/flow.yaml')), [], 'an internal flow is no version of anything a person edits');
 });
 
-test("Lamproom's own flows name their model on purpose: no names-a-model warning, which a person's flow still gets", { timeout: 10_000 }, async () => {
-  const direct = (out: string[]) => out.some((l) => l.includes('defaults.model: names a model directly'));
-  const own = memorySetup(false, {}, MEMO, { 'data/internal/x/flow.yaml': MEMO, 'data/internal/x/prompts/plan.md': 'plan', 'data/internal/x/prompts/review.md': VITEST });
-  assert.equal(await runFlow([...RUN, 'data/internal/x/flow.yaml'], own.deps), 0, own.err.join('\n'));
-  assert.equal(direct(own.out), false, own.out.join('\n'));
-  const theirs = memorySetup(false, {}, MEMO);
-  assert.equal(await runFlow([...RUN, 'flow.yaml'], theirs.deps), 0, theirs.err.join('\n'));
-  assert.equal(direct(theirs.out), true, theirs.out.join('\n'));
-});
-
 const SKIP = '-- project budget: this run spends nothing; the cap is not checked';
 
 test('a draft run, which spends nothing, passes a spent cap, at the start and on resume (DM-08)', { timeout: 10_000 }, async () => {

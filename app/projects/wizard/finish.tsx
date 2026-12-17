@@ -1,7 +1,6 @@
 'use client';
 /** The wizard's last step: everything at a glance, where the clone goes, then the clone as it happens. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -193,21 +192,6 @@ export function Finish({ st, set, draft, ctx, type, slug, parent, app, connected
           </>,
         )}
       </div>
-      {st.analyse && price.hint && (
-        <div className="mb-3.5">
-          <Warn>
-            No free model is approved, so this analysis costs up to ${app.app.internal['repo-analyst'].budgetUsd.toFixed(2)}. To run it free, approve an Ollama or free OpenRouter model first, then come back. Approve one in{' '}
-            <Link href="/settings/agents/models" target="_blank" rel="noreferrer" className="underline underline-offset-[3px]">
-              OpenCode models
-            </Link>{' '}
-            or set up a source in{' '}
-            <Link href="/settings/llm-providers" target="_blank" rel="noreferrer" className="underline underline-offset-[3px]">
-              LLM providers
-            </Link>
-            .
-          </Warn>
-        </div>
-      )}
       <div className={`mb-1.5 ${small} tracking-[0.12em] uppercase`}>clone into</div>
       <div className="mb-2 grid gap-2 sm:grid-cols-2">
         {(['default', 'custom'] as const).map((d) => (

@@ -5,7 +5,7 @@
  */
 import { IMAGE_REF, IMAGE_REF_ERROR } from '../../packages/cli/src/box-image.ts';
 import type { Limits } from '../../packages/cli/src/project.ts';
-import { type AppSettings, budgetText, freeAnalystModel, type From, gvisorWarning, HARNESSES, type Knowledge, KNOWLEDGE, knowledgeText, NO_MAPS_WARNING, ON_LIMIT, type Overrides, platformOverrides, type ProjectTypeId, REBUILD, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustedWarning, trustText, windowsWarning } from '../../packages/cli/src/settings.ts';
+import { type AppSettings, budgetText, type From, gvisorWarning, HARNESSES, type Knowledge, KNOWLEDGE, knowledgeText, NO_MAPS_WARNING, ON_LIMIT, type Overrides, platformOverrides, type ProjectTypeId, REBUILD, type Resolved, resolveSettings, type SettingKey, type Settings, type Trust, TRUST, trustedWarning, trustText, windowsWarning } from '../../packages/cli/src/settings.ts';
 
 export type PageId = 'overview' | 'sandbox' | 'network' | 'budget' | 'escalation' | 'memory' | 'knowledge' | 'draft';
 /** `key`: the setting the page's override switch sets; `errs`: the fields whose errors belong to it. */
@@ -203,18 +203,11 @@ export function note(d: Draft, k: SettingKey | undefined): string {
   }[k]();
 }
 
-/**
- * What the repo analysis costs, in the words the wizard shows. Draft mode and an approved local or free model make it
- * free (`startAnalysis` picks the same model); otherwise it is the analyst's budget, and on Claude Code `hint` asks
- * the wizard to point at where a free model is approved.
- */
-export function analysisPrice(app: AppSettings, draft: boolean): { text: string; free: boolean; hint?: 'approve' } {
+/** What the repo analysis costs, in the words the wizard shows: free in draft mode, else the analyst's budget on what Settings → Internal steps names. */
+export function analysisPrice(app: AppSettings, draft: boolean): { text: string; free: boolean } {
   if (draft) return { text: 'free, runs on the free router (draft mode)', free: true };
   const cfg = app.internal['repo-analyst'];
-  const free = cfg.adapter === 'claude-code' ? freeAnalystModel(app.opencodeModels) : null;
-  if (free) return { text: `free, runs on ${free.id}${free.local ? ' on this machine' : ' (the provider may keep the code)'}`, free: true };
-  const text = `up to $${cfg.budgetUsd.toFixed(2)} on ${HARNESSES[cfg.adapter].name} (${cfg.class})`;
-  return cfg.adapter === 'claude-code' ? { text, free: false, hint: 'approve' } : { text, free: false };
+  return { text: `up to $${cfg.budgetUsd.toFixed(2)} on ${HARNESSES[cfg.adapter].name} (${cfg.class})`, free: false };
 }
 
 /** The wizard's done card: what comes next, following the *analyse the repo after cloning* box. */

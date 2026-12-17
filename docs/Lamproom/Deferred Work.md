@@ -844,7 +844,7 @@ Each says what was decided, why, and what it costs if wrong. They are grouped by
 14. **No `--runs-dir`; the app passes its runs folder to the runs it starts** (D3): `LAMPROOM_RUNS_DIR` already names another folder. If wrong: nothing for the app.
 15. **A folder named with `LAMPROOM_RUNS_DIR` stays uncounted unless the app reads it** (D3, Q5 b). If wrong: its spend misses the cap; the command warns.
 16. **Lamproom waits 5 s at most for each proxy answer; a late `allow` stays, a late `forward` is closed** (S1): a silent proxy can't hold a stop. If wrong: a gate-allowed host stays reachable, and spend after a given-up flush misses the step's cost.
-17. **The analyst takes the first approved local model, else free, else Claude, never a paid fallback** (B4, Q6). If wrong: a free analysis that can't start stays stopped.
+17. **The analyst runs on what Settings → Internal steps names, nothing else** (B4, Q6; reversed by Alex 2026-12-17: an approved local or free model no longer replaces a Claude Code setting). For a free analysis, set it to OpenCode. If wrong: an Ollama user who left the default pays Claude for the analysis.
 
 **Your code, commits and git**
 

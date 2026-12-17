@@ -101,16 +101,12 @@ test('the wizard’s first draft: a new project starts Trusted on Windows, and i
   assert.equal(newProjectDraft(APP_DEFAULTS, 'software', 'win32').v.trust, 'trusted');
 });
 
-test('the analysis price: free on the router in draft mode, free on an approved model, else the budget with a hint to approve one', () => {
+test('the analysis price: free on the router in draft mode, else the budget on what Internal steps names, approved free models or not', () => {
   const model = (id: string, free: boolean, local?: true) => ({ id, free, price: { in: 0, out: 0 }, approvedAt: '2026-12-09', ...(local && { local }) });
   const app = (opencodeModels: ReturnType<typeof model>[], over: Partial<(typeof APP_DEFAULTS)['internal']['repo-analyst']> = {}) => ({ ...APP_DEFAULTS, opencodeModels, internal: { ...APP_DEFAULTS.internal, 'repo-analyst': { ...APP_DEFAULTS.internal['repo-analyst'], ...over } } });
   assert.deepEqual(analysisPrice(app([]), true), { text: 'free, runs on the free router (draft mode)', free: true });
-  assert.deepEqual(analysisPrice(app([model('openrouter/a:free', true), model('ollama/q:8b', true, true)]), false), { text: 'free, runs on ollama/q:8b on this machine', free: true });
-  assert.deepEqual(analysisPrice(app([model('openrouter/a:free', true)]), false), { text: 'free, runs on openrouter/a:free (the provider may keep the code)', free: true });
-  assert.deepEqual(analysisPrice(app([model('openrouter/paid', false)]), false), { text: 'up to $0.50 on Claude Code (standard)', free: false, hint: 'approve' });
+  assert.deepEqual(analysisPrice(app([model('openrouter/a:free', true), model('ollama/q:8b', true, true)]), false), { text: 'up to $0.50 on Claude Code (standard)', free: false });
   assert.deepEqual(analysisPrice(app([], { adapter: 'opencode', budgetUsd: 1 }), false), { text: 'up to $1.00 on OpenCode (standard)', free: false });
-  // set to OpenCode, the server ignores approved models (startAnalysis), so a free one must not make the price free
-  assert.deepEqual(analysisPrice(app([model('ollama/q:8b', true, true), model('openrouter/a:free', true)], { adapter: 'opencode' }), false), { text: 'up to $0.50 on OpenCode (standard)', free: false });
 });
 
 test('the done card follows the wizard\'s analysis choice, and the Analyse button waits until the build is recorded', () => {

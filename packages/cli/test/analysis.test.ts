@@ -248,7 +248,7 @@ test('a check command with invisible or reordering characters, or only spaces, i
   assert.equal(parseProposal(JSON.stringify({ ...EXAMPLE, stack: { value: ['Type‮Script'] } })).ok, false);
 });
 
-test('startAnalysis: runs on the first approved local or free model; keeps the class when none is approved or OpenCode is chosen', async () => {
+test('startAnalysis: runs on what Settings → Internal steps names, even while a local or free model is approved', async () => {
   const data = temp();
   const runs = temp();
   const repo = temp();
@@ -262,10 +262,8 @@ test('startAnalysis: runs on the first approved local or free model; keeps the c
   const defaults = async () => (await startAnalysis(data, runs, made.value, ok), parse(readFileSync(join(data, 'internal', 'repo-analyst.yaml'), 'utf8')).defaults);
   const model = (id: string, free: boolean, local?: true) => ({ id, free, price: { in: 0, out: 0 }, approvedAt: '2026-12-09T00:00:00.000Z', ...(local ? { local } : {}) });
   assert.deepEqual(await defaults(), { adapter: 'claude-code', class: 'standard' });
-  assert.ok(updateAppSettings(data, { opencodeModels: [model('openrouter/a/paid', false)] }).ok);
-  assert.deepEqual(await defaults(), { adapter: 'claude-code', class: 'standard' });
   assert.ok(updateAppSettings(data, { opencodeModels: [model('openrouter/a/free:free', true), model('ollama/q', true, true)] }).ok);
-  assert.deepEqual(await defaults(), { adapter: 'opencode', model: 'ollama/q' });
+  assert.deepEqual(await defaults(), { adapter: 'claude-code', class: 'standard' });
   writeFileSync(join(repo, 'task.md'), ANALYST_TASK);
   const loaded = loadFlow(join(data, 'internal', 'repo-analyst.yaml'), repo, { folder: repo, task: 'task.md' }, undefined, modelRules(data));
   assert.ok(loaded.ok, loaded.ok ? '' : loaded.errors.join('\n'));
