@@ -16,7 +16,7 @@ import { appPidOf, clearStops, either, pageAnswerer, watchStop } from './ask/pag
 import { noTerminal, printable, printableLine, terminalAnswerer } from './ask/terminal.ts';
 import { shown as arg } from './page-shared.ts';
 import { isDir, isFile, toAbs } from './config.ts';
-import { agentNeeds, DIRECT_MODEL, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
+import { agentNeeds, inside, loadFlow, NEEDS, toMermaid } from './flow-config.ts';
 import type { FlowConfig, Sandbox } from './flow-config.ts';
 import { appStepCommand, artifactPath, execAi, execManual, execShell, LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import type { ExecContext, StepEnd, StepRun } from './flow-exec.ts';
@@ -245,9 +245,8 @@ export async function runFlow(args: string[], given: RunDeps): Promise<number> {
     toMermaid(config.flow, config.steps).split('\n').forEach((l) => print(l));
     return 0;
   }
-  // Lamproom's own flows (the analysis on a free or local model) name their model on purpose: that hint is not for them.
   const internal = inside(join(dataDir, 'internal'), config.yamlPath);
-  config.warnings.filter((w) => !(internal && w.endsWith(DIRECT_MODEL))).forEach((w) => print(`-- warning: ${w}`));
+  config.warnings.forEach((w) => print(`-- warning: ${w}`));
   if (v.check) {
     print(`-- flow ok: ${plural(config.flow.steps.length, 'step')}, starting at ${entries(config.flow)[0]}`);
     return 0;
