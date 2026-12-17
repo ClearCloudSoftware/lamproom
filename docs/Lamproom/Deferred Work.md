@@ -1309,3 +1309,13 @@ Built 2026-12-17: runs and previews use the analysis's check and app commands wi
 4. **While an analysis runs again, or after it fails, its commands are not used**, and none from the run before it: the project points at its latest run only. A run started meanwhile without a command in `.lamproom.yaml` is refused. If wrong: keep the last finished analysis's commands.
 5. **A `.lamproom.yaml` that does not pass is not filled in from the analysis**: runs refuse it as before.
 6. **`lr-project` still prints only the file's check command**, not the analysis's. If wrong: one line in `project-cli.ts`.
+
+## ui-sdk
+
+Added 2026-12-17: `@ui-sdk/react` and `@ui-sdk/core` 0.1.0-beta.25 (pinned, both betas); `app/globals.css` starts with `layer.css`, Tailwind, then `web.css` in the components layer; the `ui-sdk` skill from `npx skills add vercel-labs/ui --skill ui-sdk` sits in `.claude/skills/`. Known problems and calls, for Alex to review (remove each once fixed or reviewed):
+
+1. **`web.css` restyles the shadcn parts that share its `data-slot` names** (28 of them: `button`, `input`, `label`, `select-trigger`, `dialog-content`, `tooltip-trigger`, `tooltip-content`, `separator`…) wherever their classes leave a property unset: it sits above Tailwind's base styles, below the utilities. From the CSS: ghost and link buttons get a white background on the paper page, every button a pointer cursor, and the board column headers' `?` (a plain `<button>` under `TooltipTrigger asChild`) becomes a 2rem-tall white box with a grey border. Alex chose to import it as written: fix each part as it shows up, or drop the `web.css` line.
+2. **`web.css` draws 11 icons of its own with CSS masks** (check, chevron, x…), where the app uses lucide-react only.
+3. **Open: shadcn/ui or ui-sdk for new UI.** CLAUDE.md says to build UI from shadcn/ui; the `ui-sdk` skill says to use ui-sdk's components wherever `@ui-sdk/*` is installed.
+4. **The skill is committed: the first tracked files under `.claude/`**, so `git status` lists that folder's other entries one by one. If wrong: untrack `.claude/skills/ui-sdk` and restore it with `npx skills install` from `skills-lock.json`.
+5. **The skills CLI's Snyk check rated the skill medium risk (2 issues)**; Gen and Socket found nothing. Claude read it: filing a bug is a public GitHub issue only after a yes to the text, and pages with no build step load pinned scripts from ui-sdk.dev. Nothing else stood out.
