@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ApprovalRule } from '../../../../packages/cli/src/approvals.ts';
 import { listRuns } from '../../../../packages/cli/src/flow-logs.ts';
+import { dropProjectPreviews, stopProjectPreviews } from '../../../../packages/cli/src/preview.ts';
 import { removeProject, updateProject } from '../../../../packages/cli/src/projects.ts';
 import type { Overrides } from '../../../../packages/cli/src/settings.ts';
 import { body, dataDir, flowsDir, refused, runsDir } from '../../flows/local.ts';
@@ -43,8 +44,11 @@ export async function DELETE(request: Request, { params }: Params) {
   if (no) return no;
   const input = z.object({ purge: z.boolean().optional() }).safeParse((await body(request)) ?? {});
   if (!input.success) return Response.json({ error: 'send { purge? }' }, { status: 400 });
+  const live = await stopProjectPreviews(dataDir(), id);
+  if (live) return Response.json({ error: live.error }, { status: 409 });
   try {
     const r = removeProject(dataDir(), id, listRuns(runsDir()), input.data.purge ? { runsDir: runsDir() } : undefined);
+    if (r.ok) dropProjectPreviews(dataDir(), id);
     return r.ok ? Response.json({ ok: true }) : Response.json({ error: r.error }, { status: r.status });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 500 }); // its memory, tasks or imports could not be forgotten: the project stays

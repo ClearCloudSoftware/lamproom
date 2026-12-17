@@ -6,7 +6,7 @@
  * which stays until the next start so the page can say why.
  */
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostGit, TASK_ID } from '@lamproom/adapters';
@@ -210,4 +210,29 @@ export async function stopBeforeRemoval(dataDir: string, folder: string, id: str
   const r = await stopPreview(dataDir, project.id, id);
   const left = previewOf(dataDir, project.id, id);
   return left && left.state !== 'failed' ? { error: `the preview of task ${id} would not stop; stop it first` } : { stopped: r.stopped };
+}
+
+/**
+ * Stops every live preview of project `projectId`, before the project is forgotten (nothing could find them after).
+ * `error`: one would not stop, and the project must stay. `stop`: a stand-in for tests.
+ */
+export async function stopProjectPreviews(dataDir: string, projectId: string, stop: typeof stopPreview = stopPreview): Promise<{ error: string } | undefined> {
+  if (!ID.test(projectId)) return undefined;
+  let names: string[] = [];
+  try {
+    names = readdirSync(join(dataDir, 'previews', projectId)).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5));
+  } catch {
+    return undefined; // none
+  }
+  for (const id of names) {
+    await stop(dataDir, projectId, id);
+    const left = previewOf(dataDir, projectId, id);
+    if (left && left.state !== 'failed') return { error: `the preview of task ${id} would not stop; stop it first` };
+  }
+  return undefined;
+}
+
+/** Deletes what the project's previews left: their state and logs (a removed project has no use for them). */
+export function dropProjectPreviews(dataDir: string, projectId: string): void {
+  if (ID.test(projectId)) rmSync(join(dataDir, 'previews', projectId), { recursive: true, force: true });
 }

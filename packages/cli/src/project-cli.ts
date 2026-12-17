@@ -12,6 +12,7 @@ import { toAbs } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import { forgetAll, forgetMemory, readMemories } from './memory.ts';
 import { projectSettings } from './project.ts';
+import { dropProjectPreviews, stopProjectPreviews, type stopPreview } from './preview.ts';
 import { projectSecrets, setProjectSecret } from './secrets.ts';
 import { createProject, ownerOf, projectByRef, readProjects, removeProject, repoProblems, repoRoot, updateProject } from './projects.ts';
 import { readReadyStart, readyStartLine } from './ready-starts.ts';
@@ -20,7 +21,7 @@ import { buildEdit, FROM, parseFlags, SET_FLAGS, SET_OPTIONS, trustLine } from '
 import { budgetText, resolveSettings, TRUST, type Trust } from './settings.ts';
 
 /** `platform`: the machine's, for the warnings `set --trust` gives; `os.platform()` when left out. `stdin`: reads all of standard input, for `secret set`; left out, it reads nothing. */
-export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string; platform?: string; stdin?: () => string }
+export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string; platform?: string; stdin?: () => string; stopPreview?: typeof stopPreview }
 
 const USAGE = `usage: pnpm lr-project list [--json]
        pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
@@ -74,7 +75,8 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   secret: { json: { type: 'boolean' } },
 };
 
-export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
+/** The exit code; `remove` answers with a promise (it stops the project's previews first), every other command at once. */
+export function projectCli(args: string[], io: Io, deps: ProjectDeps): number | Promise<number> {
   const kit = cliKit('lr-project', USAGE, io);
   const { out, usage, refused } = kit;
   const parsed = parse(args, OPTIONS, kit);
@@ -147,10 +149,15 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       const spent = mine.reduce((n, r) => n + r.spentUsd, 0).toFixed(2);
       if (!v.yes && !v.purge) return refused(`removing ${p.name} forgets its memory, imported tasks and import history; its repo, runs and .lamproom.yaml stay. Add --yes to remove it, with --purge to delete its runs too`);
       if (!v.yes) return refused(`removing ${p.name} with --purge forgets its memory, imported tasks and import history, and deletes ${theirs} and its knowledge assets for good: the cost page loses its $${spent} of spend. Its repo and .lamproom.yaml stay. Add --yes to remove it`);
-      const r = removeProject(deps.dataDir, p.id, runs, v.purge ? { runsDir: deps.runsDir } : undefined);
-      if (!r.ok) return refused(r.error);
-      out(v.purge ? `-- removed ${p.name} and deleted ${theirs}; its repo and .lamproom.yaml stay` : `-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
-      return 0;
+      // Its previews stop first: once it is forgotten nothing could find them. The only async step here, so the rest of the command stays sync.
+      return stopProjectPreviews(deps.dataDir, p.id, deps.stopPreview).then((live) => {
+        if (live) return refused(live.error);
+        const r = removeProject(deps.dataDir, p.id, runs, v.purge ? { runsDir: deps.runsDir } : undefined);
+        if (!r.ok) return refused(r.error);
+        dropProjectPreviews(deps.dataDir, p.id);
+        out(v.purge ? `-- removed ${p.name} and deleted ${theirs}; its repo and .lamproom.yaml stay` : `-- removed ${p.name}; its repo, runs and .lamproom.yaml stay`);
+        return 0;
+      });
     }
     if (cmd === 'memory' || cmd === 'forget') {
       // The same functions as the project's memory page and its routes; the page shows the whole text (at most 500 characters), so does this.
