@@ -175,7 +175,7 @@ export function TasksBoard() {
                     expanded={expanded}
                     onFold={fold}
                     onOpen={setOpen}
-                    card={{ slug: p.slug, readyOf, start, pickup, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
+                    card={{ slug: p.slug, readyOf, start, pickup, mixed: new Set(tasks.data?.tasks.map((t) => t.sourceId)).size > 1, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
                     drop={
                       drag && {
                         over: drag.over === s.id,
@@ -341,11 +341,13 @@ interface CardExtras {
   start: StartMode;
   /** The cards the dispatcher will pick up, each with the time before which it won't (`pickups`). */
   pickup: Map<string, number>;
+  /** Tasks come from more than one source: only then does a card say which. */
+  mixed: boolean;
   onStart: (t: TaskRow) => void;
   onDrag: (t: TaskRow | undefined) => void;
 }
 
-function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, pickup, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
+function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, pickup, mixed, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
   const column = ix.column.get(taskId(row)) ?? row.status;
   // A run owns an in-progress card, and a container in tasks moves with its children: neither drags.
   const draggable = column !== 'in progress' && column !== 'in tasks';
@@ -366,6 +368,8 @@ function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, pickup, onS
   const run = runLine(row, repoPath);
   const RunIcon = row.runStatus ? RUN_ICONS[row.runStatus] : Play;
   const pr = prUrl(row);
+  const key = shownKey(row);
+  const title = <span className="font-sans text-[13px] leading-[1.3] font-medium text-foreground [overflow-wrap:anywhere]">{row.title}</span>;
   const notBefore = column === 'ready-for-agent' ? pickup.get(taskId(row)) : undefined;
   // The run line is a link, and a link cannot sit inside the card's button: the box is a div, the button fills it, the line sits below.
   return (
@@ -380,19 +384,21 @@ function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, pickup, onS
       className={`border border-border hover:border-[var(--line-2)] ${draggable ? 'cursor-grab active:cursor-grabbing' : ''} ${line?.wants ? 'border-l-[3px] border-l-wait' : ''} ${look}`}
     >
       <button type="button" onClick={() => onOpen(row)} className="grid w-full grid-cols-[minmax(0,1fr)] gap-[5px] px-2.5 pt-2 pb-[9px] text-left">
-        <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          {row.type === 'story' || row.type === 'epic' ? (
-            <TypeTag type={row.type} />
-          ) : (
-            <span title={row.type}>
-              {row.type === 'bug' ? <Bug aria-label="bug" className="size-3.5" /> : <SquareCheck aria-label="task" className="size-3.5" />}
-            </span>
-          )}
-          <span className="truncate font-mono">{shownKey(row)}</span>
-          <span className="flex-1" />
-          <span className="border border-dashed border-input px-1">{sourceBadge(row.sourceId)}</span>
+        {/* The source badge (shown when sources are mixed) floats so a title wraps under it only when it runs out of room. With no key worth showing (a title slug), the title sits beside the type icon. */}
+        <span className="block text-[11px] text-muted-foreground">
+          {mixed && <span className="float-right ml-1.5 border border-dashed border-input px-1">{sourceBadge(row.sourceId)}</span>}
+          <span className="mr-1.5 inline-block align-[-2px]">
+            {row.type === 'story' || row.type === 'epic' ? (
+              <TypeTag type={row.type} />
+            ) : (
+              <span title={row.type}>
+                {row.type === 'bug' ? <Bug aria-label="bug" className="size-3.5" /> : <SquareCheck aria-label="task" className="size-3.5" />}
+              </span>
+            )}
+          </span>
+          {key ? <span className="font-mono">{key}</span> : title}
         </span>
-        <span className="font-sans text-[13px] leading-[1.3] font-medium [overflow-wrap:anywhere]">{row.title}</span>
+        {key && <span className="block">{title}</span>}
         {kids.length > 0 && (
           <>
             <KidBar kids={kids} ix={ix} />

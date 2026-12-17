@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { canMove, canStart, STATUSES, type StatusId } from '../../packages/core/src/board.ts';
+import { slugify } from '../../packages/core/src/import-key.ts';
 import { moveTaskMutation, type TaskRow } from './api.ts';
 import { flowFix, parentOf, prUrl, readyLine, runLine, taskId, type BoardIndex, type FlowReady, type StartMode } from './board-model.ts';
 
@@ -24,8 +25,8 @@ function upstreamKey(t: TaskRow): string | undefined {
   return t.hint.upstream;
 }
 
-/** The key a person knows the task by: the upstream issue key, else the import key. */
-export const shownKey = (t: TaskRow): string => upstreamKey(t) ?? t.importKey;
+/** The key a person knows the task by: the upstream issue key, else the import key; '' when that key is only the title's slug, shown beside the title anyway. */
+export const shownKey = (t: TaskRow): string => upstreamKey(t) ?? (t.importKey === slugify(t.title) ? '' : t.importKey);
 
 export function sourceBadge(sourceId: string): string {
   if (sourceId === 'jira') return 'Jira';
@@ -173,7 +174,7 @@ function Placement({ projectId, repoPath, slug, ready, start, row, ix, onStart }
         <dt className="text-muted-foreground">type</dt>
         <dd className="m-0 [overflow-wrap:anywhere]">
           {row.type}
-          {parent && ` · part of ${shownKey(parent)} ${parent.title}`}
+          {parent && ` · part of ${[shownKey(parent), parent.title].filter(Boolean).join(' ')}`}
         </dd>
         {run && (
           <>
