@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import type { Proposal } from '../src/analysis.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -396,7 +397,13 @@ test("a project whose default flow runs the check command, in a repo that sets n
   writeFileSync(join(lib, 'checked.yaml'), 'budget_usd: 0\nsteps:\n  lint: { shell: }\n  test: { shell: null }\n  build: { shell: make }\n');
   const r = repo();
   const p = value(updateProject(data, lib, value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: r })).id, { defaultFlow: 'checked' }));
-  assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].problems, ["checked's lint, test run the project's check command, and none is set; set one, or a run will be refused"]);
+  assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].problems, ["checked's lint, test run the project's check command, and none is set; analyse the repo or set one, or a run will be refused"]);
+  // a finished analysis's check command is used as it is: no problem, and the view says what runs
+  const proposal = { checkCommand: 'pnpm lint', appCommand: 'pnpm dev --port $PORT' } as Proposal;
+  const analysed = viewProjects([{ ...p, analysis: { run: 'r' } }], [], lib, APP_DEFAULTS, Date.now(), () => ({ run: 'r', status: 'done', spentUsd: 0, proposal }))[0];
+  assert.deepEqual([analysed.problems, analysed.checkCommand, analysed.checkUsed, analysed.appCommand, analysed.appUsed], [[], null, 'pnpm lint', null, 'pnpm dev --port $PORT']);
+  const unfinished = viewProjects([{ ...p, analysis: { run: 'r' } }], [], lib, APP_DEFAULTS, Date.now(), () => ({ run: 'r', status: 'running', spentUsd: 0, proposal }))[0];
+  assert.equal(unfinished.checkUsed, null);
   value(updateProject(data, lib, p.id, { checkCommand: 'make test' }));
   assert.deepEqual(viewProjects(readProjects(data), [], lib, APP_DEFAULTS)[0].problems, []); // set, and committed on main
 });
@@ -815,7 +822,7 @@ test("type flows: the view carries them, and a type's flow that runs the check c
   const p = value(createProject(data, lib, { type: 'software', name: 'Api', repoPath: repo() }));
   const [view] = viewProjects([p], [], lib, APP_DEFAULTS, Date.now(), undefined, undefined, undefined, undefined, undefined, () => ({ bug: 'checked' }));
   assert.deepEqual(view.typeFlows, { bug: 'checked' });
-  assert.deepEqual(view.problems, ["checked's test runs the project's check command, and none is set; set one, or a run will be refused"]);
+  assert.deepEqual(view.problems, ["checked's test runs the project's check command, and none is set; analyse the repo or set one, or a run will be refused"]);
   assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].typeFlows, {});
 });
 

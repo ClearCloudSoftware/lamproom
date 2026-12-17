@@ -126,27 +126,18 @@ export function parseProposal(text: string): { ok: true; proposal: Proposal } | 
 }
 
 /**
- * What a finished analysis proposes that the project does not hold yet: its check command and app command, when they differ, and the
- * hosts not in the project's list. The warnings point here, as the proposal is accepted on the Overview only.
+ * The hosts a finished analysis proposes that the project's list lacks. Its check and app commands need no Accept: runs
+ * use them where `.lamproom.yaml` sets none (`withAnalysis`). The warnings point here, as hosts are accepted on the Overview only.
  */
-export function analysisPending(p: Pick<ProjectView, 'checkCommand' | 'appCommand' | 'networkHosts' | 'analysed'>): { checkCommand?: string; appCommand?: string; hosts: string[] } {
+export function analysisPending(p: Pick<ProjectView, 'networkHosts' | 'analysed'>): { hosts: string[] } {
   const proposal = p.analysed?.status === 'done' ? p.analysed.proposal : undefined;
   const have = new Set((p.networkHosts ?? []).map((h) => h.toLowerCase()));
-  const hosts = (proposal?.networkHosts ?? []).map((h) => h.host).filter((h) => !have.has(h.toLowerCase()));
-  return {
-    ...(proposal?.checkCommand && proposal.checkCommand !== p.checkCommand && { checkCommand: proposal.checkCommand }),
-    ...(proposal?.appCommand && proposal.appCommand !== p.appCommand && { appCommand: proposal.appCommand }),
-    hosts,
-  };
+  return { hosts: (proposal?.networkHosts ?? []).map((h) => h.host).filter((h) => !have.has(h.toLowerCase())) };
 }
 
-/** Each proposal the project already holds: its check and app commands equal, every proposed host in its list. */
-export function analysisAccepted(p: Pick<ProjectView, 'checkCommand' | 'appCommand' | 'networkHosts' | 'analysed'>): { checkCommand: boolean; appCommand: boolean; networkHosts: boolean } {
+/** Whether every host the analysis proposes is in the project's list. */
+export function hostsAccepted(p: Pick<ProjectView, 'networkHosts' | 'analysed'>): boolean {
   const proposal = p.analysed?.proposal;
   const hosts = new Set((p.networkHosts ?? []).map((h) => h.toLowerCase()));
-  return {
-    checkCommand: !!proposal?.checkCommand && proposal.checkCommand === p.checkCommand,
-    appCommand: !!proposal?.appCommand && proposal.appCommand === p.appCommand,
-    networkHosts: !!proposal?.networkHosts?.length && proposal.networkHosts.every((h) => hosts.has(h.host.toLowerCase())),
-  };
+  return !!proposal?.networkHosts?.length && proposal.networkHosts.every((h) => hosts.has(h.host.toLowerCase()));
 }

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { analysisAccepted, analysisPending, parseProposal } from '../src/analysis.ts';
+import { analysisPending, hostsAccepted, parseProposal } from '../src/analysis.ts';
+import { withAnalysis } from '../src/project.ts';
 import { spawnSync } from 'node:child_process';
 import { listRuns } from '../src/flow-logs.ts';
-import { ANALYST_TASK, analysisView, startAnalysis } from '../src/analysis-run.ts';
+import { ANALYST_TASK, analysisView, proposalOf, startAnalysis } from '../src/analysis-run.ts';
 import type { startRun } from '../src/flow-start.ts';
 import { createProject, type ProjectView, readProjects } from '../src/projects.ts';
 import { loadFlow } from '../src/flow-config.ts';
@@ -180,28 +181,36 @@ test('starting an analysis: the flow is written with the app’s settings, lr-ru
   assert.deepEqual(readProjects(data)[0].analysis, { run: '2026-11-13T10-00-00-repo-analyst' });
 });
 
-test('a proposal is accepted once the project holds it: the same check command, every host in its list', () => {
+test('hosts are accepted once every proposed host is in the project list, any case', () => {
   const p = parseProposal(JSON.stringify(EXAMPLE));
   assert.ok(p.ok);
-  const view = (checkCommand: string | null, networkHosts?: string[], appCommand: string | null = null) => ({ checkCommand, appCommand, networkHosts, analysed: { run: 'r', status: 'done' as const, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
-  assert.deepEqual(analysisAccepted(view(null)), { checkCommand: false, networkHosts: false, appCommand: false });
-  assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['npm.internal.example.com', 'pypi.org', 'registry.npmjs.org'], 'pnpm dev --port $PORT')), { checkCommand: true, networkHosts: true, appCommand: true });
-  assert.deepEqual(analysisAccepted(view('pnpm test', ['registry.npmjs.org'], 'pnpm start')), { checkCommand: false, networkHosts: false, appCommand: false });
-  assert.deepEqual(analysisAccepted(view('pnpm lint && pnpm test', ['NPM.internal.example.com', 'Registry.npmjs.org'])), { checkCommand: true, networkHosts: true, appCommand: false });
+  const view = (networkHosts?: string[]) => ({ networkHosts, analysed: { run: 'r', status: 'done' as const, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
+  assert.equal(hostsAccepted(view()), false);
+  assert.equal(hostsAccepted(view(['registry.npmjs.org'])), false);
+  assert.equal(hostsAccepted(view(['NPM.internal.example.com', 'pypi.org', 'Registry.npmjs.org'])), true);
 });
 
-test('analysisPending names what the proposal holds that the project does not, and nothing before the analysis is done', () => {
+test('analysisPending names only the hosts the project lacks, and nothing before the analysis is done: the commands need no Accept', () => {
   const p = parseProposal(JSON.stringify(EXAMPLE));
   assert.ok(p.ok);
-  const view = (checkCommand: string | null, networkHosts?: string[], status: 'done' | 'running' = 'done', appCommand: string | null = 'pnpm dev --port $PORT') =>
-    ({ checkCommand, appCommand, networkHosts, analysed: { run: 'r', status, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
+  const view = (networkHosts?: string[], status: 'done' | 'running' = 'done') => ({ checkCommand: null, appCommand: null, networkHosts, analysed: { run: 'r', status, spentUsd: 0, proposal: p.proposal } }) as unknown as ProjectView;
   const all = p.proposal.networkHosts!.map((h) => h.host);
-  assert.deepEqual(analysisPending(view(null, undefined, 'done', null)), { checkCommand: 'pnpm lint && pnpm test', appCommand: 'pnpm dev --port $PORT', hosts: all });
-  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', ['Registry.npmjs.org'])), { hosts: all.filter((h) => h !== 'registry.npmjs.org') });
-  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', all, 'done', 'node other.js')), { appCommand: 'pnpm dev --port $PORT', hosts: [] }); // a different one is offered too
-  assert.deepEqual(analysisPending(view('pnpm lint && pnpm test', all, 'done', 'pnpm dev --port $PORT')), { hosts: [] });
-  assert.deepEqual(analysisPending(view(null, [], 'running')), { hosts: [] });
-  assert.deepEqual(analysisPending({ checkCommand: null, analysed: null } as unknown as ProjectView), { hosts: [] });
+  assert.deepEqual(analysisPending(view()), { hosts: all });
+  assert.deepEqual(analysisPending(view(['Registry.npmjs.org'])), { hosts: all.filter((h) => h !== 'registry.npmjs.org') });
+  assert.deepEqual(analysisPending(view(all)), { hosts: [] });
+  assert.deepEqual(analysisPending(view([], 'running')), { hosts: [] });
+  assert.deepEqual(analysisPending({ analysed: null } as unknown as ProjectView), { hosts: [] });
+});
+
+test("withAnalysis fills the check and app commands .lamproom.yaml lacks, and the file's own win", () => {
+  const proposed = { checkCommand: 'pnpm lint', appCommand: 'pnpm dev --port $PORT' };
+  assert.deepEqual(withAnalysis({ ok: true, settings: { limits: {} } }, proposed), { ok: true, settings: { limits: {}, checkCommand: 'pnpm lint', app: { command: 'pnpm dev --port $PORT', paths: ['/'] } } });
+  const own = { ok: true as const, settings: { limits: {}, checkCommand: 'make check', app: { command: 'make serve', paths: ['/health'] } } };
+  assert.deepEqual(withAnalysis(own, proposed), own);
+  assert.deepEqual(withAnalysis({ ok: true, settings: { limits: {} } }, { checkCommand: null, appCommand: null }), { ok: true, settings: { limits: {} } });
+  assert.deepEqual(withAnalysis({ ok: true, settings: { limits: {} } }, undefined), { ok: true, settings: { limits: {} } });
+  const bad = { ok: false as const, errors: ['.lamproom.yaml: bad'] };
+  assert.equal(withAnalysis(bad, proposed), bad); // a file that does not pass is not papered over
 });
 
 test("Lamproom decides which hosts are custom, from the skill's registry table, whatever the agent says", () => {
@@ -263,4 +272,14 @@ test('startAnalysis: runs on the first approved local or free model; keeps the c
   const cfg = APP_DEFAULTS.internal['repo-analyst'];
   assert.ok(updateAppSettings(data, { internal: { ...APP_DEFAULTS.internal, 'repo-analyst': { ...cfg, adapter: 'opencode' } } }).ok);
   assert.deepEqual(await defaults(), { adapter: 'opencode', class: cfg.class });
+});
+
+test('proposalOf: none without an analysis, or when its run is gone', () => {
+  const runs = mkdtempSync(join(tmpdir(), 'lr-proposal-'));
+  assert.equal(proposalOf(runs, {}), undefined);
+  assert.equal(proposalOf(runs, { analysis: { run: '2026-12-17T10-00-00-repo-analyst' } }), undefined);
+  analystRun(runs, '2026-12-17T10-00-01-repo-analyst', { status: 'done', costUsd: 0.04 }, JSON.stringify(EXAMPLE));
+  assert.equal(proposalOf(runs, { analysis: { run: '2026-12-17T10-00-01-repo-analyst' } })?.checkCommand, 'pnpm lint && pnpm test');
+  analystRun(runs, '2026-12-17T10-00-02-repo-analyst', { status: 'running' }, undefined, process.pid);
+  assert.equal(proposalOf(runs, { analysis: { run: '2026-12-17T10-00-02-repo-analyst' } }), undefined);
 });

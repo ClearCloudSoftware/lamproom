@@ -755,7 +755,9 @@ Before you land a task, you can start its workspace's app and click through it i
 
 ### Set the app command
 
-Open the project's **Settings → General** and fill in **App command**. Lamproom saves it in the repo's `.lamproom.yaml` and commits it on the base branch, like the check command. When the project's analysis finds a command that starts the app, the project's Overview offers it with **Accept** (or **Replace**, when it differs from the one you set).
+Usually you don't: when the project's analysis finds a command that starts the app, runs and previews use it as it is, with no Accept, and the same goes for the check command it finds. The analysis card on the Overview shows each one as **in use**.
+
+To use another command, open the project's **Settings → General**, where the analysis's command shows greyed in **App command** (or **Check command**), and type yours. Lamproom saves it in the repo's `.lamproom.yaml` and commits it on the base branch; it then overrides the analysis's, and the card says **overridden**. Clear the field to go back to the analysis's. The network hosts the analysis finds still wait for **Accept**, because they open the sandbox to more of the network.
 
 A preview reads `app:` from the workspace's own `.lamproom.yaml`, so it shows the app as it would land. When that file has none, it uses the base branch's, so a workspace cut before you set the command can still preview. The sandbox settings and the Network list always come from the base branch, as for runs, so a task's branch can't widen what its preview may reach.
 

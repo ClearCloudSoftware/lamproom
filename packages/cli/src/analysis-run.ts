@@ -4,7 +4,7 @@
  */
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type AnalysisView, parseProposal } from './analysis.ts';
+import { type AnalysisView, parseProposal, type Proposal } from './analysis.ts';
 import { readAppSettings } from './app-settings.ts';
 import { readPlain } from './config.ts';
 import { ARTIFACT_MAX_BYTES, readRun, type RunSummary } from './flow-logs.ts';
@@ -20,6 +20,17 @@ const MAX_BYTES = 64 * 1024;
  * The analysis whose run is `run` in `runsDir`, as it stands now. With the run's `summary` (from `listRuns`), its status
  * and spend come from that and the run is read in full only for a finished one's proposal.
  */
+/** The project's latest analysis's proposal, when it finished; undefined when there is none or its run can't be read. */
+export function proposalOf(runsDir: string, project: Pick<Project, 'analysis'>): Proposal | undefined {
+  if (!project.analysis) return undefined;
+  try {
+    const v = analysisView(runsDir, project.analysis.run);
+    return v.status === 'done' ? v.proposal : undefined;
+  } catch {
+    return undefined; // a run folder that can't be read: as if there were no analysis
+  }
+}
+
 export function analysisView(runsDir: string, run: string, summary?: RunSummary): AnalysisView {
   const s = summary ?? readRun(runsDir, run);
   if (!s) return { run, status: 'failed', spentUsd: 0, error: 'the run is gone' };

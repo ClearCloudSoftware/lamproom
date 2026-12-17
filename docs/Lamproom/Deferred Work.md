@@ -1298,3 +1298,14 @@ Build and review calls:
 23. **Removing a project stops every preview of it first**, refuses while one won't stop, and deletes its `previews/` folder. If wrong: removal waits for the stops.
 24. **With no app command, *Preview again* on a failed row is greyed out too**, by the same rule as Preview. If wrong: one condition.
 25. **The page was checked on a copy of the branch** in a scratch folder with the API faked, because a second dev server under the repo stalls Alex's. The preview itself was checked from the terminal on a Python and a Node project (2026-12-17). If wrong: a visual fix after the merge, on Alex's server.
+
+## Commands from the analysis
+
+Built 2026-12-17: runs and previews use the analysis's check and app commands with no Accept; `.lamproom.yaml` overrides them. Calls Claude made, for Alex to review (remove each once reviewed):
+
+1. **Network hosts still wait for Accept.** They widen what every box may reach, and the analyst read an untrusted repo; a command runs inside the sandbox the hosts define. If wrong: one more Accept to drop.
+2. **A Trusted project runs the analysis's check command on this computer with no click.** Trusted already runs the repo's own scripts (`pnpm lint` runs `package.json`), so a hostile repo had that reach anyway. If wrong: Trusted projects need an Accept again.
+3. **The analysis's app command fetches `/` only** in the flows' app check; `paths` needs `.lamproom.yaml`. If wrong: the app check misses pages until set.
+4. **While an analysis runs again, or after it fails, its commands are not used**, and none from the run before it: the project points at its latest run only. A run started meanwhile without a command in `.lamproom.yaml` is refused. If wrong: keep the last finished analysis's commands.
+5. **A `.lamproom.yaml` that does not pass is not filled in from the analysis**: runs refuse it as before.
+6. **`lr-project` still prints only the file's check command**, not the analysis's. If wrong: one line in `project-cli.ts`.

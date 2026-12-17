@@ -13,7 +13,8 @@ import { hostGit, TASK_ID } from '@lamproom/adapters';
 import { launch, refusalLine } from './flow-start.ts';
 import { findProject } from './isolation.ts';
 import { alive, processStart } from './lock.ts';
-import { baseProjectFile, projectSettings } from './project.ts';
+import { proposalOf } from './analysis-run.ts';
+import { baseProjectFile, projectSettings, withAnalysis } from './project.ts';
 import type { AppSettings, ProjectSettings } from './project.ts';
 import { readProjects } from './projects.ts';
 import type { Project } from './projects.ts';
@@ -106,7 +107,7 @@ export function previewPlan(dataDir: string, runsDir: string, folder: string, id
   if (!own.ok) return { error: own.errors.join('; ') };
   const file = baseProjectFile(repo.root, project.baseBranch, repo.sub);
   if ('error' in file) return file;
-  const base = projectSettings(here, file.file);
+  const base = withAnalysis(projectSettings(here, file.file), proposalOf(runsDir, project)); // the analysis's app command where neither file sets one
   if (!base.ok) return { error: base.errors.join('; ') };
   const app = own.settings.app ?? base.settings.app;
   if (!app) return { error: 'Set the app command in Settings → General' };
