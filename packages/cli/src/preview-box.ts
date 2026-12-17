@@ -6,6 +6,7 @@
  * Exit: the app's own code when it exits (1 when a signal ended it), 0 after SIGTERM or SIGINT, 2 for a bad argument.
  */
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import type { Socket } from 'node:net';
 
@@ -66,27 +67,40 @@ function main() {
     }
   };
 
+  const groupGone = () => {
+    try {
+      process.kill(-app.pid!, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
   let stopping = false;
   app.once('error', (e) => {
     console.log(`-- could not start the app: ${e.message}`);
     process.exit(1);
   });
-  app.once('exit', (code, signal) => {
+  // The group's leftovers go at once; the line and the exit wait for 'close', so the app's last output is printed first.
+  app.once('exit', () => !stopping && killGroup('SIGKILL'));
+  app.once('close', (code, signal) => {
     if (stopping) return;
-    killGroup('SIGKILL'); // what the app left running
     console.log(`-- the app exited (${signal ?? code})`);
     process.exit(code ?? 1);
   });
   for (const sig of ['SIGTERM', 'SIGINT'] as const)
     process.on(sig, () => {
+      if (stopping) return;
       stopping = true;
       killGroup('SIGTERM');
-      const done = () => (killGroup('SIGKILL'), process.exit(0));
-      if (app.exitCode !== null || app.signalCode !== null) done();
-      else {
-        app.once('exit', done);
-        setTimeout(done, GRACE_MS);
-      }
+      // The grace is for the whole group, not just `sh`: sh may die at once while the app it forked is still stopping.
+      const deadline = Date.now() + GRACE_MS;
+      const wait = setInterval(() => {
+        if (!groupGone() && Date.now() < deadline) return;
+        clearInterval(wait);
+        killGroup('SIGKILL');
+        process.exit(0);
+      }, 20);
     });
 
   const server = createServer((client) => forward(client, appPort));
@@ -98,4 +112,4 @@ function main() {
   server.listen(listenPort, '0.0.0.0', () => console.log(`-- preview-box listening on 0.0.0.0:${(server.address() as { port: number }).port}`));
 }
 
-if (process.argv[1] === import.meta.filename) main();
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) main(); // argv[1] is not symlink-resolved, import.meta.filename is

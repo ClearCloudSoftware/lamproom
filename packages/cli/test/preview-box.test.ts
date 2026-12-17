@@ -26,6 +26,7 @@ const freePort = () =>
     });
   });
 const alive = (pid: number) => {
+  if (!(pid > 0)) return false; // pid 0 would signal the runner's own group
   try {
     process.kill(pid, 0);
     return true;
@@ -57,13 +58,14 @@ async function run(command: string, env: Record<string, string> = {}) {
   const cleanup = () => {
     child.kill('SIGKILL');
     try {
-      process.kill(pid(), 'SIGKILL');
+      const app = pid();
+      if (app > 0) process.kill(app, 'SIGKILL'); // an empty pid file reads as 0, which would hit the runner's group
     } catch {
       // no pid file, or already gone
     }
     rmSync(dir, { recursive: true, force: true });
   };
-  return { child, done, out: () => out, listenPort, appPort, pid, cleanup };
+  return { child, done, dir, out: () => out, listenPort, appPort, pid, cleanup };
 }
 
 test('PREVIEW_PORTS are the box ports', () => {
@@ -129,11 +131,28 @@ test('SIGTERM kills an app that ignores it, within the grace', sh, async () => {
   }
 });
 
-test('the app exiting ends the forwarder with its code and a line', sh, async () => {
-  const p = await run('exit 3');
+test('the app exiting ends the forwarder with its code, after the app\'s last output', sh, async () => {
+  const p = await run(`node -e "process.stdout.write('x'.repeat(500000)+'\\nlast words\\n');process.stderr.write('and stderr\\n');process.exitCode=3"`);
   try {
     assert.equal(await p.done, 3);
-    assert.match(p.out(), /-- the app exited \(3\)\n/);
+    assert.match(p.out(), /last words\n[\s\S]*-- the app exited \(3\)\n$/);
+    assert.match(p.out(), /and stderr\n[\s\S]*-- the app exited \(3\)\n$/);
+  } finally {
+    p.cleanup();
+  }
+});
+
+test('the grace covers the whole group when sh dies at once on SIGTERM', sh, async () => {
+  // sh stays the parent (`; true` stops it from exec'ing node) and sh's own SIGTERM default kills it; the app traps SIGTERM and finishes 300 ms later
+  const app = `process.on('SIGTERM',()=>setTimeout(()=>{require('node:fs').writeFileSync('marker','done');process.exit(0)},300));require('node:fs').writeFileSync('pid',String(process.pid));setInterval(()=>{},1000)`;
+  const p = await run(`node -e "${app}"; true`);
+  try {
+    await until(() => { try { return alive(p.pid()); } catch { return false; } }, 'the app');
+    p.child.kill('SIGTERM');
+    const started = Date.now();
+    await p.done;
+    assert.ok(Date.now() - started < 1500);
+    assert.equal(readFileSync(join(p.dir, 'marker'), 'utf8'), 'done'); // the app was given time, not killed with sh
   } finally {
     p.cleanup();
   }
