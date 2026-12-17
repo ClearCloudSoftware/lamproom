@@ -1,0 +1,160 @@
+/**
+ * A task workspace's preview: its app started in the project's box (on this machine for a Trusted project) and shown on a
+ * 127.0.0.1 address. `startPreview` checks, then starts `preview-main.ts` detached, which holds the box, the proxy and the
+ * relay until it is stopped (`stopPreview`) or the app exits. Its state is `<data>/previews/<project id>/<task id>.json`,
+ * its output `….log` beside it; a state whose process is gone reads as stopped and is deleted, except a failed one,
+ * which stays until the next start so the page can say why.
+ */
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hostGit, TASK_ID } from '@lamproom/adapters';
+import { launch, refusalLine } from './flow-start.ts';
+import { findProject } from './isolation.ts';
+import { alive } from './lock.ts';
+import { baseProjectFile, projectSettings } from './project.ts';
+import type { AppSettings, ProjectSettings } from './project.ts';
+import { readProjects } from './projects.ts';
+import type { Project } from './projects.ts';
+import { inspectOne, openRepo } from './workspace-git.ts';
+import type { Repo, WorkspaceRow } from './workspace-git.ts';
+
+/** `filesAtStart`: how many files Git saw uncommitted in the workspace as the preview started, for Stop's count of what it left. */
+export type PreviewState = { pid: number; state: 'starting' | 'ready' | 'failed'; url?: string; error?: string; startedAt: string; image?: string; filesAtStart?: number };
+
+const PREVIEW_MAIN = resolve(dirname(fileURLToPath(import.meta.url)), 'preview-main.ts');
+/** What preview-main prints once its checks pass and its state says `starting`. */
+export const STARTING_LINE = '-- preview starting';
+const STOP_WAIT_MS = 10_000;
+const ID = /^[\w-]+$/;
+
+/** The preview's files: `state` (.json), `log`, `stop` (Windows' stop request); undefined for an id that is no file name. */
+export function previewFiles(dataDir: string, projectId: string, workspaceId: string) {
+  if (!ID.test(projectId) || !TASK_ID.test(workspaceId)) return undefined;
+  const base = join(dataDir, 'previews', projectId, workspaceId);
+  return { base, state: `${base}.json`, log: `${base}.log`, stop: `${base}.stop` };
+}
+
+/** The workspace's preview, or undefined when it has none or its process is gone (the file is then deleted); a failed one is kept. */
+export function previewOf(dataDir: string, projectId: string, workspaceId: string): PreviewState | undefined {
+  const at = previewFiles(dataDir, projectId, workspaceId);
+  if (!at) return undefined;
+  let s: PreviewState;
+  try {
+    s = JSON.parse(readFileSync(at.state, 'utf8'));
+  } catch {
+    return undefined; // none (written whole, so never half)
+  }
+  if (typeof s?.pid !== 'number') return undefined;
+  // ponytail: a pid the system gave a new process reads as running until Stop; processStart() would tell them apart
+  if (s.state === 'failed' || alive(s.pid)) return s;
+  rmSync(at.state, { force: true });
+  return undefined;
+}
+
+/** What a preview of task `id` in `folder` (a repo of a project, or a folder in it) runs, or why it may not. */
+export interface PreviewPlan { repo: Repo; project: Project; row: WorkspaceRow; folder: string; app: AppSettings; settings: ProjectSettings }
+
+/**
+ * The refusals a start makes before anything runs, and what it then runs: `app:` from the workspace's `.lamproom.yaml`,
+ * else the base branch's; the sandbox settings always from the base branch's, as a run reads them.
+ */
+export function previewPlan(dataDir: string, runsDir: string, folder: string, id: string): PreviewPlan | { error: string } {
+  if (!TASK_ID.test(id)) return { error: `task id ${JSON.stringify(id)}: use letters, digits, - and _, starting with a letter or digit` };
+  const repo = openRepo(folder, dataDir);
+  if ('error' in repo) return repo;
+  const project = findProject(dataDir, repo.root);
+  if (!project) return { error: `${repo.root} is not in a Lamproom project` };
+  const row = inspectOne(repo, id, runsDir);
+  if (!existsSync(row.path)) return { error: `task ${id} has no workspace in ${repo.root}` };
+  if (row.state === 'broken') return { error: `${row.problem}; fix it with: ${row.fix}` };
+  if (row.state === 'running') return { error: `a run is working in task ${id}'s workspace${row.pid ? ` (pid ${row.pid})` : ''}; preview it once the run ends` };
+  const here = join(row.path, repo.sub);
+  const own = projectSettings(here);
+  if (!own.ok) return { error: own.errors.join('; ') };
+  const file = baseProjectFile(repo.root, project.baseBranch, repo.sub);
+  if ('error' in file) return file;
+  const base = projectSettings(here, file.file);
+  if (!base.ok) return { error: base.errors.join('; ') };
+  const app = own.settings.app ?? base.settings.app;
+  if (!app) return { error: 'Set the app command in Settings → General' };
+  return { repo, project, row, folder: here, app, settings: base.settings };
+}
+
+const already = (id: string, s: PreviewState) => `a preview of task ${id} is already ${s.url ? `running at ${s.url}` : 'starting'}`;
+
+/** Starts task `workspaceId`'s preview; resolves once its process says it is starting, or with why it refused. */
+export async function startPreview(dataDir: string, runsDir: string, folder: string, workspaceId: string): Promise<{ ok: true; state: PreviewState } | { ok: false; error: string }> {
+  const plan = previewPlan(dataDir, runsDir, folder, workspaceId);
+  if ('error' in plan) return { ok: false, error: plan.error };
+  const at = previewFiles(dataDir, plan.project.id, workspaceId);
+  if (!at) return { ok: false, error: `project id ${JSON.stringify(plan.project.id)} is no file name` };
+  const now = previewOf(dataDir, plan.project.id, workspaceId);
+  if (now && now.state !== 'failed') return { ok: false, error: already(workspaceId, now) };
+  mkdirSync(dirname(at.state), { recursive: true });
+  for (const f of [now ? at.state : '', at.log, at.stop]) if (f) rmSync(f, { force: true }); // a failed one's, replaced
+  const r = await launch([folder, workspaceId], dataDir, dataDir, at.log, new RegExp(`^${STARTING_LINE}$`, 'm'), undefined, false, PREVIEW_MAIN, runsDir);
+  if ('said' in r) return { ok: false, error: refusalLine(r.said) };
+  const state = previewOf(dataDir, plan.project.id, workspaceId);
+  return state ? { ok: true, state } : { ok: false, error: `the preview stopped as it started; its output is in ${at.log}` };
+}
+
+/** How many files Git sees uncommitted in task `id`'s workspace; undefined when it cannot say. */
+function uncommitted(dataDir: string, projectId: string, id: string): number | undefined {
+  const project = readProjects(dataDir).find((p) => p.id === projectId);
+  if (!project) return undefined;
+  const r = hostGit(project.repoPath, join(project.repoPath, '.lamproom', 'worktrees', `task-${id}`), ['status', '--porcelain', '--untracked-files=normal']);
+  return 'refused' in r || r.status !== 0 ? undefined : r.stdout.split('\n').filter(Boolean).length;
+}
+
+/**
+ * Stops task `workspaceId`'s preview and waits up to 10 s for it to clean up. `stopped`: a preview was running and has
+ * stopped; `leftFiles`: files Git sees now that it did not as the preview started (build output `.gitignore` misses).
+ * A failed preview's file is cleared. On Windows a stop file asks it to stop, as a run's does.
+ */
+export async function stopPreview(dataDir: string, projectId: string, workspaceId: string, platform: NodeJS.Platform = process.platform): Promise<{ stopped: boolean; leftFiles?: number }> {
+  const at = previewFiles(dataDir, projectId, workspaceId);
+  const s = previewOf(dataDir, projectId, workspaceId);
+  if (!at || !s) return { stopped: false };
+  if (s.state !== 'failed') {
+    if (platform === 'win32') writeFileSync(at.stop, '');
+    else {
+      try {
+        process.kill(s.pid, 'SIGTERM');
+      } catch {
+        // gone already: previewOf below deletes its file
+      }
+    }
+    for (const end = performance.now() + STOP_WAIT_MS; performance.now() < end; await new Promise((r) => setTimeout(r, 100))) {
+      const now = previewOf(dataDir, projectId, workspaceId);
+      if (!now || now.state === 'failed') break;
+    }
+    const now = previewOf(dataDir, projectId, workspaceId);
+    if (now && now.state !== 'failed') return { stopped: false };
+  }
+  rmSync(at.state, { force: true });
+  if (s.state === 'failed') return { stopped: false };
+  const left = (uncommitted(dataDir, projectId, workspaceId) ?? 0) - (s.filesAtStart ?? Infinity);
+  return { stopped: true, ...(left > 0 && { leftFiles: left }) };
+}
+
+/** The preview's last `lines` lines of output; '' when it has none. */
+export function previewLog(dataDir: string, projectId: string, workspaceId: string, lines = 80): string {
+  const at = previewFiles(dataDir, projectId, workspaceId);
+  if (!at) return '';
+  let fd: number;
+  try {
+    fd = openSync(at.log, 'r');
+  } catch {
+    return '';
+  }
+  try {
+    // ponytail: the last 256 KB, which holds 80 lines unless they are very long
+    const size = fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(size, 256 * 1024));
+    readSync(fd, buf, 0, buf.length, size - buf.length);
+    return buf.toString('utf8').split('\n').filter((l, i, all) => l || i < all.length - 1).slice(-lines).join('\n');
+  } finally {
+    closeSync(fd);
+  }
+}
