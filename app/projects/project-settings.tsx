@@ -6,7 +6,7 @@
  */
 import { useForm } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellRing, Brain, Coins, FlaskConical, Globe, ListTodo, type LucideIcon, MapIcon, Settings, Shield, X } from 'lucide-react';
+import { BellRing, Brain, Coins, FlaskConical, Globe, KeyRound, ListTodo, type LucideIcon, MapIcon, Settings, Shield, X } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -26,6 +26,7 @@ import { ProjectNotices } from './notices.tsx';
 import { Problems } from './project.tsx';
 import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toImage, toLimits, toOverrides } from './settings-model.ts';
 import { NotCommitted, SettingPage } from './settings-pages.tsx';
+import { Secrets } from './secrets.tsx';
 import { Topbar } from './topbar.tsx';
 import { ago } from './wizard/repo-step.tsx';
 import { type RepoFiles, TasksStep, useTasksFacts } from './wizard/tasks-step.tsx';
@@ -47,6 +48,7 @@ export function ProjectSettingsFrame({ children }: { children: ReactNode }) {
   const sections: Section[] = [
     { href: base, title: 'General', icon: Settings },
     { href: `${base}/tasks`, title: 'Task source', icon: ListTodo },
+    { href: `${base}/secrets`, title: 'Secrets', icon: KeyRound },
     ...SETTING_PAGES.flatMap((x) => (x.id === 'overview' ? [] : [{ href: `${base}/${x.id}`, title: x.title, icon: ICON[x.id] }])),
   ];
   return (
@@ -258,6 +260,12 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
 export function ProjectTaskSource() {
   const { p } = useProject();
   return p ? <TaskSource p={p} /> : null;
+}
+
+/** `/p/<slug>/settings/secrets`: the project's own, so not one of the inherited pages the wizard and the app's settings share. */
+export function ProjectSecrets() {
+  const { p } = useProject();
+  return p ? <Secrets p={p} /> : null;
 }
 
 /** The saved source as one line. */
