@@ -17,11 +17,12 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bug, CircleAlert, CircleDashed, Clock, ExternalLink, GitMerge, GitPullRequest, Hand, Layers, Lock, type LucideIcon, Pause, Play, SquareCheck, TriangleAlert, Users } from 'lucide-react';
+import { Bug, CircleAlert, CircleHelp, CircleDashed, Clock, ExternalLink, GitMerge, GitPullRequest, Hand, Layers, Lock, type LucideIcon, Pause, Play, SquareCheck, TriangleAlert, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/loader';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { canMove, canStart, flowFor, STATUSES, TASK_TYPES, type StatusDef, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
 import { libraryQuery } from '../flows/api.ts';
@@ -271,9 +272,19 @@ function BoardColumn({
           {agent && <Lock aria-hidden className="size-3 text-muted-foreground" />}
           {status.owner === 'tasks' && <Layers aria-hidden className="size-3 text-muted-foreground" />}
           {status.id} <span className="font-normal text-muted-foreground tabular-nums">{g.count}</span>
+          {/* who and means vary in length, so they live in a tooltip and every header stays one line high. */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button type="button" aria-label={`About ${status.id}`} className="ml-auto text-muted-foreground hover:text-foreground">
+                <CircleHelp aria-hidden className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-64">
+              <p className="m-0 font-semibold">{status.who}</p>
+              <p className="m-0 mt-0.5">{status.means}</p>
+            </TooltipContent>
+          </Tooltip>
         </h2>
-        <p className="m-0 mt-0.5 text-[10.5px] text-muted-foreground">{status.who}</p>
-        <p className="m-0 mt-1 font-sans text-[11.5px] leading-snug text-muted-foreground">{status.means}</p>
       </header>
       <div className="flex flex-col gap-[7px] p-2 pb-10">
         {g.epics.map((e) => (
