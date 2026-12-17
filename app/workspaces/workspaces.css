@@ -100,6 +100,9 @@
     max-width: 50%;
     min-width: 0;
   }
+  .ws-pv .act {
+    flex-shrink: 0; /* the buttons stay whole; the text beside them is what gets cut */
+  }
   .ws-pv-sq {
     flex-shrink: 0;
     width: 7px;
