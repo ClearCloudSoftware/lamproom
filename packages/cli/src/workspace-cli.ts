@@ -167,7 +167,9 @@ async function preview(id: string, root: string, folder: string, stop: boolean, 
     if (!project) return refused(`${root} is not in a Lamproom project`);
     const r = await (deps.preview?.stop ?? stopPreview)(deps.dataDir, project.id, id);
     if (json) say(r);
-    else if (!r.stopped) out(`-- no preview of task ${id} is running`);
+    if (r.running) return refused(`the preview of task ${id} did not stop within 10 seconds; run --stop again`);
+    if (json) return 0;
+    if (!r.stopped) out(`-- no preview of task ${id} is running`);
     else {
       out(`-- stopped the preview of task ${id}`);
       if (r.leftFiles) out(`-- it left ${r.leftFiles} ${r.leftFiles === 1 ? 'file' : 'files'} uncommitted in the workspace`);

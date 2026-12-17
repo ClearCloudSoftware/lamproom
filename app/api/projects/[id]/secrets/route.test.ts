@@ -1,7 +1,7 @@
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { secretNameProblem } from '../../../../../packages/cli/src/secrets.ts';
@@ -65,4 +65,16 @@ test('an unknown project is 404, and a write without the key is 403', async () =
   assert.equal((await PUT(req('PUT', 'nope', { body: { name: 'A', value: 'b' } }), params('nope'))).status, 404);
   assert.equal((await DELETE(req('DELETE', 'nope', { query: '?name=A' }), params('nope'))).status, 404);
   assert.equal((await PUT(req('PUT', 'p1', { body: { name: 'A', value: 'b' }, cookie: '' }), params('p1'))).status, 403);
+});
+
+test('a disk error is a 500 that says why, not an empty answer', async () => {
+  rmSync(join(data, 'secrets.json'), { force: true });
+  mkdirSync(join(data, 'secrets.json')); // a folder where the file goes: the write fails
+  try {
+    const put = await PUT(req('PUT', 'p1', { body: { name: 'A_B', value: 'v' } }), params('p1'));
+    assert.equal(put.status, 500);
+    assert.match((await put.json()).error, /\w/);
+  } finally {
+    rmSync(join(data, 'secrets.json'), { recursive: true, force: true });
+  }
 });

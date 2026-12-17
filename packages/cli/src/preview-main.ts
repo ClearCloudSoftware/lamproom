@@ -1,8 +1,8 @@
 /**
  * A workspace preview's own process: `node preview-main.ts <folder> <task id>`, started detached by `startPreview`, its
  * output the preview's log. It refuses as a start would (one line, exit 2), else claims the state file, then runs the
- * app: in a box behind its own run proxy, reached through a relay on 127.0.0.1, or on this machine for a Trusted
- * project. Ready once the app answers; it ends on a stop (SIGTERM, SIGINT, the stop file, the desktop app gone), when
+ * app: in a box behind its own run proxy, or on this machine for a Trusted project; either way reached through a relay
+ * on 127.0.0.1. Ready once the app answers; it ends on a stop (SIGTERM, SIGINT, the stop file, the desktop app gone), when
  * the app exits, or when the app has not answered in 5 minutes, and takes down what it opened.
  * The project's secrets reach the app as variables, by name: never on a command line, in this log or in the state.
  */
@@ -207,13 +207,17 @@ async function main(): Promise<number> {
       const port = await freePort();
       // ponytail: HOST is a hint most dev servers take; one that ignores it may listen wider than 127.0.0.1
       child = follow(hostExecHost.spawn(sh, ['-c', plan.app.command], { cwd: plan.folder, env: { ...shellEnv(process.env).env, ...secrets, PORT: String(port), HOST: '127.0.0.1' } }));
+      // The app's whole group, even once `sh` has exited: what it left running ends here, not on a timer this process exits before.
       closers.push(async () => {
-        if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-        killTree(child.pid, 'SIGTERM', true);
-        await Promise.race([new Promise((r) => child.once('close', r)), sleep(GRACE_MS)]);
-        killTree(child.pid, 'SIGKILL', true);
+        const pid = child.pid;
+        if (!pid || !killTree(pid, 'SIGTERM', true)) return; // the group is gone
+        for (const end = performance.now() + GRACE_MS; performance.now() < end && killTree(pid, 0, true); ) await sleep(100);
+        killTree(pid, 'SIGKILL', true);
       });
-      url = `http://127.0.0.1:${port}`;
+      // A relay in front, as for a box: it refuses a Host other than its own (DNS rebinding), and the app holds the secrets.
+      const relay = await openRelay({ url: `http://127.0.0.1:${port}` });
+      closers.push(() => relay.close());
+      url = relay.url;
     }
 
     const deadline = performance.now() + READY_MS;

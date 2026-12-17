@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import http from 'node:http';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeWorkspace } from '@lamproom/adapters';
@@ -76,6 +77,10 @@ function cleanup(s: { base: string; data: string }) {
   }
   rmSync(s.base, { recursive: true, force: true });
 }
+
+/** The status `url` answers a GET sent with Host `host` (fetch will not send another Host). */
+const statusFor = (url: string, host: string) =>
+  new Promise<number>((resolve, reject) => http.get(url, { headers: { host } }, (res) => (res.resume(), resolve(res.statusCode!))).on('error', reject));
 
 const ready = (data: string) => until(() => {
   const st = previewOf(data, 'p1', 't1');
@@ -163,8 +168,13 @@ test('a Trusted preview runs on this machine: ready on 127.0.0.1, the secret in 
   assert.match(st.url!, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.equal(st.image, undefined);
   assert.equal(await (await fetch(st.url!)).text(), `hello ${SECRET}`);
+  // the link is a relay that refuses another name for 127.0.0.1 (DNS rebinding), not the app's own port
+  assert.equal(await statusFor(st.url!, 'evil.example'), 403);
   const ps = execFileSync('ps', ['-ax', '-o', 'command'], { encoding: 'utf8' });
   assert.ok(!ps.includes('x"$y'), 'the secret is in the process list');
+  // the log can hold what the app prints: owner-only, in an owner-only folder
+  assert.equal(statSync(join(s.data, 'previews', 'p1', 't1.log')).mode & 0o777, 0o600);
+  assert.equal(statSync(join(s.data, 'previews', 'p1')).mode & 0o777, 0o700);
   const app = Number(readFileSync(join(s.ws, 'pid'), 'utf8'));
   assert.deepEqual(await stopPreview(s.data, 'p1', 't1'), { stopped: true, leftFiles: 1 });
   assert.equal(spawnSync('kill', ['-0', String(app)]).status === 0, false, 'the app is still running');
@@ -240,4 +250,50 @@ test('a pid the system has given another process (a reboot) is not the preview: 
   assert.ok(!existsSync(file));
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(signalled, false, 'Stop signalled a process that is not the preview');
+});
+
+test('an app that exits leaves nothing of its group running, even what ignores SIGTERM', { ...sh, timeout: 60_000 }, async (t) => {
+  const s = await setup("(trap '' TERM; exec sleep 60) >/dev/null 2>&1 & echo $! > bg; exit 3", 'trusted');
+  t.after(() => cleanup(s));
+  const r = await startPreview(s.data, s.runs, s.root, 't1');
+  assert.ok(r.ok, JSON.stringify(r));
+  await until(() => previewOf(s.data, 'p1', 't1')?.state === 'failed' || undefined, 'the preview to fail');
+  const bg = Number(readFileSync(join(s.ws, 'bg'), 'utf8'));
+  t.after(() => spawnSync('kill', ['-9', String(bg)]));
+  await until(() => spawnSync('kill', ['-0', String(r.state.pid)]).status !== 0 || undefined, 'the preview process to end', 10_000);
+  assert.notEqual(spawnSync('kill', ['-0', String(bg)]).status, 0, 'the app left a process running');
+});
+
+test('a start time `ps` cannot read (it timed out, or no fork) keeps a live preview: unknown is not a stranger', { ...sh }, async (t) => {
+  const s = await setup(undefined);
+  t.after(() => cleanup(s));
+  const file = join(s.data, 'previews', 'p1', 't1.json');
+  mkdirSync(join(s.data, 'previews', 'p1'), { recursive: true });
+  const app = spawn('sleep', ['60']); // not this process: cleanup kills a live preview's pid
+  t.after(() => app.kill());
+  await until(() => processStart(app.pid!), 'the stand-in to start');
+  writeFileSync(file, JSON.stringify({ pid: app.pid!, state: 'ready', url: 'http://127.0.0.1:1', startedAt: '', pidStart: processStart(app.pid!)! } satisfies PreviewState));
+  // a `ps` that fails, first on PATH
+  const bin = join(s.base, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(bin, 'ps'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => (process.env.PATH = path));
+  assert.equal(processStart(app.pid!), undefined);
+  assert.equal(previewOf(s.data, 'p1', 't1')?.state, 'ready');
+  assert.ok(existsSync(file));
+});
+
+test('a preview that outlives the 10 s wait is said to be running, not stopped nor gone', { ...sh, timeout: 30_000 }, async (t) => {
+  const s = await setup(undefined);
+  t.after(() => cleanup(s));
+  const stubborn = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"]);
+  t.after(() => stubborn.kill('SIGKILL'));
+  await new Promise((r) => setTimeout(r, 300)); // its SIGTERM handler is set
+  mkdirSync(join(s.data, 'previews', 'p1'), { recursive: true });
+  writeFileSync(join(s.data, 'previews', 'p1', 't1.json'), JSON.stringify({ pid: stubborn.pid!, state: 'ready', url: 'http://127.0.0.1:1', startedAt: '' } satisfies PreviewState));
+  assert.deepEqual(await stopPreview(s.data, 'p1', 't1'), { stopped: false, running: true });
+  assert.equal(previewOf(s.data, 'p1', 't1')?.state, 'ready');
 });

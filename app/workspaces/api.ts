@@ -34,7 +34,7 @@ export const workspacesQuery = (folder: string) =>
   });
 
 export const startPreview = (folder: string, id: string) => call<PreviewView>(`${at(id)}/preview`, { method: 'POST', body: JSON.stringify({ folder }) });
-export const stopPreview = (folder: string, id: string) => call<{ stopped: boolean; leftFiles?: number }>(`${at(id)}/preview?${q(folder)}`, { method: 'DELETE', body: '' });
+export const stopPreview = (folder: string, id: string) => call<{ stopped: boolean; running?: true; leftFiles?: number }>(`${at(id)}/preview?${q(folder)}`, { method: 'DELETE', body: '' });
 /** The end of the app's output as plain text; polled while the preview starts, so its last line shows. */
 export const previewLogQuery = (folder: string, id: string, live: boolean) =>
   queryOptions({ queryKey: ['workspace-preview-log', folder, id], queryFn: () => call<{ log: string }>(`${at(id)}/preview?log=1&${q(folder)}`), refetchInterval: live ? 2000 : false });

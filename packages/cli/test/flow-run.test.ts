@@ -711,6 +711,23 @@ test('a run started in a workspace with a live preview stops the preview and say
   assert.equal(alive(app.pid!), false);
 });
 
+test('a run refuses a workspace whose preview did not stop, and runs nothing; a stop that left files says how many', async (t) => {
+  const { base, out, err, deps } = setup(SHELL_ONLY);
+  gitProj(base);
+  const app = spawn('sleep', ['60']);
+  t.after(() => app.kill());
+  mkdirSync(join(base, 'data', 'previews', 'p-1'), { recursive: true });
+  writeFileSync(join(base, 'data', 'previews', 'p-1', 't1.json'), JSON.stringify({ pid: app.pid, state: 'ready', url: 'http://127.0.0.1:1', startedAt: '' }));
+  const stuck = { ...deps, stopPreview: async () => ({ stopped: false, running: true as const }) };
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], stuck), 2, out.join('\n'));
+  assert.ok(err.some((l) => l.endsWith('the preview of task t1 would not stop; stop it first')), err.join('\n'));
+  assert.equal(out.some((l) => l.startsWith('-- stopped the preview')), false, out.join('\n'));
+  assert.equal(existsSync(join(base, 'runs')) && readdirSync(join(base, 'runs')).length > 0, false, 'a run folder was made');
+  const left = { ...deps, stopPreview: async () => ({ stopped: true, leftFiles: 2 }) };
+  assert.equal(await runFlow([...RUN, '--workspace', 't1', 'flow.yaml'], left), 0, out.join('\n'));
+  assert.ok(out.includes("-- stopped the preview of task t1: a run uses the workspace; it left 2 files Git sees, which this run's first commit will take"), out.join('\n'));
+});
+
 test('--workspace runs each task in its own worktree, so two tasks run at once in one repo', async () => {
   const { base, out, err, deps } = setup(SHELL_ONLY.replace("shell: 'exit 0'", "shell: 'sleep 0.3; pwd > where.txt'"));
   const proj = gitProj(base);

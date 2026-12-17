@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input';
 import { ErrorLine, Head, ul } from '../settings/settings.tsx';
 import { deleteSecret, type ProjectView, secretsQuery, setSecret } from './api.ts';
 
-export const SECRETS_INTRO = 'The app in a preview gets these as environment variables, and can reach every host on the Network list. Agents never see them.';
+export const SECRETS_INTRO = 'The app in a preview gets these as environment variables, and can reach every host on the Network list. Lamproom never gives them to agents.';
 
 /** Keeps the cached names the server answered with, and nothing else. */
 const useSecretNames = (id: string) => {

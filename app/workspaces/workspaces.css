@@ -92,11 +92,13 @@
   }
   .ws-pv {
     display: flex;
+    flex: 0 0 40%; /* one width on every row, so the row's own columns line up */
     align-items: center;
     gap: 8px;
     padding: 0 16px 0 0;
     font-size: 12px;
     max-width: 50%;
+    min-width: 0;
   }
   .ws-pv-sq {
     flex-shrink: 0;
@@ -607,8 +609,12 @@
       flex-wrap: wrap;
     }
     .ws-pv {
+      flex-basis: 100%;
       max-width: 100%;
       padding: 0 16px 8px;
+    }
+    .ws-pv:empty {
+      display: none;
     }
     .ws-br,
     .ws-n,

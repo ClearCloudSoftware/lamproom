@@ -44,9 +44,9 @@ test('setSecret keeps the projects key; a project secret with no other key leave
 });
 
 test('names that are not allowed say why; others pass', () => {
-  for (const bad of ['PATH', 'path', 'HOME', 'PORT', 'SHELL', 'CLAUDE_CONFIG_DIR', 'http_proxy', 'HTTPS_PROXY', 'No_Proxy', 'LAMPROOM_X', '1ABC', 'A-B', '', 'A'.repeat(65), 'CARGO_HOME', 'GOPATH', 'GIT_EXEC_PATH', 'SSL_CERT_FILE'])
+  for (const bad of ['PATH', 'path', 'HOME', 'PORT', 'SHELL', 'CLAUDE_CONFIG_DIR', 'http_proxy', 'HTTPS_PROXY', 'No_Proxy', 'LAMPROOM_X', '1ABC', 'A-B', '', 'A'.repeat(65), 'CARGO_HOME', 'GOPATH', 'GIT_EXEC_PATH', 'SSL_CERT_FILE', 'DOCKER_HOST', 'docker_config', '__proto__'])
     assert.match(secretNameProblem(bad) ?? '', /\w/, bad);
-  for (const ok of ['DATABASE_URL', '_X', 'a1', 'A'.repeat(64)]) assert.equal(secretNameProblem(ok), undefined, ok);
+  for (const ok of ['DATABASE_URL', '_X', 'a1', 'A'.repeat(64), 'DOCKERFILE', '__PROTO__']) assert.equal(secretNameProblem(ok), undefined, ok);
 });
 
 test('a bad name or value is refused and nothing is written', () => {

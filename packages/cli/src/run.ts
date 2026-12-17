@@ -19,6 +19,7 @@ import { loadConfig, SKILLS_PLUGIN } from './config.ts';
 import { opencodeConfigFor, prepareRun } from './models.ts';
 import type { Adapter, RunConfig } from './config.ts';
 import { asksHelp } from './cli-kit.ts';
+import type { stopPreview } from './preview.ts';
 
 export interface RunDeps {
   /** Base for every relative path. */
@@ -68,6 +69,8 @@ export interface RunDeps {
   docker?: { gvisor(): boolean; notReady(image: string): string | undefined };
   /** A project image's Docker checks and pull; default: `dockerProbe` (project-image.ts). */
   probe?: DockerProbe;
+  /** Stops the workspace's preview before a run takes it; default: `stopPreview` (preview.ts). */
+  stopPreview?: typeof stopPreview;
 }
 
 /** Lamproom's own data folder, `data/` at the repo root, wherever lr-run-flow is started from. */

@@ -22,13 +22,15 @@ export function PreviewCell({ r, folder, appCommand, settingsHref }: { r: Previe
   const stop = useMutation({
     mutationFn: () => stopPreview(folder, r.id),
     onMutate: () => setNote(''),
-    onSuccess: (res) => setNote(res.leftFiles ? `the preview left ${res.leftFiles} file${res.leftFiles === 1 ? '' : 's'} Git sees` : ''),
+    onSuccess: (res) =>
+      setNote(res.running ? 'the preview did not stop within 10 seconds; try again' : res.leftFiles ? `the preview left ${res.leftFiles} file${res.leftFiles === 1 ? '' : 's'} Git sees` : ''),
     onError: (e) => setNote(e.message),
     onSettled: refresh,
   });
   const log = useQuery({ ...previewLogQuery(folder, r.id, state === 'starting'), enabled: state === 'starting' || showLog });
 
-  if (r.state === 'branch-only' || r.state === 'broken') return null;
+  // A live preview keeps its Stop: its app can still write the worktree, its .git file too.
+  if ((r.state === 'branch-only' || r.state === 'broken') && !state) return <div className="ws-pv" />; // empty, to keep the column
   const idle = !state;
   const blocked = r.state === 'running' ? 'a run is using this workspace' : !appCommand ? 'no app command' : '';
   return (
@@ -45,25 +47,25 @@ export function PreviewCell({ r, folder, appCommand, settingsHref }: { r: Previe
           {state === 'failed' && <span className="ws-pv-t bad">failed: {r.preview?.error ?? 'unknown'}</span>}
         </>
       )}
-      {note && <span className={`ws-pv-t ${stop.isError || start.isError ? 'bad' : ''}`}>{note}</span>}
-      {idle && blocked && (
+      {note && <span className={`ws-pv-t ${stop.isError || start.isError || stop.data?.running ? 'bad' : ''}`}>{note}</span>}
+      {(idle || state === 'failed') && blocked && (
         <span className="ws-pv-t">
           {blocked === 'no app command' ? <Link href={settingsHref}>Set the app command in Settings → General</Link> : blocked}
         </span>
       )}
       {(state === 'starting' || state === 'ready') && (
-        <button type="button" className="act" disabled={stop.isPending} onClick={() => stop.mutate()}>
+        <button type="button" className="act" aria-label={`Stop preview of ${r.id}`} disabled={stop.isPending} onClick={() => stop.mutate()}>
           <Square size={13} aria-hidden />
           Stop
         </button>
       )}
       {state === 'failed' && (
-        <button type="button" className="act" onClick={() => setShowLog(true)}>
+        <button type="button" className="act" aria-label={`Log of ${r.id}`} onClick={() => setShowLog(true)}>
           Log
         </button>
       )}
       {(idle || state === 'failed') && (
-        <button type="button" className="act" disabled={start.isPending || !!blocked} onClick={() => start.mutate()}>
+        <button type="button" className="act" aria-label={idle ? `Preview ${r.id}` : `Preview ${r.id} again`} disabled={start.isPending || !!blocked} onClick={() => start.mutate()}>
           <Play size={13} aria-hidden />
           {idle ? 'Preview' : 'Preview again'}
         </button>

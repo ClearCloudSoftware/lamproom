@@ -59,7 +59,11 @@ const RESERVED = new Set(['PATH', 'HOME', 'PORT', 'SHELL', 'CLAUDE_CONFIG_DIR', 
 /** Undefined when `name` can be a project secret, else one line saying why not. */
 export function secretNameProblem(name: string): string | undefined {
   if (!PROJECT_NAME.test(name)) return `${JSON.stringify(name)} is not a variable name: letters, digits and _, not starting with a digit, at most 64 characters`;
-  if (RESERVED.has(name.toUpperCase()) || name.toUpperCase().startsWith('LAMPROOM_')) return `${name} is set by Lamproom or the box; pick another name`;
+  const up = name.toUpperCase();
+  if (RESERVED.has(up) || up.startsWith('LAMPROOM_')) return `${name} is set by Lamproom or the box; pick another name`;
+  // DOCKER_HOST and the like would point the docker client that carries the secrets into the box somewhere else
+  if (up.startsWith('DOCKER_')) return `${name} would steer Docker, which starts the box; pick another name`;
+  if (name === '__proto__') return `${name} cannot be stored; pick another name`;
 }
 
 const projectsOf = (all: Record<string, unknown>): Record<string, Record<string, string>> => {

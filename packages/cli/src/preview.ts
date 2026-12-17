@@ -74,7 +74,12 @@ export function previewOf(dataDir: string, projectId: string, workspaceId: strin
     return undefined; // none (written whole, so never half)
   }
   if (typeof s?.pid !== 'number') return undefined;
-  if (s.state === 'failed' || (alive(s.pid) && (s.pidStart === undefined || processStart(s.pid) === s.pidStart))) return s;
+  if (s.state === 'failed') return s;
+  // A start time `ps` could not read (it timed out, or no fork) is unknown, not another process's: the pid is trusted.
+  if (alive(s.pid)) {
+    const st = s.pidStart && processStart(s.pid);
+    if (!s.pidStart || st === undefined || st === s.pidStart) return s;
+  }
   rmSync(at.state, { force: true });
   sweep(projectId, workspaceId);
   return undefined;
@@ -120,8 +125,9 @@ export async function startPreview(dataDir: string, runsDir: string, folder: str
   const now = previewOf(dataDir, plan.project.id, workspaceId);
   if (now && now.state !== 'failed') return { ok: false, error: already(workspaceId, now) };
   sweep(plan.project.id, workspaceId); // a box whose process died with no state file left (deleted by hand, or never read)
-  mkdirSync(dirname(at.state), { recursive: true });
+  mkdirSync(dirname(at.state), { recursive: true, mode: 0o700 });
   for (const f of [now ? at.state : '', at.log, at.stop]) if (f) rmSync(f, { force: true }); // a failed one's, replaced
+  writeFileSync(at.log, '', { mode: 0o600 }); // owner-only: the app's output can print a secret
   const r = await launch([folder, workspaceId], dataDir, dataDir, at.log, new RegExp(`^${STARTING_LINE}$`, 'm'), undefined, false, PREVIEW_MAIN, runsDir);
   if ('said' in r) return { ok: false, error: refusalLine(r.said) };
   const state = previewOf(dataDir, plan.project.id, workspaceId);
@@ -138,10 +144,12 @@ function uncommitted(dataDir: string, projectId: string, id: string): number | u
 
 /**
  * Stops task `workspaceId`'s preview and waits up to 10 s for it to clean up. `stopped`: a preview was running and has
- * stopped; `leftFiles`: files Git sees now that it did not as the preview started (build output `.gitignore` misses).
- * A failed preview's file is cleared. On Windows a stop file asks it to stop, as a run's does.
+ * stopped; `running`: it was asked to stop and is still running after the wait; `leftFiles`: files Git sees now that it
+ * did not as the preview started (build output `.gitignore` misses). A failed preview's file is cleared. On Windows a
+ * stop file asks it to stop, as a run's does.
  */
-export async function stopPreview(dataDir: string, projectId: string, workspaceId: string, platform: NodeJS.Platform = process.platform): Promise<{ stopped: boolean; leftFiles?: number }> {
+// ponytail: a fixed 10 s wait; slow Docker can outlast it, and the caller then says so (Deferred Work)
+export async function stopPreview(dataDir: string, projectId: string, workspaceId: string, platform: NodeJS.Platform = process.platform): Promise<{ stopped: boolean; running?: true; leftFiles?: number }> {
   const at = previewFiles(dataDir, projectId, workspaceId);
   const s = previewOf(dataDir, projectId, workspaceId);
   if (!at || !s) return { stopped: false };
@@ -159,7 +167,7 @@ export async function stopPreview(dataDir: string, projectId: string, workspaceI
       if (!now || now.state === 'failed') break;
     }
     const now = previewOf(dataDir, projectId, workspaceId);
-    if (now && now.state !== 'failed') return { stopped: false };
+    if (now && now.state !== 'failed') return { stopped: false, running: true };
   }
   rmSync(at.state, { force: true });
   if (s.state === 'failed') return { stopped: false };
@@ -199,6 +207,9 @@ export function plainLog(text: string): string {
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
 }
 
+/** Why a land, clean, run or project removal refuses: the preview outlived its stop. */
+export const wouldNotStop = (id: string) => `the preview of task ${id} would not stop; stop it first`;
+
 /**
  * Stops task `id`'s preview before its workspace is landed or removed, whichever repo of a project `folder` is in; a
  * folder that is no repo of a project has none, and the land or removal says so itself. `error`: it would not stop.
@@ -208,8 +219,7 @@ export async function stopBeforeRemoval(dataDir: string, folder: string, id: str
   const project = 'error' in repo ? undefined : findProject(dataDir, repo.root);
   if (!project || !TASK_ID.test(id)) return { stopped: false };
   const r = await stopPreview(dataDir, project.id, id);
-  const left = previewOf(dataDir, project.id, id);
-  return left && left.state !== 'failed' ? { error: `the preview of task ${id} would not stop; stop it first` } : { stopped: r.stopped };
+  return r.running ? { error: wouldNotStop(id) } : { stopped: r.stopped };
 }
 
 /**
@@ -225,9 +235,9 @@ export async function stopProjectPreviews(dataDir: string, projectId: string, st
     return undefined; // none
   }
   for (const id of names) {
-    await stop(dataDir, projectId, id);
-    const left = previewOf(dataDir, projectId, id);
-    if (left && left.state !== 'failed') return { error: `the preview of task ${id} would not stop; stop it first` };
+    const r = await stop(dataDir, projectId, id);
+    const left = previewOf(dataDir, projectId, id); // a stand-in may not say `running`
+    if (r.running || (left && left.state !== 'failed')) return { error: wouldNotStop(id) };
   }
   return undefined;
 }

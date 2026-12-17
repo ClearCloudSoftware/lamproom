@@ -525,6 +525,9 @@ test('preview --stop stops it and says what it left; --json is { stopped }', asy
   assert.deepEqual(JSON.parse(j.out.join('')), { stopped: true });
   const none = await s.runWith({ preview: { stop: async () => ({ stopped: false }) } }, 'preview', 't1', '--stop');
   assert.deepEqual([none.code, none.out], [0, ['-- no preview of task t1 is running']]);
+  // one that outlived the wait is not "none running": it says so and exits 1
+  const stuck = await s.runWith({ preview: { stop: async () => ({ stopped: false, running: true as const }) } }, 'preview', 't1', '--stop');
+  assert.deepEqual([stuck.code, stuck.out, stuck.err], [1, [], ['lr-workspace: the preview of task t1 did not stop within 10 seconds; run --stop again']]);
 });
 
 test('land and clean stop the workspace\'s preview first', async (t) => {
