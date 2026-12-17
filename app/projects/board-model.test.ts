@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { StatusId, TaskType } from '../../packages/core/src/board.ts';
 import { TASK_ID } from '../../packages/adapters/src/workspace/worktree.ts';
 import type { TaskRow } from './api.ts';
-import { countedKids, effectiveFilters, flowFix, flowReady, readyStrip, groupColumn, indexTasks, kidsWord, prUrl, readyLine, runLine, taskText, workspaceIdOf } from './board-model.ts';
+import { countedKids, DISPATCH_MS, effectiveFilters, flowFix, flowReady, readyStrip, groupColumn, indexTasks, kidsWord, passAfter, pickups, prUrl, readyLine, RETRY_MS, runLine, taskText, workspaceIdOf } from './board-model.ts';
 
 const t = (key: string, type: TaskType, status: StatusId, parent?: string): TaskRow => ({
   projectId: 'p',
@@ -235,4 +235,15 @@ test('readyStrip: one line when tasks and bugs share a flow or a reason, a line 
   assert.deepEqual(readyStrip(ok('feature'), check), { ok: false, problems: [{ text: 'Bugs won’t run: its flow, bugfix, runs the project’s check command, and none is set', ready: check }] });
   const both = readyStrip(none, check);
   assert.deepEqual(both.ok ? [] : both.problems.map((x) => x.text.split(':')[0]), ['Tasks won’t run', 'Bugs won’t run']);
+});
+
+test('pickups: the longest waiting cards that run, as many as are free; a held card counts down to its retry', () => {
+  const at = (key: string, updatedAt: string, held: string | null = null, type: TaskType = 'task') => ({ ...t(key, type, 'ready-for-agent'), updatedAt, held });
+  const rows = [at('C', '2026-01-03'), at('A', '2026-01-01'), at('S', '2026-01-00', null, 'story'), at('H', '2026-01-02', 'Docker down'), at('B', '2026-01-02')];
+  const got = pickups(rows, 2, (r) => r.type !== 'story');
+  assert.deepEqual([...got], [['md:A', 0], ['md:H', Date.parse('2026-01-02') + RETRY_MS], ['md:B', 0]]);
+  assert.equal(pickups(rows, 0, () => true).size, 1); // only the held card
+  assert.equal(passAfter(0), DISPATCH_MS);
+  assert.equal(passAfter(DISPATCH_MS - 1), DISPATCH_MS);
+  assert.equal(passAfter(DISPATCH_MS), 2 * DISPATCH_MS);
 });

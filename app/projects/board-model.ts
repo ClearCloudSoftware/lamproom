@@ -113,6 +113,29 @@ export function readyLine(type: TaskType, ready: FlowReady, start: StartMode = '
   return { wants: false, text: `${START_WORDS[start]} · runs ${ready.flow}`, fix: 'start' };
 }
 
+/** The dispatcher (`app/api/runs/dispatch.ts`) passes on each whole multiple of this, so the board counts down to its next pass without asking. */
+export const DISPATCH_MS = 20_000;
+/** A card whose start was refused (`held`) is tried again by the first pass this long after. */
+export const RETRY_MS = 5 * 60_000;
+/** The dispatcher's first pass after `t`. */
+export const passAfter = (t: number): number => (Math.floor(t / DISPATCH_MS) + 1) * DISPATCH_MS;
+
+/**
+ * The ready-for-agent cards the dispatcher will pick up, each with the time before which it won't (0: its next pass),
+ * as `dispatchPass` takes them: longest waiting first, while `free` slots last. A card that can't run gets none.
+ * The card is picked up at `passAfter(Math.max(now, notBefore))`.
+ */
+// ponytail: a held card counts down to its retry but takes no slot here; with the cap nearly full it may wait longer than shown.
+export function pickups(ready: TaskRow[], free: number, runs: (row: TaskRow) => boolean): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const row of ready.toSorted((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+    if (!runs(row)) continue;
+    if (row.held) out.set(taskId(row), Date.parse(row.updatedAt) + RETRY_MS);
+    else if (free-- > 0) out.set(taskId(row), 0);
+  }
+  return out;
+}
+
 /**
  * What the strip above the board says, from the readiness of tasks and of bugs: the flows they run, said once when
  * they share one; or each type that can't run and why, said once when both fail for the same reason.

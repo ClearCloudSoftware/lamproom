@@ -14,11 +14,12 @@
  * task, which the person sees and can edit before the run starts.
  */
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bug, CircleAlert, CircleHelp, CircleDashed, Clock, ExternalLink, GitMerge, GitPullRequest, Hand, Layers, Lock, type LucideIcon, Pause, Play, SquareCheck, TriangleAlert, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
 import { Loader } from '@/components/loader';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
@@ -29,9 +30,10 @@ import { libraryQuery } from '../flows/api.ts';
 import { Topbar } from './topbar.tsx';
 import { moveTaskMutation, projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
 import type { ReadyStart } from '../../packages/cli/src/ready-starts.ts';
-import { countedKids, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, prUrl, readyLine, readyStrip, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type StartMode, type Filters, type FlowReady } from './board-model.ts';
+import { countedKids, DISPATCH_MS, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, passAfter, pickups, prUrl, readyLine, readyStrip, RETRY_MS, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type StartMode, type Filters, type FlowReady } from './board-model.ts';
 import { GroupBox, KidBar, TypeTag } from './board-group.tsx';
 import { NewRun } from '../runs/new-run.tsx';
+import { useNow } from '../use-now.ts';
 import { ProjectNotices } from './notices.tsx';
 import { shownKey, sourceBadge, statusName, TaskSheet } from './task-sheet.tsx';
 
@@ -60,6 +62,11 @@ export function TasksBoard() {
   const [drag, setDrag] = useState<{ row: TaskRow; over?: StatusId } | undefined>(undefined);
 
   const ix = useMemo(() => indexTasks(tasks.data?.tasks ?? []), [tasks.data]);
+  // The cards the dispatcher picks up next, each counting down on its card.
+  const pickup =
+    start === 'auto' && p
+      ? pickups(tasks.data?.tasks.filter((t) => t.status === 'ready-for-agent') ?? [], p.readyStart.cap - running, (t) => canStart(t.type, t.status) && readyOf(t.type).ok)
+      : new Map<string, number>();
   const epics = useMemo(() => [...ix.byId.values()].filter((t) => t.type === 'epic').toSorted(byKey), [ix]);
   const epic = effectiveFilters(filters, ix).epic;
   // A vanished epic must not filter again if it comes back.
@@ -168,7 +175,7 @@ export function TasksBoard() {
                     expanded={expanded}
                     onFold={fold}
                     onOpen={setOpen}
-                    card={{ slug: p.slug, readyOf, start, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
+                    card={{ slug: p.slug, readyOf, start, pickup, onStart: setStarting, onDrag: (row) => setDrag(row && { row }) }}
                     drop={
                       drag && {
                         over: drag.over === s.id,
@@ -332,11 +339,13 @@ interface CardExtras {
   readyOf: (type: TaskType) => FlowReady;
   /** How the project's ready-for-agent cards start; by themselves, Start reads Start now. */
   start: StartMode;
+  /** The cards the dispatcher will pick up, each with the time before which it won't (`pickups`). */
+  pickup: Map<string, number>;
   onStart: (t: TaskRow) => void;
   onDrag: (t: TaskRow | undefined) => void;
 }
 
-function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
+function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, pickup, onStart, onDrag }: { row: TaskRow; repoPath: string; ix: BoardIndex; onOpen: (t: TaskRow) => void } & CardExtras) {
   const column = ix.column.get(taskId(row)) ?? row.status;
   // A run owns an in-progress card, and a container in tasks moves with its children: neither drags.
   const draggable = column !== 'in progress' && column !== 'in tasks';
@@ -357,6 +366,7 @@ function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, onStart, on
   const run = runLine(row, repoPath);
   const RunIcon = row.runStatus ? RUN_ICONS[row.runStatus] : Play;
   const pr = prUrl(row);
+  const notBefore = column === 'ready-for-agent' ? pickup.get(taskId(row)) : undefined;
   // The run line is a link, and a link cannot sit inside the card's button: the box is a div, the button fills it, the line sits below.
   return (
     <div
@@ -446,6 +456,28 @@ function TaskCard({ row, repoPath, ix, onOpen, slug, readyOf, start, onStart, on
           pull request
         </a>
       )}
+      {notBefore !== undefined && <Pickup notBefore={notBefore} />}
+    </div>
+  );
+}
+
+/** The card's countdown to the dispatcher's pass that picks it up: the bar fills as it nears, then the seconds left. */
+function Pickup({ notBefore }: { notBefore: number }) {
+  const now = useNow(1000, true);
+  const at = passAfter(Math.max(now, notBefore));
+  // A held card's bar spans its whole wait for the retry; any other card's, one pass.
+  const from = notBefore ? notBefore - RETRY_MS : at - DISPATCH_MS;
+  const left = Math.ceil((at - now) / 1000);
+  // Shortly after the pass, look again rather than wait for the board's 10s poll: the card has likely moved on.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const t = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ['project-tasks'] }), at - Date.now() + 3000);
+    return () => clearTimeout(t);
+  }, [at, queryClient]);
+  return (
+    <div className="flex items-center gap-2 px-2.5 pb-2 text-[11px] text-[var(--ink-2)]" title="The agent picks this card up on the dispatcher's next pass">
+      <Progress value={(100 * (now - from)) / (at - from)} aria-label={`Picked up in ${left} seconds`} className="h-1 rounded-none" />
+      <span className="shrink-0 font-mono tabular-nums">{left}s</span>
     </div>
   );
 }

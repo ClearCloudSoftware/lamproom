@@ -11,7 +11,8 @@ import type { StartInput } from '../../../packages/cli/src/flow-start.ts';
 const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-dispatch-')));
 process.env.LAMPROOM_DATA_DIR = data;
 process.env.LAMPROOM_RUNS_DIR = join(data, 'runs');
-const { dispatchPass, RETRY_MS } = await import('./dispatch.ts');
+const { dispatchPass } = await import('./dispatch.ts');
+const { RETRY_MS } = await import('../../projects/board-model.ts');
 
 const repo = join(data, 'repo');
 mkdirSync(join(repo, '.git'), { recursive: true });
