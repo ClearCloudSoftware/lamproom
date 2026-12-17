@@ -17,7 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { artifactQuery, projectArtifactsQuery, type RunArtifact } from '../runs/api.ts';
 import { startsRaw } from '../runs/artifact-render.ts';
 import { ArtifactText } from '../runs/artifact-text.tsx';
-import { projectsQuery } from './api.ts';
+import { projectsQuery, runHref } from './api.ts';
 import { DOT, when } from './project.tsx';
 import { Topbar } from './topbar.tsx';
 
@@ -89,7 +89,7 @@ export function ArtifactsPage() {
                     <b className="font-semibold">{g.flow}</b>
                     <span className="text-muted-foreground"> · <span className="font-mono">{when(g.run)}</span></span>
                   </span>
-                  <Link href={`/runs?run=${encodeURIComponent(g.run)}`} aria-label="Open the run" title="Open the run" className="text-muted-foreground hover:text-foreground">
+                  <Link href={runHref(g.run, slug)} aria-label="Open the run" title="Open the run" className="text-muted-foreground hover:text-foreground">
                     <ArrowUpRight className="size-4" aria-hidden />
                   </Link>
                 </header>

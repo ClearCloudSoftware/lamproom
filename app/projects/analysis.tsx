@@ -12,14 +12,13 @@ import { TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { imageFor, LANGUAGE_LABEL } from '../../packages/cli/src/box-image.ts';
 import { hostsAccepted } from '../../packages/cli/src/analysis.ts';
-import { appSettingsQuery, projectsQuery, startAnalysis, updateProject, usd } from './api.ts';
+import { appSettingsQuery, projectsQuery, runHref, startAnalysis, updateProject, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
 import { analysisPrice, imageNote } from './settings-model.ts';
 import { NotCommitted, Warn } from './settings-pages.tsx';
 
 const small = 'text-[11px] text-muted-foreground';
 const head = 'text-[10px] tracking-[0.12em] text-muted-foreground uppercase';
-const runHref = (run: string) => `/runs?run=${encodeURIComponent(run)}`;
 
 const SandboxLink = ({ slug }: { slug: string }) => (
   <Link href={`/p/${slug}/settings/sandbox`} className="underline underline-offset-[3px]">
@@ -86,7 +85,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
     body = (
       <p className="m-0 text-xs">
         analysing…{' '}
-        <Link href={runHref(a.run)} className="text-muted-foreground underline underline-offset-[3px]">
+        <Link href={runHref(a.run, p.slug)} className="text-muted-foreground underline underline-offset-[3px]">
           its run
         </Link>
       </p>
@@ -99,7 +98,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
         </Warn>
         <div className="flex items-center gap-3">
           {again('Analyse again')}
-          <Link href={runHref(a.run)} className={`${small} underline underline-offset-[3px]`}>
+          <Link href={runHref(a.run, p.slug)} className={`${small} underline underline-offset-[3px]`}>
             its run
           </Link>
         </div>

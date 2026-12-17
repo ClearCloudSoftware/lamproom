@@ -8,7 +8,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { cleanUp, cli, rememberedFolder, workspacesQuery } from './api.ts';
 import type { ActResult, PreviewRow, WorkspaceRow, WorkspaceState } from './api.ts';
 import { PreviewCell } from './preview-cell.tsx';
-import { projectsQuery } from '../projects/api.ts';
+import { projectsQuery, runHref } from '../projects/api.ts';
 import { deleteBranchCommand } from './land/commands.ts';
 import { shown } from '../../packages/cli/src/page-shared.ts';
 
@@ -170,7 +170,7 @@ export function Workspaces() {
             </div>
           )}
         </main>
-        {picked && <Side r={picked} folder={folder} base={list.data!.repo.base} busy={busy} onClean={() => void clean(picked, false)} cleanable={cleanable(picked)} />}
+        {picked && <Side r={picked} slug={slug} folder={folder} base={list.data!.repo.base} busy={busy} onClean={() => void clean(picked, false)} cleanable={cleanable(picked)} />}
       </div>
       <footer className="ws-keys lbl plain">
         j / k move · c clean up · esc close · polled every 4 s, so a run finishing frees its row
@@ -180,7 +180,7 @@ export function Workspaces() {
   );
 }
 
-function Side({ r, folder, base, busy, cleanable, onClean }: { r: WorkspaceRow; folder: string; base: string; busy: boolean; cleanable: boolean; onClean: () => void }) {
+function Side({ r, slug, folder, base, busy, cleanable, onClean }: { r: WorkspaceRow; slug?: string; folder: string; base: string; busy: boolean; cleanable: boolean; onClean: () => void }) {
   const why = r.state === 'running' ? 'a run is working in it; let it finish or stop it first' : r.state === 'broken' ? 'fix it first: clean up cannot tell what is safe to remove' : '';
   return (
     <aside className="pane ws-side">
@@ -217,7 +217,7 @@ function Side({ r, folder, base, busy, cleanable, onClean }: { r: WorkspaceRow; 
           <>
             <dt>last run</dt>
             <dd>
-              <Link href={`/runs?run=${encodeURIComponent(r.lastRun.name)}`}>{r.lastRun.flow}</Link> · {r.lastRun.status}
+              <Link href={runHref(r.lastRun.name, slug)}>{r.lastRun.flow}</Link> · {r.lastRun.status}
             </dd>
           </>
         )}
