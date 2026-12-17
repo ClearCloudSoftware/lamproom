@@ -88,8 +88,8 @@ export function Inbox() {
   const card = cards.find((c) => c.key === open);
   // The host a failed sandboxed step was likely refused, read from its run only while its card is open.
   const asksHost = card?.kind === 'failure' && !!card.ask?.questions.some((q) => q.id === 'allow_host');
-  const detail = useQuery({ ...runQuery(card?.run ?? '', false), enabled: asksHost });
-  const logs = useQuery({ ...logsQuery(card?.run ?? '', false), enabled: asksHost });
+  const detail = useQuery({ ...runQuery(card?.run ?? ''), enabled: asksHost });
+  const logs = useQuery({ ...logsQuery(card?.run ?? ''), enabled: asksHost });
   const suggested = asksHost && detail.data && logs.data ? refusedHosts(detail.data, card.step, logs.data)[0] : undefined;
   // Never filled in for you: the agent's own output names the host, and allowing it opens the box's egress.
   const hostOf = (c: InboxCard) => hosts[c.key] ?? '';
