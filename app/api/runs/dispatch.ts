@@ -1,5 +1,5 @@
 /**
- * The dispatcher: every 20 seconds, for each project whose ready-for-agent cards start by themselves
+ * The dispatcher: on each whole multiple of `DISPATCH_MS` (20 seconds), so the board can count down to it, for each project whose ready-for-agent cards start by themselves
  * (`ready-starts.ts`), it starts the cards that have waited longest there, while fewer than the project's cap are in
  * progress. A card starts as a press of Start would start it (`startCard`). A refused start (the budget spent, Docker
  * down) puts the card back with the refusal as its `held` reason, and it's tried again after `RETRY_MS`.
@@ -14,11 +14,9 @@ import { readProjects } from '../../../packages/cli/src/projects.ts';
 import { readReadyStart } from '../../../packages/cli/src/ready-starts.ts';
 import { openDb, tasksIn } from '../../../packages/cli/src/storage.ts';
 import { readTypeFlows } from '../../../packages/cli/src/type-flows.ts';
-import { taskText, workspaceIdOf } from '../../projects/board-model.ts';
+import { passAfter, RETRY_MS, taskText, workspaceIdOf } from '../../projects/board-model.ts';
 import { dataDir, flowsDir, runsDir } from '../flows/local.ts';
 import { settleRuns, startCard } from './linked.ts';
-
-export const RETRY_MS = 5 * 60_000;
 
 /** One pass. Never rejects: a start that throws is logged, and the card is back where it was. */
 // ponytail: one cap per project, none for the machine; add an app-wide cap if several projects starve one box.
@@ -45,24 +43,22 @@ export async function dispatchPass(db: LamproomDb, data: string, start: (input: 
   }
 }
 
-/** Once per process: a second call (a dev reload) gets the first timer. A pass still going skips the next. */
-export function startDispatcher(everyMs = 20_000): NodeJS.Timeout {
-  const g = globalThis as { __lrDispatcher?: NodeJS.Timeout };
-  if (g.__lrDispatcher) return g.__lrDispatcher;
-  let busy = false;
+/** Once per process: a second call (a dev reload) keeps the first loop. A pass that overruns the next skips it. */
+export function startDispatcher(): void {
+  const g = globalThis as { __lrDispatcher?: true };
+  if (g.__lrDispatcher) return;
+  g.__lrDispatcher = true;
+  // On the clock's marks, not every 20s from boot: the board's countdown (`passAfter`) reads the same marks.
+  const next = () => setTimeout(pass, passAfter(Date.now()) - Date.now()).unref();
   const pass = async () => {
-    if (busy) return;
-    busy = true;
     try {
       const data = dataDir();
       await dispatchPass(openDb(join(data, 'lamproom.db')), data, (i) => startRun(runsDir(), flowsDir(), i, data));
     } catch (e) {
       console.error(`-- dispatcher: the pass failed: ${(e as Error).message}`);
     } finally {
-      busy = false;
+      next();
     }
   };
-  g.__lrDispatcher = setInterval(pass, everyMs);
-  g.__lrDispatcher.unref();
-  return g.__lrDispatcher;
+  next();
 }
