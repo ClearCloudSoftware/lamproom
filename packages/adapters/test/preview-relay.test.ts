@@ -93,12 +93,42 @@ test('the relay listens on 127.0.0.1 only, on the port asked for, and refuses a 
   try {
     assert.equal(relay.url, `http://127.0.0.1:${want}`);
     const status = await new Promise<string>((resolve, reject) => {
-      const s = net.connect(want, '127.0.0.1', () => s.write('GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'));
+      const s = net.connect(want, '127.0.0.1', () => s.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1:${want}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`));
       let buf = '';
       s.on('data', (d) => (buf += d)).on('end', () => resolve(buf.split('\r\n')[0])).on('error', reject);
     });
     assert.match(status, /501/);
     assert.equal(upgraded, false);
+  } finally {
+    await relay.close();
+    await shut(up);
+  }
+});
+
+test('a request whose Host is not the relay\'s own address gets 403 and never reaches the upstream; headers are optional', async () => {
+  let hits = 0;
+  const up = http.createServer((_req, res) => { hits++; res.end('ok'); });
+  const port = await listen(up);
+  const relay = await openRelay({ url: `http://127.0.0.1:${port}` });
+  const own = new URL(relay.url).port;
+  const get = (host: string) =>
+    new Promise<number>((resolve, reject) => {
+      const r = http.request(relay.url, { headers: { host } }, (res) => { res.resume(); resolve(res.statusCode!); });
+      r.on('error', reject).end();
+    });
+  try {
+    assert.equal(await get(`evil.example:${own}`), 403);
+    assert.equal(await get('127.0.0.1'), 403);
+    assert.equal(hits, 0);
+    assert.equal(await get(`localhost:${own}`), 200);
+    assert.equal(await get(`127.0.0.1:${own}`), 200);
+    assert.equal(hits, 2);
+    const status = await new Promise<string>((resolve, reject) => {
+      const s = net.connect(Number(own), '127.0.0.1', () => s.write('GET / HTTP/1.1\r\nHost: evil.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'));
+      let buf = '';
+      s.on('data', (d) => (buf += d)).on('end', () => resolve(buf.split('\r\n')[0])).on('error', reject);
+    });
+    assert.match(status, /403/);
   } finally {
     await relay.close();
     await shut(up);
