@@ -771,9 +771,9 @@ pnpm lr-project secret unset my-app DATABASE_URL
 
 `set` reads the value from standard input, never from an argument, so it isn't in the process list. An `echo` you type is still in your shell history; to keep it out, give the value from a file: `pnpm lr-project secret set my-app DATABASE_URL < db-url.txt`.
 
-- **Names:** letters, digits and `_`, not starting with a digit, at most 64 characters. Lamproom refuses a name the preview sets itself: `PATH`, `HOME`, `PORT`, `SHELL`, `CLAUDE_CONFIG_DIR`, the proxy's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in any case, the variables of Lamproom's kit and the box's home, and anything starting with `LAMPROOM_`.
+- **Names:** letters, digits and `_`, not starting with a digit, at most 64 characters. Lamproom refuses a name the preview sets itself: `PATH`, `HOME`, `PORT`, `SHELL`, `CLAUDE_CONFIG_DIR`, the proxy's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in any case, the variables of Lamproom's kit and the box's home, and anything starting with `LAMPROOM_`. It also refuses anything starting with `DOCKER_`, in any case, because such a variable would steer the Docker client that starts the box, and `__proto__`.
 - **Values:** 1 to 8192 characters, with no NUL.
-- **Who gets them:** only the app of a preview, on every trust level, Untrusted included. Agent steps never get them. Lamproom passes them by name, so a value is never on a command line, in the preview's state file or in what Lamproom writes to its log, nor in a run folder. If the app prints one, it is in the app's output, which the log holds.
+- **Who gets them:** only the app of a preview, on every trust level, Untrusted included. Lamproom never gives them to agent steps. An app can still write its own environment into a file in the workspace or the project's home; a later agent step can read that file, and a run's commit can take it. Lamproom passes them by name, so a value is never on a command line, in the preview's state file or in what Lamproom writes to its log, nor in a run folder. If the app prints one, it is in the app's output, which the log holds.
 - **What the app can reach with them:** every host on the project's **Network** list. In a box, that list is the only way out.
 
 Removing the project forgets its secrets.
@@ -784,27 +784,27 @@ On the **Workspaces** page, each task's row has **Preview**:
 
 1. Click **Preview**. The row shows a blinking square, *starting…*, and the app's last line of output.
 2. When the app answers, the row shows the link. Click it to open the app in a new tab.
-3. Click **Stop** when you are done. If the app left files that Git sees in the workspace, the row says how many. Landing refuses a workspace with uncommitted files, so commit them or delete them first.
+3. Click **Stop** when you are done. If the app left files that Git sees in the workspace, the row says how many. Landing refuses a workspace with uncommitted files, so commit them or delete them first. If the preview hasn't stopped after 10 seconds, the row says so; click **Stop** again.
 
 If the app exits, or doesn't answer within 5 minutes, the row shows *failed* and why, such as `the app exited (1)`. Click **Log** for the last 80 lines of the app's output, and **Preview again** to start over.
 
 **Preview** is greyed out while a run is using the workspace, and when the project has no app command; then the row links to Settings → General.
 
-From a terminal, `pnpm lr-workspace preview <task id>` starts the preview, waits up to a minute and prints the link. `--stop` stops it. See [lr-workspace](#command-line--lr-workspace).
+From a terminal, `pnpm lr-workspace preview <task id>` starts the preview, waits up to a minute and prints the link. `--stop` stops it; if the preview hasn't stopped after 10 seconds, it says so and exits 1, and you run it again. See [lr-workspace](#command-line--lr-workspace).
 
 A preview stops by itself when:
 
 - you land or clean up the workspace. This happens even when the land is then refused.
-- a run starts or resumes in the workspace. The run's log says `-- stopped the preview of task <id>: a run uses the workspace`. A run and a preview never share a workspace, because a step commits every file in it, the preview's build output too.
+- a run starts or resumes in the workspace. The run's log says `-- stopped the preview of task <id>: a run uses the workspace`, and when the app left files that Git sees, how many: the run's first commit takes them. A run and a preview never share a workspace, because a step commits every file in it, the preview's build output too. If the preview hasn't stopped after 10 seconds, the run refuses to start: stop the preview, then start the run again.
 - you remove the project.
 - you quit the desktop app that started it. A preview started from a terminal or by `pnpm dev` keeps going until you stop it.
 
 ### Where the app runs
 
 - **Normal and Untrusted projects:** in a box, built like a run's step box: the project's image, Lamproom's kit, the project's home, its memory and CPU limits, and gVisor for Untrusted. The task's workspace is mounted read-write, so the app can write caches and build output; nothing else of your Mac is. The box gets its own proxy, which lets it reach the hosts on the Network list and nothing else. It has no AI credentials. Inside the box, Lamproom forwards to the app's port, so an app that listens only on `localhost` works without a `--host 0.0.0.0` flag. The link is a relay on `127.0.0.1` that answers only requests addressed to `127.0.0.1:<port>` or `localhost:<port>`, and refuses any other name with `403`, so another website can't read the app through your browser.
-- **Trusted projects:** on your Mac, as their runs are, with `PORT` set to a free port and `HOST=127.0.0.1`. `HOST` is only a hint: a dev server that ignores it may listen on every address of your Mac. The link is the app's own port.
+- **Trusted projects:** on your Mac, as their runs are, with `PORT` set to a free port and `HOST=127.0.0.1`. `HOST` is only a hint: a dev server that ignores it may listen on every address of your Mac. The link is a relay on `127.0.0.1`, as for a box, with the same `403` for any other name, so a website can't read an app that holds your secrets; the app's own port is a different one.
 
-A preview's state and the app's output are in `previews/<project id>/<task id>.json` and `.log` in the data folder. If the preview's background process is killed, the next look at the preview (the page, or `lr-workspace preview`) removes its box, proxy and network.
+A preview's state and the app's output are in `previews/<project id>/<task id>.json` and `.log` in the data folder. If the preview's background process is killed outright, the next look at the preview (the page, or `lr-workspace preview`) removes its box, proxy and network. A Trusted project's app has no box: it keeps running on your Mac, so stop it yourself.
 
 ### Limits and status
 
@@ -1092,7 +1092,7 @@ Every command names a task's branch and the base branch in full (`refs/heads/…
 | Exit | Meaning |
 |---|---|
 | 0 | Done. |
-| 1 | A refusal from the list above, a `--folder` that is in no project, or a `--project` that doesn't exist. `land --dry-run` when a check fails. A preview that may not start, or that failed: the line says why. `--stop` with nothing running is not a refusal: it says so and exits 0. |
+| 1 | A refusal from the list above, a `--folder` that is in no project, or a `--project` that doesn't exist. `land --dry-run` when a check fails. A preview that may not start, or that failed: the line says why. `--stop` with nothing running is not a refusal: it says so and exits 0. A `--stop` whose preview hasn't stopped after 10 seconds exits 1. |
 | 2 | A bad argument: no `--strategy` for `land`, a malformed task id (it starts with a letter or digit, then letters, digits, `_` or `-`), or both `--folder` and `--project`. |
 
 ### lr-library
