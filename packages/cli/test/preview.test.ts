@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeWorkspace } from '@lamproom/adapters';
+import { processStart } from '../src/flow-exec.ts';
 import { setProjectSecret } from '../src/secrets.ts';
 import { previewLog, previewOf, startPreview, stopPreview } from '../src/preview.ts';
 import type { PreviewState } from '../src/preview.ts';
@@ -215,4 +216,28 @@ test('a preview whose process is gone reads as stopped, and its file is deleted'
   assert.equal(previewOf(s.data, 'p1', 't1'), undefined);
   assert.ok(!existsSync(file));
   assert.deepEqual(await stopPreview(s.data, 'p1', 't1'), { stopped: false });
+});
+
+test('a pid the system has given another process (a reboot) is not the preview: it reads as stopped, and Stop never signals it', async (t) => {
+  const s = await setup(undefined);
+  t.after(() => cleanup(s));
+  const file = join(s.data, 'previews', 'p1', 't1.json');
+  mkdirSync(join(s.data, 'previews', 'p1'), { recursive: true });
+  const at = (pidStart: string | undefined) => writeFileSync(file, JSON.stringify({ pid: process.pid, state: 'ready', url: 'http://127.0.0.1:1', startedAt: new Date().toISOString(), ...(pidStart && { pidStart }) } satisfies PreviewState));
+  // this process, as it started: the preview's
+  at(processStart(process.pid));
+  assert.equal(previewOf(s.data, 'p1', 't1')?.state, 'ready');
+  // the same pid, started at another time: a stranger
+  at('Mon Jan  1 00:00:00 2001');
+  let signalled = false;
+  const caught = () => (signalled = true);
+  process.on('SIGTERM', caught);
+  t.after(() => process.off('SIGTERM', caught));
+  assert.deepEqual(await stopPreview(s.data, 'p1', 't1'), { stopped: false });
+  assert.ok(!existsSync(file));
+  at('Mon Jan  1 00:00:00 2001');
+  assert.equal(previewOf(s.data, 'p1', 't1'), undefined);
+  assert.ok(!existsSync(file));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(signalled, false, 'Stop signalled a process that is not the preview');
 });

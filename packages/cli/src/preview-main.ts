@@ -16,7 +16,7 @@ import type { RunProxy } from '@lamproom/adapters';
 import { appPidOf, watchStop } from './ask/page.ts';
 import { printableLine } from './ask/terminal.ts';
 import { defaultDataDir, defaultRunsDir, readAppSettings } from './app-settings.ts';
-import { LAMPROOM_CODE, shellEnv } from './flow-exec.ts';
+import { LAMPROOM_CODE, processStart, shellEnv } from './flow-exec.ts';
 import { boxImage, isolationFor } from './isolation.ts';
 import { publish } from './pin.ts';
 import { PREVIEW_PORTS } from './preview-box.ts';
@@ -80,7 +80,8 @@ async function main(): Promise<number> {
   // The state file is claimed whole, so two starts at once get one preview; a failed one is replaced.
   if (previewOf(dataDir, project.id, id)?.state === 'failed') rmSync(at.state, { force: true });
   const startedAt = new Date().toISOString();
-  let state: PreviewState = { pid: process.pid, state: 'starting', startedAt, filesAtStart: plan.row.uncommitted.length };
+  const pidStart = processStart(process.pid);
+  let state: PreviewState = { pid: process.pid, state: 'starting', startedAt, filesAtStart: plan.row.uncommitted.length, ...(pidStart && { pidStart }) };
   const write = (s: Partial<PreviewState>, replace = true) => publish(at.state, JSON.stringify((state = { ...state, ...s })) + '\n', replace);
   try {
     write({}, false);

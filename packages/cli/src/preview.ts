@@ -10,6 +10,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostGit, TASK_ID } from '@lamproom/adapters';
+import { processStart } from './flow-exec.ts';
 import { launch, refusalLine } from './flow-start.ts';
 import { findProject } from './isolation.ts';
 import { alive } from './lock.ts';
@@ -20,8 +21,12 @@ import type { Project } from './projects.ts';
 import { inspectOne, openRepo } from './workspace-git.ts';
 import type { Repo, WorkspaceRow } from './workspace-git.ts';
 
-/** `filesAtStart`: how many files Git saw uncommitted in the workspace as the preview started, for Stop's count of what it left. */
-export type PreviewState = { pid: number; state: 'starting' | 'ready' | 'failed'; url?: string; error?: string; startedAt: string; image?: string; filesAtStart?: number };
+/**
+ * `filesAtStart`: how many files Git saw uncommitted in the workspace as the preview started, for Stop's count of what it
+ * left. `pidStart`: when process `pid` started (`processStart`), so a pid the system has given another process since (a
+ * reboot) is never taken for the preview, nor signalled.
+ */
+export type PreviewState = { pid: number; state: 'starting' | 'ready' | 'failed'; url?: string; error?: string; startedAt: string; image?: string; filesAtStart?: number; pidStart?: string };
 
 const PREVIEW_MAIN = resolve(dirname(fileURLToPath(import.meta.url)), 'preview-main.ts');
 /** What preview-main prints once its checks pass and its state says `starting`. */
@@ -69,8 +74,7 @@ export function previewOf(dataDir: string, projectId: string, workspaceId: strin
     return undefined; // none (written whole, so never half)
   }
   if (typeof s?.pid !== 'number') return undefined;
-  // ponytail: a pid the system gave a new process reads as running until Stop; processStart() would tell them apart
-  if (s.state === 'failed' || alive(s.pid)) return s;
+  if (s.state === 'failed' || (alive(s.pid) && (s.pidStart === undefined || processStart(s.pid) === s.pidStart))) return s;
   rmSync(at.state, { force: true });
   sweep(projectId, workspaceId);
   return undefined;
