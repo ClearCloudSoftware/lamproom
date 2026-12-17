@@ -1244,6 +1244,7 @@ Left over from stages 1 to 3 of the ready-for-agent plan (2026-12-15 and 2026-12
 
 From `feature/workspace-preview` (2026-12-17). What is built: [[Running Agent Work#Workspace preview]].
 
+- **A Trusted preview's own port isn't guarded.** The app runs on the Mac with `HOST=127.0.0.1` as a hint only; a dev server that ignores it listens on every address, so other machines on the network, or a website through DNS rebinding, can reach an app holding the project's secrets. Only the relay link refuses other names. Fix: start the app in a network namespace or behind a firewall rule, or refuse secrets to a Trusted app that listens beyond loopback.
 - **The desktop app's quit dialog doesn't list previews.** Quitting stops the previews the app started (each one watches the app's pid, `LAMPROOM_APP_PID`), but `electron/quit.js` names only runs.
 - **Not run on Windows.** There Stop writes `<data>/previews/<project id>/<task id>.stop` instead of sending SIGTERM, and a Trusted project's app starts through `posixShell`. Neither has run on Windows.
 - **A refused land still stops the preview.** `lr-workspace land` and the Land page stop it before the land's own checks, so a land that is then refused (a conflict, uncommitted files) leaves it stopped. Start it again.
