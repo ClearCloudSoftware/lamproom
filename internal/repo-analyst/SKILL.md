@@ -31,6 +31,9 @@ Neither there? Use Glob, Grep and Read. Either way, every claim you make must po
 1. What CI runs on a pull request (`.github/workflows/*.yml`, `.gitlab-ci.yml`, …): the lint, typecheck and test steps, joined with `&&`. Leave out install, build-for-deploy and publish steps.
 2. A script made for it: `check`, `verify`, `ci`, then `test` (+ `lint`, `typecheck` if they exist) in `package.json`, a `Makefile` or `justfile`.
 3. The language's own: `cargo test`, `go test ./...`, `pytest`, `dotnet test`, `mvn -q verify`, `./gradlew check`.
+4. Failing those, whatever the repo has of `lint` and `typecheck` alone: `pnpm lint` is a check command, even with no tests. Say in `notes` that there are no tests.
+
+`null` only when none of the four finds anything.
 
 It runs in a container with no network, after the dependencies are installed: prefer commands that download nothing (`pnpm test`, not `npx some-tool`).
 

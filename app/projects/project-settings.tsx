@@ -41,6 +41,18 @@ function useProject() {
   return { slug, projects, p: projects.data?.find((x) => x.slug === slug) };
 }
 
+/** Under a command field left empty: what runs instead, the analysis's command or none. */
+function InUse({ own, proposed }: { own: string; proposed: string | null }) {
+  if (own.trim()) return null;
+  return proposed ? (
+    <small className="text-[11px] text-run">
+      In use: <code className="font-mono">{proposed}</code>, from the analysis
+    </small>
+  ) : (
+    <small className="text-[11px] text-muted-foreground">None in use: the analysis found none</small>
+  );
+}
+
 /** `/p/<slug>/settings/*`: the title and the sections beside the one shown, as `app/settings/layout.tsx` has them. */
 export function ProjectSettingsFrame({ children }: { children: ReactNode }) {
   const { slug, projects, p } = useProject();
@@ -219,6 +231,7 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
               }
             >
               <Input id="ps-check" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder={proposed?.checkCommand ?? 'none set'} spellCheck={false} className="max-w-md font-mono" />
+              <InUse own={f.state.value} proposed={proposed?.checkCommand ?? null} />
             </Field>
           )}
         </form.Field>
@@ -234,6 +247,7 @@ function General({ p, notCommitted, onSaved }: { p: ProjectView; notCommitted?: 
               }
             >
               <Input id="ps-app" value={f.state.value} onChange={(e) => f.handleChange(e.target.value)} placeholder={proposed?.appCommand ?? 'none set'} spellCheck={false} className="max-w-md font-mono" />
+              <InUse own={f.state.value} proposed={proposed?.appCommand ?? null} />
             </Field>
           )}
         </form.Field>
