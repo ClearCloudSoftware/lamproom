@@ -19,7 +19,6 @@ import { startsRaw } from '../runs/artifact-render.ts';
 import { ArtifactText } from '../runs/artifact-text.tsx';
 import { projectsQuery, runHref } from './api.ts';
 import { DOT, when } from './project.tsx';
-import { Topbar } from './topbar.tsx';
 
 const keyOf = (a: RunArtifact) => `${a.run}/${a.type}`;
 const sizeOf = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} kB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
@@ -57,7 +56,6 @@ export function ArtifactsPage() {
 
   return (
     <div className="flex h-dvh flex-col text-[13px]">
-      <Topbar slug={slug} here="artifacts" />
       {projects.isPending && <Loader />}
       {projects.isError && (
         <p role="alert" className="m-4 border-l-2 border-fail bg-[var(--fail-soft)] px-3 py-2 text-fail">
