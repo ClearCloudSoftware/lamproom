@@ -10,10 +10,9 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, rea
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostGit, TASK_ID } from '@lamproom/adapters';
-import { processStart } from './flow-exec.ts';
 import { launch, refusalLine } from './flow-start.ts';
 import { findProject } from './isolation.ts';
-import { alive } from './lock.ts';
+import { alive, processStart } from './lock.ts';
 import { baseProjectFile, projectSettings } from './project.ts';
 import type { AppSettings, ProjectSettings } from './project.ts';
 import { readProjects } from './projects.ts';
