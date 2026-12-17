@@ -34,7 +34,7 @@ export const AGENT_STATE = ['.claude', '.config/opencode', '.local/share/opencod
  * Set in a box with a home: the official rust and golang images keep Cargo's and Go's downloads under /usr/local/cargo
  * and /go, on the box's read-only root. Not secrets, so literals.
  */
-const HOME_ENV: Record<string, string> = { CARGO_HOME: `${BOX_HOME}/.cargo`, GOPATH: `${BOX_HOME}/go` };
+export const HOME_ENV: Record<string, string> = { CARGO_HOME: `${BOX_HOME}/.cargo`, GOPATH: `${BOX_HOME}/go` };
 
 /** What a box needs of its run's egress proxy. */
 export type BoxProxy = Pick<RunProxy, 'network' | 'hostName' | 'boxPrefix' | 'env' | 'routes' | 'inbound' | 'forward'>;

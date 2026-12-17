@@ -12,6 +12,7 @@ import { addMemories, memoryFile, readMemories } from '../src/memory.ts';
 import { projectCli, type ProjectDeps } from '../src/project-cli.ts';
 import { machineLimits } from '../src/project.ts';
 import { readProjects, updateProject } from '../src/projects.ts';
+import { projectSecrets } from '../src/secrets.ts';
 import { memoriesTable } from '../src/schema.ts';
 import { readReadyStart } from '../src/ready-starts.ts';
 import { readTypeFlows } from '../src/type-flows.ts';
@@ -29,9 +30,9 @@ function setup(): ProjectDeps {
   writeFileSync(join(base, 'flows', 'delivery.yaml'), 'budget_usd: 0\nsteps: { a: { shell: "true" } }\n');
   return { cwd: base, dataDir: join(base, 'data'), flowsDir: join(base, 'flows'), runsDir: join(base, 'runs') };
 }
-function cli(args: string[], d: ProjectDeps) {
+function cli(args: string[], d: ProjectDeps, stdin?: string) {
   const c = { out: '', err: '' };
-  const code = projectCli(args, { out: (s) => void (c.out += s + '\n'), err: (s) => void (c.err += s + '\n') }, d);
+  const code = projectCli(args, { out: (s) => void (c.out += s + '\n'), err: (s) => void (c.err += s + '\n') }, stdin === undefined ? d : { ...d, stdin: () => stdin });
   return { code, ...c };
 }
 
@@ -634,4 +635,37 @@ test('a newline in a project name cannot start a line of its own', () => {
   const [p] = readProjects(d.dataDir);
   assert.ok(updateProject(d.dataDir, d.flowsDir, p.id, { name: 'Web\n-- removed Web; its repo, runs and .lamproom.yaml stay' }).ok); // projects.json: a Trusted agent can write it
   assert.doesNotMatch(cli(['list'], d).out, /^-- removed/m);
+});
+
+test('secret set reads the value from stdin and trims one trailing newline; list prints names only; unset deletes', () => {
+  const d = setup();
+  assert.equal(cli(['add', repo()], d).code, 0);
+  const { slug, id } = readProjects(d.dataDir)[0];
+  assert.equal(cli(['secret', 'set', slug, 'DATABASE_URL'], d, 'postgres://u:pw@h/db\n\n').code, 0);
+  assert.deepEqual(projectSecrets(d.dataDir, id), { DATABASE_URL: 'postgres://u:pw@h/db\n' });
+  assert.equal(cli(['secret', 'set', slug, 'API_TOKEN'], d, 'abc').code, 0);
+  const list = cli(['secret', 'list', slug], d);
+  assert.equal(list.out, 'API_TOKEN\nDATABASE_URL\n');
+  assert.doesNotMatch(list.out + list.err, /abc|postgres/);
+  assert.deepEqual(JSON.parse(cli(['secret', 'list', slug, '--json'], d).out), { names: ['API_TOKEN', 'DATABASE_URL'] });
+  assert.equal(cli(['secret', 'unset', slug, 'API_TOKEN'], d).code, 0);
+  assert.deepEqual(Object.keys(projectSecrets(d.dataDir, id)), ['DATABASE_URL']);
+});
+
+test('secret set refuses an empty value, a refused name and an unknown project; a bad shape is a usage error', () => {
+  const d = setup();
+  assert.equal(cli(['add', repo()], d).code, 0);
+  const slug = readProjects(d.dataDir)[0].slug;
+  assert.equal(cli(['secret', 'set', slug, 'A'], d, '\n').code, 1);
+  assert.equal(cli(['secret', 'set', slug, 'A'], d).code, 1); // no stdin given: nothing to read
+  const bad = cli(['secret', 'set', slug, 'PATH'], d, 'x');
+  assert.equal(bad.code, 1);
+  assert.match(bad.err, /PATH/);
+  assert.equal(cli(['secret', 'set', 'nope', 'A'], d, 'x').code, 1);
+  assert.equal(cli(['secret', 'set', slug], d, 'x').code, 2);
+  assert.equal(cli(['secret', 'frob', slug], d).code, 2);
+  assert.equal(cli(['secret', 'list', slug, 'A'], d).code, 2);
+  assert.equal(cli(['secret'], d).code, 2);
+  assert.equal(cli(['secret', 'list', 'nope'], d).code, 1);
+  assert.match(cli(['--help'], d).out, /secret list <project>/);
 });

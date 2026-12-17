@@ -12,14 +12,15 @@ import { toAbs } from './config.ts';
 import { listRuns } from './flow-logs.ts';
 import { forgetAll, forgetMemory, readMemories } from './memory.ts';
 import { projectSettings } from './project.ts';
+import { projectSecrets, setProjectSecret } from './secrets.ts';
 import { createProject, ownerOf, projectByRef, readProjects, removeProject, repoProblems, repoRoot, updateProject } from './projects.ts';
 import { readReadyStart, readyStartLine } from './ready-starts.ts';
 import { openDb } from './storage.ts';
 import { buildEdit, FROM, parseFlags, SET_FLAGS, SET_OPTIONS, trustLine } from './project-set.ts';
 import { budgetText, resolveSettings, TRUST, type Trust } from './settings.ts';
 
-/** `platform`: the machine's, for the warnings `set --trust` gives; `os.platform()` when left out. */
-export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string; platform?: string }
+/** `platform`: the machine's, for the warnings `set --trust` gives; `os.platform()` when left out. `stdin`: reads all of standard input, for `secret set`; left out, it reads nothing. */
+export interface ProjectDeps { cwd: string; dataDir: string; flowsDir: string; runsDir: string; platform?: string; stdin?: () => string }
 
 const USAGE = `usage: pnpm lr-project list [--json]
        pnpm lr-project add <repo folder> [--name <name>] [--trust trusted|normal|untrusted] [--check-command <command>]
@@ -35,6 +36,9 @@ const USAGE = `usage: pnpm lr-project list [--json]
             [--allow-edits] [--revoke-edits] [--allow-shell <prefix>]... [--revoke-shell <prefix>]... [--clear-approvals]
        pnpm lr-project memory <project> [--json]
        pnpm lr-project forget <project> <memory id> | --all --yes
+       pnpm lr-project secret list <project> [--json]
+       pnpm lr-project secret set <project> <NAME>     (the value comes on standard input)
+       pnpm lr-project secret unset <project> <NAME>
        pnpm lr-project remove <project> --yes [--purge]
 <project>: its slug or id. An empty --check-command, --flow or --base-branch removes it; with no default flow, each run
 names one. --type-flow gives tasks or bugs their own flow; bug= with no flow sends bugs back to the default flow.
@@ -47,7 +51,11 @@ or run commands starting with <prefix> without asking; --revoke-edits, --revoke-
 away. --clear-approvals cannot go with another approvals flag. remove --purge deletes the project's runs, knowledge
 assets and box home too.
 memory lists what runs saved about a project, newest first. forget takes one memory by its id or the first 8 or more
-characters of it, or every memory with --all --yes, which cannot be undone.`;
+characters of it, or every memory with --all --yes, which cannot be undone.
+secret keeps the variables a workspace preview's app starts with, such as DATABASE_URL, for every trust level and never for
+an agent. set reads the value from standard input, never from an argument:
+  echo -n 'postgres://...' | pnpm lr-project secret set <project> DATABASE_URL
+list prints names only. Removing a project forgets its secrets.`;
 /** The repo's check command as `.lamproom.yaml` holds it; `bad` heads the reason when the file does not pass. */
 function checkLine(repo: string, bad: string) {
   const file = projectSettings(repo);
@@ -63,6 +71,7 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   memory: { json: { type: 'boolean' } },
   forget: { all: { type: 'boolean' }, yes: { type: 'boolean' } },
   remove: { yes: { type: 'boolean' }, purge: { type: 'boolean' } },
+  secret: { json: { type: 'boolean' } },
 };
 
 export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
@@ -75,6 +84,10 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
     // forget names the project and a memory (two), or the project and --all (one).
     if (v.all && pos.length !== 1) return usage('--all forgets every memory; give no memory id with it');
     if (!v.all && pos.length !== 2) return usage('give a memory id, or --all --yes');
+  } else if (cmd === 'secret') {
+    // secret names an action and the project, and for set and unset a variable name.
+    if (!['list', 'set', 'unset'].includes(pos[0])) return usage('secret: list, set or unset');
+    if (pos.length !== (pos[0] === 'list' ? 2 : 3)) return usage();
   } else if (pos.length !== (cmd === 'list' ? 0 : 1)) return usage();
   const trust = v.trust as string | undefined;
   if (trust !== undefined && !(Object.hasOwn(TRUST, trust) || (cmd === 'set' && trust === 'inherit'))) return usage(`--trust: trusted, normal, untrusted${cmd === 'set' ? ' or inherit' : ''}`);
@@ -108,8 +121,24 @@ export function projectCli(args: string[], io: Io, deps: ProjectDeps): number {
       if (r.value.notCommitted) out(`-- .lamproom.yaml is not committed: ${r.value.notCommitted}`);
       return 0;
     }
-    const p = projectByRef(deps.dataDir, pos[0]);
-    if (!p) return refused(`no project ${pos[0]}; pnpm lr-project list names them`);
+    const ref = cmd === 'secret' ? pos[1] : pos[0];
+    const p = projectByRef(deps.dataDir, ref);
+    if (!p) return refused(`no project ${ref}; pnpm lr-project list names them`);
+    if (cmd === 'secret') {
+      const [action, , name] = pos;
+      if (action === 'list') {
+        const names = Object.keys(projectSecrets(deps.dataDir, p.id)).sort(); // names only, never a value
+        if (v.json) io.out(JSON.stringify({ names }, null, 2));
+        else names.forEach(out);
+        return 0;
+      }
+      const value = action === 'set' ? (deps.stdin?.() ?? '').replace(/\r?\n$/, '') : null; // one trailing newline, as echo adds
+      if (value === '') return refused('the value is empty; give it on standard input: echo -n <value> | pnpm lr-project secret set <project> <NAME>');
+      const r = setProjectSecret(deps.dataDir, p.id, name, value);
+      if (!r.ok) return refused(r.error);
+      out(`-- ${value === null ? 'removed' : 'saved'} ${name} ${value === null ? 'from' : 'for'} ${p.name}`);
+      return 0;
+    }
     if (cmd === 'remove') {
       const runs = listRuns(deps.runsDir);
       const projects = readProjects(deps.dataDir);

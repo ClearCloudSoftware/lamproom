@@ -13,6 +13,7 @@ import Database from 'better-sqlite3';
 import { addMemories, readMemories } from '../src/memory.ts';
 import { getImport, listTasks, openDb, recordImport, upsertTasks } from '../src/storage.ts';
 import { readTypeFlows } from '../src/type-flows.ts';
+import { projectSecrets, setProjectSecret } from '../src/secrets.ts';
 import { addApproval, createProject, ownerOf, type Project, projectByRef, projectSlug, projectSpendUsd, readProjects, removeProject, repoProblems, repoRoot, slugify, updateProject, viewProjects } from '../src/projects.ts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'lr-projects-'))); // macOS's temp folder is a link
@@ -816,4 +817,18 @@ test("type flows: the view carries them, and a type's flow that runs the check c
   assert.deepEqual(view.typeFlows, { bug: 'checked' });
   assert.deepEqual(view.problems, ["checked's test runs the project's check command, and none is set; set one, or a run will be refused"]);
   assert.deepEqual(viewProjects([p], [], lib, APP_DEFAULTS)[0].typeFlows, {});
+});
+
+test('removing a project, with or without purge, forgets its secrets and keeps the others', () => {
+  const data = temp();
+  const a = value(createProject(data, flows(), { type: 'software', name: 'A', repoPath: repo() }));
+  const b = value(createProject(data, flows(), { type: 'software', name: 'B', repoPath: repo() }));
+  const c = value(createProject(data, flows(), { type: 'software', name: 'C', repoPath: repo() }));
+  for (const p of [a, b, c]) setProjectSecret(data, p.id, 'TOKEN_X', 'v');
+  assert.equal(removeProject(data, a.id, []).ok, true);
+  assert.equal(removeProject(data, b.id, [], { runsDir: temp() }).ok, true);
+  assert.deepEqual(projectSecrets(data, a.id), {});
+  assert.deepEqual(projectSecrets(data, b.id), {});
+  assert.deepEqual(projectSecrets(data, c.id), { TOKEN_X: 'v' });
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(data, 'secrets.json'), 'utf8')).projects), [c.id]);
 });

@@ -29,6 +29,7 @@ import type { ImportRow } from './schema.ts';
 import type { TaskSource } from './task-source-rules.ts';
 import { LIVE, type RunStatus, type RunSummary } from './flow-logs.ts';
 import { homeOf } from './project-image.ts';
+import { dropProjectSecrets } from './secrets.ts';
 import { type Limits, PROJECT_FILE, projectSettings, setCheckCommand, setImage, setLimits } from './project.ts';
 import { type AppSettings, type Knowledge, type Overrides, OverridesSchema, platformOverrides, PROJECT_TYPES, type ProjectTypeId, type Resolved, resolveSettings } from './settings.ts';
 
@@ -380,7 +381,7 @@ export function addApproval(dataDir: string, id: string, rule: ApprovalRule): Re
  * assets go too, before the rows: a folder that cannot be deleted throws with the project still there, and removing it
  * again finishes the job. A run in a repo nested inside this one belongs to that project and stays. Its home folder
  * (`<data>/homes/<id>`, mounted in its boxes) goes too, and stays without `purge`: it holds the tools' downloads and caches
- * (the agents' own state is a fresh tmpfs in each box, never in the home).
+ * (the agents' own state is a fresh tmpfs in each box, never in the home). Its preview secrets (`secrets.json`) go too.
  */
 export function removeProject(dataDir: string, id: string, runs: RunSummary[], purge?: { runsDir: string }): Result<Project> {
   const projects = readProjects(dataDir);
@@ -394,6 +395,7 @@ export function removeProject(dataDir: string, id: string, runs: RunSummary[], p
     rmSync(homeOf(dataDir, id), { recursive: true, force: true }); // a link in its place goes, not what it names
   }
   forgetAll(dataDir, id, (db) => forgetProjectRows(db, id));
+  dropProjectSecrets(dataDir, id);
   writeProjects(dataDir, projects.filter((x) => x !== p));
   return { ok: true, value: p };
 }
