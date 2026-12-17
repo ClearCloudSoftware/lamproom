@@ -117,7 +117,8 @@ export const artifactPath = (artifactsDir: string, type: string): string => join
 /** `env` without names ending in _KEY, _TOKEN, _SECRET or _PASSWORD (any case); `removed` lists them, sorted. */
 export function shellEnv(env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; removed: string[] } {
   return {
-    env: Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_NAME.test(k))),
+    // `as`: the app's type check adds Next's required NODE_ENV to ProcessEnv; fromEntries loses it from the type, never from the value.
+    env: Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_NAME.test(k))) as NodeJS.ProcessEnv,
     removed: Object.keys(env).filter((k) => SECRET_NAME.test(k)).sort(),
   };
 }
