@@ -27,7 +27,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { canMove, canStart, flowFor, STATUSES, TASK_TYPES, type StatusDef, type StatusId, type TaskType } from '../../packages/core/src/board.ts';
 import { libraryQuery } from '../flows/api.ts';
-import { Topbar } from './topbar.tsx';
 import { moveTaskMutation, projectsQuery, projectTasksQuery, type TaskRow } from './api.ts';
 import type { ReadyStart } from '../../packages/cli/src/ready-starts.ts';
 import { countedKids, DISPATCH_MS, effectiveFilters, flowFix, flowReady, groupColumn, indexTasks, kidsWord, passAfter, pickups, prUrl, readyLine, readyStrip, RETRY_MS, runLine, taskId, taskText, workspaceIdOf, type BoardIndex, type StartMode, type Filters, type FlowReady } from './board-model.ts';
@@ -82,43 +81,6 @@ export function TasksBoard() {
 
   return (
     <div className="flex min-h-dvh flex-col text-[13px]">
-      <Topbar slug={slug}>
-        {tasks.data && tasks.data.tasks.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={epic === '' ? ALL_EPICS : epic} onValueChange={(v) => setFilters((f) => ({ ...f, epic: v === ALL_EPICS ? '' : v }))}>
-              <SelectTrigger size="sm" className="max-w-64 text-xs" aria-label="Epic">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_EPICS}>All epics</SelectItem>
-                {epics.map((e) => (
-                  <SelectItem key={taskId(e)} value={taskId(e)}>
-                    {shownKey(e)} {e.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <ToggleGroup
-              type="single"
-              size="sm"
-              variant="outline"
-              spacing={0}
-              aria-label="Type"
-              value={filters.type}
-              onValueChange={(v) => { if (v !== '') setFilters((f) => ({ ...f, type: v as TaskType | 'all' })); }}
-            >
-              {(['all', ...TASK_TYPES] as const).map((t) => (
-                <ToggleGroupItem key={t} value={t} className="text-xs">
-                  {t}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <Toggle size="sm" variant="outline" className="text-xs" pressed={agents} onPressedChange={setAgents}>
-              Show agent statuses
-            </Toggle>
-          </div>
-        )}
-      </Topbar>
       <main className="flex w-full flex-col gap-4 px-4 py-6">
         {projects.isPending && <Loader />}
         {projects.data && !p && (
@@ -139,9 +101,46 @@ export function TasksBoard() {
                   <span className="text-xs text-muted-foreground tabular-nums">{tasks.data.tasks.length}</span>
                 )}
               </div>
-              <Link href={`/p/${encodeURIComponent(p.slug)}`} className="text-xs text-muted-foreground underline underline-offset-4">
-                Back to overview
-              </Link>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                {tasks.data && tasks.data.tasks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select value={epic === '' ? ALL_EPICS : epic} onValueChange={(v) => setFilters((f) => ({ ...f, epic: v === ALL_EPICS ? '' : v }))}>
+                      <SelectTrigger size="sm" className="max-w-64 text-xs" aria-label="Epic">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={ALL_EPICS}>All epics</SelectItem>
+                        {epics.map((e) => (
+                          <SelectItem key={taskId(e)} value={taskId(e)}>
+                            {shownKey(e)} {e.title}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <ToggleGroup
+                      type="single"
+                      size="sm"
+                      variant="outline"
+                      spacing={0}
+                      aria-label="Type"
+                      value={filters.type}
+                      onValueChange={(v) => { if (v !== '') setFilters((f) => ({ ...f, type: v as TaskType | 'all' })); }}
+                    >
+                      {(['all', ...TASK_TYPES] as const).map((t) => (
+                        <ToggleGroupItem key={t} value={t} className="text-xs">
+                          {t}
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                    <Toggle size="sm" variant="outline" className="text-xs" pressed={agents} onPressedChange={setAgents}>
+                      Show agent statuses
+                    </Toggle>
+                  </div>
+                )}
+                <Link href={`/p/${encodeURIComponent(p.slug)}`} className="text-xs text-muted-foreground underline underline-offset-4">
+                  Back to overview
+                </Link>
+              </div>
             </header>
             <ProjectNotices project={p} where="project" />
             {tasks.data && tasks.data.tasks.length > 0 && <ReadyStrip slug={p.slug} task={readyOf('task')} bug={readyOf('bug')} start={p.readyStart} running={running} />}

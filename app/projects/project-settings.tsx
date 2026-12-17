@@ -41,7 +41,6 @@ import { Problems } from './project.tsx';
 import { type Draft, draftFrom, type PageId, problems, SETTING_PAGES, toImage, toLimits, toOverrides } from './settings-model.ts';
 import { NotCommitted, SettingPage } from './settings-pages.tsx';
 import { Secrets } from './secrets.tsx';
-import { Topbar } from './topbar.tsx';
 import { ago } from './wizard/repo-step.tsx';
 import { type RepoFiles, TasksStep, useTasksFacts } from './wizard/tasks-step.tsx';
 import { taskDraftOf, tasksProblem, toChoice } from './wizard/tasks-model.ts';
@@ -79,7 +78,6 @@ export function ProjectSettingsFrame({ children }: { children: ReactNode }) {
   ];
   return (
     <div className="flex min-h-dvh flex-col text-[13px]">
-      <Topbar slug={slug} here="settings" />
       <div className="mx-auto grid w-full max-w-6xl gap-x-10 gap-y-4 px-4 py-6 md:grid-cols-[200px_minmax(0,1fr)]">
         <div className="grid content-start gap-3">
           <div>
