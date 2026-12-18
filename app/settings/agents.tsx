@@ -13,6 +13,7 @@ import { HARNESS_SCHEMAS, HARNESSES, type Harness, type HarnessConfig } from '..
 import { agentsQuery, type AppView, appSettingsQuery, claudeTokenQuery, removeClaudeToken, saveClaudeToken, updateAppSettings } from '../projects/api.ts';
 import { ErrorLine, Field, Head } from './settings.tsx';
 import { Loader } from '@/components/loader';
+import { PlanUsage } from '@/components/plan-usage';
 
 const blank = (s: string) => s.trim() || null;
 
@@ -57,6 +58,7 @@ function Agent({ id, view, status }: { id: Harness; view: AppView; status: Harne
       <div className="grid gap-2 border-b border-border px-4 py-3">
         <Status s={status} />
         <p className="m-0 font-sans text-xs text-muted-foreground">{h.login}</p>
+        <PlanUsage agent={id} compact />
       </div>
       <div className="grid gap-3 px-4 py-3">
         <label className="grid gap-1 text-[11px] text-muted-foreground sm:max-w-md">
