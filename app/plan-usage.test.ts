@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { asOf, clock, duration, orderWindows, pastReset, resetsText, usedText, windowLabel, windowLevel, type PlanWindow } from '../components/plan-usage-format.ts';
+import { asOf, clock, duration, orderWindows, pastReset, railLine, resetsText, shortReset, usedText, windowLabel, windowLevel, type PlanWindow } from '../components/plan-usage-format.ts';
 
 const levels = { warning: 75, critical: 90 };
 const at = (h: number, m = 0, d = 18) => new Date(2026, 11, d, h, m).getTime(); // local time: the format is local too
@@ -56,4 +56,25 @@ test('row texts', () => {
   assert.equal(resetsText(win({ resetsAt: null }), 'ok', now), '');
   assert.equal(asOf(win(), 'Claude'), 'as of 20:41, from a run');
   assert.equal(asOf(win({ source: 'probe' }), 'Claude'), 'as of 20:41, from Claude');
+});
+
+test('the rail: a short reset, the weekday and time past a day', () => {
+  const now = at(20, 45);
+  assert.equal(shortReset(at(23), now), '2h 15m');
+  assert.match(shortReset(at(3, 0, 20), now), /^\S+ 03:00$/);
+});
+
+test('the rail line: no reading, limited, past reset, the worst window, else as of', () => {
+  const now = at(20, 45);
+  const agent = (...ws: PlanWindow[]) => ({ id: 'claude-code' as const, name: 'Claude', plan: 'max', levels, windows: ws });
+  const five = (usedPct: number | null, h = 23) => win({ usedPct, resetsAt: new Date(at(h)).toISOString() });
+  const week = (usedPct: number) => win({ id: 'seven_day', usedPct, resetsAt: new Date(at(3, 0, 22)).toISOString() });
+  assert.deepEqual(railLine(agent(), now), { tone: 'ok', text: 'Plan usage shows once a run reports it. Sign in with claude /login to see it any time.', limited: false });
+  assert.deepEqual(railLine(agent(five(100), week(40)), now), { tone: 'crit', text: 'Limited · Claude runs wait until 23:00', limited: true });
+  assert.deepEqual(railLine(agent(five(10, 20), week(40)), now), { tone: 'ok', text: '5h reset at 20:00 · no reading since', limited: false });
+  assert.deepEqual(railLine(agent(five(83), week(40)), now), { tone: 'warn', text: '5h at 83% · resets 2h 15m', limited: false });
+  assert.equal(railLine(agent(five(10), week(95)), now).text.replace(/ \S+ 03:00$/, ''), 'week nearly used · resets');
+  assert.equal(railLine(agent(five(10), week(95)), now).tone, 'crit');
+  assert.deepEqual(railLine(agent(five(42), week(40)), now), { tone: 'ok', text: 'as of 20:41 · from a run', limited: false });
+  assert.equal(asOf(win(), 'Claude', ' ·'), 'as of 20:41 · from a run');
 });

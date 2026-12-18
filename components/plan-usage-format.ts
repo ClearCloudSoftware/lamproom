@@ -53,6 +53,28 @@ export function resetsText(w: PlanWindow, level: Level, now: number) {
   return level === 'past' ? `reset at ${clock(at, now)}, no reading since` : `resets in ${duration(at - now, true)} (${clock(at, now)})`;
 }
 
-/** `as of 20:41, from a run`, or from the agent when it was asked directly. */
-export const asOf = (w: PlanWindow, agentName: string) =>
-  `as of ${new Date(w.seenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}, from ${w.source === 'run' ? 'a run' : agentName}`;
+/** `as of 20:41, from a run`, or from the agent when it was asked directly. `sep` (the rail) `' ·'` for `as of 20:41 · from a run`. */
+export const asOf = (w: PlanWindow, agentName: string, sep = ',') =>
+  `as of ${new Date(w.seenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}${sep} from ${w.source === 'run' ? 'a run' : agentName}`;
+
+/** The rail's reset: `2h 10m`, or `Thu 03:00` from a day away. */
+export const shortReset = (ms: number, now: number) => (ms - now >= DAY_MS ? clock(ms, now) : duration(ms - now));
+
+/** What the rail's last line says for one agent, from its 5-hour and week windows: the limit, a past reset, the worst window's alert, else when it was read. */
+export function railLine(agent: AgentPlan, now: number): { tone: 'ok' | 'warn' | 'crit'; text: string; limited: boolean } {
+  const rows = [
+    ['5h', agent.windows.find((w) => w.id === 'five_hour')],
+    ['week', agent.windows.find((w) => w.id === 'seven_day')],
+  ].flatMap(([k, w]) => (w ? [{ k: k as string, w: w as PlanWindow, level: windowLevel(w as PlanWindow, agent.levels, now) }] : []));
+  const when = (w: PlanWindow) => (w.resetsAt ? shortReset(Date.parse(w.resetsAt), now) : '');
+  const [first] = rows;
+  const limited = rows.find((r) => r.level === 'lim');
+  const past = rows.find((r) => r.level === 'past');
+  const worst = [...rows].sort((a, b) => (b.w.usedPct ?? 0) - (a.w.usedPct ?? 0))[0];
+  if (!first) return { tone: 'ok', text: 'Plan usage shows once a run reports it. Sign in with claude /login to see it any time.', limited: false };
+  if (limited) return { tone: 'crit', text: `Limited · ${agent.name} runs wait until ${limited.w.resetsAt ? clock(Date.parse(limited.w.resetsAt), now) : 'it resets'}`, limited: true };
+  if (past) return { tone: 'ok', text: `${past.k} reset at ${clock(Date.parse(past.w.resetsAt as string), now)} · no reading since`, limited: false };
+  if (worst.level === 'crit') return { tone: 'crit', text: `${worst.k} nearly used · resets ${when(worst.w)}`, limited: false };
+  if (worst.level === 'warn') return { tone: 'warn', text: `${worst.k} at ${Math.round(worst.w.usedPct ?? 0)}% · resets ${when(worst.w)}`, limited: false };
+  return { tone: 'ok', text: asOf(first.w, agent.name, ' ·'), limited: false };
+}

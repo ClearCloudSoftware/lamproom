@@ -23,14 +23,14 @@ type View = { agents: AgentPlan[] };
 export const planUsageQuery = queryOptions({ queryKey: KEY, queryFn: () => call<View>(API), refetchInterval: 60_000 });
 
 const STRIPES = '[&_[data-slot=progress-indicator]]:bg-[repeating-linear-gradient(45deg,var(--fail)_0_2px,#d86a62_2px_5px)]';
-const BAR: Record<Level, string> = {
+export const BAR: Record<Level, string> = {
   ok: '[&_[data-slot=progress-indicator]]:bg-muted-foreground',
   warn: '[&_[data-slot=progress-indicator]]:bg-wait',
   crit: '[&_[data-slot=progress-indicator]]:bg-fail',
   lim: STRIPES,
   past: 'bg-transparent ring-1 ring-inset ring-border',
 };
-const USED: Partial<Record<Level, string>> = { warn: 'font-semibold text-wait', crit: 'font-semibold text-fail', lim: 'font-semibold text-fail' };
+export const USED: Partial<Record<Level, string>> = { warn: 'font-semibold text-wait', crit: 'font-semibold text-fail', lim: 'font-semibold text-fail' };
 
 function Row({ w, agent, compact, now }: { w: AgentPlan['windows'][number]; agent: AgentPlan; compact: boolean; now: number }) {
   const level = windowLevel(w, agent.levels, now);

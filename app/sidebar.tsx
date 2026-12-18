@@ -13,6 +13,7 @@ import { Suspense, useEffect, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger } from '@/components/ui/sidebar';
+import { PlanMeter } from '../components/plan-meter.tsx';
 import { projectsQuery } from './projects/api.ts';
 import { runsQuery } from './runs/api.ts';
 
@@ -197,6 +198,7 @@ function Rail({ path, folder = null }: { path: string; folder?: string | null })
       </SidebarContent>
 
       <SidebarFooter className="border-t border-border">
+        <PlanMeter />
         <SidebarMenu>
           {/* A plain link: the docs page lists its own contents. */}
           <Item href="/docs" icon={BookOpen} label="Docs" active={path.startsWith('/docs')} />
