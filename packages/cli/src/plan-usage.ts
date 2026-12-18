@@ -24,6 +24,9 @@ const LEVELS = { warning: 75, critical: 90 };
 const providerOf = (cli: Harness, path: string | null): AgentProvider =>
   cli === 'claude-code' ? new ClaudeCodeProvider({ ...(path && { claudePath: path }) }) : new OpencodeProvider({ models: {}, ...(path && { opencodePath: path }) });
 
+/** Whether the harness's provider reports plan usage; `planUsageView` takes another for tests, as only Claude does so far. */
+const hasPlanUsage = (cli: Harness, path: string | null) => providerOf(cli, path).capabilities.has('plan_usage');
+
 const defaultPlan: PlanFn = async (cli, path, signal) => {
   const p = providerOf(cli, path);
   return p.capabilities.has('plan_usage') && p.planUsage ? p.planUsage(signal) : null;
@@ -48,19 +51,22 @@ export interface AgentPlan {
  * old (1 on `refresh`) is asked again, callers meanwhile sharing one call of at most 20 s. A failed probe keeps the rows
  * and waits the same time. `probe.unavailable`: the login answered that it can't read plan usage.
  */
-export async function planUsageView(dataDir: string, { refresh = false, plan = defaultPlan, now = new Date(), timeoutMs = PROBE_TIMEOUT_MS }: { refresh?: boolean; plan?: PlanFn; now?: Date; timeoutMs?: number } = {}): Promise<{ agents: AgentPlan[] }> {
+export async function planUsageView(dataDir: string, { refresh = false, plan = defaultPlan, capable = hasPlanUsage, now = new Date(), timeoutMs = PROBE_TIMEOUT_MS }: { refresh?: boolean; plan?: PlanFn; capable?: (cli: Harness, path: string | null) => boolean; now?: Date; timeoutMs?: number } = {}): Promise<{ agents: AgentPlan[] }> {
   const { agents: settings } = readAppSettings(dataDir);
   const db = openDb(join(dataDir, 'lamproom.db'));
   const agents: AgentPlan[] = [];
   for (const cli of (Object.keys(HARNESSES) as Harness[]).sort((a, b) => (a === 'claude-code' ? -1 : b === 'claude-code' ? 1 : a.localeCompare(b)))) {
     const path = settings[cli].path;
-    if (!providerOf(cli, path).capabilities.has('plan_usage')) continue;
+    if (!capable(cli, path)) continue;
     const key = `${dataDir}\0${cli}`;
-    const last = probes.get(key);
     // ponytail: "installed" is checked only when a probe is due, so a poll never starts the CLI; a probe memory means it was installed
-    if (!last || now.getTime() - Date.parse(last.at) >= (refresh ? REFRESH_MAX_AGE_MS : PROBE_MAX_AGE_MS)) {
+    const due = () => {
+      const last = probes.get(key);
+      return !last || now.getTime() - Date.parse(last.at) >= (refresh ? REFRESH_MAX_AGE_MS : PROBE_MAX_AGE_MS);
+    };
+    if (due()) {
       if (!(await harnessStatus(cli, path)).installed) continue;
-      await probe(db, dataDir, cli, path, key, plan, now, timeoutMs);
+      if (due()) await probe(db, cli, path, key, plan, now, timeoutMs); // again: a caller that got here first may have probed meanwhile
     }
     const p = probes.get(key);
     agents.push({
@@ -75,7 +81,7 @@ export async function planUsageView(dataDir: string, { refresh = false, plan = d
   return { agents };
 }
 
-async function probe(db: ReturnType<typeof openDb>, dataDir: string, cli: Harness, path: string | null, key: string, plan: PlanFn, now: Date, timeoutMs: number): Promise<void> {
+async function probe(db: ReturnType<typeof openDb>, cli: Harness, path: string | null, key: string, plan: PlanFn, now: Date, timeoutMs: number): Promise<void> {
   const { plan: kPlan, levels: kLevels } = probes.get(key) ?? {}; // a failure keeps the last answer's plan and levels
   const kept = { plan: kPlan, levels: kLevels };
   const at = now.toISOString();

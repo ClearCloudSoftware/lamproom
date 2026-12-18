@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PlanUsage } from '@lamproom/core';
@@ -19,12 +19,12 @@ function setup() {
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'lr-plan-usage-')));
   const bin = (name: string, body: string) => {
     const file = join(data, name);
-    writeFileSync(file, `#!/bin/sh\n${body}echo 1.0.0\n`);
+    writeFileSync(file, `#!/bin/sh\ncd ${data}\n${body}echo 1.0.0\n`);
     chmodSync(file, 0o755);
     return file;
   };
   const started = join(data, 'opencode-started');
-  const r = updateAppSettings(data, { agents: { 'claude-code': { path: bin('claude', '') }, opencode: { path: bin('opencode', `touch ${started}\n`) } } });
+  const r = updateAppSettings(data, { agents: { 'claude-code': { path: bin('claude', 'if [ -f slow ]; then sleep 1; fi\n') }, opencode: { path: bin('opencode', `touch ${started}\n`) } } });
   assert.ok(r.ok);
   return { data, started };
 }
@@ -67,7 +67,7 @@ test('a probe under 5 minutes old starts no call; an older one starts one for tw
   const first = planUsageView(data, { plan, now: T0 });
   while (!calls) await new Promise((r) => setTimeout(r, 10)); // the first caller's call is under way
   const second = planUsageView(data, { plan, now: T0 });
-  await new Promise((r) => setTimeout(r, 1000)); // the second gets past the installed check and finds the call (were it late, the probe would no longer be due: calls stays 1 either way)
+  await new Promise((r) => setTimeout(r, 1000)); // the second gets past the installed check and finds the call under way
   release();
   const both = Promise.all([first, second]);
   const [a, b] = await both;
@@ -80,6 +80,29 @@ test('a probe under 5 minutes old starts no call; an older one starts one for tw
   assert.equal(calls, 2);
   await planUsageView(data, { plan, now: min(7.1) });
   assert.equal(calls, 3);
+});
+
+test('a caller that is late past the installed check finds the probe done, and starts no second call', async () => {
+  const { data } = setup();
+  writeFileSync(join(data, 'slow'), ''); // the stub CLI's first command, B's `--version`, takes a second
+  let calls = 0;
+  const plan: PlanFn = async () => (calls++, answer);
+  const b = planUsageView(data, { plan, now: T0 });
+  await new Promise((r) => setTimeout(r, 300)); // B is in its installed check
+  rmSync(join(data, 'slow'));
+  await planUsageView(data, { plan, now: T0 }); // A runs through and probes while B is still in it
+  assert.equal(calls, 1);
+  await b;
+  assert.equal(calls, 1);
+});
+
+test('two agents with plan_usage give two entries, Claude first, each holding only its own rows', async () => {
+  const { data } = setup();
+  const db = openDb(join(data, 'lamproom.db'));
+  savePlanWindows(db, 'opencode', [win('five_hour', 11)], 'run', T0.toISOString());
+  const plan: PlanFn = async (cli) => ({ plan: cli, windows: [win('five_hour', cli === 'opencode' ? 22 : 33)] });
+  const v = await planUsageView(data, { plan, capable: () => true, now: min(1) });
+  assert.deepEqual(v.agents.map((a) => [a.id, a.plan, a.windows.map((w) => w.usedPct)]), [['claude-code', 'claude-code', [33]], ['opencode', 'opencode', [22]]]);
 });
 
 test('a failed probe keeps the rows and the plan, says why, and waits 5 minutes too; a hung one is stopped by the timeout', async () => {
