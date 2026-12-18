@@ -1,0 +1,452 @@
+<meta charset="utf-8">
+<title>Project Overview</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  color-scheme:light;
+  --paper:#FBFAF7; --surface:#FFFFFF; --surface-2:#F4F2EC; --surface-3:#EDEAE1;
+  --line:#E4E1D8; --line-2:#CFCBBE;
+  --ink:#17171C; --ink-2:#55535C; --ink-3:#7A7880;
+  --run:#0E6E74;  --run-soft:#0E6E7414;
+  --wait:#A35A00; --wait-soft:#A35A0014; --wait-wash:#F7EAD3; --wait-edge:#DCC49A;
+  --wait-ink:#FDF6EA; --wait-ink-2:#F8E8D0;
+  --fail:#B0231B; --fail-soft:#B0231B12; --fail-edge:#EBD0CC;
+  --done:#B8B4A8; --pend:#EAE7DE;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Helvetica,sans-serif;
+  --t:150ms cubic-bezier(.4,0,.2,1);
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--mono);font-size:13px;line-height:1.45;
+  -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
+}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer}
+a{color:inherit;text-decoration:none}
+code{font-family:var(--mono)}
+:focus-visible{outline:2px solid var(--run);outline-offset:-2px}
+.lbl{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);font-weight:500}
+.muted{color:var(--ink-3)}
+.dotsep{color:var(--line-2);padding:0 .45em}
+.ico{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.xs{font-size:12px}
+.small{font-size:11px;color:var(--ink-3)}
+.ul{text-decoration:underline;text-underline-offset:3px}
+
+/* ── the shell: side rail + the page, which scrolls as a document ─────── */
+.shell{display:flex;min-height:100dvh}
+.rail{position:sticky;top:0;height:100dvh;width:256px;flex-shrink:0;display:flex;flex-direction:column;
+  background:var(--surface);border-right:1px solid var(--line-2);color:var(--ink-2)}
+.rail-head{flex-shrink:0;display:grid;gap:4px;padding:8px;border-bottom:1px solid var(--line)}
+.rail-brand{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 4px 8px}
+.rail-brand a{display:flex;align-items:center;gap:8px;font-weight:600;letter-spacing:-.01em;color:var(--ink)}
+.scope{display:flex;align-items:center;gap:8px;height:48px;padding:0 8px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+.scope .who{display:grid;flex:1;min-width:0;line-height:1.25}
+.scope .who b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rail-nav{flex:1;min-height:0;overflow:auto;display:grid;align-content:start;gap:1px;padding:8px}
+.rail-foot{flex-shrink:0;padding:8px;border-top:1px solid var(--line)}
+.ritem{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;color:var(--ink-2);transition:background var(--t),color var(--t)}
+a.ritem:hover{background:var(--surface-2);color:var(--ink)}
+.ritem[aria-current="page"]{background:var(--surface-2);color:var(--ink);font-weight:500;box-shadow:inset 2px 0 0 var(--run)}
+.ritem.soon{color:var(--ink-3);cursor:default}
+.counts{margin-left:auto;display:flex;gap:4px}
+.cnt{padding:0 6px;font-size:10px;line-height:16px;font-weight:600}
+.cnt-w{background:var(--wait);color:var(--wait-ink)}
+.cnt-r{background:var(--run-soft);color:var(--run)}
+
+/* ── the page ─────────────────────────────────────────────────────────── */
+.page{flex:1;min-width:0}
+.doc{max-width:1152px;margin:0 auto;padding:24px 16px 120px;display:flex;flex-direction:column;gap:20px}
+.ptitle{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}
+.ptitle h1{margin:0;font-family:var(--sans);font-size:18px;font-weight:600;line-height:1.3}
+.runs{display:flex;flex-direction:column;gap:12px;min-width:0}
+
+.figs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0;border:1px solid var(--line)}
+.figs div{padding:6px 8px;border-right:1px solid var(--line)}
+.figs div:last-child{border-right:0}
+.figs dd{margin:0;font-size:16px}
+.fig-run{color:var(--run)} .fig-wait{color:var(--wait)} .fig-ink{color:var(--ink)} .fig-fail{color:var(--fail)} .fig-none{color:var(--line-2)}
+
+.runs-h{display:flex;align-items:baseline;gap:8px}
+.runs-h h2{margin:0}
+.runs-h .n{font-size:12px;color:var(--ink-3)}
+
+/* one run: the row the Overview has today, unchanged */
+.rlist{list-style:none;margin:0;padding:0;border:1px solid var(--line);background:var(--surface)}
+.olist{list-style:none;margin:0;padding:0}
+.rlist > li{border-bottom:1px solid var(--line)}
+.rlist > li:last-child{border-bottom:0}
+.olist > li{border-top:1px solid var(--line)}
+.rrow{display:grid;grid-template-columns:8px minmax(0,1fr) auto 64px;align-items:center;gap:12px;padding:8px 12px;transition:background var(--t)}
+.rrow:hover{background:var(--surface-2)}
+.rrow .what{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rrow .what b{font-weight:600}
+.rrow .st{font-size:12px;color:var(--ink-3)}
+.rrow .usd{text-align:right}
+.sq{width:7px;height:7px}
+.sq-busy{background:var(--run);animation:busy 1s ease-in-out infinite}
+.sq-held{background:var(--wait)}
+.sq-done{background:var(--done)}
+.sq-fail{background:var(--fail)}
+@keyframes busy{50%{opacity:.15}}
+
+/* the new part: the older runs folded into one row.
+   It must read as a different kind of row, so it changes ground, type and edge together. */
+.rlist > li.fold{position:relative;margin-top:-1px;border-top:1px solid var(--line-2)}
+.foldbtn{width:100%;display:grid;grid-template-columns:8px minmax(0,1fr) auto 64px;align-items:center;gap:12px;
+  padding:9px 12px;background:var(--surface-2);transition:background var(--t)}
+.foldbtn:hover{background:var(--surface-3)}
+.foldbtn .what{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.foldbtn .what b{font-weight:600}
+.foldbtn .st{font-size:12px;color:var(--ink-2)}
+.foldbtn .usd{text-align:right;color:var(--ink-2)}
+.chev{width:12px;height:12px;margin-left:-2px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;transition:transform var(--t)}
+.foldbtn[aria-expanded="true"] .chev{transform:rotate(90deg)}
+/* open, the row stays at the top of the window while you scroll its runs, so folding is always one click */
+.fold.is-open > .foldbtn{position:sticky;top:0;z-index:1;border-bottom:1px solid var(--line-2)}
+.fail-ink{color:var(--fail)}
+.plus{margin-left:8px;padding:0 4px;font-size:10px;font-weight:600;background:var(--run-soft);color:var(--run);animation:fadeout 1.8s forwards}
+@keyframes fadeout{0%,60%{opacity:1}to{opacity:0}}
+
+/* ── the cards under the runs, as they are today ──────────────────────── */
+.pcard{display:grid;gap:8px;padding:16px;background:var(--surface);border:1px solid #17171C1A}
+/* new: Analysis and Knowledge fold to one line each; the line says what they hold, so most visits never open them */
+.pfold{background:var(--surface);border:1px solid #17171C1A}
+.pfold > summary{list-style:none;display:flex;align-items:center;gap:12px;padding:10px 16px;cursor:pointer;transition:background var(--t)}
+.pfold > summary::-webkit-details-marker{display:none}
+.pfold > summary:hover{background:var(--surface-2)}
+.pfold > summary .lbl{flex-shrink:0}
+.pfold .gist{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--ink-3)}
+.pfold[open] > summary .chev{transform:rotate(90deg)}
+.pfold[open] .gist{display:none}
+.pbody{display:grid;gap:8px;padding:0 16px 16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line-2);padding:0 6px;font-size:12px}
+.atable{border:1px solid var(--line)}
+.arow{display:grid;grid-template-columns:128px minmax(0,1fr) auto;gap:12px;align-items:baseline;padding:7px 12px;border-bottom:1px solid var(--line)}
+.arow:last-child{border-bottom:0}
+.ok{font-size:11px;color:var(--run)}
+.hrow{display:flex;align-items:center;gap:12px}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--line-2);background:var(--surface);font-size:12px;font-weight:500;transition:background var(--t),color var(--t),border-color var(--t)}
+.btn:hover{background:var(--surface-2)}
+.btn.danger:hover{border-color:var(--fail);background:var(--fail-soft);color:var(--fail)}
+.btn.ghost{border-color:transparent;background:none}
+.btn.ghost:hover{background:var(--surface-2)}
+.btn .ico{width:14px;height:14px}
+.mhead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mlist{list-style:none;margin:0;padding:0;border:1px solid var(--line)}
+.mlist li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start;padding:8px 12px;border-bottom:1px solid var(--line)}
+.mlist li:last-child{border-bottom:0}
+.mlist .mtext{display:grid;gap:2px;min-width:0}
+
+/* ── mockup chrome: not part of the screen ────────────────────────────── */
+.toast{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:20;max-width:min(620px,92vw);
+  padding:8px 14px;background:var(--ink);color:var(--surface);font-size:12px;opacity:0;transition:opacity var(--t);pointer-events:none}
+.toast.on{opacity:1}
+.mockctl{position:fixed;right:12px;bottom:12px;z-index:10;display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap;
+  padding:7px 11px;background:var(--ink);color:var(--surface);font-size:11px;max-width:min(560px,calc(100vw - 24px))}
+.mockctl .lbl{color:var(--done)}
+.mockctl .sep{color:var(--ink-2)}
+.mockctl button{text-decoration:underline;text-underline-offset:3px;color:var(--done)}
+.mockctl button[aria-pressed="true"]{color:#fff;text-decoration:none;font-weight:600}
+.mockctl button:disabled,.mockctl .off{opacity:.35;cursor:default}
+.mockctl .rule{flex-basis:100%;margin:2px 0 0;font-family:var(--sans);font-size:12px;color:var(--surface-3)}
+
+@media (max-width:900px){
+  .rail{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::after,*::before{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+}
+</style>
+
+<div class="shell">
+  <aside class="rail" aria-label="Lamproom">
+    <div class="rail-head">
+      <div class="rail-brand">
+        <a href="#">
+          <svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true"><clipPath id="outside"><path clip-rule="evenodd" d="M0 0h64v64H0zM16 23h32v32H16z"/></clipPath><g clip-path="url(#outside)"><g fill="#B8792F" fill-opacity="0.3" transform="rotate(-10 32 39)"><polygon points="32,39 70,31 70,47"/><polygon points="32,39 -6,31 -6,47"/></g></g><path fill="#141414" fill-rule="evenodd" d="M32 3L54 23h-6v32h8v6H8v-6h8V23h-6zM20 27v24h24V27z"/><rect x="26" y="33" width="12" height="12" fill="#B8792F"/></svg>
+          lamproom
+        </a>
+        <span title="Collapse or expand (⌘B)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3"/><path d="M9 3v18"/></svg></span>
+      </div>
+      <div class="scope">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><path d="M18 19c-2.8 0-5-2.2-5-5v8"/><circle cx="20" cy="19" r="2"/></svg>
+        <span class="who"><span class="lbl">Project</span><b>flowboard-demo-app</b></span>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+      </div>
+    </div>
+    <nav class="rail-nav" aria-label="Project">
+      <a class="ritem" href="#"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>All projects</a>
+      <a class="ritem" href="#" aria-current="page"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3"/><rect width="7" height="5" x="14" y="3"/><rect width="7" height="9" x="14" y="12"/><rect width="7" height="5" x="3" y="16"/></svg>Overview</a>
+      <a class="ritem" href="#"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v11"/><path d="M12 5v6"/><path d="M18 5v14"/></svg>Board</a>
+      <a class="ritem" href="#"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>Runs<span class="counts" id="railCounts"></span></a>
+      <a class="ritem" href="#"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>Workspaces</a>
+      <a class="ritem" href="#"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>Artifacts</a>
+      <span class="ritem soon" title="Memory · coming soon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg>Memory</span>
+      <a class="ritem" href="#"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>Settings</a>
+    </nav>
+    <div class="rail-foot">
+      <a class="ritem" href="#"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>Docs</a>
+    </div>
+  </aside>
+
+  <div class="page">
+    <main class="doc">
+      <div class="ptitle">
+        <h1>flowboard-demo-app</h1>
+        <span class="muted" id="meta"></span>
+      </div>
+
+      <section class="runs" aria-labelledby="runs-h">
+        <dl class="figs" id="figs"></dl>
+        <div class="runs-h">
+          <h2 id="runs-h" class="lbl">runs in this repo</h2>
+          <span class="n" id="runCount"></span>
+        </div>
+        <ul class="rlist" id="rlist"></ul>
+      </section>
+
+      <details class="pfold" aria-label="analysis">
+        <summary><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span class="lbl">the analysis agent proposes · $0.42</span><span class="gist">TypeScript · Next.js · <code>pnpm test</code> · <code>pnpm dev</code> · <code>node:24-bookworm</code></span></summary>
+        <div class="pbody">
+        <div class="chips"><span class="chip">TypeScript</span><span class="chip">Next.js</span><span class="chip">pnpm</span><span class="chip">Vitest</span><span class="chip">Playwright</span></div>
+        <div class="atable">
+          <div class="arow"><span>Check command</span><span><code>pnpm test</code> <span class="small">· from package.json scripts.test · used by check steps</span></span><span></span></div>
+          <div class="arow"><span>App command</span><span><code>pnpm dev</code> <span class="small">· from package.json scripts.dev · used by previews and app checks</span></span><span></span></div>
+          <div class="arow"><span>Network access</span><span><code>registry.npmjs.org</code> <span class="small">· the registries its lockfiles name; boxes reach only these and the AI service</span></span><span class="ok">accepted</span></div>
+        </div>
+        <span class="small">Runs use <code>node:24-bookworm</code> (Node 24, from .nvmrc). Change it in <a class="ul" href="#">the Sandbox settings</a>.</span>
+        <div class="hrow"><button class="btn">Analyse again</button></div>
+        </div>
+      </details>
+
+      <details class="pfold" aria-label="knowledge assets">
+        <summary><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span class="lbl">knowledge assets</span><span class="gist">built at <code>a3f91c2</code> · 2026-12-17 18:59</span></summary>
+        <div class="pbody">
+        <span class="xs">Serena and graphify, rebuilt when the base branch moves.</span>
+        <div class="hrow">
+          <button class="btn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Rebuild</button>
+          <a class="small ul" href="#">its run</a>
+        </div>
+        </div>
+      </details>
+
+      <section class="pcard" aria-label="memory">
+        <div class="mhead">
+          <div class="lbl">memory · on <span style="text-transform:none;letter-spacing:normal">· 3</span></div>
+          <button class="btn danger"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>Forget all</button>
+        </div>
+        <ul class="mlist">
+          <li><div class="mtext"><span class="xs">The checkout tests need STRIPE_TEST_KEY. The box gets it from the project’s secrets, never from .env.</span><span class="small"><a class="ul" href="#">run 2026-12-15T17-05-31-feature</a> · review · review.md · 2026-12-15 17:48 · Normal run</span></div><button class="btn ghost"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>Forget</button></li>
+          <li><div class="mtext"><span class="xs">Use pnpm, not npm: the lockfile is pnpm-lock.yaml and npm rewrites it.</span><span class="small"><a class="ul" href="#">run 2026-12-09T17-03-19-delivery</a> · your answer · 2026-12-09 17:21 · Normal run</span></div><button class="btn ghost"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>Forget</button></li>
+          <li><div class="mtext"><span class="xs">Dates in the API are UTC ISO strings; format them in the browser only.</span><span class="small"><a class="ul" href="#">run 2026-12-16T11-20-44-plan</a> · plan · plan.md · 2026-12-16 11:34 · Normal run</span></div><button class="btn ghost"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>Forget</button></li>
+        </ul>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="mockctl" id="mockctl" role="group" aria-label="Mockup controls"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const SLUG = 'flowboard-demo-app', CAP = 100;
+
+/* The clock: 17 Dec 2026, 20:41:30, moving in real time from when the page opened. */
+const T0 = Date.now(), BASE = new Date(2026, 11, 17, 20, 41, 30).getTime();
+const now = () => BASE + (Date.now() - T0);
+const pad = (n) => String(n).padStart(2, '0');
+const atOf = (name) => { const [y, mo, d, h, mi, s] = name.slice(0, 19).split(/[-T]/).map(Number); return new Date(y, mo - 1, d, h, mi, s).getTime(); };
+const nameAt = (ms, flow) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${flow}`; };
+/* The Overview's own formats: `2026-11-12T13-32-04-delivery` -> `2026-11-12 13:32:04`, and usd(). */
+const when = (name) => name.slice(0, 19).replace('T', ' ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2');
+const usd = (n) => '$' + n.toFixed(2);
+const sum = (rs) => rs.reduce((n, r) => n + r.usd, 0);
+
+/* Every run in the repo, newest first, named as run folders are: <start time>-<flow>.
+   Flow runs and the internal ones (repo-analyst, knowledge-build, backlog-importer) sit side by side, as they do today. */
+const SEED = [
+  ['2026-12-17T20-31-12-bugfix', 'running', 0.31],
+  ['2026-12-17T20-17-21-feature', 'running', 1.92],
+  ['2026-12-17T19-03-37-repo-analyst', 'done', 0.42],
+  ['2026-12-17T18-59-57-knowledge-build', 'done', 0],
+  ['2026-12-16T16-42-08-feature', 'failed', 2.07],
+  ['2026-12-16T11-20-44-plan', 'done', 0.88],
+  ['2026-12-16T09-02-15-bugfix', 'done', 0.64],
+  ['2026-12-15T17-05-31-feature', 'done', 2.48],
+  ['2026-12-15T14-40-02-feature', 'done', 1.71],
+  ['2026-12-14T10-15-09-backlog-importer', 'done', 0.12],
+  ['2026-12-13T16-33-47-bugfix', 'failed', 0.93],
+  ['2026-12-12T11-08-26-feature', 'done', 2.12],
+  ['2026-12-11T15-51-30-review-loop', 'done', 1.05],
+  ['2026-12-11T09-47-12-feature', 'done', 1.86],
+  ['2026-12-10T13-22-58-knowledge-build', 'done', 0],
+  ['2026-12-09T17-03-19-delivery', 'done', 2.74],
+  ['2026-12-09T10-36-41-bugfix', 'done', 0.58],
+  ['2026-12-08T16-12-40-sdlc', 'paused', 3.64],
+  ['2026-12-08T09-14-05-feature', 'failed', 1.33],
+  ['2026-12-05T15-29-37-delivery', 'done', 3.02],
+  ['2026-12-05T10-11-52-plan', 'done', 0.71],
+  ['2026-12-04T14-48-20-feature', 'done', 1.94],
+  ['2026-12-03T16-27-08-bugfix', 'done', 0.49],
+  ['2026-12-03T09-58-44-delivery', 'done', 2.61],
+  ['2026-12-02T13-05-17-repo-analyst', 'done', 0.38],
+  ['2026-12-01T11-40-29-delivery', 'failed', 1.12],
+  ['2026-11-28T15-19-02-delivery', 'done', 2.88],
+  ['2026-11-27T10-31-46-plan', 'done', 0.66],
+  ['2026-11-26T16-54-13-delivery', 'done', 2.37],
+  ['2026-11-25T14-08-35-bugfix', 'done', 0.52],
+  ['2026-11-24T09-45-50-delivery', 'done', 3.15],
+  ['2026-11-22T10-11-01-knowledge-build', 'done', 0],
+  ['2026-11-21T15-36-27-review-loop', 'done', 0.97],
+  ['2026-11-20T11-02-48-delivery', 'failed', 0.84],
+  ['2026-11-19T16-20-14-delivery', 'done', 2.53],
+  ['2026-11-18T10-44-39-opencode-trial', 'done', 0.07],
+  ['2026-11-17T14-12-05-delivery', 'done', 2.19],
+  ['2026-11-14T09-37-22-repo-analyst', 'done', 0.35],
+  ['2026-11-13T15-58-10-delivery', 'done', 1.98],
+  ['2026-11-12T13-32-04-delivery', 'done', 2.44],
+  ['2026-11-10T11-25-33-backlog-importer', 'done', 0.15],
+  ['2026-11-09T16-03-58-repo-analyst', 'done', 0.41],
+];
+const runs = SEED.map(([name, status, spent]) => ({ name, flow: name.slice(20), status, usd: spent, at: atOf(name) }));
+/* The two the dispatcher started (its cap is 2): what each spends a second, and when it finishes. */
+Object.assign(runs[0], { rate: 0.006, ends: T0 + 80e3 });
+Object.assign(runs[1], { rate: 0.009, ends: T0 + 35e3 });
+
+/* ── the rule ────────────────────────────────────────────────────────────
+   A run that is going, or waits on you, is never folded away, however old. */
+const LIVE = new Set(['starting', 'running', 'queued', 'waiting']);
+const pinned = (r) => LIVE.has(r.status) || r.status === 'paused';
+const RECENT = 5, WEEK = 7 * 864e5;
+let view = 'proposed', rule = 'newest', open = false, movedAt = 0;
+for (const k of location.hash.slice(1).split(',')) { if (k === 'open') open = true; if (k === 'today') { view = 'today'; document.querySelectorAll('.pfold').forEach((d) => { d.open = true; }); } if (k === 'week') rule = 'week'; }
+
+function split() {
+  if (view === 'today') return { shown: runs, older: [] };
+  const cutoff = now() - WEEK, shown = [], older = [];
+  runs.forEach((r, i) => (pinned(r) || (rule === 'newest' ? i < RECENT : r.at >= cutoff) ? shown : older).push(r));
+  return { shown, older };
+}
+
+/* ── drawing ─────────────────────────────────────────────────────────── */
+const DOT = { starting: 'busy', running: 'busy', queued: 'busy', waiting: 'held', paused: 'held', done: 'done', failed: 'fail' };
+const row = (r) => `<li><a class="rrow" href="/p/${SLUG}/runs?run=${encodeURIComponent(r.name)}" data-run="${r.name}">` +
+  `<i class="sq sq-${DOT[r.status]}" aria-hidden="true"></i>` +
+  `<span class="what"><b>${r.flow}</b><span class="muted"> · ${when(r.name)}</span></span>` +
+  `<span class="st">${r.status}</span><span class="usd" data-usd="${r.name}">${usd(r.usd)}</span></a></li>`;
+
+function fold(older) {
+  if (!older.length) return '';
+  const n = older.length;
+  const done = older.filter((r) => r.status === 'done').length, failed = older.filter((r) => r.status === 'failed').length;
+  const outcome = [done && `${done} done`, failed && `<span class="fail-ink">${failed} failed</span>`].filter(Boolean).join(' · ');
+  const plus = Date.now() - movedAt < 1800 ? '<span class="plus">+1</span>' : '';
+  return `<li class="fold${open ? ' is-open' : ''}">` +
+    `<button class="foldbtn" aria-expanded="${open}" aria-controls="older-runs" title="${open ? 'Fold the older runs' : 'Show the older runs'}">` +
+    `<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>` +
+    `<span class="what"><b>${n} older run${n === 1 ? '' : 's'}</b>${plus}<span class="muted"> · ${older[n - 1].name.slice(0, 10)} – ${older[0].name.slice(0, 10)}</span></span>` +
+    `<span class="st">${outcome}</span><span class="usd">${usd(sum(older))}</span></button>` +
+    `<ul class="olist" id="older-runs"${open ? '' : ' hidden'}>${older.map(row).join('')}</ul></li>`;
+}
+
+const FIGS = [['running', ['starting', 'running', 'queued'], 'run'], ['waiting', ['waiting'], 'wait'], ['paused', ['paused'], 'wait'], ['done', ['done'], 'ink'], ['failed', ['failed'], 'fail']];
+function figures() {
+  $('figs').innerHTML = FIGS.map(([label, of, tone]) => {
+    const n = runs.filter((r) => of.includes(r.status)).length;
+    return `<div><dt class="lbl">${label}</dt><dd class="${n ? 'fig-' + tone : 'fig-none'}">${n}</dd></div>`;
+  }).join('');
+}
+
+function rail() {
+  const w = runs.filter((r) => r.status === 'waiting' || r.status === 'paused').length;
+  const g = runs.filter((r) => ['starting', 'running', 'queued'].includes(r.status)).length;
+  $('railCounts').innerHTML = (w ? `<span class="cnt cnt-w" title="${w} waiting on you">${w}</span>` : '') + (g ? `<span class="cnt cnt-r" title="${g} running">${g}</span>` : '');
+}
+
+function totals() {
+  const week = sum(runs.filter((r) => r.at >= now() - WEEK)), month = sum(runs.filter((r) => r.name.startsWith('2026-12')));
+  $('meta').innerHTML = `Software · github.com/alextiboldi/flowboard-demo-app<span class="dotsep">·</span>starts on delivery` +
+    `<span class="dotsep">·</span>${usd(week)} in the last 7 days<span class="dotsep">·</span>${usd(month)} of ${usd(CAP)} this month`;
+}
+
+const RULE = {
+  newest: 'A row each for the 5 newest runs, and for any run still going or waiting on you, however old. Everything else folds into one row.',
+  week: 'A row each for runs from the last 7 days, and for any run still going or waiting on you. Everything else folds into one row.',
+  today: 'What the Overview does now: a row for every run, newest first, and the Analysis and Knowledge cards always open.',
+};
+function controls() {
+  const today = view === 'today';
+  const b = (on, key, val, text, off) => `<button data-${key}="${val}" aria-pressed="${on}"${off ? ' disabled' : ''}>${text}</button>`;
+  $('mockctl').innerHTML = `<span class="lbl">mockup</span>` +
+    `<span>show</span>${b(!today, 'view', 'proposed', 'proposed')}${b(today, 'view', 'today', 'today’s list')}<span class="sep">|</span>` +
+    `<span${today ? ' class="off"' : ''}>rows for</span>${b(rule === 'newest', 'rule', 'newest', 'newest 5', today)}${b(rule === 'week', 'rule', 'week', 'last 7 days', today)}<span class="sep">|</span>` +
+    `<button data-act="start">start a run</button>` +
+    `<p class="rule">${RULE[today ? 'today' : rule]}</p>`;
+}
+
+function paint() {
+  const focused = document.activeElement?.classList.contains('foldbtn');
+  const { shown, older } = split();
+  $('rlist').innerHTML = shown.map(row).join('') + fold(older);
+  $('runCount').textContent = runs.length;
+  figures(); rail(); totals(); controls();
+  if (focused) $('rlist').querySelector('.foldbtn')?.focus();
+}
+
+/* ── the engine: live runs spend and finish; "start a run" adds one on top ── */
+function start() {
+  const before = split().older.length;
+  runs.unshift({ name: nameAt(now(), 'feature'), flow: 'feature', status: 'starting', usd: 0, at: now(), rate: 0.011, live: Date.now() + 2e3, ends: Date.now() + 47e3 });
+  if (split().older.length > before) movedAt = Date.now();
+  paint();
+  toast(view === 'proposed' && rule === 'newest' ? 'A feature run started. The oldest of the 5 newest folded into the older runs.' : 'A feature run started.');
+}
+
+setInterval(() => {
+  let changed = false;
+  for (const r of runs) {
+    if (r.status === 'starting' && Date.now() >= r.live) { r.status = 'running'; changed = true; }
+    if (r.status !== 'running') continue;
+    r.usd += r.rate;
+    if (Date.now() >= r.ends) { r.status = 'done'; changed = true; }
+  }
+  if (changed) return paint();
+  for (const r of runs) if (r.status === 'running') { const el = document.querySelector(`[data-usd="${r.name}"]`); if (el) el.textContent = usd(r.usd); }
+  totals();
+}, 1000);
+
+let toastTimer;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, a');
+  if (!t) return;
+  if (t.classList.contains('foldbtn')) {
+    open = !open;
+    paint();
+    if (!open) $('rlist').querySelector('.foldbtn').scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (t.dataset.view) { view = t.dataset.view; document.querySelectorAll('.pfold').forEach((d) => { d.open = view === 'today'; }); return paint(); }
+  if (t.dataset.rule) { rule = t.dataset.rule; return paint(); }
+  if (t.dataset.act === 'start') return start();
+  if (t.tagName === 'A') {
+    e.preventDefault();
+    if (t.dataset.run) toast(`Opens ${t.getAttribute('href')}`);
+  }
+});
+
+paint();
+</script>

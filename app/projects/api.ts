@@ -147,6 +147,16 @@ export const runHref = (run: string, slug?: string) => `${slug ? `/p/${encodeURI
 
 export const usd = (n: number) => `$${n.toFixed(2)}`;
 
+/**
+ * The Overview's runs (newest first): a row each for the `keep` newest, and for any run still going or waiting on you however
+ * old; the rest fold into one *older runs* row, in their order.
+ */
+export function foldRuns<R extends { status: RunStatus }>(runs: R[], keep = 5) {
+  const shown: R[] = [], older: R[] = [];
+  runs.forEach((r, i) => (i < keep || (r.status !== 'done' && r.status !== 'failed') ? shown : older).push(r));
+  return { shown, older };
+}
+
 /** The app's settings and what the pages need around them (`/api/settings`). */
 export interface AppView { app: AppSettings; problem?: string; defaultFolder: string; machine: { os: string }; github: GhStatus; recentFolders: string[] }
 export const appSettingsQuery = queryOptions({ queryKey: ['settings'], queryFn: () => call<AppView>('/api/settings') });
