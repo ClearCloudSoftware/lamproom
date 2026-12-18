@@ -13,7 +13,8 @@ function Progress({
     <ProgressPrimitive.Root
       data-slot="progress"
       className={cn(
-        "relative flex h-1 w-full items-center overflow-x-hidden rounded-full bg-muted",
+        // min-w-0: ui-sdk's web.css gives every [data-slot=progress] a 12rem min-width, which pushed narrow bars over their neighbours.
+        "relative flex h-1 w-full min-w-0 items-center overflow-x-hidden rounded-full bg-muted",
         className
       )}
       {...props}
