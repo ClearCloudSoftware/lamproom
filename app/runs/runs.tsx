@@ -33,7 +33,7 @@ export function Runs() {
   const router = useRouter();
   const picked = list?.find((r) => r.name === params.get('run')) ?? list?.[0];
   const run = useQuery({ ...runQuery(picked?.name ?? ''), enabled: !!picked });
-  // `?new=<flow>` (the designer's Run button, a project's New run) opens the New run sheet on that flow; `&folder=` fills the folder.
+  // `?new=<flow>` (the designer's Run button) opens the New run sheet on that flow; `&folder=` fills the folder.
   const [creating, setCreating] = useState<string | boolean>(() => params.get('new') ?? false);
   const show = (name: string) => router.replace(`${base}?run=${encodeURIComponent(name)}`);
   const closeSheet = () => {
@@ -41,29 +41,35 @@ export function Runs() {
     if (params.has('new')) router.replace(base);
   };
 
+  const chip = picked && (
+    <span className="vchip">
+      <b>
+        {picked.flow || picked.name}
+        {picked.recipe && ` v${picked.recipe.version}`}
+      </b>
+      <span className="lbl ident">runs/{picked.name}</span>
+      <span className={`rv-pill ${tone(run.data?.status ?? picked.status)}`}>{PILL[run.data?.status ?? picked.status]}</span>
+    </span>
+  );
+  const actions = run.data && <RunActions run={run.data} />;
+
   return (
     <div className="fd">
-      <header className="topbar">
-        <div className="brand">
-          lamproom<em>/</em>
-          <span>{slug ? `${slug}/runs` : 'runs'}</span>
-        </div>
-        {picked && (
-          <span className="vchip">
-            <b>
-              {picked.flow || picked.name}
-              {picked.recipe && ` v${picked.recipe.version}`}
-            </b>
-            <span className="lbl ident">runs/{picked.name}</span>
-            <span className={`rv-pill ${tone(run.data?.status ?? picked.status)}`}>{PILL[run.data?.status ?? picked.status]}</span>
-          </span>
-        )}
-        <span className="sp" />
-        {run.data && <RunActions run={run.data} />}
-        <button type="button" className="act primary" onClick={() => setCreating(true)}>
-          + New run
-        </button>
-      </header>
+      {/* A project's pages have no top bar: there the run's chip and actions head its pane, and runs start from the board. */}
+      {!slug && (
+        <header className="topbar">
+          <div className="brand">
+            lamproom<em>/</em>
+            <span>runs</span>
+          </div>
+          {chip}
+          <span className="sp" />
+          {actions}
+          <button type="button" className="act primary" onClick={() => setCreating(true)}>
+            + New run
+          </button>
+        </header>
+      )}
       <div className="body">
         <aside className="pane rn-list">
           <div className="ph">
@@ -73,7 +79,7 @@ export function Runs() {
           </div>
           {(runs.isPending || (!!slug && projects.isPending)) && <Loader label="Loading runs…" />}
           {runs.isError && <div className="in-empty">{runs.error.message}</div>}
-          {list?.length === 0 && <div className="in-empty">No runs yet. Start one with + New run.</div>}
+          {list?.length === 0 && <div className="in-empty">{slug ? 'No runs yet. Start one from a card on the board.' : 'No runs yet. Start one with + New run.'}</div>}
           {list?.map((r) => (
             <button key={r.name} type="button" className="rn-row" aria-current={r.name === picked?.name} onClick={() => show(r.name)}>
               <i className={`lg-dot ${tone(r.status)}`} />
@@ -87,7 +93,16 @@ export function Runs() {
             </button>
           ))}
         </aside>
-        <main className="pane rn-main">{picked && <RunView key={picked.name} name={picked.name} />}</main>
+        <main className="pane rn-main">
+          {slug && picked && (
+            <div className="ph">
+              {chip}
+              <span className="sp" />
+              {actions}
+            </div>
+          )}
+          {picked && <RunView key={picked.name} name={picked.name} />}
+        </main>
       </div>
       {creating !== false && (
         <NewRun
