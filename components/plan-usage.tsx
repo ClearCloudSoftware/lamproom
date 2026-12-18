@@ -89,13 +89,18 @@ export function PlanUsage({ agent, compact = false, refresh = false }: { agent?:
   const queryClient = useQueryClient();
   const { data } = useQuery(planUsageQuery);
   const ask = useMutation({ mutationFn: () => call<View>(`${API}?refresh=1`), onSuccess: (v) => queryClient.setQueryData(KEY, v) });
-  const now = useNow(30_000, true);
   const agents = (data?.agents ?? []).filter((a) => !agent || a.id === agent);
   if (!agents.length) return null;
+  // The clock starts only once there is data, so a prerender never reads Date.now.
+  return <Groups agents={agents} compact={compact} refresh={refresh ? { run: () => ask.mutate(), pending: ask.isPending } : undefined} />;
+}
+
+function Groups({ agents, compact, refresh }: { agents: AgentPlan[]; compact: boolean; refresh?: { run: () => void; pending: boolean } }) {
+  const now = useNow(30_000, true);
   return (
     <div className="grid gap-3 text-[13px]">
       {agents.map((a, i) => (
-        <Group key={a.id} agent={a} compact={compact} now={now} refresh={refresh && i === 0 ? { run: () => ask.mutate(), pending: ask.isPending } : undefined} />
+        <Group key={a.id} agent={a} compact={compact} now={now} refresh={i === 0 ? refresh : undefined} />
       ))}
     </div>
   );
