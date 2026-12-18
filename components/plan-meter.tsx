@@ -61,7 +61,7 @@ function Bars({ agent, now }: { agent: AgentPlan; now: number }) {
           </span>
         );
       })}
-      <span className={cn('text-[11px] leading-snug', TONE[line.tone])}>{line.text}</span>
+      {line.text && <span className={cn('text-[11px] leading-snug', TONE[line.tone])}>{line.text}</span>}
     </div>
   );
 }
@@ -101,7 +101,7 @@ function Card({ agent, now }: { agent: AgentPlan; now: number }) {
           </span>
         );
       })}
-      <span className="opacity-70">{line.text}</span>
+      {line.text && <span className="opacity-70">{line.text}</span>}
     </div>
   );
 }
