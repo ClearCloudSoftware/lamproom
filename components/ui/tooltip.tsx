@@ -26,7 +26,8 @@ function Tooltip({
 function TooltipTrigger({
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
+  // Not "tooltip-trigger": ui-sdk's web.css styles that slot as a bordered 2rem button, which boxed every plain element used as a trigger.
+  return <TooltipPrimitive.Trigger data-slot="tooltip-anchor" {...props} />
 }
 
 function TooltipContent({
