@@ -227,3 +227,36 @@ anything here overrides the skill's defaults.
 Spend boldness in one place and keep everything around it quiet: in
 `monitor.html` the accent runs at full strength on exactly one element, and
 when nothing is waiting it disappears from the screen entirely.
+
+- **[`plan-meter.html`](./plan-meter.html)**: Claude plan usage you can always
+  see, following the git-excluded brief
+  `docs/superpowers/specs/2026-12-17-claude-plan-usage.md`.
+  - **The rail meter:** the sidebar footer, above Docs, shows the 5-hour and
+    week windows on every page in both scopes: a bar, the percentage used and
+    the time to reset. Its last line says how fresh the reading is (`as of
+    15:48 · from a run` or `from Claude`). Clicking it opens the Claude plan
+    section on `/costs`. With the rail collapsed it's two vertical bars, and
+    hovering shows a card with every window, the Fable weekly limit included.
+  - **Levels follow the server's meter** (`rate_limits.meter`: warning 75,
+    critical 90). Below 75 the bars are grey. At 75 they turn amber and the
+    last line names the reset time. At 90 they turn red. At the limit the bar
+    is hatched and the block turns red: "Limited · Claude runs wait until
+    16:25". A window past its reset with no new reading shows an empty
+    outlined bar, "reset at …, no reading since", rather than its old figure.
+  - **`/costs`:** the Claude plan section from the brief, with Refresh, the
+    run that's reporting, and the money tiles without Claude, plus the muted
+    list-price line.
+  - **Scenarios** (the dashed panel): normal, near the 5-hour limit, limited
+    until reset, setup-token only (readings only from runs), reset with no
+    reading since, and Claude Code not installed (the meter disappears). The
+    clock runs at a minute a second, so a running `sdlc` build step pushes
+    the 5-hour window up and through the thresholds.
+  - **Codex too** (`c`): a projection, since the Codex adapter isn't built.
+    The meter shows one group per agent with a plan, Claude first. Each
+    group has its own 5h and week rows and its own last line, so a Claude
+    limit turns only Claude's group red. Collapsed, it's a pair of bars per
+    agent (`cl`, `cx`); the hover card lists both. `/costs` gets a Codex plan
+    section under Claude's.
+  Keys: `1`–`6` scenarios, `c` adds Codex, `[` collapses the rail, `r`
+  refreshes, space pauses.
+  **Not built:** all of it.
