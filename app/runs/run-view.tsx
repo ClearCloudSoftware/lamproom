@@ -11,7 +11,8 @@ import type { PageAsk } from '../../packages/cli/src/ask/page.ts';
 import { answerRun, artifactQuery, builtQuery, LIVE, logsQuery, pauseRun, resumeRun, runQuery, stopRun, timesOf } from './api.ts';
 import type { RunDetail, StepLog } from './api.ts';
 import type { ApiError } from '../flows/api.ts';
-import { entriesOf, estimateUsd, totalsOf, usd as dollars } from './log-lines.ts';
+import { claudeNote } from '../../packages/cli/src/budget.ts';
+import { entriesOf, estimateUsd, LIST_PRICE, PLAN_ADAPTER, splitSpend, tokensOf, totalsOf, usd as dollars } from './log-lines.ts';
 import type { Entry, Filter, ToolEntry } from './log-lines.ts';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader } from '@/components/loader';
@@ -69,12 +70,16 @@ export function RunView({ name }: { name: string }) {
         {run.steps.map((s) => {
           const runsOf = run.runs.filter((r) => r.step === s.name);
           const last = runsOf.at(-1);
-          const tip = [s.parked ? PARKED : s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt, now), last && usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0)), s.gate?.reason].filter(Boolean).join(' · ');
+          const cost = runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0);
+          // A Claude step is on the subscription: its tokens stand where a money step shows dollars, its list price in the tooltip.
+          const plan = s.adapter === PLAN_ADAPTER;
+          const spent = plan ? `${kTokens(tokensOf(logs.data ?? [], s.name))} tokens` : usd(cost);
+          const tip = [s.parked ? PARKED : s.state.replace('_', ' '), last && span(last.startedAt, last.endedAt, now), last && (plan ? `${spent} · ${usd(cost)} ${LIST_PRICE}` : spent), s.gate?.reason].filter(Boolean).join(' · ');
           return (
             <button key={s.name} type="button" className={`rv-cell ${s.parked ? 'gate' : (CELL[s.state] ?? 'pending')}${shown?.step === s.name ? ' sel' : ''}`} title={tip} onClick={() => pick(s.name)}>
               {s.name}
               {s.attempts > 1 && <span className="n">×{s.attempts}</span>}
-              <small>{s.kind === 'ai' ? s.model : s.app ? 'app' : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt, now)} · ${usd(runsOf.reduce((n, r) => n + (r.costUsd ?? 0), 0))}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of ${INFRA_RETRIES}` : ''}</small>
+              <small>{s.kind === 'ai' ? s.model : s.app ? 'app' : s.kind}{s.parked ? ` · ${PARKED}` : last ? ` · ${span(last.startedAt, last.endedAt, now)} · ${spent}` : ` · ${s.state === 'pending' ? 'pending' : s.state.replace('_', ' ')}`}{last?.retry ? ` · retry ${last.retry} of ${INFRA_RETRIES}` : ''}</small>
             </button>
           );
         })}
@@ -102,7 +107,7 @@ export function RunView({ name }: { name: string }) {
       )}
       <div className="rv-body">
         <Log run={run} logs={logs.data} shown={shown} setTab={setTab} questions={questions} now={now} />
-        <Side run={run} onCompare={() => setComparing(true)} />
+        <Side run={run} logs={logs.data ?? []} onCompare={() => setComparing(true)} />
       </div>
       {comparing && <Compare run={run} onClose={() => setComparing(false)} />}
     </div>
@@ -111,13 +116,17 @@ export function RunView({ name }: { name: string }) {
 
 function Summary({ run, logs, now }: { run: RunDetail; logs: StepLog[]; now: number }) {
   const { agentMs, waitingMs } = timesOf(run, now);
+  // Money is what the run's non-Claude steps cost; Claude's list price is in the tooltip, and in the budget, which still counts it.
+  const { moneyUsd, listUsd } = splitSpend(run);
+  const redone = splitSpend(run, true);
+  const listTip = listUsd > 0 ? `${usd(listUsd)} Claude ${LIST_PRICE}` : undefined;
   const retries = run.runs.filter((r) => r.attempt > 1).length;
   const started = logs[0]?.lines[0]?.at as string | undefined;
   return (
     <section className="rv-sum">
       <div>
         <span className="lbl">bill</span>
-        <b>{usd(run.spentUsd)}</b>
+        <b title={listTip}>{usd(moneyUsd)}</b>
       </div>
       <div>
         <span className="lbl">agent time</span>
@@ -137,11 +146,13 @@ function Summary({ run, logs, now }: { run: RunDetail; logs: StepLog[]; now: num
       </div>
       <div>
         <span className="lbl">burned on redone work</span>
-        <b className={run.wastedUsd ? 'wasted' : ''}>{usd(run.wastedUsd)}</b>
+        <b className={redone.moneyUsd ? 'wasted' : ''} title={redone.listUsd > 0 ? `${usd(redone.listUsd)} Claude ${LIST_PRICE}` : undefined}>
+          {usd(redone.moneyUsd)}
+        </b>
       </div>
       <div className="rv-budget">
         <span className="lbl">budget</span>
-        <b>{run.budgetUsd > 0 ? `${usd(run.spentUsd)} of ${usd(run.budgetUsd)}` : 'no ceiling'}</b>
+        <b>{run.budgetUsd > 0 ? `${usd(run.spentUsd)}${claudeNote(listUsd)} of ${usd(run.budgetUsd)}` : 'no ceiling'}</b>
         {run.budgetUsd > 0 && (
           <i className="rv-meter">
             <i style={{ width: `${Math.min(100, (run.spentUsd / run.budgetUsd) * 100)}%` }} />
@@ -256,6 +267,9 @@ function Log({ run, logs, shown, setTab, questions, now }: { run: RunDetail; log
   const record = run.runs.find((r) => r.id === shown?.run);
   const totals = totalsOf(lines);
   const estimate = step?.kind === 'ai' ? estimateUsd(step.model, totals) : undefined;
+  // A Claude step has no cost to show: its tokens are enough, and its list price is the tokens' tooltip.
+  const plan = step?.adapter === PLAN_ADAPTER;
+  const listUsd = totals.costUsd ?? record?.costUsd ?? estimate;
   const mine = questions.filter((q) => askStep(q) === shown?.step);
   const queryClient = useQueryClient();
   const stopOne = useMutation({ mutationFn: (id: number) => stopRun(run.name, id), onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['run', run.name] }) });
@@ -335,19 +349,24 @@ function Log({ run, logs, shown, setTab, questions, now }: { run: RunDetail; log
             <span className="lbl">turns</span> <b>{totals.turns}</b>
           </span>
           <span>
-            <span className="lbl">tokens</span> <b>{kTokens(totals.input)} in · {kTokens(totals.output)} out</b>
+            <span className="lbl">tokens</span>{' '}
+            <b title={plan && listUsd ? `${usd(listUsd)} ${LIST_PRICE}` : undefined}>
+              {kTokens(totals.input)} in · {kTokens(totals.output)} out
+            </b>
           </span>
-          <span>
-            <span className="lbl">cost</span>{' '}
-            {totals.costUsd !== undefined || totals.endedAt || !estimate ? (
-              <b>{usd(totals.costUsd ?? record?.costUsd)}</b>
-            ) : (
-              <>
-                <b>≈ {usd(estimate)}</b>
-                <span className="lbl"> estimated from tokens until the result</span>
-              </>
-            )}
-          </span>
+          {!plan && (
+            <span>
+              <span className="lbl">cost</span>{' '}
+              {totals.costUsd !== undefined || totals.endedAt || !estimate ? (
+                <b>{usd(totals.costUsd ?? record?.costUsd)}</b>
+              ) : (
+                <>
+                  <b>≈ {usd(estimate)}</b>
+                  <span className="lbl"> estimated from tokens until the result</span>
+                </>
+              )}
+            </span>
+          )}
         </div>
       </section>
     </Tabs>
@@ -365,7 +384,7 @@ function EntryView({ e, folder }: { e: Entry; folder: string }) {
   const [open, setOpen] = useState(false);
   if (e.kind === 'line')
     return (
-      <div className={`lg-l ${e.line.tone ?? ''} ${e.filter}`}>
+      <div className={`lg-l ${e.line.tone ?? ''} ${e.filter}`} title={e.line.title}>
         <span>{e.line.at}</span>
         <span>{e.line.type}</span>
         <span>{e.line.text}</span>
@@ -493,13 +512,15 @@ function Ask({ run, ask }: { run: string; ask: PageAsk }) {
 /** On a rework only: keep the old text while the new version loads, never another artifact's under this one's name. Key: ['artifact', run, type, version]. */
 const sameArtifact = (run: string, type: string) => <T,>(prev: T | undefined, q?: { queryKey: readonly unknown[] }) => (q && q.queryKey[1] === run && q.queryKey[2] === type ? prev : undefined);
 
-function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
+function Side({ run, logs, onCompare }: { run: RunDetail; logs: StepLog[]; onCompare: () => void }) {
   const [open, setOpen] = useState<string>();
   const art = run.artifacts.find((a) => a.type === open);
   const artifact = useQuery({ ...artifactQuery(run.name, open ?? '', art?.modifiedAt), enabled: !!open && open !== 'patch', placeholderData: sameArtifact(run.name, open ?? '') });
   const launched = run.runs.filter((r) => r.error !== 'not launched'); // a Pause's unstarted run did nothing, as the terminal's count says
   const byStep = run.steps.map((s) => ({ s, cost: launched.filter((r) => r.step === s.name).reduce((n, r) => n + (r.costUsd ?? 0), 0), n: launched.filter((r) => r.step === s.name).length })).filter((x) => x.n);
   const failed = run.runs.filter((r) => r.error && r.error !== 'superseded' && r.error !== 'not launched');
+  const { moneyUsd, listUsd } = splitSpend(run);
+  const redone = splitSpend(run, true);
   return (
     <aside className="rv-side">
       <div className="rv-sec">
@@ -537,18 +558,20 @@ function Side({ run, onCompare }: { run: RunDetail; onCompare: () => void }) {
         <h3>spend</h3>
         <div className="rv-kv">
           <span>this run, so far</span>
-          <span>{usd(run.spentUsd)}</span>
+          <span title={listUsd > 0 ? `${usd(listUsd)} Claude ${LIST_PRICE}` : undefined}>{usd(moneyUsd)}</span>
           {byStep.map(({ s, cost, n }) => (
             <span key={s.name} style={{ display: 'contents' }}>
               <span>
                 {s.name}
                 {n > 1 ? ` · ${n} runs` : ''}
               </span>
-              <span>{usd(cost)}</span>
+              {s.adapter === PLAN_ADAPTER ? <span title={`${usd(cost)} ${LIST_PRICE}`}>{kTokens(tokensOf(logs, s.name))} tokens</span> : <span>{usd(cost)}</span>}
             </span>
           ))}
           <span>burned on redone work</span>
-          <span className={run.wastedUsd ? 'w' : ''}>{usd(run.wastedUsd)}</span>
+          <span className={redone.moneyUsd ? 'w' : ''} title={redone.listUsd > 0 ? `${usd(redone.listUsd)} Claude ${LIST_PRICE}` : undefined}>
+            {usd(redone.moneyUsd)}
+          </span>
           <span>ceiling</span>
           <span>{run.budgetUsd > 0 ? usd(run.budgetUsd) : 'none'}</span>
         </div>
@@ -648,7 +671,7 @@ export function RunActions({ run }: { run: RunDetail }) {
             className="act"
             disabled={resume.isPending}
             onClick={() => {
-              const v = window.prompt(`New budget for the whole run, in dollars (spent so far: ${usd(run.spentUsd)}; 0 for no ceiling)`, String(Math.max(run.budgetUsd, run.spentUsd) * 2 || 5));
+              const v = window.prompt(`New budget for the whole run, in dollars (spent so far: ${usd(run.spentUsd)}${claudeNote(splitSpend(run).listUsd)}; 0 for no ceiling)`, String(Math.max(run.budgetUsd, run.spentUsd) * 2 || 5));
               if (v !== null && Number.isFinite(Number(v)) && Number(v) >= 0) resume.mutate({ budget: Number(v) });
             }}
           >

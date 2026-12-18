@@ -82,7 +82,7 @@ function Step({ id, view }: { id: InternalStep; view: AppView }) {
             </Select>
           </label>
           <label className={label}>
-            budget per run, $
+            {f.adapter === 'claude-code' ? 'budget per run, $ (list price, not billed)' : 'budget per run, $'}
             <Input value={f.budget} onChange={(e) => setF({ ...f, budget: e.target.value })} inputMode="decimal" autoComplete="off" aria-invalid={errors.budgetUsd ? true : undefined} className={box} />
             {err('budgetUsd')}
           </label>

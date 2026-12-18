@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import type { Answers } from '../../core/src/hitl/question.ts';
 import { CHOICES, type PageAsk } from './ask/page.ts';
 import { readAppSettings } from './app-settings.ts';
-import { budgetState, monthName, monthOf, nextMonthName } from './budget.ts';
+import { budgetState, claudeNote, monthName, monthOf, nextMonthName } from './budget.ts';
 import { isFile, writeJsonFile } from './config.ts';
 import { answerAsk, listRuns, readBrief } from './flow-logs.ts';
 import { findProject } from './isolation.ts';
@@ -224,6 +224,7 @@ async function budgetTick(dataDir: string, runs: ReturnType<typeof listRuns>, no
     const b = s.budget.value;
     if (!b.capUsd) continue;
     const spent = projectSpendUsd(runs, projects, p.id, month);
+    const claude = projectSpendUsd(runs, projects, p.id, month, undefined, true);
     const st = budgetState(b, spent);
     const key = `${p.id}/${month}`;
     const done = readEscalations(dataDir).budget[key] ?? {};
@@ -233,7 +234,7 @@ async function budgetTick(dataDir: string, runs: ReturnType<typeof listRuns>, no
     const text =
       which === 'alert'
         ? `${p.name} has spent ${st.pct}% of ${of}.`
-        : `${p.name} has spent $${spent.toFixed(2)} of ${of}; ${b.onLimit === 'ask' ? `new runs ask first, and Start anyway is on the runs page: ${app.address}/runs` : `new runs are paused until ${nextMonthName(month)}.`}`;
+        : `${p.name} has spent $${spent.toFixed(2)}${claudeNote(claude)} of ${of}; ${b.onLimit === 'ask' ? `new runs ask first, and Start anyway is on the runs page: ${app.address}/runs` : `new runs are paused until ${nextMonthName(month)}.`}`;
     const channel = s.escalation.value.channel;
     const res = bot ? await post(bot, channel, noteMessage(text), base) : undefined;
     if (!bot) log(`-- escalation: ${text}`);

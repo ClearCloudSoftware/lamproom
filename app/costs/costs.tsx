@@ -118,6 +118,7 @@ function View({ v, days }: { v: CostView; days: CostWindow }) {
           {spent > 0 && `${Math.round((wasted / spent) * 100)}% of spend`}
         </Figure>
       </section>
+      {v.claudeUsd > 0 && <p className="m-0 text-xs text-muted-foreground">{`Claude at list price: ${usd(v.claudeUsd)}, not billed`}</p>}
 
       <section className="grid gap-2">
         <h2 className="m-0 font-sans text-sm font-semibold">Spend per day</h2>

@@ -207,7 +207,8 @@ export function note(d: Draft, k: SettingKey | undefined): string {
 export function analysisPrice(app: AppSettings, draft: boolean): { text: string; free: boolean } {
   if (draft) return { text: 'free, runs on the free router (draft mode)', free: true };
   const cfg = app.internal['repo-analyst'];
-  return { text: `up to $${cfg.budgetUsd.toFixed(2)} on ${HARNESSES[cfg.adapter].name} (${cfg.class})`, free: false };
+  // Claude runs on the subscription: its budget is the API's list price, a ceiling and not a bill.
+  return { text: `up to $${cfg.budgetUsd.toFixed(2)}${cfg.adapter === 'claude-code' ? ' (list price, not billed)' : ''} on ${HARNESSES[cfg.adapter].name} (${cfg.class})`, free: false };
 }
 
 /** The wizard's done card: what comes next, following the *analyse the repo after cloning* box. */

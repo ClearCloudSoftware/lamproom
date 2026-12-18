@@ -9,6 +9,12 @@ import type { Budget } from './settings.ts';
 /** Dollars; below a cent, to the tenth of a cent, so a cheap model's run does not read as free. */
 export const usd = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
 
+/** Said wherever a cap or ceiling shows a Claude figure: Claude runs on the subscription, so its dollars are what the API would charge, and they still count against the cap. */
+export const claudeNote = (claudeUsd: number) => (claudeUsd > 0 ? ` (incl. ${usd(claudeUsd)} Claude at list price, not billed)` : '');
+
+/** What a run cost in money: its spend less the Claude step runs', which the subscription does not bill. */
+export const moneyUsd = (r: { spentUsd: number; claudeUsd?: number }) => r.spentUsd - (r.claudeUsd ?? 0);
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** The local month of `ms`, like `'2026-11'`; `''` for no time. */

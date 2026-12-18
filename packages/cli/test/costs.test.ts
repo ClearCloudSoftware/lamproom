@@ -134,13 +134,13 @@ test('burnOf: what the running agents spent in the last 10 minutes, per hour', (
     runs: [live(1, 'build')],
     logs: { '001-build.jsonl': [{ kind: 'start', at: t(3) }, use(2, { input: 10, output: 10, costUsd: 0.05 })] },
   });
-  mkRun(runs, '2026-12-06T11-56-00-c', { ...going, steps: { plan: claude('claude-mystery') }, runs: [live(1, 'plan')], logs: { '001-plan.jsonl': [{ kind: 'start', at: t(2) }, use(1, { input: 5, output: 5 })] } });
+  mkRun(runs, '2026-12-06T11-56-00-c', { ...going, steps: { plan: { kind: 'ai', run: { adapter: 'opencode', spec: { model: 'openrouter/mystery' } } } }, runs: [live(1, 'plan')], logs: { '001-plan.jsonl': [{ kind: 'start', at: t(2) }, use(1, { input: 5, output: 5 })] } });
   mkRun(runs, '2026-12-06T11-57-00-d', { ...a, host: 999999 }); // its host is gone, so it is paused
   mkRun(runs, '2026-12-06T11-58-00-e', { ...going, steps: { plan: claude('opus') }, runs: [{ ...live(1, 'plan'), live: false, costUsd: 2 }] }); // waiting at a gate
   mkRun(runs, '2026-12-06T11-59-00-f', { ...going, steps: { '../../../../x': claude('sonnet') }, runs: [live(1, '../../../../x')] });
   const b = burnOf(runs, listRuns(runs), now);
-  assert.equal(b.usdPerHour.toFixed(2), '2.70'); // (0.60 - 0.20) x 6 + 0.05 x 6, at Sonnet 5.5's $2/$10
-  assert.deepEqual([b.running, b.unpriced], [3, 1]); // A's plan, B and C; not the shell step, D, E or F
+  assert.equal(b.usdPerHour.toFixed(2), '0.30'); // B's 0.05 x 6; A's Claude plan step runs on the subscription, so it is not burn
+  assert.deepEqual([b.running, b.unpriced], [2, 1]); // B and C (no price for its model); not A's plan (Claude), the shell step, D, E or F
 });
 
 test("costView: one project's view holds only the runs its innermost project owns; All runs holds every run", () => {
@@ -159,7 +159,7 @@ test("costView: one project's view holds only the runs its innermost project own
 
 test('burnOf: a log line that is valid JSON but not an object is skipped, not thrown on', () => {
   const runs = tmp();
-  const ai = { plan: { kind: 'ai', run: { adapter: 'claude-code', spec: { model: 'sonnet' } } } };
+  const ai = { plan: { kind: 'ai', run: { adapter: 'opencode', spec: { model: 'openrouter/x' } } } };
   mkRun(runs, '2026-12-06T11-50-00-a', { status: 'running', host: process.pid, steps: ai, runs: [{ id: 1, step: 'plan', attempt: 1, live: true, costUsd: 0, wasted: false }], logs: { '001-plan.jsonl': [null as unknown as object, 3 as unknown as object, { kind: 'start', at: new Date(now - 60_000).toISOString() }] } });
   assert.deepEqual(burnOf(runs, listRuns(runs), now), { usdPerHour: 0, running: 1, unpriced: 0 });
 });
@@ -191,4 +191,27 @@ test('costView: sends the 50 costliest wasted rows and how many it left out', ()
   assert.equal(v.wastedMore, 10);
   assert.equal(v.wasted[0].costUsd, 0.6);
   assert.equal(v.wasted[49].costUsd, 0.11);
+});
+
+test('a claude-code step run leaves the money totals and an opencode one stays; Claude\'s list price is totalled apart', () => {
+  const runs = tmp();
+  const steps = { plan: { kind: 'ai', run: { adapter: 'claude-code', spec: { model: 'sonnet' } } }, build: { kind: 'ai', run: { adapter: 'opencode', spec: { model: 'openrouter/x' } } } };
+  mkRun(runs, '2026-12-06T09-00-00-delivery', { steps, runs: [kept(1, 'plan', 3), { ...kept(2, 'plan', 1), wasted: true, error: 'exit code 1' }, kept(3, 'build', 0.5), { ...kept(4, 'build', 0.25), wasted: true, error: 'exit code 1' }, kept(5, 'plan', null)] });
+  mkRun(runs, '2026-11-01T09-00-00-delivery', { steps, runs: [kept(1, 'plan', 100)] }); // before the 30-day window: not in the list-price line
+  const all = listRuns(runs);
+  const s = spendOf(runs, all, [], 30, now);
+  assert.deepEqual(s.days.at(-1), { day: '2026-12-06', keptUsd: 0.5, wastedUsd: 0.25 });
+  assert.deepEqual([s.claudeUsd, s.unpriced], [4, 0]); // kept and wasted Claude both count at list price; its unpriced run is not money
+  assert.deepEqual(s.wasted.map((w) => w.step), ['build']);
+  const [run] = all;
+  assert.deepEqual([run.spentUsd, run.claudeUsd, run.claudeByDay], [4.75, 4, { '2026-12-06': 4 }]); // the cap and the run list still see all of it
+  assert.equal(costView(runs, [], { days: 7 }, now).claudeUsd, 4);
+  assert.equal(spendOf(runs, all, [], 7, now).claudeUsd, 4);
+});
+
+test('a run with no Claude step has no list price', () => {
+  const runs = tmp();
+  mkRun(runs, '2026-12-06T09-00-00-delivery', { steps: { build: { kind: 'ai', run: { adapter: 'opencode', spec: { model: 'x' } } } }, runs: [kept(1, 'build', 1)] });
+  assert.equal(spendOf(runs, listRuns(runs), [], 7, now).claudeUsd, 0);
+  assert.equal(listRuns(runs)[0].claudeUsd, undefined);
 });

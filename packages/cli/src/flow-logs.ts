@@ -23,8 +23,12 @@ import { linkRefusal } from './lock.ts';
 export type RunStatus = 'starting' | 'running' | 'queued' | 'waiting' | 'paused' | 'done' | 'failed';
 /** The recipe version a run started on: its file's path and the version number (flow-versions.ts); absent when none was recorded. */
 export interface RunRecipe { path: string; version: number }
-/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `spentByDay`: the same by the local day each cost was spent on (`'2026-12-06'`), positive sums only (`costTime`, `budget.ts`); `inbox`: the cards the run puts in the inbox (`inboxOf`); `appPid`: in `liveRuns` only, the desktop app whose quit stops the run, absent when no app started it. */
-export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; spentByDay: Record<string, number>; inbox: number; recipe?: RunRecipe; appPid?: number }
+/** `folder`: where the run works; `spentUsd`: what its step runs cost so far; `spentByDay`: the same by the local day each cost was spent on (`'2026-12-06'`), positive sums only (`costTime`, `budget.ts`); `inbox`: the cards the run puts in the inbox (`inboxOf`); `claudeUsd`, `claudeByDay`: the part of both that Claude step runs cost at list price (the subscription does not bill it), absent when none; `appPid`: in `liveRuns` only, the desktop app whose quit stops the run, absent when no app started it. */
+export interface RunSummary { name: string; flow: string; status: RunStatus; folder: string; spentUsd: number; spentByDay: Record<string, number>; inbox: number; recipe?: RunRecipe; appPid?: number; claudeUsd?: number; claudeByDay?: Record<string, number> }
+
+/** The steps a pin runs on Claude: no API key reaches them, so they run on the subscription and their dollars are list price, not billed. Draft mode moves a step to OpenCode in the pin itself, so the pin names the adapter that ran. */
+export const planSteps = (pin: unknown): Set<string> =>
+  new Set(Object.entries((pin as { config?: { steps?: Record<string, { run?: { adapter?: unknown } }> } } | undefined)?.config?.steps ?? {}).filter(([, s]) => s?.run?.adapter === 'claude-code').map(([name]) => name));
 
 /** `recipe` of a run's pin, read for the pages; undefined for a run from before versions, or one whose database failed. */
 function recipeOf(pin: { config?: { yamlPath?: string }; recipe?: { version?: unknown } } | undefined): RunRecipe | undefined {
@@ -58,21 +62,28 @@ export function listRuns(runsDir: string): RunSummary[] {
     .reverse()
     .map((name) => {
       const pin = json(join(runsDir, name, 'flow.json')) as { config?: { name?: string; folder?: string; yamlPath?: string }; recipe?: { version?: unknown } } | undefined;
-      const state = json(join(runsDir, name, 'state.json')) as { runs?: { costUsd?: unknown; costAt?: unknown }[] } | undefined;
+      const state = json(join(runsDir, name, 'state.json')) as { runs?: { step?: unknown; costUsd?: unknown; costAt?: unknown }[] } | undefined;
       const start = startOf(name);
+      const plan = planSteps(pin);
       let spentUsd = 0;
+      let claudeUsd = 0;
       const spentByDay: Record<string, number> = {};
+      const claudeByDay: Record<string, number> = {};
       for (const r of Array.isArray(state?.runs) ? state.runs : []) { // a box can write state.json: any shape
         const cost = countedCost(r?.costUsd);
         const day = cost > 0 ? dayOf(costTime(r?.costAt, start)) : '';
         spentUsd += cost;
         if (day) spentByDay[day] = (spentByDay[day] ?? 0) + cost; // no day (a folder name with no time, no costAt) stays out of every day, as it stays out of every month
+        if (typeof r?.step === 'string' && plan.has(r.step)) {
+          claudeUsd += cost;
+          if (day) claudeByDay[day] = (claudeByDay[day] ?? 0) + cost;
+        }
       }
       const status = statusOf(join(runsDir, name));
       // A dismissed paused run counts 0 either way: it is not read again on every poll.
       const waiting = status === 'waiting' || (status === 'paused' && !isDismissed(join(runsDir, name))) ? inboxOf(runsDir, name) : undefined;
       const inbox = waiting ? waiting.asks.length + waiting.steps.length : 0;
-      return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, spentByDay, inbox, ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
+      return { name, flow: pin?.config?.name ?? '', status, folder: pin?.config?.folder ?? '', spentUsd, spentByDay, inbox, ...(claudeUsd > 0 && { claudeUsd, claudeByDay }), ...(recipeOf(pin) && { recipe: recipeOf(pin) }) };
     });
 }
 

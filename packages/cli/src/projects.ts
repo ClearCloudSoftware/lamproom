@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { type ApprovalRule, ApprovalRuleSchema } from './approvals.ts';
-import { budgetState, monthName, monthOf, startOf, windowDays } from './budget.ts';
+import { budgetState, claudeNote, monthName, monthOf, startOf, windowDays } from './budget.ts';
 import { expandHome, isDir, isFile, writeJsonFile } from './config.ts';
 import { FLOW_NAME } from './flow-files.ts';
 import { forgetAll } from './memory.ts';
@@ -426,9 +426,12 @@ export interface ProjectView extends Project {
   /** What needs a look: the repo is gone, its `.lamproom.yaml` does not pass, or its checkout is not where work starts. */
   problems: string[];
   runs: Partial<Record<RunStatus, number>>;
+  /** Money only: Claude step runs are on the subscription and are left out (see `monthClaudeUsd`). */
   weekSpendUsd: number;
-  /** What its runs spent this calendar month, each step run's cost in the month it was spent, against its monthly cap (`budget.ts`). */
+  /** What its runs spent this calendar month, each step run's cost in the month it was spent, against its monthly cap (`budget.ts`); Claude's list price is in it. */
   monthSpendUsd: number;
+  /** The part of `monthSpendUsd` that is Claude at list price, not billed. */
+  monthClaudeUsd: number;
   /** Its latest repo analysis as it stands, read from `analysis.run`, or null when it has none (`analysis.ts`). */
   analysed: AnalysisView | null;
   /** Where its knowledge assets stand, read from `knowledgeBuild` and its base branch (`knowledge.ts`). */
@@ -461,12 +464,13 @@ export const runOwner = <P extends Pick<Project, 'repoPath'>>(projects: P[], fol
 /**
  * What the project `projectId`'s runs spent in `month` (`'2026-11'`, `budget.ts`), each step run's cost in the month it
  * was spent, the run named `except` left out. A run counts toward the innermost project holding its folder (`ownerOf`).
+ * Claude step runs count at list price (the cap's option A); `claudeOnly` adds up just those, for the label that says so.
  */
-export function projectSpendUsd(runs: RunSummary[], projects: Pick<Project, 'id' | 'repoPath'>[], projectId: string, month: string, except?: string): number {
+export function projectSpendUsd(runs: RunSummary[], projects: Pick<Project, 'id' | 'repoPath'>[], projectId: string, month: string, except?: string, claudeOnly = false): number {
   return runs
     .flatMap((r) => {
       if (r.name === except) return [];
-      const spent = Object.entries(r.spentByDay).reduce((n, [day, usd]) => (day.startsWith(`${month}-`) ? n + usd : n), 0);
+      const spent = Object.entries((claudeOnly ? r.claudeByDay : r.spentByDay) ?? {}).reduce((n, [day, usd]) => (day.startsWith(`${month}-`) ? n + usd : n), 0);
       return spent > 0 && runOwner(projects, r.folder)?.id === projectId ? [spent] : []; // the owner is looked up (a realpath) only for a run that spent in the month
     })
     .reduce((n, usd) => n + usd, 0);
@@ -519,14 +523,15 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
     const mine = runs.filter((r) => runOwner(projects, r.folder)?.id === p.id);
     const counts: ProjectView['runs'] = {};
     for (const r of mine) counts[r.status] = (counts[r.status] ?? 0) + 1;
-    const weekSpendUsd = mine.reduce((n, r) => week.reduce((m, d) => m + (r.spentByDay[d] ?? 0), n), 0);
+    const weekSpendUsd = mine.reduce((n, r) => week.reduce((m, d) => m + (r.spentByDay[d] ?? 0) - (r.claudeByDay?.[d] ?? 0), n), 0);
     const month = monthOf(now);
     const monthSpendUsd = projectSpendUsd(runs, projects, p.id, month);
+    const monthClaudeUsd = projectSpendUsd(runs, projects, p.id, month, undefined, true);
     const resolved = resolveSettings(app, p.type, p.overrides);
     const cap = resolved.budget.value;
     const b = budgetState(cap, monthSpendUsd);
     const of = `its $${cap.capUsd?.toFixed(2)} for ${monthName(month)}`;
-    const budget = b.over ? [`spent $${monthSpendUsd.toFixed(2)} of ${of}; new runs ${cap.onLimit === 'ask' ? 'ask first' : 'are paused'}`] : b.alert ? [`spent ${b.pct}% of ${of}`] : [];
+    const budget = b.over ? [`spent $${monthSpendUsd.toFixed(2)}${claudeNote(monthClaudeUsd)} of ${of}; new runs ${cap.onLimit === 'ask' ? 'ask first' : 'are paused'}`] : b.alert ? [`spent ${b.pct}% of ${of}`] : [];
     const settings = isDir(p.repoPath) ? projectSettings(p.repoPath) : { ok: false as const, errors: [`${p.repoPath}: the repo is gone; it moved or was deleted`] };
     const checkCommand = settings.ok ? (settings.settings.checkCommand ?? null) : null;
     const analysed = p.analysis ? analysisOf(p.analysis.run) : null;
@@ -559,6 +564,7 @@ export function viewProjects(projects: Project[], runs: RunSummary[], flowsDir: 
       runs: counts,
       weekSpendUsd,
       monthSpendUsd,
+      monthClaudeUsd,
       analysed,
       knowledge: knowledgeOf(p, resolved.knowledge.value),
       notices: noticesOf(p.id),

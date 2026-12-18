@@ -688,6 +688,18 @@ test("a project's month spend is on its view, with a problem line at the alert a
   assert.equal(viewProjects([proj], runs(9), lib, { ...APP_DEFAULTS }, now)[0].monthSpendUsd, 9);
 });
 
+test("a project's week spend is money only; its month spend and cap line still count Claude at list price, and say so", () => {
+  const r = repo();
+  const data = temp();
+  const lib = flows();
+  const proj = value(createProject(data, lib, { name: 'p', repoPath: r, type: 'software', overrides: { budget: { capUsd: 10, alertAt: 80, onLimit: 'pause' } } }));
+  const now = new Date(2026, 10, 13, 12).getTime();
+  const runs: RunSummary[] = [{ name: '2026-11-12T10-00-00-delivery', flow: 'delivery', status: 'done', folder: r, spentUsd: 12, spentByDay: { '2026-11-12': 12 }, claudeUsd: 9, claudeByDay: { '2026-11-12': 9 }, inbox: 0 }];
+  const [v] = viewProjects([proj], runs, lib, APP_DEFAULTS, now);
+  assert.deepEqual([v.weekSpendUsd, v.monthSpendUsd, v.monthClaudeUsd], [3, 12, 9]);
+  assert.ok(v.problems.includes('spent $12.00 (incl. $9.00 Claude at list price, not billed) of its $10.00 for November 2026; new runs are paused'), JSON.stringify(v.problems));
+});
+
 test("a folder whose .git points git's work tree elsewhere is not registered: a sandboxed run may have made it", () => {
   const data = temp();
   const lib = flows();

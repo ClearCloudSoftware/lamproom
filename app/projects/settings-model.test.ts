@@ -105,7 +105,7 @@ test('the analysis price: free on the router in draft mode, else the budget on w
   const model = (id: string, free: boolean, local?: true) => ({ id, free, price: { in: 0, out: 0 }, approvedAt: '2026-12-09', ...(local && { local }) });
   const app = (opencodeModels: ReturnType<typeof model>[], over: Partial<(typeof APP_DEFAULTS)['internal']['repo-analyst']> = {}) => ({ ...APP_DEFAULTS, opencodeModels, internal: { ...APP_DEFAULTS.internal, 'repo-analyst': { ...APP_DEFAULTS.internal['repo-analyst'], ...over } } });
   assert.deepEqual(analysisPrice(app([]), true), { text: 'free, runs on the free router (draft mode)', free: true });
-  assert.deepEqual(analysisPrice(app([model('openrouter/a:free', true), model('ollama/q:8b', true, true)]), false), { text: 'up to $0.50 on Claude Code (standard)', free: false });
+  assert.deepEqual(analysisPrice(app([model('openrouter/a:free', true), model('ollama/q:8b', true, true)]), false), { text: 'up to $0.50 (list price, not billed) on Claude Code (standard)', free: false });
   assert.deepEqual(analysisPrice(app([], { adapter: 'opencode', budgetUsd: 1 }), false), { text: 'up to $1.00 on OpenCode (standard)', free: false });
 });
 
