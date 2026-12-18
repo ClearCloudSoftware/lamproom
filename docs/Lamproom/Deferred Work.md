@@ -153,7 +153,7 @@ These need your money, your accounts or a Windows machine. Say yes and Claude ru
 
 ### Nothing to answer unless you disagree
 
-These calls are already made, and they stand unless you overturn one: the inbox calls 1 to 14 ([[#Inbox]]), the command-line decisions 1 to 13 and the 7 calls in [[#Kept in the app]], "no flow-level status is stored" ([[#Run flow engine]]), the rulings in [[#Deferred fixes review]], and the rulings in [[#Deferred answers review]].
+These calls are already made, and they stand unless you overturn one: the inbox calls 1 to 14 ([[#Inbox]]), the command-line decisions 1 to 13 and the 7 calls in [[#Kept in the app]], "no flow-level status is stored" ([[#Run flow engine]]), the rulings in [[#Deferred fixes review]], the rulings in [[#Deferred answers review]], and the Claude plan usage rulings 1 to 15 ([[#Claude plan usage rulings to review]]).
 
 ## Run flow engine
 
@@ -674,6 +674,26 @@ Built on `feature/costs-page` (2026-12-08). Left open:
 19. **A Claude run past a plan limit is still retried inside the window.** If the failure's text reads as transient (`isTransient` in `flow-exec.ts`), the step reruns after 30 s, 2 min and 8 min, all in the same window, then opens the *run failed* gate. When a `plan` event says `rejected`, the step could wait for the window's reset instead (with `CLAUDE_CODE_RETRY_WATCHDOG` set, Claude Code 2.1.348 and later also send `system/api_retry` with `usage_limit.resets_at`).
 20. **Plan usage has no history yet.** Later ideas, each small on top of what exists: keep every reading for 8 days, for a trend and a pace line (*at this pace the 5-hour window fills at 22:15*); a run's share, as the window's percentage at the step's start and end (approximate, since other use of the account counts); Lamproom's own tokens in the current window; and a `--json` view in an existing `lr-` command.
 21. **Codex has no plan meter.** The port, the `plan_usage` capability, the `agent` column of `plan_usage` and the per-agent route are ready, so Codex needs only its adapter: set the capability, implement `planUsage()` and emit `plan` events. From memory of its source, not checked: a ChatGPT-plan login has a `primary` window (300 minutes) and a `secondary` one (10080), each with `used_percent`, `window_minutes` and `resets_at`, on the session's `token_count` events, and `codex app-server` has an `account/rateLimits/read` request for an idle probe. The rail would then group per agent, and a limit one agent hits should hold only that agent's steps. The Codex adapter itself isn't built ([[Codex Adapter]]).
+
+### Claude plan usage rulings to review
+
+What Claude decided on Alex's behalf while building and reviewing `feature/claude-plan-usage` (2026-12-18), in the order made: what was decided, why, and what it costs if wrong. Remove an item once it is reviewed.
+
+1. **The Settings → Agents login line is left as it is** (item 14 above). Stripping the saved setup-token from `claude auth status` wasn't in the build order. If wrong: the card may read `oauth_token` until it's fixed.
+2. **A run keeps every window the CLI reports**, `seven_day_overage_included` too, shown as "Week, overage included" after the 5-hour and week rows (`LABELS` in `components/plan-usage-format.ts`). If wrong: one extra row on `/costs` and in the hover card.
+3. **`ExecContext.savePlan` takes the agent with the windows**, `savePlan(agent, windows)`, because the step's provider id is known only per step (`flow-exec.ts`). If wrong: nothing outside the engine sees it.
+4. **The probe's rows map to Lamproom's window ids** (`planUsageOf` in `packages/adapters/src/agent/claude/provider.ts`). In `rate_limits.limits[]`, kind `session` maps to `five_hour`, `weekly_all` to `seven_day` and `weekly_scoped` to `model:<display name>`. The figure is `percent_precise`, else `percent`. Without `limits[]`, only the named keys `five_hour`, `seven_day` and `seven_day_*` count, plus `model_scoped[]`. The levels come from `rate_limits.meter`. If wrong: the ids drift if the server renames its kinds.
+5. **The table stores no run status** (item 15 above). It is the table the design gave, so the bar's colour comes from the levels and the percentage, and *Limited* means 100 % or more. If wrong: a run's `warning` or `rejected` below the amber level shows no colour.
+6. **The route's `probe` carries `unavailable: true`** when the login can't read plan usage. The *needs a `claude /login`* line needs that signal. If wrong: one field to rename.
+7. **The collapsed meter's card is the `Tooltip`, not a `HoverCard`.** The design allowed either, and adding a shadcn component could run an install in the worktree. If wrong: the card shows text only, with no bars.
+8. **The plan's name is "Claude", not "Claude Code"**, as the design's examples read (`PRODUCT` in `packages/cli/src/plan-usage.ts`; any other agent keeps its harness name). If wrong: one map entry.
+9. **Money figures drop Claude, and caps and budgets keep it, labelled.** The projects list counts money only. Every budget or cap that shows a Claude figure keeps it and adds "list price, not billed". No check changed (option A). If wrong: two figures where there used to be one.
+10. **The rail still says *Limited · Claude runs wait until …*** though nothing holds a run yet, because that is the design's and the mockup's text. If wrong: it overstates until the plan guard (item 9) is built.
+11. **A run reading without a percentage isn't saved.** The typed fallback of `rate_limit_event` gives a window with no figure, which would blank the probe's known one (`onEvent` in `flow-exec.ts`; the run log still shows it). If wrong: a window with only a reset time is never stored from a run.
+12. **The final review's smaller findings were left as they are**, except the ones fixed in `a80b221`. Items 14–18 above record the rest. If wrong: polish left for later.
+13. **With two windows at the limit and one missing its reset time, the alert line may name the wrong time** (`railLine` in `components/plan-usage-format.ts`). This is rare. If wrong: one sort fix.
+14. **The collapsed meter's screen-reader label reads a missing figure as 0 %** (`nameOf` in `components/plan-meter.tsx`). If wrong: spoken text says 0 % instead of "no figure".
+15. **The Analysis card's "list price, not billed" follows the app's analyst setting, not draft mode** (`app/projects/analysis.tsx`). Draft mode is a temporary testing aid. If wrong: a draft analysis on the free router is labelled list price.
 
 ## SDLC flow
 
