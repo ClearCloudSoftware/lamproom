@@ -598,7 +598,9 @@ export function execAi(
       const onEvent = (ev: NormalizedEvent) => {
         if (ev.type !== 'plan') return;
         try {
-          ctx.savePlan?.(config.adapter, ev.windows);
+          // A window with no figure would wipe the one the probe knows: only the ones with a percentage are kept.
+          const known = ev.windows.filter((w) => w.usedPct !== null);
+          if (known.length) ctx.savePlan?.(config.adapter, known);
         } catch {} // ponytail: the meter is a convenience; a database error must not fail the run
       };
       let { result, failedTools, last } = await streamRun(launch(spec), log, ctx.show, onEvent);

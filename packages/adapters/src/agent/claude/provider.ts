@@ -42,9 +42,9 @@ export function planUsageOf(answer: unknown): PlanUsage | null {
     if (id) add({ id, usedPct: num(r.percent_precise) ?? num(r.percent), resetsAt: iso(r.resets_at), ...(model && kind === 'weekly_scoped' && { label: model }) });
   }
   if (!windows.size) {
-    // ponytail: no limits[] rows (an older CLI): the named keys, whatever their name.
+    // ponytail: no limits[] rows (an older CLI): the named windows (five_hour, seven_day, seven_day_*), not extra_usage.
     for (const [id, v] of Object.entries(rl)) {
-      if (isObj(v) && ('utilization' in v || 'utilization_precise' in v)) add({ id, usedPct: num(v.utilization_precise) ?? num(v.utilization), resetsAt: iso(v.resets_at) });
+      if (/^(five_hour|seven_day(_.+)?)$/.test(id) && isObj(v) && ('utilization' in v || 'utilization_precise' in v)) add({ id, usedPct: num(v.utilization_precise) ?? num(v.utilization), resetsAt: iso(v.resets_at) });
     }
     for (const list of [rl.model_scoped, answer.model_scoped]) {
       for (const r of Array.isArray(list) ? list : []) {

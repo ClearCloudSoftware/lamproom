@@ -259,4 +259,4 @@ when nothing is waiting it disappears from the screen entirely.
     section under Claude's.
   Keys: `1`–`6` scenarios, `c` adds Codex, `[` collapses the rail, `r`
   refreshes, space pauses.
-  **Not built:** all of it.
+  **Built** 2026-12-18; the Codex group and the `c` key are still a projection.

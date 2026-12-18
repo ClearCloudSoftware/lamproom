@@ -115,7 +115,7 @@ export function createNormalizer(): (msg: SDKMessage) => NormalizedEvent[] {
         break;
 
       case 'rate_limit_event': {
-        const info = msg.rate_limit_info as Record<string, unknown>;
+        const info = (msg.rate_limit_info && typeof msg.rate_limit_info === 'object' ? msg.rate_limit_info : {}) as Record<string, unknown>;
         const windows = planWindows(info);
         if (windows.length) {
           const status = info.status === 'allowed_warning' ? 'warning' : info.status === 'rejected' ? 'rejected' : 'allowed';

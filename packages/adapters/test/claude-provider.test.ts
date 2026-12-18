@@ -302,6 +302,12 @@ describe('planUsage', () => {
     });
   });
 
+  test('the named-key fallback takes only five_hour, seven_day and seven_day_*: extra_usage is no window', async () => {
+    const rate_limits = { extra_usage: { utilization: 50, resets_at: '2026-12-22T07:00:00Z' }, seven_day_overage_included: { utilization: 3, resets_at: '2026-12-22T07:00:00Z' } };
+    const got = await fakeUsage(async () => ({ ...answer, rate_limits })).provider.planUsage();
+    assert.deepEqual(got?.windows.map((w) => w.id), ['seven_day_overage_included']);
+  });
+
   test('is null when this login reads no plan usage, and plan is null without a subscription type', async () => {
     assert.equal(await fakeUsage(async () => ({ rate_limits_available: false, rate_limits: answer.rate_limits })).provider.planUsage(), null);
     assert.deepEqual(await fakeUsage(async () => ({ rate_limits_available: true })).provider.planUsage(), { plan: null, windows: [] });

@@ -11,6 +11,7 @@ test('window labels: known ids, the server label for other scoped ones, else the
     [windowLabel(win()), windowLabel(win({ id: 'seven_day' })), windowLabel(win({ id: 'seven_day_opus' })), windowLabel(win({ id: 'seven_day_sonnet' }))],
     ['5-hour session', 'Week, all models', 'Week, Opus', 'Week, Sonnet'],
   );
+  assert.equal(windowLabel(win({ id: 'seven_day_overage_included' })), 'Week, overage included');
   assert.equal(windowLabel(win({ id: 'seven_day_haiku', label: 'Week, Haiku' })), 'Week, Haiku');
   assert.equal(windowLabel(win({ id: 'monthly' })), 'monthly');
 });
@@ -49,6 +50,7 @@ test('row texts', () => {
   const now = at(20, 45);
   assert.equal(usedText(win(), 'ok'), '42 % used · 58 % left');
   assert.equal(usedText(win({ usedPct: 99.6 }), 'crit'), '100 % used · 0 % left');
+  assert.equal(usedText(win({ usedPct: 112 }), 'lim'), '112 % used · 0 % left');
   assert.equal(usedText(win({ usedPct: null }), 'ok'), 'no figure yet');
   assert.equal(usedText(win(), 'past'), '');
   assert.equal(resetsText(win(), 'ok', now), 'resets in 2 h 15 m (23:00)');
@@ -72,8 +74,11 @@ test('the rail line: no reading, limited, past reset, the worst window, else as 
   assert.deepEqual(railLine(agent(), now), { tone: 'ok', text: 'Plan usage shows once a run reports it. Sign in with claude /login to see it any time.', limited: false });
   assert.deepEqual(railLine(agent(five(100), week(40)), now), { tone: 'crit', text: 'Limited · Claude runs wait until 23:00', limited: true });
   assert.deepEqual(railLine(agent(five(10, 20), week(40)), now), { tone: 'ok', text: '5h reset at 20:00 · no reading since', limited: false });
-  assert.deepEqual(railLine(agent(five(83), week(40)), now), { tone: 'warn', text: '5h at 83% · resets 2h 15m', limited: false });
-  assert.equal(railLine(agent(five(10), week(95)), now).text.replace(/ \S+ 03:00$/, ''), 'week nearly used · resets');
+  assert.deepEqual(railLine(agent(five(83), week(40)), now), { tone: 'warn', text: '5h at 83% · resets 23:00', limited: false });
+  assert.match(railLine(agent(five(10), week(95)), now).text, /^week nearly used · resets \S+ 03:00$/);
+  assert.equal(railLine(agent(win({ usedPct: 83, resetsAt: null })), now).text, '5h at 83%');
+  // several windows at the limit: the one that resets last names the wait
+  assert.equal(railLine(agent(five(100), { ...week(100), resetsAt: new Date(at(3, 0, 22)).toISOString() }), now).text.replace(/ \S+ 03:00$/, ''), 'Limited · Claude runs wait until');
   assert.equal(railLine(agent(five(10), week(95)), now).tone, 'crit');
   assert.deepEqual(railLine(agent(five(42), week(40)), now), { tone: 'ok', text: 'as of 20:41 · from a run', limited: false });
   assert.equal(asOf(win(), 'Claude', ' ·'), 'as of 20:41 · from a run');

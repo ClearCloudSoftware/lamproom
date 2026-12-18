@@ -180,6 +180,10 @@ test('without unifiedWindows a plan event falls back to the typed fields', () =>
   assert.equal(plan(createNormalizer()(limitEvent({ status: 'surprise', rateLimitType: 'five_hour' }))).status, 'allowed');
 });
 
+test('a rate_limit_event with no usable rate_limit_info emits no plan event and does not throw', () => {
+  for (const info of [null, undefined, 'x', 7]) assert.deepEqual(createNormalizer()(limitEvent(info as never)), []);
+});
+
 test('a plan event drops non-numbers and emits nothing without a window', () => {
   const p = plan(
     createNormalizer()(

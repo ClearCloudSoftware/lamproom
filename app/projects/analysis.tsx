@@ -229,7 +229,7 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
       </div>
     );
   }
-  const title = `the analysis agent${a?.status === 'done' ? ` proposes · ${usd(a.spentUsd)}` : ''}`;
+  const title = `the analysis agent${a?.status === 'done' ? ` proposes · ${usd(a.spentUsd)}${app.data?.app.internal['repo-analyst'].adapter === 'claude-code' ? ' (list price, not billed)' : ''}` : ''}`;
   if (mode === 'project') {
     const pr = a?.status === 'done' ? a.proposal : undefined;
     const img = pr && imageFor(pr.toolchains);

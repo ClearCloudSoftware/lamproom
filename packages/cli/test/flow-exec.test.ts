@@ -356,6 +356,15 @@ test("a plan event the agent reports reaches the context's savePlan, with the st
   assert.deepEqual(saved, [['claude-code', PLAN_EVENT.type === 'plan' && PLAN_EVENT.windows]]);
 });
 
+test('a plan window with no figure is not saved: it would wipe what the probe knows', async () => {
+  const saved: unknown[] = [];
+  const ev = (...windows: { id: string; usedPct: number | null; resetsAt: string | null }[]): NormalizedEvent => ({ type: 'plan', windows, status: 'allowed' });
+  const empty = ev({ id: 'five_hour', usedPct: null, resetsAt: '2026-12-18T15:00:00.000Z' });
+  const mixed = ev({ id: 'five_hour', usedPct: null, resetsAt: null }, { id: 'seven_day', usedPct: 5, resetsAt: null });
+  await plan({ write: ['plan'], events: [empty, mixed] }, PLAN, () => {}, { savePlan: (agent, windows) => saved.push([agent, windows]) });
+  assert.deepEqual(saved, [['claude-code', [{ id: 'seven_day', usedPct: 5, resetsAt: null }]]]);
+});
+
 test('a plan save that fails does not fail the run', async () => {
   const { end } = await plan({ write: ['plan'], outcome: 'pass', events: [PLAN_EVENT] }, PLAN, () => {}, { savePlan: () => { throw new Error('database is locked'); } });
   assert.deepEqual(end, { costUsd: 0.1, outcome: 'pass' });

@@ -5,7 +5,7 @@ export type PlanWindow = AgentPlan['windows'][number];
 /** `warn` and `crit` from the server's two levels, `lim` at 100 %, `past` once its reset time has gone by. */
 export type Level = 'ok' | 'warn' | 'crit' | 'lim' | 'past';
 
-const LABELS: Record<string, string> = { five_hour: '5-hour session', seven_day: 'Week, all models', seven_day_opus: 'Week, Opus', seven_day_sonnet: 'Week, Sonnet' };
+const LABELS: Record<string, string> = { five_hour: '5-hour session', seven_day: 'Week, all models', seven_day_opus: 'Week, Opus', seven_day_sonnet: 'Week, Sonnet', seven_day_overage_included: 'Week, overage included' };
 const FIRST = ['five_hour', 'seven_day'];
 const DAY_MS = 86_400_000;
 
@@ -44,7 +44,7 @@ export function usedText(w: PlanWindow, level: Level) {
   if (level === 'past') return '';
   if (w.usedPct === null) return 'no figure yet';
   const p = Math.round(w.usedPct);
-  return `${p} % used · ${100 - p} % left`;
+  return `${p} % used · ${Math.max(0, 100 - p)} % left`;
 }
 
 export function resetsText(w: PlanWindow, level: Level, now: number) {
@@ -66,15 +66,15 @@ export function railLine(agent: AgentPlan, now: number): { tone: 'ok' | 'warn' |
     ['5h', agent.windows.find((w) => w.id === 'five_hour')],
     ['week', agent.windows.find((w) => w.id === 'seven_day')],
   ].flatMap(([k, w]) => (w ? [{ k: k as string, w: w as PlanWindow, level: windowLevel(w as PlanWindow, agent.levels, now) }] : []));
-  const when = (w: PlanWindow) => (w.resetsAt ? shortReset(Date.parse(w.resetsAt), now) : '');
+  const when = (w: PlanWindow) => (w.resetsAt ? ` · resets ${clock(Date.parse(w.resetsAt), now)}` : '');
   const [first] = rows;
-  const limited = rows.find((r) => r.level === 'lim');
+  const limited = rows.filter((r) => r.level === 'lim').sort((a, b) => Date.parse(b.w.resetsAt ?? '') - Date.parse(a.w.resetsAt ?? ''))[0];
   const past = rows.find((r) => r.level === 'past');
   const worst = [...rows].sort((a, b) => (b.w.usedPct ?? 0) - (a.w.usedPct ?? 0))[0];
   if (!first) return { tone: 'ok', text: 'Plan usage shows once a run reports it. Sign in with claude /login to see it any time.', limited: false };
   if (limited) return { tone: 'crit', text: `Limited · ${agent.name} runs wait until ${limited.w.resetsAt ? clock(Date.parse(limited.w.resetsAt), now) : 'it resets'}`, limited: true };
   if (past) return { tone: 'ok', text: `${past.k} reset at ${clock(Date.parse(past.w.resetsAt as string), now)} · no reading since`, limited: false };
-  if (worst.level === 'crit') return { tone: 'crit', text: `${worst.k} nearly used · resets ${when(worst.w)}`, limited: false };
-  if (worst.level === 'warn') return { tone: 'warn', text: `${worst.k} at ${Math.round(worst.w.usedPct ?? 0)}% · resets ${when(worst.w)}`, limited: false };
+  if (worst.level === 'crit') return { tone: 'crit', text: `${worst.k} nearly used${when(worst.w)}`, limited: false };
+  if (worst.level === 'warn') return { tone: 'warn', text: `${worst.k} at ${Math.round(worst.w.usedPct ?? 0)}%${when(worst.w)}`, limited: false };
   return { tone: 'ok', text: asOf(first.w, agent.name, ' ·'), limited: false };
 }

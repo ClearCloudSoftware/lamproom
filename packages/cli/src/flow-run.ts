@@ -1116,11 +1116,11 @@ const StateSchema = z.object({
 /** The choices a paused run kept (see `drive`). Missing or not this shape (a run paused before they were kept; a file edited) is none: it never refuses a resume. */
 const ChoicesSchema = z.array(z.object({ step: z.string(), ask: z.string(), text: z.string() })).catch([]);
 
-/** What the runs cost, as far as their providers reported it. */
 const claudeRun = (steps: FlowConfig['steps']) => (r: { step: string }) => {
   const st = steps[r.step];
   return st?.kind === 'ai' && st.run.adapter === 'claude-code';
 };
+/** What the runs cost, as far as their providers reported it. */
 const sumCost = (runs: FlowState['runs']) => runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
 /** What the runs spent in `month` (`'2026-11'`): each counts where its `costAt` says, else on `start`, its run's start. */
 const spentIn = (runs: FlowState['runs'], month: string, start: number) => runs.reduce((n, r) => (monthOf(costTime(r.costAt, start)) === month ? n + (r.costUsd ?? 0) : n), 0);
@@ -1253,9 +1253,9 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const metered = d.meter?.usd.get(run);
     return metered === undefined ? reported : Math.max(reported ?? 0, metered);
   };
-  /** What the project has spent in month `m`: its other runs, this run's recorded costs, and what the proxy has priced of its live ones. */
   /** The part of `projectSpent` that is Claude at list price: counted against the cap, not billed. */
   const projectClaude = (m: string) => d.project!.others(basename(d.runDir), m, true) + spentIn(state.runs.filter(claudeRun(config.steps)), m, runStart);
+  /** What the project has spent in month `m`: its other runs, this run's recorded costs, and what the proxy has priced of its live ones. */
   const projectSpent = (m: string) => d.project!.others(basename(d.runDir), m) + spentIn(state.runs, m, runStart) + meteredNow();
   // One check is one month: `m` is read once and used for the others' spend and this run's own.
   const projectLeft = (m?: string) => {

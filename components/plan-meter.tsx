@@ -22,6 +22,10 @@ const WINDOWS = [
   ['seven_day', 'week', 'wk'],
 ] as const;
 
+/** The collapsed link's name: `Claude plan: 5-hour 42 %, week 63 %`. */
+const nameOf = (a: AgentPlan) =>
+  `${a.name} plan: ${WINDOWS.flatMap(([id, , short]) => { const w = a.windows.find((x) => x.id === id); return w ? [`${short === '5h' ? '5-hour' : 'week'} ${Math.round(w.usedPct ?? 0)} %`] : []; }).join(', ')}`;
+
 function Bars({ agent, now }: { agent: AgentPlan; now: number }) {
   const line = railLine(agent, now);
   return (
@@ -96,7 +100,7 @@ export function PlanMeter() {
   if (!agents.length) return null;
   const collapsed = state === 'collapsed' && !isMobile;
   const link = (
-    <Link href="/costs#claude-plan" className={cn('grid gap-2 border border-transparent hover:border-border hover:bg-muted', collapsed ? 'justify-center py-1.5' : 'divide-y divide-border *:not-first:pt-2')}>
+    <Link href="/costs#claude-plan" aria-label={collapsed ? agents.map(nameOf).join('; ') : undefined} className={cn('grid gap-2 border border-transparent hover:border-border hover:bg-muted', collapsed ? 'justify-center py-1.5' : 'divide-y divide-border *:not-first:pt-2')}>
       {agents.map((a) => (collapsed ? <Mini key={a.id} agent={a} now={now} /> : <Bars key={a.id} agent={a} now={now} />))}
     </Link>
   );
