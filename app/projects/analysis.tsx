@@ -16,6 +16,7 @@ import { appSettingsQuery, projectsQuery, runHref, startAnalysis, updateProject,
 import type { ProjectView } from './api.ts';
 import { analysisPrice, imageNote } from './settings-model.ts';
 import { NotCommitted, Warn } from './settings-pages.tsx';
+import { FoldCard } from './fold-card.tsx';
 
 const small = 'text-[11px] text-muted-foreground';
 const head = 'text-[10px] tracking-[0.12em] text-muted-foreground uppercase';
@@ -228,11 +229,31 @@ export function Analysis({ projectId, mode, auto, hold = false }: { projectId: s
       </div>
     );
   }
+  const title = `the analysis agent${a?.status === 'done' ? ` proposes · ${usd(a.spentUsd)}` : ''}`;
+  if (mode === 'project') {
+    const pr = a?.status === 'done' ? a.proposal : undefined;
+    const img = pr && imageFor(pr.toolchains);
+    const box = img && imageNote(p.settings.trust.value, p.image, img.image);
+    const gist = !a
+      ? 'not analysed yet'
+      : a.status === 'running'
+        ? 'analysing…'
+        : !pr
+          ? <span className="text-wait">analysis {a.status}</span>
+          : [...(pr.stack ?? []), pr.checkCommand, pr.appCommand, box && (box.kind === 'host' ? 'on this computer' : box.image)].filter(Boolean).join(' · ');
+    // Hosts to accept want you, so the card opens for them.
+    const pending = !!pr?.networkHosts?.length && !hostsAccepted(p);
+    return (
+      <FoldCard id="analysis" label="analysis" head={title} gist={gist} open={pending || errors.length > 0}>
+        {body}
+        {errors}
+        <NotCommitted reason={notCommitted} />
+      </FoldCard>
+    );
+  }
   return (
     <section id="analysis" className="grid scroll-mt-4 gap-2" aria-label="analysis">
-      <div className={head}>
-        the analysis agent{a?.status === 'done' ? ` proposes · ${usd(a.spentUsd)}` : ''}
-      </div>
+      <div className={head}>{title}</div>
       {body}
       {errors}
       <NotCommitted reason={notCommitted} />

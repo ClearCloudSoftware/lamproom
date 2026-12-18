@@ -4,13 +4,15 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Fragment } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { runsQuery } from '../runs/api.ts';
-import type { RunStatus } from '../runs/api.ts';
+import type { RunRow, RunStatus } from '../runs/api.ts';
 import { analysisPending } from '../../packages/cli/src/analysis.ts';
 import { budgetState } from '../../packages/cli/src/budget.ts';
 import { PROJECT_TYPES } from '../../packages/cli/src/settings.ts';
-import { projectsQuery, runHref, usd } from './api.ts';
+import { foldRuns, projectsQuery, runHref, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
 import { Analysis } from './analysis.tsx';
 import { Knowledge } from './knowledge.tsx';
@@ -64,6 +66,70 @@ export function Problems({ p, overview = false }: { p: ProjectView; overview?: b
         </p>
       )}
     </div>
+  );
+}
+
+const RunItem = ({ r, slug }: { r: RunRow; slug: string }) => (
+  <li className="border-b border-border last:border-b-0">
+    <Link href={runHref(r.name, slug)} className="grid grid-cols-[8px_minmax(0,1fr)_auto_auto] items-center gap-3 px-3 py-2 hover:bg-secondary">
+      <i className={`size-[7px] ${DOT[r.status]}`} aria-hidden />
+      <span className="truncate">
+        <b className="font-semibold">{r.flow || '?'}</b>
+        <span className="text-muted-foreground"> · {when(r.name)}</span>
+      </span>
+      <span className="text-xs text-muted-foreground">{r.status}</span>
+      <span className="w-16 text-right tabular-nums">{usd(r.spentUsd)}</span>
+    </Link>
+  </li>
+);
+
+/**
+ * The repo's runs, newest first: a row each for the newest and for any run that is going or waits on you (`foldRuns`); the
+ * rest fold into one row with their dates, outcomes and cost, so the cost column still adds up. Folded on every visit.
+ */
+function RunList({ runs, slug }: { runs: RunRow[]; slug: string }) {
+  const { shown, older } = foldRuns(runs);
+  const n = older.length;
+  const done = older.filter((r) => r.status === 'done').length;
+  const failed = n - done; // the rest: only finished runs fold
+  return (
+    <ul className="border border-border bg-card">
+      {shown.map((r) => (
+        <RunItem key={r.name} r={r} slug={slug} />
+      ))}
+      {n > 0 && (
+        <Collapsible asChild>
+          <li className="-mt-px border-t border-input">
+            {/* Open, the row stays at the top of the window while you scroll its runs, so folding is one click. */}
+            <CollapsibleTrigger className="group grid w-full grid-cols-[8px_minmax(0,1fr)_auto_auto] items-center gap-3 bg-secondary px-3 py-2 text-left hover:bg-accent data-[state=open]:sticky data-[state=open]:top-0 data-[state=open]:z-10 data-[state=open]:border-b data-[state=open]:border-input">
+              <ChevronRight aria-hidden className="-ml-0.5 size-3 transition-transform group-data-[state=open]:rotate-90" />
+              <span className="truncate">
+                <b className="font-semibold">
+                  {n} older run{n === 1 ? '' : 's'}
+                </b>
+                <span className="text-muted-foreground">
+                  {' '}
+                  · {older[n - 1].name.slice(0, 10)} – {older[0].name.slice(0, 10)}
+                </span>
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {done > 0 && `${done} done`}
+                {done > 0 && failed > 0 && ' · '}
+                {failed > 0 && <span className="text-fail">{failed} failed</span>}
+              </span>
+              <span className="w-16 text-right text-muted-foreground tabular-nums">{usd(older.reduce((s, r) => s + r.spentUsd, 0))}</span>
+            </CollapsibleTrigger>
+            <CollapsibleContent asChild>
+              <ul>
+                {older.map((r) => (
+                  <RunItem key={r.name} r={r} slug={slug} />
+                ))}
+              </ul>
+            </CollapsibleContent>
+          </li>
+        </Collapsible>
+      )}
+    </ul>
   );
 }
 
@@ -134,34 +200,10 @@ export function ProjectPage() {
                   No runs in this repo yet.
                 </p>
               )}
-              {mine.length > 0 && (
-                <ul className="border border-border bg-card">
-                  {mine.map((r) => (
-                    <li key={r.name} className="border-b border-border last:border-b-0">
-                      <Link href={runHref(r.name, p.slug)} className="grid grid-cols-[8px_minmax(0,1fr)_auto_auto] items-center gap-3 px-3 py-2 hover:bg-secondary">
-                        <i className={`size-[7px] ${DOT[r.status]}`} aria-hidden />
-                        <span className="truncate">
-                          <b className="font-semibold">{r.flow || '?'}</b>
-                          <span className="text-muted-foreground"> · {when(r.name)}</span>
-                        </span>
-                        <span className="text-xs text-muted-foreground">{r.status}</span>
-                        <span className="w-16 text-right tabular-nums">{usd(r.spentUsd)}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {mine.length > 0 && <RunList runs={mine} slug={p.slug} />}
             </section>
-            <Card>
-              <CardContent>
-                <Analysis projectId={p.id} mode="project" />
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent>
-                <Knowledge projectId={p.id} />
-              </CardContent>
-            </Card>
+            <Analysis projectId={p.id} mode="project" />
+            <Knowledge projectId={p.id} />
             <Card>
               <CardContent>
                 <Memory p={p} />

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../flows/api.ts';
-import { cloneJobQuery, cloneLost, doctorQuery, moveTaskMutation, projectTasksQuery } from './api.ts';
+import { cloneJobQuery, cloneLost, foldRuns, doctorQuery, moveTaskMutation, projectTasksQuery } from './api.ts';
 
 test('a clone is polled until it ends, through a passing error; only a 404 means Lamproom forgot it', () => {
   const q = cloneJobQuery('j');
@@ -46,4 +46,12 @@ test('the board reads every page of tasks', async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('the Overview keeps the 5 newest runs, and any old run that is going or waits on you; the rest fold', () => {
+  const st = ['done', 'running', 'failed', 'done', 'done', 'done', 'paused', 'failed', 'waiting', 'done'] as const;
+  const { shown, older } = foldRuns(st.map((status, i) => ({ status, i })));
+  assert.deepEqual(shown.map((r) => r.i), [0, 1, 2, 3, 4, 6, 8]);
+  assert.deepEqual(older.map((r) => r.i), [5, 7, 9]);
+  assert.deepEqual(foldRuns([{ status: 'done' }]).older, []);
 });

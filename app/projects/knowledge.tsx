@@ -10,9 +10,9 @@ import { Button } from '@/components/ui/button';
 import { projectsQuery, runHref, startKnowledgeBuild } from './api.ts';
 import { knowledgeText } from './settings-model.ts';
 import { Warn } from './settings-pages.tsx';
+import { FoldCard } from './fold-card.tsx';
 
 const small = 'text-[11px] text-muted-foreground';
-const head = 'text-[10px] tracking-[0.12em] text-muted-foreground uppercase';
 const short = (c: string | null | undefined) => (c ? c.slice(0, 7) : 'no commit');
 /** `2026-11-15T10-00-00-knowledge-build` -> `2026-11-15 10:00`. */
 const when = (run: string) => run.slice(0, 16).replace('T', ' ').replace(/-(\d\d)$/, ':$1');
@@ -53,9 +53,16 @@ export function Knowledge({ projectId }: { projectId: string }) {
         )}
       </span>
     );
+  const gist =
+    k.status === 'failed' ? <span className="text-wait">build failed</span> : k.status === 'off' || k.status === 'never' || k.status === 'building' ? line : (
+      <>
+        built at <code className="font-mono">{short(k.commit)}</code> · {when(k.run!)}
+        {k.status === 'stale' && <span className="text-wait"> · stale</span>}
+      </>
+    );
   return (
-    <section className="grid gap-2" aria-label="knowledge assets">
-      <div className={head}>knowledge assets · {knowledgeText(p.settings.knowledge.value)}</div>
+    <FoldCard id="knowledge" label="knowledge assets" head="knowledge assets" gist={gist} open={!!build.error}>
+      <span className={small}>{knowledgeText(p.settings.knowledge.value)}</span>
       {line}
       {k.status !== 'off' && (
         <div className="flex items-center gap-3">
@@ -68,6 +75,6 @@ export function Knowledge({ projectId }: { projectId: string }) {
           {build.error.message}
         </pre>
       )}
-    </section>
+    </FoldCard>
   );
 }

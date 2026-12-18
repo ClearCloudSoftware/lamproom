@@ -183,6 +183,30 @@ browser, or run `python3 -m http.server` in this folder.
   Keys: `1` to `4` switch types, `n` adds a status, `f` toggles free moves,
   `Esc` closes.
 
+- **[`overview-runs.html`](./overview-runs.html)**: the runs list on a
+  project's Overview (`/p/[slug]`), with the old runs folded away so the
+  Analysis, Knowledge and Memory cards stay near the top.
+  - **Rows:** the five newest runs get a row each. So does any run still
+    going or waiting on you, however old: the paused `sdlc` run from
+    2026-12-08 stays up.
+  - **The fold:** everything else is one *older runs* row. It shows how many
+    runs it holds, the dates they span, how many finished and how many
+    failed, and their total cost in the cost column, so the column still
+    adds up. Clicking it unfolds the runs in place. While it's open, the row
+    stays at the top of the window, so folding again is one click.
+  - **Analysis and Knowledge** fold to one line each, closed on every
+    visit. The line keeps what you'd check most: the stack, the check and
+    app commands and the box image, or the commit and time of the last
+    build. Clicking it opens the full card. Memory stays open.
+  - **The mockup control** switches the rule to *last 7 days* (15 rows
+    instead of 6 on this project) or back to *today's list* (both cards
+    open). *Start a run*
+    adds a run on top, so you can watch the oldest of the five fold away.
+
+  **Not built:** the *last 7 days* rule; the Overview keeps the newest 5.
+  The cards also open by themselves when something wants you: hosts to
+  accept, or the Problems notice's link to the analysis.
+
 ## Conventions
 
 Run `/mockup` and these are applied for you — the skill carries the tokens, a skeleton, the
