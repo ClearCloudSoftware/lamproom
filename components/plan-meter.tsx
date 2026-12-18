@@ -5,6 +5,7 @@
  * plan section of /costs. It keeps its own query key, as the rail's other counts do (hydration); nothing here names an agent.
  */
 import { queryOptions, useQuery } from '@tanstack/react-query';
+import { Clock3 } from 'lucide-react';
 import Link from 'next/link';
 import { Progress } from '@/components/ui/progress';
 import { useSidebar } from '@/components/ui/sidebar';
@@ -43,7 +44,20 @@ function Bars({ agent, now }: { agent: AgentPlan; now: number }) {
             <span className="text-muted-foreground">{name}</span>
             <Progress value={level === 'past' ? 0 : Math.min(100, w.usedPct ?? 0)} aria-label={windowLabel(w)} className={cn('h-1.5 rounded-none', BAR[level])} />
             <span className={cn('text-right text-xs', USED[level])}>{level === 'past' || w.usedPct === null ? '—' : `${Math.round(w.usedPct)}%`}</span>
-            <span className="truncate text-right text-muted-foreground">{level === 'past' ? 'reset' : w.resetsAt ? shortReset(Date.parse(w.resetsAt), now) : ''}</span>
+            {id === 'seven_day' && level !== 'past' && w.resetsAt ? (
+              // The week's reset is days away and too long for the column: it sits behind an icon.
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="flex justify-end text-muted-foreground">
+                    <Clock3 className="size-3" aria-hidden />
+                    <span className="sr-only">{resetsText(w, level, now)}</span>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="right">{resetsText(w, level, now)}</TooltipContent>
+              </Tooltip>
+            ) : (
+              <span className="truncate text-right text-muted-foreground">{level === 'past' ? 'reset' : w.resetsAt ? shortReset(Date.parse(w.resetsAt), now) : ''}</span>
+            )}
           </span>
         );
       })}
