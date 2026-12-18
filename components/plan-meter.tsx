@@ -94,10 +94,14 @@ function Card({ agent, now }: { agent: AgentPlan; now: number }) {
 
 export function PlanMeter() {
   const { data } = useQuery(rail);
+  const agents = data?.agents ?? [];
+  // The clock starts only once there is data: the root layout is prerendered, and reading Date.now there is refused.
+  return agents.length ? <Meter agents={agents} /> : null;
+}
+
+function Meter({ agents }: { agents: AgentPlan[] }) {
   const { state, isMobile } = useSidebar();
   const now = useNow(30_000, true);
-  const agents = data?.agents ?? [];
-  if (!agents.length) return null;
   const collapsed = state === 'collapsed' && !isMobile;
   const link = (
     <Link href="/costs#claude-plan" aria-label={collapsed ? agents.map(nameOf).join('; ') : undefined} className={cn('grid gap-2 border border-transparent hover:border-border hover:bg-muted', collapsed ? 'justify-center py-1.5' : 'divide-y divide-border *:not-first:pt-2')}>
