@@ -7,7 +7,7 @@ module: Agent Providers
 
 *"The key trick that makes graceful degradation cheap. The engine and flow editor query `capabilities` before using a knob"* (`01-ports.md`, *Capability negotiation*). Feature map §6 in plain words: *"Lamproom checks what each can do and adapts, hiding options a tool can't handle."*
 
-Only park and resume read a provider's `capabilities` today: a parked run is forked when its provider has `resume_fork`, and replayed otherwise (`packages/cli/src/flow-exec.ts`). Nothing checks a step's knobs or packs against its provider's capability set, at design time or at launch.
+Only park and resume and the plan-usage view read a provider's `capabilities` today: a parked run is forked when its provider has `resume_fork`, and replayed otherwise (`packages/cli/src/flow-exec.ts`); the plan-usage view skips a CLI without `plan_usage` (`packages/cli/src/plan-usage.ts`). Nothing checks a step's knobs or packs against its provider's capability set, at design time or at launch.
 
 ## Run-time: degrade, don't fail
 

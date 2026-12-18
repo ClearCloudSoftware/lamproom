@@ -29,6 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Loader } from '@/components/loader';
 import { libraryQuery } from '../flows/api.ts';
 import { LIVE, runsQuery } from '../runs/api.ts';
+import { moneyUsd } from '../../packages/cli/src/budget.ts';
 import { imageFor } from '../../packages/cli/src/box-image.ts';
 import { PROJECT_TYPES, resolveSettings, ruleText } from '../../packages/cli/src/settings.ts';
 import { syncText } from '../../packages/cli/src/task-source-rules.ts';
@@ -312,7 +313,7 @@ function Fate({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** Asks for the project's name before forgetting it; its runs and knowledge assets go too only when ticked. */
-function Remove({ p, live, runs }: { p: ProjectView; live: number; runs: { spentUsd: number }[] }) {
+function Remove({ p, live, runs }: { p: ProjectView; live: number; runs: { spentUsd: number; claudeUsd?: number }[] }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [typed, setTyped] = useState('');
@@ -326,7 +327,7 @@ function Remove({ p, live, runs }: { p: ProjectView; live: number; runs: { spent
     },
   });
   const named = typed.trim() === p.name;
-  const spent = runs.reduce((n, r) => n + r.spentUsd, 0);
+  const spent = runs.reduce((n, r) => n + moneyUsd(r), 0); // the cost page counts money only
   const runsLine = `its ${runs.length} run${runs.length === 1 ? '' : 's'} (logs, artifacts, ${usd(spent)} of costs)`;
   return (
     <AlertDialog

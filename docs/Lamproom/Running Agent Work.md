@@ -402,8 +402,8 @@ Agent Providers is the layer that lets Lamproom drive different AI coding CLIs t
 | `RunSpec` | Everything needed to launch one attempt of one step: `prompt` (a six-part `PromptParts`, plus an optional recalled-memory part), `model`, `effort`, `toolPolicy`, `tools`, `capabilities`, `cwd`, `exec`, `resume`, `limits`, `permissionMode`, `systemPrompt`, `guards`, and `approve`. |
 | `AgentRun` | The live handle that `launch()` returns without blocking: `sessionId` and `pid` (both promises), `events`, `result`, and `stop()`. |
 | `RunResult` | `{ usage, exitCode, outcome?, error? }`. A set `error` means the run failed, even at exit code `0`. An unset `outcome` is never a pass. |
-| `NormalizedEvent` | One of nine kinds: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `warning`, and `error`. Each event can carry the native message as `raw`. |
-| Provider capability | One of eleven flags, such as `effort`, `resume_fork`, `mcp_tools`, `native_cost`, and `tool_hooks`, that says what a CLI supports. |
+| `NormalizedEvent` | One of ten kinds: `assistant_text`, `thinking`, `tool_use`, `tool_result`, `system`, `usage`, `result`, `warning`, `error`, and `plan` (a subscription plan's windows, see [Cost](#cost)). Each event can carry the native message as `raw`. |
+| Provider capability | One of twelve flags, such as `effort`, `resume_fork`, `mcp_tools`, `native_cost`, `tool_hooks`, and `plan_usage`, that says what a CLI supports. |
 | Logical model id | A provider-neutral model name that `resolveModel` maps to a native id. As built, there is no shared vocabulary (see *Limits and status*). |
 | Approved model | An OpenCode model you approved under **Settings → Agents → OpenCode models**. An OpenCode step runs only on one, free or paid. |
 | `GuardRules` | `RunSpec.guards`: `writeRoots`, `denyPaths`, and `denyCommands`. An adapter with `tool_hooks` checks every tool call against them inside the agent. |
@@ -508,19 +508,19 @@ To add a provider, follow the acceptance test from the design:
 - **Built (2026-10-18, fixed 2026-10-22):** the port, the Claude Code and OpenCode adapters, Replay, `lr-run-agent`, and the ask-user shim. The decisions behind the 2026-10-22 fixes are open to Alex's review.
 - **Built (2026-10-23):** `lr-run-flow`, which runs several agent and shell steps as one flow. It is a terminal stand-in for the runner.
 - **Not built:** the runner, job queue, database (`runs`, `run_events`), the designed run routes over `run_events` (the app's `app/api/runs/` routes read `lr-run-flow`'s run folders instead), `PricingService`, `SpecTransform`, and context-replay for resume. Draft mode is built without a transform: a project setting that puts every AI step on OpenCode with OpenRouter's free router (2026-11-30).
-- **Capability negotiation is design only.** No code reads `provider.capabilities`. Claude Code and OpenCode both declare all eleven flags, although OpenCode honours several in part: `plugins` mounts only `<dir>/skills`, `partial_stream` emits one `usage` event per step, and the adapter enforces `budget_cap` itself and never trips on an unpriced model.
+- **Capability negotiation is almost all design.** Only park and resume (`resume_fork`) and the plan-usage view (`plan_usage`) read `provider.capabilities`. Claude Code declares all twelve flags and OpenCode the first eleven, although OpenCode honours several in part: `plugins` mounts only `<dir>/skills`, `partial_stream` emits one `usage` event per step, and the adapter enforces `budget_cap` itself and never trips on an unpriced model.
 - **Built (2026-11-13):** approved OpenCode models and a saved OpenRouter key. **Built (2026-11-15):** Ollama on this machine as a second source, local models only. Only OpenRouter and Ollama models can be approved, so an OpenCode step on another provider is refused.
 - **No shared logical model vocabulary.** The Claude adapter passes aliases through as written. `lr-run-agent` builds OpenCode with an empty `models` table, so OpenCode needs `providerID/modelID`.
 - **The neutral vocabulary is Claude Code's.** `toolPolicy` entries and the six `PermissionMode` values are Claude's; OpenCode emulates them, and a pattern can match on one provider and not the other.
 - **Guards have gaps.** Only file-edit tools and recursive `rm` are checked against paths; Claude's `Monitor` tool is checked like `Bash`. Any other permitted shell command can write anywhere, and a script, `eval`, or `git clean` gets around the `rm` rule.
 - **Sandboxing.** The provider notes (2026-10-22) predate the sandbox runtimes and say only the host `ExecHost` tier exists. Since 2026-10-24, `lr-run-flow` sets `RunSpec.exec` from a flow-level `sandbox` key (`runtime: docker` or `opensandbox`); see [Sandboxing](#sandboxing).
 - **Codex is designed, not built.** `codex` is only a name in `ProviderId`. Whether OpenCode is in v1, and whether Codex is still next, is undecided (open question #38).
-- **Exit classification is crude.** Claude emits no rate-limit or retry records; OpenCode's retry status is surfaced as a `warning` event, but no adapter classifies the failure. A signal kill shows as exit code `1`, so a future runner has to match `error` text to classify failures.
+- **Exit classification is crude.** Claude's rate-limit report becomes a `plan` event, but it has no retry records and nothing classifies a run that hit a plan limit; OpenCode's retry status is surfaced as a `warning` event, but no adapter classifies the failure. A signal kill shows as exit code `1`, so a future runner has to match `error` text to classify failures.
 
 ### Related notes
 
 - [[Agent Providers Index|Map of every Agent Providers note]]
-- [[Normalized Event Envelope|The nine event kinds and where each comes from]]
+- [[Normalized Event Envelope|The ten event kinds and where each comes from]]
 - [[Capability Negotiation|Designed graceful degradation per missing capability]]
 - [[Adding A Provider|The acceptance test for a new adapter]]
 - [[Agent Providers Open Questions|Where the sources disagree or leave a gap]]
@@ -822,19 +822,25 @@ A preview's state and the app's output are in `previews/<project id>/<task id>.j
 
 The **Cost** page (`/costs`, in the rail's All projects scope) shows what your runs spent per day, what the agents running now spend per hour, and which step runs were thrown away. It reads the run folders, the same source as a project's monthly budget, so its numbers for a project agree with the budget's.
 
+Claude runs on your subscription, so its dollars are no money spent. They leave those figures. In their place the page, the rail and **Settings → Agents** show the plan itself: how much of Claude's 5-hour and weekly windows you have used, and when each resets.
+
 ### Key concepts
 
 | Term | Meaning |
 |---|---|
-| Spent | The sum of a run's step runs' `costUsd` in its `state.json`. A cost that isn't a positive number counts as $0, because an agent on a Trusted project can write that file. |
+| Spent | The sum of a run's step runs' `costUsd` in its `state.json`, leaving out Claude's. A cost that isn't a positive number counts as $0, because an agent on a Trusted project can write that file. |
 | Kept | Spend on step runs that aren't wasted. |
 | Wasted | Spend on step runs the engine marked `wasted` ([[#Execution]], *Wasted spend*). Runs that **Fail the flow** stops aren't wasted. |
 | Burn rate | What the agent step runs going now spent in the last 10 minutes, per hour. |
-| Unpriced | A step run whose `costUsd` is `null`: a Claude run stopped before its result. It counts as $0, and the page says how many the window has. |
-| Without a live price | A live agent run with tokens but no price: a Claude model whose id names none of `haiku`, `sonnet`, `opus`, `fable` and `mythos`. The burn rate leaves it out. |
+| Unpriced | A step run whose `costUsd` is `null`: a run stopped before its result. It counts as $0, and the page says how many the window has. A Claude step run is never counted here. |
+| Without a live price | A live agent run with tokens but no price, such as an OpenCode model Lamproom can't price. The burn rate leaves it out. |
+| Plan window | One of the limits of a subscription: the share used (0 to 100, or more once usage ran past the cap) and when it resets. Claude has a 5-hour window and a weekly one for all models, and may have weekly ones for one model. A plan has no token count to subtract, so Lamproom shows a percentage used and a time. |
+| List price | What Anthropic's API would charge for the same tokens. Claude reports it for every run, but a subscription doesn't bill it. |
+| Plan meter | The block above **Docs** in the rail's footer that shows the plan windows. |
 
 ### How it works
 
+- **Claude step runs are plan runs.** Lamproom passes no API key to Claude, so it always runs on the subscription. Which steps ran on Claude is read from the run's pinned flow (`flow.json`), so a step moved to OpenCode by draft mode counts as money, and a run from before flows were pinned counts as money. Claude step runs leave **Burn now**, **Today**, **Last N days**, **Wasted**, the bars and the **Wasted runs** table. Under the money figures a muted line gives their list price over the same days as **Last N days**: *Claude at list price: $X, not billed*. It is left out when $X is $0.
 - **A step run's cost counts on the day it was spent**, in local time. The project budget counts its month and the project page its last seven days the same way, so the figures agree. A run that pauses for days books its later spend on the days it was spent. A step that runs over midnight counts on the day it ended. A run from before this was recorded, or a step with no recorded time, counts on the day its run started.
 - **Why a step run was wasted** comes from its record:
 
@@ -845,8 +851,15 @@ The **Cost** page (`/costs`, in the rail's All projects scope) shows what your r
   | `redone` | `wasted: true` with no `error`, or `error: 'superseded'` | A rework, an escalation or a **Retry this step** at a verdict gate discarded it; `superseded` is a run still going when the rework came. |
 
   A wasted step run that cost nothing (a shell step, or one that never launched) isn't listed.
-- **The burn rate** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run is live when its record says `live`, it isn't `queued`, and its run's host is alive (`running` or `waiting`). Shell steps aren't agents. A step run's cost at a moment is its last `usage` event's `costUsd` up to then, which OpenCode reports as it runs. Claude reports cost only with its result, so until then it is priced from tokens at Anthropic's list price for its model (`packages/cli/src/live-cost.ts`, which the run page's footer and the Docker proxy use too). Before any tokens, the cost is 0. A run waiting at a gate or a question adds nothing, so the rate falls to $0 when agents wait on you.
+- **The burn rate** is Σ over live agent step runs of (cost now − cost 10 minutes ago) × 6. A step run is live when its record says `live`, it isn't `queued`, and its run's host is alive (`running` or `waiting`). Shell steps aren't agents, and a Claude step is on the subscription, so neither counts. A step run's cost at a moment is its last `usage` event's `costUsd` up to then, which OpenCode reports as it runs. Before any tokens, the cost is 0. (Claude reports cost only with its result, so the run page's footer and the Docker proxy price it from tokens at Anthropic's list price for its model, `packages/cli/src/live-cost.ts`.) A run waiting at a gate or a question adds nothing, so the rate falls to $0 when agents wait on you.
 - **OpenCode's own figure is taken as given** outside Docker, including the $0 it reports for a model it can't price; the run warns about that as it ends. In a Docker run the proxy's count is used when it is higher, and it counts each OpenRouter call at what OpenRouter says it billed (its answer's `usage.cost`, with the provider's own charge added for a call on your own provider key), or at the price saved when the model was approved when the answer gives none, so that $0 no longer hides spend. The burn rate above still reads the CLI's live figures, not the proxy's. A Trusted run, an OpenSandbox run, Ollama and a box with a real key of its own are not counted by the proxy.
+- **Budgets and caps still count Claude at list price.** A step's or a flow's `budget_usd`, a project's monthly cap and an internal step's budget are limits on the list price, and nothing about them changed, only the wording. Wherever one shows a Claude figure it says so: *$12.40 (incl. $9.10 Claude at list price, not billed) of $50 this month*. A Claude step's `budget_usd` field in the flow designer reads *list price, not billed*. A project's run rows, its last seven days, the Remove dialog and a flow's version history show money only, with the Claude part in a tooltip where there is room.
+- **The run page shows a Claude step's tokens where a money step shows dollars.** Its list price is in the tooltip. The run header's *bill* and *burned on redone work* are money, with the list price in their tooltip. The run's log lines drop the `$` and keep it in a tooltip.
+- **The plan windows come from two places.** Every row says which: *as of 20:41, from a run* or *from Claude*.
+  - **A run** reports the windows while it works, whichever sandbox it runs in. Claude's CLI sends an unlisted rate-limit report whenever a window's percentage, reset time or status changes. Lamproom turns it into a `plan` event, shows it in the step's log (`plan · 5-hour 42 % · week 63 %`) and keeps the latest reading of each window. It costs nothing and works with a `claude setup-token` token too. A run that fails to save the reading still passes.
+  - **A probe** asks the installed `claude` CLI for the same figures when no run is going, and also covers the weekly windows that belong to one model. It sends no prompt and uses no tokens. It runs only when a page asks (the rail, `/costs` or **Settings → Agents**), never in the background, and at most once in 5 minutes (**Refresh** on `/costs` allows once a minute). The pages share one call, which stops after 20 seconds. A probe that fails is not retried for the same time and keeps the readings you have. It needs the CLI's `claude /login`: a probe runs without the saved or exported `CLAUDE_CODE_OAUTH_TOKEN`, because a setup-token cannot read plan usage. With only a setup-token you get run readings only.
+  - The newest reading of each window wins. A window whose reset time has passed shows an outlined empty bar and *reset at 23:00, no reading since*, not its old percentage.
+- **A bar turns amber at 75 % and red at 90 %**, or at the levels Claude's own meter reported on the last probe. At 100 % it is striped. The windows count every use of the account, in claude.ai, the desktop app and your own Claude Code sessions as well as Lamproom's runs.
 - **Only the app's `runs/` folder is read.** A run you put elsewhere with `LAMPROOM_RUNS_DIR` isn't counted. In Windows `cmd.exe`, set it as `set "LAMPROOM_RUNS_DIR=D:\runs"`, so no space lands in the value.
 
 ### Configure and use
@@ -858,9 +871,30 @@ The **Cost** page (`/costs`, in the rail's All projects scope) shows what your r
 
 The page refreshes every 10 seconds. `GET /api/costs?days=7|30|90&project=<slug>` serves it, on localhost only; a project that doesn't exist answers 404 `no project <slug>`, and another window answers 400.
 
+To watch the Claude plan:
+
+1. **The rail's plan meter** is always in view above **Docs**, in both scopes. It shows `Claude plan · Max`, then a row each for `5h` and `week` with a thin bar, the percentage used and the time to reset (`2h 10m`, or `Thu 03:00` once it is a day away). Its last line says when it was read (`as of 15:48 · from a run`), or raises an alert instead:
+   - amber at the warning level: `5h at 83% · resets 16:38`;
+   - red at the critical level: `5h nearly used · resets 16:38`;
+   - at 100 % the block turns red: `Limited · Claude runs wait until 16:25`. The words are a hint: Lamproom does not hold or delay a run for it, and a run that hits the limit fails as before;
+   - past a reset: `5h reset at 15:40 · no reading since`.
+
+   With no reading yet it says *Plan usage shows once a run reports it. Sign in with claude /login to see it any time.* When the rail is collapsed the meter becomes two vertical bars, `5h` and `wk`; hover them for a card with every window, the one-model weekly ones included. Click the meter to open `/costs#claude-plan`. It shows nothing when Claude Code isn't installed.
+2. **The Claude plan section of `/costs`** sits above the money figures. Each window has a row: its name (*5-hour session*, *Week, all models*, then any others), a bar, `42 % used · 58 % left`, `resets in 2 h 10 m (23:00)` and when it was read. Hover *as of* to see which source it came from. **Refresh** asks Claude now. If the probe failed, a line says *Could not ask Claude just now*, with the reason. If the CLI can't read plan usage and no run has reported yet, the section says *Plan usage needs a `claude /login` on this machine; runs on a setup-token report it while they run.*
+3. **Settings → Agents → Claude Code** shows the same rows, compact, under the login line.
+
+The section and the meter refresh every minute. That never probes more than the 5-minute rule allows.
+
+`GET /api/plan-usage` serves them, on localhost only. It answers `{ agents: [...] }` with an entry for each installed agent CLI that reports a plan (only Claude so far), each with `id`, `name`, `plan`, `levels`, its `windows` (`id`, `usedPct`, `resetsAt`, `label`, `source` as `run` or `probe`, `seenAt`) and the last `probe` (`at`, and an `error` or `unavailable`). `?refresh=1` asks again when the last probe is over a minute old, not five. With nothing installed it answers `{ agents: [] }`.
+
 ### Limits and status
 
 - **Built 2026-12-08** at `/costs`, from `GET /api/costs` (`packages/cli/src/costs.ts`).
+- **Built 2026-12-18:** the Claude plan windows (the rail's meter, the section on `/costs` and in **Settings → Agents**, `GET /api/plan-usage`) and Claude's dollars out of the money figures. The plan's readings are kept in the `plan_usage` table of `lamproom.db`, one row per agent and window.
+- **The readings come from the agent's own output.** Nothing in Lamproom depends on them, so a wrong figure can mislead you but can't unlock anything.
+- **Claude's plan name and the amber and red levels are known only after a probe**, and are forgotten when the app restarts. Until then the meter says `Claude plan` and uses 75 % and 90 %.
+- **The one-model weekly windows come from the probe only.** A run reports the 5-hour window, the weekly window for all models and any window Claude names its own way, which shows under its own name.
+- **Claude's rate-limit report is unlisted** (it has no type in the SDK, and the current CLI hasn't been checked against a real run yet). It can change with a Claude Code update. If no `plan` line shows in a Claude step's log, the run readings stop and the probe is the only source.
 - **Not built:** spend per step definition, per model × effort, cost per finished task by flow version ([[Spend Rollups]]), and a rate table ([[Pricing Service]]).
 - Known small gaps are in [[Deferred Work#Cost page]].
 

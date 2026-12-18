@@ -11,7 +11,7 @@ import { ReplayProvider } from '@lamproom/adapters';
 import { askBroker, SHIM_ENTRY } from '@lamproom/ask-user';
 import { noTerminal } from '../src/ask/terminal.ts';
 import { CLOSING } from '../src/config.ts';
-import { runAgent, withAsking } from '../src/run.ts';
+import { runAgent, streamRun, withAsking } from '../src/run.ts';
 import type { RunDeps } from '../src/run.ts';
 
 /** Temp folders made by this file's tests, removed once they are done. */
@@ -560,4 +560,11 @@ test('withAsking puts the given node and shim entry in the tool', async () => {
   const config = { yamlPath: '/x.yaml', adapter: 'claude-code' as const, unrestrictedShell: false, skills: [], spec: { prompt: { preamble: 'p', inputs: [], outputs: [], closing: 'c' }, model: 'm', cwd: '/w' } };
   const spec = await withAsking(config, '/box/ask.sock', tempDir(join(tmpdir(), 'lrwa-')), {}, 'node', '/opt/lamproom/packages/ask-user/src/main.ts');
   assert.deepEqual([spec.tools!.at(-1)!.command, spec.tools!.at(-1)!.args], ['node', ['/opt/lamproom/packages/ask-user/src/main.ts']]);
+});
+
+test('streamRun hands every event to onEvent as it logs it', async () => {
+  const run = new ReplayProvider({ events: HELLO }).launch({} as RunSpec);
+  const seen: string[] = [];
+  await streamRun(() => run, () => {}, () => {}, (ev) => seen.push(ev.type));
+  assert.deepEqual(seen, ['system', 'assistant_text', 'result']);
 });

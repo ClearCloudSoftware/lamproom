@@ -15,7 +15,7 @@
  * which provider ran.
  */
 
-import type { NormalizedEvent, Usage } from './events.ts';
+import type { NormalizedEvent, PlanWindow, Usage } from './events.ts';
 import type { ExecHost } from './exec-host.ts';
 
 // ---------------------------------------------------------------------------
@@ -63,6 +63,9 @@ export interface ProviderModel {
  *   budget_cap        honours maxBudgetUsd; else it is advisory
  *   tool_hooks        enforces `RunSpec.guards` inside the agent; else the
  *                     sandbox alone guards the run, and the flow editor says so
+ *   plan_usage        reports a subscription plan's windows, on runs as `plan`
+ *                     events and on demand through `planUsage()`; else the
+ *                     meter skips this provider
  */
 export type Capability =
   | 'effort'
@@ -75,7 +78,8 @@ export type Capability =
   | 'native_cost'
   | 'partial_stream'
   | 'budget_cap'
-  | 'tool_hooks';
+  | 'tool_hooks'
+  | 'plan_usage';
 
 /** Permission modes, in Claude Code's vocabulary; other providers map them (OpenCode: rules plus its answers to asks). */
 export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk' | 'auto';
@@ -224,6 +228,9 @@ export interface AgentRun {
 /** What a run asks the owner to allow: a file edit by a tool, or a shell command. */
 export type ApprovalCall = { kind: 'edit'; tool: string; path: string } | { kind: 'shell'; command: string };
 
+/** A subscription plan's state, as one agent CLI reports it. `levels`: where the provider's own meter turns amber and red, in percent. */
+export interface PlanUsage { plan: string | null; windows: PlanWindow[]; levels?: { warning: number; critical: number } }
+
 // ---------------------------------------------------------------------------
 // The port
 // ---------------------------------------------------------------------------
@@ -236,6 +243,8 @@ export interface AgentProvider {
   resolveModel(logical: string): string;
   /** The models this CLI can run on this machine, with the efforts each takes. Starts the CLI; sends no prompt. An aborted `signal` stops the CLI and rejects. */
   listModels(signal?: AbortSignal): Promise<ProviderModel[]>;
+  /** The subscription plan's windows. Starts the CLI; sends no prompt. `null`: this login can't read plan usage. Check the `plan_usage` capability first. */
+  planUsage?(signal?: AbortSignal): Promise<PlanUsage | null>;
   /** Launch one attempt. Non-blocking: returns a handle whose promises settle as the run proceeds. */
   launch(spec: RunSpec): AgentRun;
 }

@@ -7,7 +7,7 @@ import { priceOf, usdOf, type Prices } from '../../adapters/src/exec/meter.ts';
 /** A step log's token and cost counts, as an agent reported them; any may be missing. */
 export interface LogUsage { input?: number; output?: number; numTurns?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }
 /** A log line's `event`, as far as the viewer reads it. The log is a file an agent can write: nothing here is checked. */
-export interface LogEvent { type?: string; text?: string; summary?: string; name?: string; input?: unknown; ok?: boolean; output?: unknown; sessionId?: string; usage?: LogUsage; outcome?: string; message?: string }
+export interface LogEvent { type?: string; text?: string; summary?: string; name?: string; input?: unknown; ok?: boolean; output?: unknown; sessionId?: string; usage?: LogUsage; outcome?: string; message?: string; windows?: { id?: string; usedPct?: number | null }[] }
 /** A log line's `result`, likewise. */
 export interface LogResult { outcome?: string; exitCode?: number; error?: unknown; usage?: LogUsage }
 

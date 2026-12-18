@@ -27,10 +27,12 @@ import { proposalOf } from './analysis-run.ts';
 import { boxImage, findProject, IsolationSchema, isolationFor, SandboxSchema } from './isolation.ts';
 import type { Isolation } from './isolation.ts';
 import { approver } from './approvals.ts';
-import { budgetState, costTime, monthName, monthOf, nextMonthName, usd } from './budget.ts';
+import { budgetState, claudeNote, costTime, monthName, monthOf, nextMonthName, usd } from './budget.ts';
 import { keepArtifacts, listRuns } from './flow-logs.ts';
 import { addMemories, choicesOf, readMemories, recall, RUN_MAX, runNotes } from './memory.ts';
 import type { Choice } from './memory.ts';
+import { openDb } from './db.ts';
+import { savePlanWindows } from './plan-usage-store.ts';
 import { recordVersion } from './flow-versions.ts';
 import type { FlowVersion } from './flow-versions.ts';
 import { guardQueue, openRunQueue, type RunQueue } from './run-queue.ts';
@@ -648,11 +650,11 @@ const runsDirOf = (deps: RunDeps) => deps.runsDir ?? (process.env.LAMPROOM_RUNS_
 
 /**
  * The project's monthly cap as a run goes. `budget()`: its budget setting as it is now, so a cap changed on the project
- * page applies at the next check; `others(run, month)`: what its runs other than `run` have spent in `month` so far.
+ * page applies at the next check; `others(run, month)`: what its runs other than `run` have spent in `month` so far, with `claudeOnly` just the Claude part (list price).
  * No month is kept: `drive` asks for the month of `now()` at each check, so a run that crosses into a new month is
  * checked against that month's spend.
  */
-interface ProjectCap { name: string; budget: () => Budget; others: (run: string, month: string) => number }
+interface ProjectCap { name: string; budget: () => Budget; others: (run: string, month: string, claudeOnly?: boolean) => number }
 /** What a run's start or resume prints about its project's cap, and the cap `drive` keeps it to; none when uncapped. */
 interface Capped { lines: string[]; cap?: ProjectCap }
 
@@ -685,15 +687,17 @@ function projectCap(project: Project, dataDir: string, runsDir: string, month: s
   if (Object.values(steps).every((x) => x.kind !== 'ai' || x.draft)) return { lines: ['-- project budget: this run spends nothing; the cap is not checked'] };
   const capUsd = b.capUsd;
   // ponytail: every run's state.json is read at each check; cache by mtime if run folders reach the thousands
-  const others = (run: string | undefined, m: string) => projectSpendUsd(listRuns(runsDir), known(), project.id, m, run);
+  const others = (run: string | undefined, m: string, claudeOnly = false) => projectSpendUsd(listRuns(runsDir), known(), project.id, m, run, claudeOnly);
   const s = budgetState(b, others(self?.name, month) + (self ? spentIn(self.runs, month, self.start) : 0));
+  // Claude runs on the subscription, but its list price still counts toward the cap (option A): said, not left out.
+  const claude = others(self?.name, month, true) + (self ? spentIn(self.runs.filter(claudeRun(steps)), month, self.start) : 0);
   const of = `its ${usd(capUsd)} for ${monthName(month)}`;
   if (s.over) {
     if (b.onLimit === 'ask' && over) return { lines: [`-- project budget: over ${of}; running anyway (--over-project-budget)`] };
-    const why = `project ${project.name} has spent ${usd(s.spentUsd)} of ${of}; raise its monthly cap in the project settings, or wait for ${nextMonthName(month)}`;
+    const why = `project ${project.name} has spent ${usd(s.spentUsd)}${claudeNote(claude)} of ${of}; raise its monthly cap in the project settings, or wait for ${nextMonthName(month)}`;
     return b.onLimit === 'ask' ? { refused: `${why}; to run it anyway, add --over-project-budget`, ask: true } : { refused: why };
   }
-  const lines = [`-- project budget: ${usd(s.spentUsd)} of ${usd(capUsd)} spent in ${monthName(month)}`];
+  const lines = [`-- project budget: ${usd(s.spentUsd)}${claudeNote(claude)} of ${usd(capUsd)} spent in ${monthName(month)}`];
   if (s.alert) lines.push(`-- warning: project ${project.name} has spent ${s.pct}% of ${of}`);
   return { lines, cap: { name: project.name, budget, others } };
 }
@@ -1029,7 +1033,7 @@ async function resume(typed: string, given: { maxRuns?: number; budget?: number;
   if (config.sandbox && config.sandbox.runtime !== 'docker' && !recorded) return refuse('its OpenSandbox box is not recorded in sandbox.json; start the flow again');
   const spent = sumCost(state.runs);
   if (config.budgetUsd && spent >= config.budgetUsd) {
-    return refuse(`the budget is spent, ${usd(spent)} of ${usd(config.budgetUsd)}; give a larger one, or 0 for none, with --budget-usd`);
+    return refuse(`the budget is spent, ${usd(spent)}${claudeNote(sumCost(state.runs.filter(claudeRun(pinned.config.steps))))} of ${usd(config.budgetUsd)}; give a larger one, or 0 for none, with --budget-usd`);
   }
   // A step run's cost counts in the month it was spent, and the cap that applies is this month's: what the run spent in
   // an earlier month does not count. A run folder named without its time counts in this month.
@@ -1112,6 +1116,10 @@ const StateSchema = z.object({
 /** The choices a paused run kept (see `drive`). Missing or not this shape (a run paused before they were kept; a file edited) is none: it never refuses a resume. */
 const ChoicesSchema = z.array(z.object({ step: z.string(), ask: z.string(), text: z.string() })).catch([]);
 
+const claudeRun = (steps: FlowConfig['steps']) => (r: { step: string }) => {
+  const st = steps[r.step];
+  return st?.kind === 'ai' && st.run.adapter === 'claude-code';
+};
 /** What the runs cost, as far as their providers reported it. */
 const sumCost = (runs: FlowState['runs']) => runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
 /** What the runs spent in `month` (`'2026-11'`): each counts where its `costAt` says, else on `start`, its run's start. */
@@ -1245,6 +1253,8 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     const metered = d.meter?.usd.get(run);
     return metered === undefined ? reported : Math.max(reported ?? 0, metered);
   };
+  /** The part of `projectSpent` that is Claude at list price: counted against the cap, not billed. */
+  const projectClaude = (m: string) => d.project!.others(basename(d.runDir), m, true) + spentIn(state.runs.filter(claudeRun(config.steps)), m, runStart);
   /** What the project has spent in month `m`: its other runs, this run's recorded costs, and what the proxy has priced of its live ones. */
   const projectSpent = (m: string) => d.project!.others(basename(d.runDir), m) + spentIn(state.runs, m, runStart) + meteredNow();
   // One check is one month: `m` is read once and used for the others' spend and this run's own.
@@ -1380,6 +1390,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     onInterrupt: () => interrupt(), // Ctrl+C at an agent's question
     temps,
     opencodeConfig: opencodeConfigFor(d.dataDir),
+    savePlan: (agent, windows) => savePlanWindows(openDb(join(d.dataDir, 'lamproom.db')), agent, windows, 'run'),
     ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy, deps.dockerExecHost, d.mapsDir) }),
     ...(config.sandbox?.runtime === 'docker' && config.sandbox.kit && { node: `${KIT_DIR}/bin/node` }),
     ...(d.box && {
@@ -1903,20 +1914,21 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
   const unknown = launched.filter((r) => r.costUsd === null).length;
   const unpriced = unknown ? `, cost unknown for ${plural(unknown, 'run')}` : '';
   const of = budget > 0 ? ` of ${usd(budget)}` : '';
-  print(`-- flow ${status}: ${plural(launched.length, 'run')}, ${total(launched)}${of} spent, ${total(launched.filter((r) => r.wasted))} wasted${unpriced}`);
+  print(`-- flow ${status}: ${plural(launched.length, 'run')}, ${total(launched)}${budget > 0 ? claudeNote(sumCost(launched.filter(claudeRun(config.steps)))) : ''}${of} spent, ${total(launched.filter((r) => r.wasted))} wasted${unpriced}`);
   const waiting = config.flow.steps.map((s) => s.id).filter((id) => state.steps[id]?.state === 'awaiting_approval');
   if (status === 'paused' && waiting.length) print(`-- waiting for a decision: ${waiting.join(', ')}`);
   const answering = config.flow.steps.map((s) => s.id).filter((id) => parkedRun(id));
   if (status === 'paused' && answering.length) print(`-- waiting for an answer: ${answering.join(', ')}`);
-  if (status === 'paused' && overFlow) print(`-- the budget is spent: ${total(state.runs)} of ${usd(budget)}`);
+  if (status === 'paused' && overFlow) print(`-- the budget is spent: ${total(state.runs)}${claudeNote(sumCost(state.runs.filter(claudeRun(config.steps))))} of ${usd(budget)}`);
   if (status === 'paused' && overProject) {
     // The cap is read again: it may have been raised, or taken off (none, or 0), since the run paused.
     const cap = projectCapUsd();
     const n = projectSpent(spentMonth);
+    const c = claudeNote(projectClaude(spentMonth));
     const head = `-- the project's budget for ${monthName(spentMonth)}`;
-    if (!cap) print(`${head} was spent: ${usd(n)}; the project has no monthly cap now`);
-    else if (n >= cap) print(`${head} is spent: ${usd(n)} of ${usd(cap)}`);
-    else print(`${head} was spent: ${usd(n)}; the project's monthly cap is ${usd(cap)} now`);
+    if (!cap) print(`${head} was spent: ${usd(n)}${c}; the project has no monthly cap now`);
+    else if (n >= cap) print(`${head} is spent: ${usd(n)}${c} of ${usd(cap)}`);
+    else print(`${head} was spent: ${usd(n)}${c}; the project's monthly cap is ${usd(cap)} now`);
   }
   if (d.box && (status === 'done' || status === 'failed')) {
     const patchPath = join(d.runDir, 'changes.patch');

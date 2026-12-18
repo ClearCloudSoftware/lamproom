@@ -284,7 +284,7 @@ test("a check's logged output stops at OUTPUT_LOGGED characters, with one line s
 // --- agent steps
 
 /** What the fake agent does: write some of its outputs and the set_outcome file, then end like this. */
-interface Script { write?: string[]; reported?: object; outcome?: 'pass' | 'fail'; error?: string; exitCode?: number; throws?: string }
+interface Script { write?: string[]; reported?: object; outcome?: 'pass' | 'fail'; error?: string; exitCode?: number; throws?: string; events?: NormalizedEvent[] }
 
 /** A provider whose run follows `script` and costs $0.10; `specs` records each spec it was launched with. */
 function agent(script: Script = {}) {
@@ -304,6 +304,7 @@ function agent(script: Script = {}) {
       if (script.error) result.error = script.error;
       async function* events(): AsyncGenerator<NormalizedEvent> {
         yield { type: 'assistant_text', text: 'hi' };
+        yield* script.events ?? [];
         if (script.throws) throw new Error(script.throws);
       }
       return { sessionId: Promise.resolve('s-1'), pid: Promise.resolve(-1), events: events(), result: Promise.resolve(result), stop: () => {} };
@@ -323,10 +324,10 @@ function aiConfig(folder: string): RunConfig {
 const PLAN: RunCommand = { type: 'run', run: 7, step: 'plan', attempt: 1, inputs: [] };
 
 /** Runs the plan step, which produces `plan`, with a fake agent following `script`. */
-async function plan(script: Script, run: RunCommand = PLAN, before: (artifactsDir: string) => void = () => {}) {
+async function plan(script: Script, run: RunCommand = PLAN, before: (artifactsDir: string) => void = () => {}, ctx: Partial<ExecContext> = {}) {
   const { provider, specs } = agent(script);
   const shown: string[] = [];
-  const s = stepSetup({ makeProvider: () => provider, show: (l) => shown.push(l) });
+  const s = stepSetup({ makeProvider: () => provider, show: (l) => shown.push(l), ...ctx });
   before(s.ctx.artifactsDir);
   const end = await execAi(aiConfig(s.folder), run, ['plan'], s.ctx).ended;
   return { end, spec: specs[0], shown, ...s };
@@ -345,6 +346,28 @@ test('an agent step launches with its inputs, outputs, note, write roots and out
   assert.equal(env.LAMPROOM_OUTCOME_FILE, join(ctx.logDir, '007-plan.outcome.json'));
   const noted = await plan({ write: ['plan'] }, { ...PLAN, note: 'shorter' });
   assert.ok(noted.spec.prompt.preamble.endsWith("\n\nA person's note for this attempt: shorter"), noted.spec.prompt.preamble);
+});
+
+const PLAN_EVENT: NormalizedEvent = { type: 'plan', windows: [{ id: 'five_hour', usedPct: 8, resetsAt: '2026-12-18T15:00:00.000Z' }], status: 'allowed' };
+
+test("a plan event the agent reports reaches the context's savePlan, with the step's provider id", async () => {
+  const saved: unknown[] = [];
+  await plan({ write: ['plan'], events: [PLAN_EVENT] }, PLAN, () => {}, { savePlan: (agent, windows) => saved.push([agent, windows]) });
+  assert.deepEqual(saved, [['claude-code', PLAN_EVENT.type === 'plan' && PLAN_EVENT.windows]]);
+});
+
+test('a plan window with no figure is not saved: it would wipe what the probe knows', async () => {
+  const saved: unknown[] = [];
+  const ev = (...windows: { id: string; usedPct: number | null; resetsAt: string | null }[]): NormalizedEvent => ({ type: 'plan', windows, status: 'allowed' });
+  const empty = ev({ id: 'five_hour', usedPct: null, resetsAt: '2026-12-18T15:00:00.000Z' });
+  const mixed = ev({ id: 'five_hour', usedPct: null, resetsAt: null }, { id: 'seven_day', usedPct: 5, resetsAt: null });
+  await plan({ write: ['plan'], events: [empty, mixed] }, PLAN, () => {}, { savePlan: (agent, windows) => saved.push([agent, windows]) });
+  assert.deepEqual(saved, [['claude-code', [{ id: 'seven_day', usedPct: 5, resetsAt: null }]]]);
+});
+
+test('a plan save that fails does not fail the run', async () => {
+  const { end } = await plan({ write: ['plan'], outcome: 'pass', events: [PLAN_EVENT] }, PLAN, () => {}, { savePlan: () => { throw new Error('database is locked'); } });
+  assert.deepEqual(end, { costUsd: 0.1, outcome: 'pass' });
 });
 
 test('the set_outcome file beats the result outcome; with neither, the outcome is unset', async () => {

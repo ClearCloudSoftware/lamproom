@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { Loader } from '@/components/loader';
+import { PlanUsage } from '@/components/plan-usage';
 import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -80,6 +81,9 @@ export function Costs() {
           <h1 className="m-0 font-sans text-lg font-semibold">Cost</h1>
           <p className="m-0 font-sans text-xs text-muted-foreground">What your runs spent, what is burning now, and what was thrown away.</p>
         </div>
+        <div id="claude-plan" className="scroll-mt-4 empty:hidden">
+          <PlanUsage refresh />
+        </div>
         {error ? <p className="m-0 text-fail">{error.message}</p> : isPending || !data ? <Loader label="Adding up the runs…" /> : <View v={data} days={days} />}
       </main>
     </div>
@@ -114,6 +118,7 @@ function View({ v, days }: { v: CostView; days: CostWindow }) {
           {spent > 0 && `${Math.round((wasted / spent) * 100)}% of spend`}
         </Figure>
       </section>
+      {v.claudeUsd > 0 && <p className="m-0 text-xs text-muted-foreground">{`Claude at list price: ${usd(v.claudeUsd)}, not billed`}</p>}
 
       <section className="grid gap-2">
         <h2 className="m-0 font-sans text-sm font-semibold">Spend per day</h2>

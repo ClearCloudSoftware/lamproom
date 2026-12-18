@@ -3,7 +3,7 @@
  * keeps the running usage and captures the session id once.
  */
 import { ZERO_USAGE } from '@lamproom/core';
-import type { NormalizedEvent, Usage } from '@lamproom/core';
+import type { NormalizedEvent, PlanWindow, Usage } from '@lamproom/core';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { summarizeTool } from '../summarize.ts';
 
@@ -30,6 +30,31 @@ const add = (a: Usage, b: Usage): Usage => ({
   cacheWrite: a.cacheWrite + b.cacheWrite,
   numTurns: a.numTurns + b.numTurns,
 });
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** Epoch seconds as an ISO time, or null for anything else. */
+const isoOf = (v: unknown) => {
+  const d = finite(v) ? new Date(v * 1000) : undefined;
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
+};
+/** A 0-1 share as percent, to one decimal (0.07 * 100 is 7.000000000000001); null for a non-number. */
+const pctOf = (v: unknown) => (finite(v) ? Math.round(v * 1000) / 10 : null);
+
+/** The plan windows a `rate_limit_info` carries. `unifiedWindows` is internal to the SDK (untyped), so it is read defensively; without it, the typed fields give the one window that limits now. */
+function planWindows(info: Record<string, unknown>): PlanWindow[] {
+  const unified = info.unifiedWindows;
+  if (unified && typeof unified === 'object') {
+    return Object.entries(unified).flatMap(([id, w]) => {
+      const win = w && typeof w === 'object' ? (w as Record<string, unknown>) : {};
+      const usedPct = pctOf(win.utilization);
+      const resetsAt = isoOf(win.resetsAt);
+      return usedPct === null && resetsAt === null ? [] : [{ id, usedPct, resetsAt }];
+    });
+  }
+  return typeof info.rateLimitType === 'string'
+    ? [{ id: info.rateLimitType, usedPct: pctOf(info.utilization), resetsAt: isoOf(info.resetsAt) }]
+    : [];
+}
 
 export function createNormalizer(): (msg: SDKMessage) => NormalizedEvent[] {
   let sessionSeen = false;
@@ -88,6 +113,17 @@ export function createNormalizer(): (msg: SDKMessage) => NormalizedEvent[] {
           }
         }
         break;
+
+      case 'rate_limit_event': {
+        const info = (msg.rate_limit_info && typeof msg.rate_limit_info === 'object' ? msg.rate_limit_info : {}) as Record<string, unknown>;
+        const windows = planWindows(info);
+        if (windows.length) {
+          const status = info.status === 'allowed_warning' ? 'warning' : info.status === 'rejected' ? 'rejected' : 'allowed';
+          const limiting = typeof info.rateLimitType === 'string' ? info.rateLimitType : undefined;
+          out.push({ type: 'plan', windows, status, limiting, raw });
+        }
+        break;
+      }
 
       case 'result': {
         const models = Object.values(msg.modelUsage ?? {});

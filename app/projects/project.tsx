@@ -10,7 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { runsQuery } from '../runs/api.ts';
 import type { RunRow, RunStatus } from '../runs/api.ts';
 import { analysisPending } from '../../packages/cli/src/analysis.ts';
-import { budgetState } from '../../packages/cli/src/budget.ts';
+import { budgetState, claudeNote, moneyUsd } from '../../packages/cli/src/budget.ts';
 import { PROJECT_TYPES } from '../../packages/cli/src/settings.ts';
 import { foldRuns, projectsQuery, runHref, usd } from './api.ts';
 import type { ProjectView } from './api.ts';
@@ -78,7 +78,9 @@ const RunItem = ({ r, slug }: { r: RunRow; slug: string }) => (
         <span className="text-muted-foreground"> · {when(r.name)}</span>
       </span>
       <span className="text-xs text-muted-foreground">{r.status}</span>
-      <span className="w-16 text-right tabular-nums">{usd(r.spentUsd)}</span>
+      <span className="w-16 text-right tabular-nums" title={r.claudeUsd ? `${usd(r.claudeUsd)} more: Claude at list price, not billed` : undefined}>
+        {usd(moneyUsd(r))}
+      </span>
     </Link>
   </li>
 );
@@ -117,7 +119,7 @@ function RunList({ runs, slug }: { runs: RunRow[]; slug: string }) {
                 {done > 0 && failed > 0 && ' · '}
                 {failed > 0 && <span className="text-fail">{failed} failed</span>}
               </span>
-              <span className="w-16 text-right text-muted-foreground tabular-nums">{usd(older.reduce((s, r) => s + r.spentUsd, 0))}</span>
+              <span className="w-16 text-right text-muted-foreground tabular-nums">{usd(older.reduce((s, r) => s + moneyUsd(r), 0))}</span>
             </CollapsibleTrigger>
             <CollapsibleContent asChild>
               <ul>
@@ -178,7 +180,7 @@ export function ProjectPage() {
                   <>
                     <span className="px-[0.45em] text-input">·</span>
                     <span className={budgetState(p.settings.budget.value, p.monthSpendUsd).alert ? 'text-wait' : undefined}>
-                      {usd(p.monthSpendUsd)} of {usd(p.settings.budget.value.capUsd)} this month
+                      {usd(p.monthSpendUsd)}{claudeNote(p.monthClaudeUsd)} of {usd(p.settings.budget.value.capUsd)} this month
                     </span>
                   </>
                 )}

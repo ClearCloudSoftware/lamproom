@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { DOCKER_HOST_NAME, endWithProcess, killTree, posixShell } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
 import { fingerprint, ZERO_USAGE } from '@lamproom/core';
-import type { AgentProvider, AgentRun, AnswerValue, Answers, ApprovalCall, ExecHost, Outcome, Parked, PromptParts, Question, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
+import type { AgentProvider, AgentRun, AnswerValue, Answers, ApprovalCall, ExecHost, NormalizedEvent, Outcome, Parked, PlanWindow, PromptParts, Question, RunCommand, RunEnd, RunResult, RunSpec } from '@lamproom/core';
 import { askAddress, runTemp, startBroker } from './ask/broker.ts';
 import { APP_CHECK, appCheckCommand, inside } from './flow-config.ts';
 import type { ManualStep, ShellStep } from './flow-config.ts';
@@ -102,6 +102,8 @@ export interface ExecContext {
   keep?(choices: Choice[]): void;
   /** The project's recalled memory for an attempt of `step` (prompt part 7), from its task and prompt; undefined when memory is off. */
   recall?(step: string, query: string): string | undefined;
+  /** Keeps the subscription windows a step's agent (`agent`: its provider id) reported; a failure must not fail the run. Absent: not kept. */
+  savePlan?(agent: string, windows: PlanWindow[]): void;
   /** Whether the project's memory is on now, so a done run saves its notes. Absent: it is not. */
   remembers?(): boolean;
   /** OpenCode config a step's model needs beyond the step's own (`models.ts`), for where the step runs and its proxy's routes; absent: none. */
@@ -593,7 +595,15 @@ export function execAi(
         }, () => {});
         return agent;
       };
-      let { result, failedTools, last } = await streamRun(launch(spec), log, ctx.show);
+      const onEvent = (ev: NormalizedEvent) => {
+        if (ev.type !== 'plan') return;
+        try {
+          // A window with no figure would wipe the one the probe knows: only the ones with a percentage are kept.
+          const known = ev.windows.filter((w) => w.usedPct !== null);
+          if (known.length) ctx.savePlan?.(config.adapter, known);
+        } catch {} // ponytail: the meter is a convenience; a database error must not fail the run
+      };
+      let { result, failedTools, last } = await streamRun(launch(spec), log, ctx.show, onEvent);
       // A fork whose session is gone ends before its CLI starts one, so every Retry would end the same way: start over, with the answers.
       const firstError = result.error ?? (result.exitCode !== 0 ? `exit code ${result.exitCode}` : undefined);
       const spentNothing = !result.usage.costUsd && !(result.usage.input + result.usage.output + result.usage.cacheRead + result.usage.cacheWrite);
@@ -603,7 +613,7 @@ export function execAi(
         log('replay', { error: firstError });
         const again: RunSpec = { ...spec, prompt: resumePrompt(fresh, opts.resume.parked, opts.resume.answers, false, run.note) };
         delete again.resume;
-        ({ result, failedTools, last } = await streamRun(launch(again), log, ctx.show));
+        ({ result, failedTools, last } = await streamRun(launch(again), log, ctx.show, onEvent));
       }
       // Its own outputs and verdict only, before anything below reads them: other files may be newer here.
       await ctx.pull?.([...produces.map((type) => artifactPath(ctx.artifactsDir, type)), ...(verdict ? [outcomeFile] : []), ...(parkedQs ? [notes] : [])]);

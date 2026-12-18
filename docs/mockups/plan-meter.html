@@ -1,0 +1,433 @@
+<meta charset="utf-8">
+<title>Claude Plan Meter</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  color-scheme:light;
+  --paper:#FBFAF7; --surface:#FFFFFF; --surface-2:#F4F2EC; --surface-3:#EDEAE1;
+  --line:#E4E1D8; --line-2:#CFCBBE;
+  --ink:#17171C; --ink-2:#55535C; --ink-3:#7A7880;
+  --run:#0E6E74;  --run-soft:#0E6E7414;
+  --wait:#A35A00; --wait-soft:#A35A0014; --wait-wash:#F7EAD3; --wait-edge:#DCC49A;
+  --wait-ink:#FDF6EA; --wait-ink-2:#F8E8D0;
+  --fail:#B0231B; --fail-soft:#B0231B12; --fail-edge:#EBD0CC;
+  --done:#B8B4A8; --pend:#EAE7DE;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Helvetica,sans-serif;
+  --t:150ms cubic-bezier(.4,0,.2,1);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--mono);font-size:13px;line-height:1.45;
+  -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer}
+:focus-visible{outline:2px solid var(--run);outline-offset:-2px}
+.lbl{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);font-weight:500}
+.sans{font-family:var(--sans)}
+svg.ic{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* ── shell: rail + page ───────────────────────────────────────────────── */
+.shell{height:100dvh;display:flex}
+.rail{flex-shrink:0;width:236px;display:flex;flex-direction:column;background:var(--surface);
+  border-right:1px solid var(--line-2);transition:width var(--t)}
+.rail.is-icon{width:48px}
+.rhead{flex-shrink:0;border-bottom:1px solid var(--line);padding:8px}
+.rbrand{display:flex;align-items:center;gap:8px;padding:2px 4px 6px}
+.rbrand b{font-weight:600;letter-spacing:-.01em}
+.mark{width:16px;height:16px;background:var(--ink);position:relative;flex:0 0 16px}
+.mark::after{content:"";position:absolute;left:5px;top:4px;width:6px;height:8px;background:var(--wait-wash)}
+.rbrand .sp{flex:1}
+.collapse{color:var(--ink-3);padding:3px}
+.collapse:hover{color:var(--ink);background:var(--surface-2)}
+.scope{display:flex;flex-direction:column;padding:5px 6px;border:1px solid var(--line)}
+.scope span:last-child{font-weight:500}
+.rnav{flex:1;min-height:0;overflow:auto;padding:8px}
+.nitem{text-decoration:none;display:flex;align-items:center;gap:9px;width:100%;padding:6px 8px;color:var(--ink-2);transition:background var(--t)}
+.nitem:hover{background:var(--surface-2);color:var(--ink)}
+.nitem.on{color:var(--ink);background:var(--surface-2);box-shadow:inset 2px 0 0 var(--run)}
+.nitem .sp{flex:1}
+.pill{font-size:10px;line-height:16px;padding:0 6px;font-weight:600}
+.pill.w{background:var(--wait);color:var(--wait-ink)}
+.pill.r{background:var(--run-soft);color:var(--run)}
+.rfoot{flex-shrink:0;border-top:1px solid var(--line);padding:8px}
+.rail.is-icon .txt,.rail.is-icon .pill,.rail.is-icon .scope,.rail.is-icon .rbrand b,.rail.is-icon .rbrand .sp{display:none}
+.rail.is-icon .rbrand{flex-direction:column;gap:6px;padding:2px 0 0}
+.rail.is-icon .nitem{justify-content:center;padding:7px 0}
+
+/* ── the meter in the rail footer ─────────────────────────────────────── */
+.pm{display:block;width:100%;padding:7px 8px 8px;margin-bottom:6px;border:1px solid transparent;position:relative;transition:background var(--t),border-color var(--t)}
+.pm:hover{background:var(--surface-2);border-color:var(--line)}
+.pm-head{display:flex;justify-content:space-between;margin-bottom:5px}
+.pm-row{display:grid;grid-template-columns:34px 1fr 36px 58px;gap:7px;align-items:center;height:18px}
+.pm-row .k{color:var(--ink-2);font-size:11px}
+.pm-row .p{text-align:right;font-size:12px}
+.pm-row .r{text-align:right;color:var(--ink-3);font-size:11px;white-space:nowrap}
+.pm-foot{margin-top:5px;font-size:11px;color:var(--ink-3);line-height:1.35}
+.pm-foot.crit{color:var(--fail);font-weight:500}
+.pm-foot.warn{color:var(--wait);font-weight:500}
+.pm-grp{display:block}
+.pm-grp + .pm-grp{margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
+.pm-grp.is-lim{background:var(--fail-soft);box-shadow:0 0 0 4px var(--fail-soft),0 0 0 5px var(--fail-edge)}
+
+/* one bar shape, two sizes; fill colour is the only signal */
+.pbar{height:6px;background:var(--pend);position:relative;overflow:hidden}
+.pbar i{position:absolute;left:0;top:0;bottom:0;background:var(--ink-3);transition:width 600ms cubic-bezier(.4,0,.2,1)}
+.pbar.lv-warn i{background:var(--wait)}
+.pbar.lv-crit i{background:var(--fail)}
+.pbar.lv-lim i{background:repeating-linear-gradient(45deg,var(--fail) 0 2px,#d86a62 2px 5px)}
+.pbar.lv-stale{background:none;box-shadow:inset 0 0 0 1px var(--line-2)}
+.pbar.lv-stale i{display:none}
+.pbar .tick{position:absolute;top:0;bottom:0;width:1px;background:var(--line-2)}
+.p.lv-warn{color:var(--wait);font-weight:600}
+.p.lv-crit,.p.lv-lim{color:var(--fail);font-weight:600}
+
+/* collapsed rail: two vertical bars + a hover card */
+.pm-mini{display:none;gap:5px;justify-content:center;padding:6px 0 4px}
+.vbar{width:7px;height:34px;background:var(--pend);position:relative}
+.vbar i{position:absolute;left:0;right:0;bottom:0;background:var(--ink-3);transition:height 600ms cubic-bezier(.4,0,.2,1)}
+.vbar.lv-warn i{background:var(--wait)} .vbar.lv-crit i{background:var(--fail)}
+.vbar.lv-lim i{background:repeating-linear-gradient(45deg,var(--fail) 0 2px,#d86a62 2px 5px)}
+.vbar.lv-stale{background:none;box-shadow:inset 0 0 0 1px var(--line-2)} .vbar.lv-stale i{display:none}
+.mini-k{display:none;justify-content:center;gap:4px;font-size:9px;color:var(--ink-3)}
+.rail.is-icon .pm{padding:4px 0;margin-bottom:4px}
+.rail.is-icon .pm-full{display:none}
+.rail.is-icon .pm-mini{display:flex}
+.rail.is-icon .mini-k{display:flex}
+.mini-pair{display:flex;gap:3px}
+.pm-mini.two{gap:7px} .pm-mini.two .vbar{width:5px}
+.card{display:none;position:fixed;z-index:20;width:300px;background:var(--surface);border:1px solid var(--line-2);
+  box-shadow:0 6px 18px rgba(23,23,28,.08);padding:10px 12px}
+.card.on{display:block}
+
+/* ── page: /costs ─────────────────────────────────────────────────────── */
+.page{flex:1;min-width:0;overflow:auto}
+.wrap{max-width:980px;padding:22px 28px 120px}
+h1{font-size:18px;margin:0 0 4px;font-weight:600;letter-spacing:-.01em}
+.sub{color:var(--ink-3);margin:0 0 20px;font-size:12px}
+.sec{background:var(--surface);border:1px solid var(--line);margin-bottom:18px}
+.sec-h{display:flex;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid var(--line)}
+.sec-h .sp{flex:1}
+.sec.flash{animation:flash 1.2s cubic-bezier(.4,0,.2,1)}
+@keyframes flash{0%{box-shadow:0 0 0 2px var(--run)}100%{box-shadow:0 0 0 2px transparent}}
+.wrow{display:grid;grid-template-columns:170px 1fr 150px 190px;gap:16px;align-items:center;padding:11px 14px;border-bottom:1px solid var(--line)}
+.wrow:last-of-type{border-bottom:0}
+.wrow .n{font-weight:500}
+.wrow .pbar{height:10px}
+.wrow .u{font-size:12px} .wrow .u b{font-weight:600}
+.wrow .rs{color:var(--ink-2);font-size:12px;text-align:right}
+.wrow .rs small{display:block;color:var(--ink-3);font-size:11px}
+.note{padding:9px 14px;color:var(--ink-3);font-size:12px;border-top:1px solid var(--line);background:var(--paper)}
+.note.lim{color:var(--fail);background:var(--fail-soft);border-top-color:var(--fail-edge)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr)}
+.tile{padding:12px 14px;border-right:1px solid var(--line)} .tile:last-child{border-right:0}
+.tile b{display:block;font-size:20px;font-weight:600;margin-top:2px}
+.tile.fail b{color:var(--fail)}
+.muted{padding:9px 14px;border-top:1px solid var(--line);color:var(--ink-3);font-size:12px}
+.live{display:flex;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2)}
+.dot{width:7px;height:7px;background:var(--run);animation:pulse 1.6s ease-in-out infinite}
+.dot.off{background:var(--done);animation:none}
+@keyframes pulse{50%{opacity:.35}}
+.act{border:1px solid var(--line-2);padding:3px 10px;font-size:12px;transition:background var(--t),border-color var(--t)}
+.act:hover{background:var(--surface-2);border-color:var(--ink-3)}
+
+/* ── mockup controls (not part of the design) ─────────────────────────── */
+.mock{position:fixed;right:14px;bottom:14px;z-index:30;width:268px;background:var(--surface-3);border:1px dashed var(--ink-3);padding:9px 11px;font-size:12px}
+.mock .lbl{display:block;margin-bottom:6px}
+.mock button{display:flex;gap:8px;width:100%;padding:3px 4px}
+.mock button:hover{background:var(--surface-2)}
+.mock button[aria-pressed="true"]{background:var(--surface);box-shadow:inset 2px 0 0 var(--ink)}
+.mock kbd{font-family:var(--mono);font-size:10px;color:var(--ink-3);border:1px solid var(--line-2);padding:0 4px;min-width:16px;text-align:center}
+.mock .clock{display:flex;justify-content:space-between;margin-top:7px;padding-top:6px;border-top:1px solid var(--line-2);color:var(--ink-2)}
+@media (max-width:900px){.wrow{grid-template-columns:1fr 1fr}.tiles{grid-template-columns:1fr 1fr}}
+@media (prefers-reduced-motion:reduce){
+  *,*::after,*::before{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+}
+</style>
+
+<div class="shell">
+  <aside class="rail" id="rail" aria-label="Lamproom">
+    <div class="rhead">
+      <div class="rbrand"><span class="mark" aria-hidden="true"></span><b>Lamproom</b><span class="sp"></span>
+        <button class="collapse" id="collapse" title="Collapse or expand ([)"><svg class="ic" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3"/><path d="M9 3v18"/></svg></button></div>
+      <div class="scope"><span class="lbl">Lamproom</span><span>All projects</span></div>
+    </div>
+    <nav class="rnav" id="nav"></nav>
+    <div class="rfoot">
+      <button class="pm" id="pm" aria-label="Plan usage: open on the Cost page" aria-describedby="card"></button>
+      <a class="nitem" href="#docs" title="Docs"><svg class="ic" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg><span class="txt">Docs</span></a>
+    </div>
+  </aside>
+  <div class="card" id="card" role="tooltip"></div>
+
+  <main class="page">
+    <div class="wrap">
+      <h1>Cost</h1>
+      <p class="sub sans">What your runs cost, and how much of your agents' plans they've used.</p>
+
+      <section class="sec" id="plan" aria-label="Claude plan">
+        <div class="sec-h"><span class="lbl" id="planh">Claude plan · Max</span><span class="sp"></span>
+          <span class="lbl" id="asof"></span><button class="act" id="refresh" title="Ask Claude now (r)">Refresh</button></div>
+        <div id="wins"></div>
+        <div class="live" id="live"></div>
+      </section>
+
+      <section class="sec" id="cxplan" aria-label="Codex plan" hidden>
+        <div class="sec-h"><span class="lbl" id="cxh">Codex plan · Plus</span><span class="sp"></span><span class="lbl" id="cxasof"></span></div>
+        <div id="cxwins"></div>
+        <div class="live" id="cxlive"></div>
+      </section>
+
+      <section class="sec" aria-label="Money">
+        <div class="sec-h"><span class="lbl">Money · OpenRouter and local</span><span class="sp"></span><span class="lbl">last 7 days</span></div>
+        <div class="tiles">
+          <div class="tile"><span class="lbl">Burn now</span><b>$0.31/h</b></div>
+          <div class="tile"><span class="lbl">Today</span><b>$1.86</b></div>
+          <div class="tile"><span class="lbl">Last 7 days</span><b>$11.20</b></div>
+          <div class="tile fail"><span class="lbl">Wasted</span><b>$0.94</b></div>
+        </div>
+        <div class="muted" id="listprice">Claude at list price: $63.17 over the last 7 days, not billed. Budgets still count it.</div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="mock" aria-label="Mockup controls">
+  <span class="lbl">Mockup · not part of the design</span>
+  <div id="scen"></div>
+  <button id="cx" aria-pressed="false"><kbd>c</kbd>Codex too (no adapter yet)</button>
+  <button id="tog"><kbd>[</kbd>Collapse the rail</button>
+  <div class="clock"><span id="clk"></span><button id="pause" style="width:auto;padding:0 4px"><kbd>␣</kbd> <span id="ps">pause</span></button></div>
+</div>
+
+<script>
+const NAV = [
+  ['Inbox','<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>','<span class="pill w" title="2 waiting on you">2</span>'],
+  ['Projects','<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'],
+  ['Runs','<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>','<span class="pill r" id="runpill">1</span>'],
+  ['Flows','<rect width="8" height="8" x="3" y="3"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13"/>'],
+  ['Library','<rect width="7" height="7" x="14" y="3"/><path d="M10 21V8H3v13h13v-7H3"/>'],
+  ['Cost','<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/>'],
+  ['Settings','<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>'],
+];
+document.getElementById('nav').innerHTML = NAV.map(([n, p, extra = '']) =>
+  `<a class="nitem${n === 'Cost' ? ' on' : ''}" href="#${n.toLowerCase()}" title="${n}"><svg class="ic" viewBox="0 0 24 24">${p}</svg><span class="txt">${n}</span><span class="sp txt"></span>${extra}</a>`).join('');
+
+/* ── the engine: one mock minute per real second ─────────────────────────
+   Readings arrive the two ways the brief describes: a run's rate_limit_event
+   (whenever the rounded % moves) and the idle probe (at most every 5 min,
+   only with a claude /login). Levels follow the server's own meter:
+   warning 75, critical 90 (rate_limits.meter in the probe's answer). */
+const MIN = 60e3, H = 60 * MIN;
+const T0 = new Date(2026, 11, 18, 15, 50).getTime();
+let S, paused = false;
+/* Codex: a projection. ChatGPT-plan logins have a primary (300 min) and a
+   secondary (10080 min) window, reported on token_count events; unverified. */
+const CX = { on: false };
+function seedCodex() {
+  Object.assign(CX, { plan: 'Plus', held: false, running: true, seenAt: S.t - 6 * MIN, source: 'run',
+    win: { five: { pct: 58, resetsAt: S.t + H + 25 * MIN }, week: { pct: 71, resetsAt: new Date(2026, 11, 21, 9, 12).getTime() } } });
+}
+function tickCodex() {
+  if (!CX.on) return;
+  const v = CX.win;
+  if (S.t >= v.five.resetsAt) { v.five = { pct: 0.3, resetsAt: v.five.resetsAt + 5 * H }; CX.held = false; CX.running = true; }
+  if (!CX.running) return;
+  v.five.pct = Math.min(100, v.five.pct + 0.3 + Math.random() * 0.15);
+  v.week.pct = Math.min(100, v.week.pct + 0.05);
+  CX.seenAt = S.t;
+  if (v.five.pct >= 100) { CX.running = false; CX.held = true; }
+}
+
+const SCEN = {
+  normal:  ['Normal',               () => seed({ five: 41, fiveIn: 2 * H + 10 * MIN, running: true })],
+  near:    ['Near the 5-hour limit', () => seed({ five: 83, fiveIn: 48 * MIN, running: true })],
+  limited: ['Limited until reset',  () => seed({ five: 100, fiveIn: 35 * MIN, running: false, held: true })],
+  token:   ['Setup-token only',     () => seed({ login: false, empty: true, running: true })],
+  stale:   ['Reset, no reading since', () => seed({ five: 64, fiveIn: -12 * MIN, seenAgo: 40 * MIN, login: false, running: false })],
+  none:    ['Claude Code not installed', () => seed({ installed: false })],
+};
+
+function seed(o) {
+  const t = T0;
+  S = {
+    t: CX.on ? S.t : t, installed: o.installed !== false, login: o.login !== false,
+    running: !!o.running, held: !!o.held, runLeft: 70 * MIN, idleLeft: 0, lastProbe: t,
+    seenAt: t - (o.seenAgo ?? 2 * MIN), source: o.login === false ? 'run' : 'run',
+    win: o.empty ? null : {
+      five:  { pct: o.five ?? 41, resetsAt: t + (o.fiveIn ?? 2 * H) },
+      week:  { pct: 38.5, resetsAt: new Date(2026, 11, 24, 3, 0).getTime() },
+      fable: { pct: 6, resetsAt: new Date(2026, 11, 24, 3, 0).getTime() },
+    },
+  };
+  render();
+}
+
+function tick() {
+  if (paused || (!S.installed && !CX.on)) return;
+  S.t += MIN;
+  const w = S.win;
+  if (w && S.t >= w.five.resetsAt && S.held) {          // the window reset: the held run starts again
+    S.held = false; S.running = true; S.runLeft = 70 * MIN;
+    w.five = { pct: 0.4, resetsAt: w.five.resetsAt + 5 * H }; S.seenAt = S.t; S.source = 'run';
+  }
+  if (S.running) {
+    if (!S.win) S.win = { five: { pct: 22, resetsAt: S.t + 3 * H + 5 * MIN },
+                          week: { pct: 38.5, resetsAt: new Date(2026, 11, 24, 3, 0).getTime() } };
+    const v = S.win;
+    if (S.t >= v.five.resetsAt) v.five = { pct: 0, resetsAt: v.five.resetsAt + 5 * H };
+    v.five.pct = Math.min(100, v.five.pct + 0.45 + Math.random() * 0.25);
+    v.week.pct += 0.07;
+    S.seenAt = S.t; S.source = 'run';
+    if (v.five.pct >= 100) { S.running = false; S.held = true; }
+    else if ((S.runLeft -= MIN) <= 0) { S.running = false; S.idleLeft = 25 * MIN; }
+  } else if (!S.held && S.idleLeft > 0 && (S.idleLeft -= MIN) <= 0) {
+    S.running = true; S.runLeft = 70 * MIN;
+  }
+  if (S.login && S.t - S.lastProbe >= 5 * MIN) probe();
+  tickCodex();
+  render();
+}
+
+function probe() {                         // the idle probe: needs a claude /login
+  if (!S.login || !S.win) return;
+  S.lastProbe = S.t;
+  if (S.t - S.seenAt >= MIN) { S.seenAt = S.t; S.source = 'Claude'; }
+  if (S.t >= S.win.five.resetsAt && !S.running) S.win.five = { pct: 0, resetsAt: S.win.five.resetsAt + 5 * H };
+}
+
+/* ── reading the state ─────────────────────────────────────────────────── */
+const pad = n => String(n).padStart(2, '0');
+const hm = ms => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const day = ms => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short' });
+const dur = ms => { const m = Math.max(0, Math.round(ms / MIN)); if (m >= 1440) return `${Math.floor(m / 1440)}d ${Math.floor(m % 1440 / 60)}h`; return m >= 60 ? `${Math.floor(m / 60)}h ${pad(m % 60)}m` : `${m}m`; };
+function view(w, isFive, a) {
+  const stale = S.t >= w.resetsAt && a.seenAt < w.resetsAt;
+  const pct = Math.round(w.pct);
+  const lv = stale ? 'stale' : isFive && a.held ? 'lim' : pct >= 90 ? 'crit' : pct >= 75 ? 'warn' : 'ok';
+  const left = w.resetsAt - S.t;
+  const when = left > 24 * H ? `${day(w.resetsAt)} ${hm(w.resetsAt)}` : dur(left);
+  return { pct, lv, stale, when, at: hm(w.resetsAt), left };
+}
+const bar = (v, cls = 'pbar') => `<span class="${cls} lv-${v.lv}"><i style="${cls === 'pbar' ? 'width' : 'height'}:${v.stale ? 0 : v.pct}%"></i>${cls === 'pbar' ? '<span class="tick" style="left:75%"></span>' : ''}</span>`;
+const asOf = (a, name) => `as of ${hm(a.seenAt)} · from ${a.source === 'run' ? 'a run' : name}`;
+
+/* one agent's alerts; the worst of its two windows speaks */
+function footLine(a, name, f, k) {
+  if (!a.win) return ['', 'Plan usage shows once a run reports it. Sign in with claude /login to see it any time.'];
+  if (a.held) return ['crit', `Limited · ${name} runs wait until ${f.at}`];
+  if (f.stale) return ['', `5h reset at ${f.at} · no reading since`];
+  const worst = [['5h', f], ['week', k]].sort((x, y) => y[1].pct - x[1].pct)[0];
+  if (worst[1].lv === 'crit') return ['crit', `${worst[0]} nearly used · resets ${worst[1].when}`];
+  if (worst[1].lv === 'warn') return ['warn', `${worst[0]} at ${worst[1].pct}% · resets ${worst[1].when}`];
+  return ['', asOf(a, name)];
+}
+
+function agents() {
+  const list = [];
+  if (S.installed) list.push({ a: S, name: 'Claude', plan: 'Max', extra: S.win && S.win.fable ? [['Week · Fable', S.win.fable]] : [] });
+  if (CX.on) list.push({ a: CX, name: 'Codex', plan: CX.plan, extra: [] });
+  return list.map(g => {
+    const w = g.a.win;
+    const f = w && view(w.five, true, g.a), k = w && view(w.week, false, g.a);
+    return { ...g, f, k, x: g.extra.map(([n, wx]) => [n, view(wx, false, g.a)]), foot: footLine(g.a, g.name, f, k) };
+  });
+}
+
+const railRow = (n, v, cols) => `<span class="pm-row"${cols ? ` style="grid-template-columns:${cols}"` : ''}><span class="k">${n}</span>${bar(v)}<span class="p lv-${v.lv}">${v.stale ? '—' : v.pct + '%'}</span><span class="r">${v.stale ? 'reset' : v.when}</span></span>`;
+
+function render() {
+  const pm = document.getElementById('pm'), card = document.getElementById('card');
+  const G = agents(), many = G.length > 1;
+  pm.hidden = !G.length;
+  document.getElementById('plan').hidden = !S.installed;
+  document.getElementById('cxplan').hidden = !CX.on;
+  document.getElementById('listprice').hidden = !S.installed;
+  document.getElementById('clk').textContent = `Fri 18 Dec · ${hm(S.t)}`;
+  document.getElementById('runpill').hidden = !(S.running && S.installed) && !(CX.on && CX.running);
+  document.getElementById('runpill').textContent = (S.installed && S.running ? 1 : 0) + (CX.on && CX.running ? 1 : 0);
+  if (!G.length) { card.classList.remove('on'); return; }
+
+  const head = g => many ? `${g.name} · ${g.plan}` : `${g.name} plan · ${g.plan}`;
+  pm.title = 'Open the plans on the Cost page';
+  pm.innerHTML = `<span class="pm-full">` + G.map(g => `
+      <span class="pm-grp${g.a.held ? ' is-lim' : ''}">
+        <span class="pm-head"><span class="lbl">${head(g)}</span></span>
+        ${g.f ? railRow('5h', g.f) + railRow('week', g.k) : ''}
+        <span class="pm-foot ${g.foot[0]}">${g.foot[1]}</span>
+      </span>`).join('') + `</span>
+    <span class="pm-mini${many ? ' two' : ''}">${G.map(g => `<span class="mini-pair">${g.f ? bar(g.f, 'vbar') + bar(g.k, 'vbar') : '<span class="vbar lv-stale"></span><span class="vbar lv-stale"></span>'}</span>`).join('')}</span>
+    <span class="mini-k">${many ? G.map(g => `<span style="width:17px;text-align:center">${g.name === 'Codex' ? 'cx' : 'cl'}</span>`).join('') : '<span>5h</span><span>wk</span>'}</span>`;
+
+  card.innerHTML = G.map((g, i) => `<div${i ? ' style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)"' : ''}><span class="lbl">${head(g)}</span>` +
+    (g.f ? [['5-hour', g.f], ['Week', g.k], ...g.x].map(([n, v]) => `<div style="margin-top:6px">${railRow(n, v, '86px 1fr 36px 66px')}</div>`).join('') : '') +
+    `<div class="pm-foot ${g.foot[0]}" style="margin-top:6px">${g.foot[1]}</div></div>`).join('');
+
+  /* the /costs sections */
+  const row = (n, v) => `<div class="wrow"><span class="n">${n}</span>${bar(v)}
+    <span class="u">${v.stale ? '<span style="color:var(--ink-3)">no reading since reset</span>' : `<b class="p lv-${v.lv}">${v.pct}% used</b> · ${100 - v.pct}% left`}</span>
+    <span class="rs">${v.stale ? `reset at ${v.at}` : `resets in ${dur(v.left)}`}<small>${v.left > 24 * H ? `${day(v.left + S.t)} ${v.at}` : v.at}</small></span></div>`;
+  const others = CX.on ? 'Codex and OpenCode runs' : 'OpenCode runs';
+  const cl = G.find(g => g.name === 'Claude');
+  if (cl) {
+    const { f, k, x } = cl, w = S.win;
+    document.getElementById('asof').textContent = w ? asOf(S, 'Claude') : '';
+    document.getElementById('wins').innerHTML = w
+      ? row('5-hour session', f) + row('Week · all models', k) + x.map(([n, v]) => row(n, v)).join('') +
+        (S.held ? `<div class="note lim">You've reached the 5-hour limit. Claude runs wait and start again at ${f.at}; ${others} aren't affected.</div>` : '') +
+        (!S.login ? `<div class="note">Readings come only from runs: this machine has a setup-token but no <code>claude /login</code>, so Refresh can't ask Claude.</div>` : '')
+      : `<div class="note">No reading yet. Runs on a setup-token report plan usage while they run; sign in with <code>claude /login</code> to see it any time.</div>`;
+    document.getElementById('refresh').hidden = !S.login;
+    document.getElementById('live').innerHTML = S.running
+      ? `<span class="dot"></span><span><b>sdlc</b> · flowboard-demo-app · step <b>build</b> on claude-code is reporting usage</span>`
+      : S.held ? `<span class="dot off"></span><span>sdlc · flowboard-demo-app · <b>build</b> is held until ${f.at}</span>`
+      : `<span class="dot off"></span><span>No Claude run right now</span>`;
+  }
+  const cx = G.find(g => g.name === 'Codex');
+  if (cx) {
+    document.getElementById('cxasof').textContent = asOf(CX, 'Codex');
+    document.getElementById('cxwins').innerHTML = row('5-hour session', cx.f) + row('Week', cx.k) +
+      (CX.held ? `<div class="note lim">You've reached Codex's 5-hour limit. Codex runs wait and start again at ${cx.f.at}; Claude runs aren't affected.</div>` : '');
+    document.getElementById('cxlive').innerHTML = CX.running
+      ? `<span class="dot"></span><span><b>sdlc</b> · flowboard-demo-app · step <b>review</b> on codex is reporting usage</span>`
+      : `<span class="dot off"></span><span>sdlc · flowboard-demo-app · <b>review</b> is held until ${cx.f.at}</span>`;
+  }
+}
+
+/* ── controls ──────────────────────────────────────────────────────────── */
+const keys = Object.keys(SCEN);
+let cur = 'normal';
+function pick(k) { cur = k; SCEN[k][1](); document.querySelectorAll('#scen button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k)); }
+document.getElementById('scen').innerHTML = keys.map((k, i) => `<button data-k="${k}"><kbd>${i + 1}</kbd>${SCEN[k][0]}</button>`).join('');
+document.getElementById('scen').onclick = e => { const b = e.target.closest('button'); if (b) pick(b.dataset.k); };
+const rail = document.getElementById('rail');
+const toggle = () => { rail.classList.toggle('is-icon'); document.getElementById('tog').lastChild.textContent = rail.classList.contains('is-icon') ? 'Expand the rail' : 'Collapse the rail'; };
+document.getElementById('collapse').onclick = toggle;
+document.getElementById('tog').onclick = toggle;
+const pz = () => { paused = !paused; document.getElementById('ps').textContent = paused ? 'play' : 'pause'; };
+document.getElementById('pause').onclick = pz;
+const toggleCodex = () => { CX.on = !CX.on; if (CX.on) seedCodex(); document.getElementById('cx').setAttribute('aria-pressed', CX.on); render(); };
+document.getElementById('cx').onclick = toggleCodex;
+document.getElementById('refresh').onclick = () => { S.lastProbe = -Infinity; probe(); render(); };
+document.getElementById('pm').onclick = () => {
+  const p = document.getElementById('plan'); p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  p.classList.remove('flash'); void p.offsetWidth; p.classList.add('flash');
+};
+const pmEl = document.getElementById('pm'), card = document.getElementById('card');
+pmEl.addEventListener('mouseenter', () => {
+  if (!rail.classList.contains('is-icon')) return;
+  const r = pmEl.getBoundingClientRect();
+  card.classList.add('on'); card.style.left = (r.right + 8) + 'px'; card.style.top = Math.max(8, r.bottom - card.offsetHeight) + 'px';
+});
+pmEl.addEventListener('mouseleave', () => card.classList.remove('on'));
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === '[') toggle();
+  else if (e.key === ' ') { e.preventDefault(); pz(); }
+  else if (e.key === 'c') toggleCodex();
+  else if (e.key === 'r' && S.login) document.getElementById('refresh').click();
+  else if (keys[+e.key - 1]) pick(keys[+e.key - 1]);
+});
+pick('normal');
+setInterval(tick, 1000);
+</script>

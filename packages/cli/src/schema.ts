@@ -20,7 +20,7 @@
 
 import { TASK_TYPES, type StatusId } from '@lamproom/core';
 import type { Source } from './memory.ts';
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const tasksTable = sqliteTable(
   'tasks',
@@ -181,3 +181,18 @@ export type ImportRow = typeof importsTable.$inferSelect;
 export type NewImportRow = typeof importsTable.$inferInsert;
 export type ImportState = ImportRow['state'];
 export type PluginRow = typeof pluginsTable.$inferSelect;
+
+/** The latest state of each subscription window per agent CLI (plan-usage-store.ts): written by runs and by the on-demand probe. */
+export const planUsageTable = sqliteTable(
+  'plan_usage',
+  {
+    agent: text('agent').notNull(), // 'claude-code' now; 'codex' once its adapter exists
+    window: text('window').notNull(), // 'five_hour', 'seven_day', … or 'model:<display_name>'
+    usedPct: real('used_pct'), // null: not reported
+    resetsAt: text('resets_at'),
+    label: text('label'), // the server's display name, for model-scoped windows
+    source: text('source', { enum: ['run', 'probe'] }).notNull(),
+    seenAt: text('seen_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.agent, t.window] })],
+);

@@ -18,12 +18,12 @@ test('normalizes the recorded hello stream', () => {
   const events = lines.flatMap(createNormalizer());
   assert.deepEqual(
     events.map((e) => e.type),
-    ['system', 'usage', 'assistant_text', 'usage', 'result'],
+    ['system', 'usage', 'assistant_text', 'usage', 'plan', 'result'],
   );
   assert.ok(events.every((e) => e.raw));
   assert.deepEqual(events[0], { type: 'system', sessionId: 'f16d1674-d449-45b3-a129-112d72e35d53', raw: lines[10] });
   assert.equal((events[2] as { text: string }).text, 'Hello.');
-  assert.deepEqual((events[4] as { usage: Usage }).usage, {
+  assert.deepEqual((events[5] as { usage: Usage }).usage, {
     input: 2,
     output: 6,
     cacheRead: 10007,
@@ -153,4 +153,56 @@ test('reports the result text of an is_error success', () => {
     }),
   );
   assert.equal((events[1] as { message: string }).message, 'API Error: 401 authentication_error');
+});
+
+const plan = (events: NormalizedEvent[]) => events.find((e) => e.type === 'plan') as Extract<NormalizedEvent, { type: 'plan' }>;
+const limitEvent = (info: object) => msg({ type: 'rate_limit_event', rate_limit_info: info, uuid: 'u', session_id: 's' });
+
+test('the recorded rate_limit_event becomes a plan event with its windows', () => {
+  const p = plan(lines.flatMap(createNormalizer()));
+  assert.equal(p.status, 'allowed');
+  assert.equal(p.limiting, 'five_hour');
+  assert.deepEqual(p.windows, [
+    { id: 'five_hour', usedPct: 8, resetsAt: new Date(1788804600 * 1000).toISOString() },
+    { id: 'seven_day', usedPct: 1, resetsAt: new Date(1789009200 * 1000).toISOString() },
+    { id: 'seven_day_overage_included', usedPct: 0, resetsAt: new Date(1789009200 * 1000).toISOString() },
+  ]);
+  assert.ok(p.raw);
+});
+
+test('without unifiedWindows a plan event falls back to the typed fields', () => {
+  const warn = plan(createNormalizer()(limitEvent({ status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.9, resetsAt: 1789009200 })));
+  assert.equal(warn.status, 'warning');
+  assert.deepEqual(warn.windows, [{ id: 'seven_day', usedPct: 90, resetsAt: new Date(1789009200 * 1000).toISOString() }]);
+  const quiet = plan(createNormalizer()(limitEvent({ status: 'rejected', rateLimitType: 'five_hour' })));
+  assert.equal(quiet.status, 'rejected');
+  assert.deepEqual(quiet.windows, [{ id: 'five_hour', usedPct: null, resetsAt: null }]);
+  assert.equal(plan(createNormalizer()(limitEvent({ status: 'surprise', rateLimitType: 'five_hour' }))).status, 'allowed');
+});
+
+test('a rate_limit_event with no usable rate_limit_info emits no plan event and does not throw', () => {
+  for (const info of [null, undefined, 'x', 7]) assert.deepEqual(createNormalizer()(limitEvent(info as never)), []);
+});
+
+test('a plan event drops non-numbers and emits nothing without a window', () => {
+  const p = plan(
+    createNormalizer()(
+      limitEvent({
+        status: 'allowed',
+        unifiedWindows: {
+          five_hour: { utilization: '0.5', resetsAt: 1789009200 },
+          seven_day: { utilization: Infinity, resetsAt: 1e20 },
+          junk: 'x',
+          nothing: {},
+          model: { utilization: 1.2, resetsAt: NaN },
+        },
+      }),
+    ),
+  );
+  assert.deepEqual(p.windows, [
+    { id: 'five_hour', usedPct: null, resetsAt: new Date(1789009200 * 1000).toISOString() },
+    { id: 'model', usedPct: 120, resetsAt: null },
+  ]);
+  assert.equal(p.limiting, undefined);
+  assert.deepEqual(createNormalizer()(limitEvent({ status: 'allowed' })), []);
 });

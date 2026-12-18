@@ -3,11 +3,13 @@
  * A step run's cost counts on the local day it was spent (`costTime`), as the budget counts it in its month; a record
  * with no time counts on its run's start day. Every cost goes through
  * `countedCost`: an agent on a Trusted project can write `state.json`.
+ * Claude step runs run on the subscription: their list-price dollars are no money spent, so they stay out of every
+ * total here and are added up apart (`claudeUsd`). The monthly cap still counts them (`budget.ts`).
  */
 import { join } from 'node:path';
 import { z } from 'zod';
 import { costTime, dayOf, startOf, windowDays } from './budget.ts';
-import { countedCost, json, jsonl, listRuns, type RunSummary } from './flow-logs.ts';
+import { countedCost, json, jsonl, listRuns, planSteps, type RunSummary } from './flow-logs.ts';
 import { liveCostUsd } from './live-cost.ts';
 import { type Project, runOwner } from './projects.ts';
 
@@ -20,8 +22,8 @@ export interface CostDay { day: string; keptUsd: number; wastedUsd: number }
 export type WasteKind = 'failed' | 'interrupted' | 'redone';
 /** `id`: its step run's number in the run; `project`: its owner's slug, null when no project holds its folder; `error` only when `failed`; `retry`: which infra retry of its attempt it was, absent on a first try. */
 export interface WastedRun { run: string; id: number; flow: string; startedAt: number; project: string | null; step: string; attempt: number; retry?: number; costUsd: number; kind: WasteKind; error?: string }
-/** `unpriced`: step runs whose `costUsd` is null (stopped before their result), counted as $0. */
-export interface Spend { days: CostDay[]; unpriced: number; wasted: WastedRun[] }
+/** `unpriced`: step runs whose `costUsd` is null (stopped before their result), counted as $0. `claudeUsd`: what the window's Claude step runs would cost at list price, which the subscription does not bill. */
+export interface Spend { days: CostDay[]; unpriced: number; wasted: WastedRun[]; claudeUsd: number }
 
 // A `retry` that isn't a number reads as none: the record and its cost still count.
 const Entry = z.object({ id: z.number(), step: z.string(), attempt: z.number(), retry: z.number().optional().catch(undefined), wasted: z.boolean().default(false), error: z.string().optional(), costUsd: z.unknown(), costAt: z.unknown().optional() });
@@ -41,12 +43,18 @@ export function spendOf(runsDir: string, runs: RunSummary[], projects: CostProje
   const byDay = new Map(windowDays(days, now).map((day) => [day, { day, keptUsd: 0, wastedUsd: 0 }]));
   const wasted: WastedRun[] = [];
   let unpriced = 0;
+  let claudeUsd = 0;
   for (const run of runs) {
     const startedAt = startOf(run.name);
+    const plan = planSteps(json(join(runsDir, run.name, 'flow.json')));
     for (const e of entriesOf(join(runsDir, run.name))) {
       const day = byDay.get(dayOf(costTime(e.costAt, startedAt))); // a run that started before the window can spend inside it
       if (!day) continue;
       const cost = countedCost(e.costUsd);
+      if (plan.has(e.step)) {
+        claudeUsd += cost;
+        continue;
+      }
       if (e.costUsd === null) unpriced++;
       if (!e.wasted) {
         day.keptUsd += cost;
@@ -58,7 +66,7 @@ export function spendOf(runsDir: string, runs: RunSummary[], projects: CostProje
       wasted.push({ run: run.name, id: e.id, flow: run.flow, startedAt, project: runOwner(projects, run.folder)?.slug ?? null, step: e.step, attempt: e.attempt, ...(e.retry && { retry: e.retry }), costUsd: cost, kind, ...(kind === 'failed' && { error: e.error }) });
     }
   }
-  return { days: [...byDay.values()], unpriced, wasted: wasted.sort((a, b) => b.costUsd - a.costUsd) };
+  return { days: [...byDay.values()], unpriced, wasted: wasted.sort((a, b) => b.costUsd - a.costUsd), claudeUsd };
 }
 
 /** How far back the burn rate looks. */
@@ -68,9 +76,9 @@ export interface Burn { usdPerHour: number; running: number; unpriced: number }
 
 const STEP = /^[a-z0-9][a-z0-9_-]*$/; // the log name pattern: no other step name ever becomes a path
 const Live = z.object({ id: z.number().int().nonnegative(), step: z.string().regex(STEP), live: z.literal(true), queued: z.literal(false).optional() }); // the engine writes `queued: true` or leaves it out
-type Pin = { config?: { steps?: Record<string, { kind?: string; run?: { spec?: { model?: string } } }> } };
+type Pin = { config?: { steps?: Record<string, { kind?: string; run?: { adapter?: string; spec?: { model?: string } } }> } };
 
-/** What the agents running now spent in the last BURN_WINDOW_MS, per hour: each live agent step run's cost now less its cost then. */
+/** What the agents running now spent in the last BURN_WINDOW_MS, per hour: each live agent step run's cost now less its cost then. A Claude step run is on the subscription: no money burns. */
 export function burnOf(runsDir: string, runs: RunSummary[], now: number): Burn {
   const burn: Burn = { usdPerHour: 0, running: 0, unpriced: 0 };
   for (const run of runs) {
@@ -81,7 +89,7 @@ export function burnOf(runsDir: string, runs: RunSummary[], now: number): Burn {
     for (const r of Array.isArray(state) ? state : []) {
       const e = Live.safeParse(r);
       const step = e.success ? steps[e.data.step] : undefined;
-      if (!e.success || step?.kind !== 'ai') continue;
+      if (!e.success || step?.kind !== 'ai' || step.run?.adapter === 'claude-code') continue;
       const lines = jsonl(join(dir, `${String(e.data.id).padStart(3, '0')}-${e.data.step}.jsonl`));
       const model = step.run?.spec?.model;
       const nowCost = liveCostUsd(lines, model);

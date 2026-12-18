@@ -24,7 +24,8 @@ import type { Condition, Draft, Launch, Step } from './draft.ts';
 import { editor } from './editor.ts';
 import { GateIcon } from './icons.tsx';
 
-type StepData = { what: string; chips: string[]; budget?: string; gate: boolean; bad: boolean };
+/** `budget`: the step's `budget_usd`; `claude`: its agent is Claude, so that is a list price, not a bill. */
+type StepData = { what: string; chips: string[]; budget?: string; claude?: true; gate: boolean; bad: boolean };
 type StepNode = Node<StepData, 'step'>;
 type RouteData = { index: number; condition: Condition; rework: boolean; bad: boolean };
 type RouteEdge = Edge<RouteData, 'route'>;
@@ -58,7 +59,11 @@ function StepBox({ id, data, selected }: NodeProps<StepNode>) {
         {data.chips.map((c) => (
           <span key={c}>{c}</span>
         ))}
-        {data.budget && <span className="b">{data.budget}</span>}
+        {data.budget && (
+          <span className="b" title={data.claude ? 'list price, not billed' : undefined}>
+            {data.claude ? `${data.budget} list` : data.budget}
+          </span>
+        )}
       </div>
       <Handle type="source" position={Position.Right} />
     </div>
@@ -146,6 +151,7 @@ export function Canvas({ draft, errors }: { draft: Draft; errors: string[] }) {
             // An OpenCode id is provider/model: the model's own name is the part that tells steps apart.
             chips: manual ? ['manual'] : s.app ? ['app'] : shell ? ['shell'] : [modelText(draft, s).split('/').at(-1)!, ...(effortText(draft, s) ? [effortText(draft, s)!] : [])],
             budget: !shell && l.limits?.budget_usd !== undefined ? `$${Number(l.limits.budget_usd).toFixed(2)}` : undefined,
+            ...(!shell && l.adapter === 'claude-code' && { claude: true as const }),
             gate: s.gate === 'approval',
             bad: bad.has(id),
           },

@@ -1854,14 +1854,14 @@ test('a flow stops and waits once it has spent its budget, and each run may spen
   assert.ok(Math.abs((s.script.specs[1].limits?.maxBudgetUsd ?? 0) - 0.05) < 1e-9, JSON.stringify(s.script.specs[1].limits));
   assert.deepEqual(s.script.timeline.filter((x) => x.startsWith('start:')), ['start:plan', 'start:build']);
   assert.deepEqual(s.out.slice(-3), [
-    '-- flow paused: 2 runs, $0.20 of $0.15 spent, $0.00 wasted',
-    '-- the budget is spent: $0.20 of $0.15',
+    '-- flow paused: 2 runs, $0.20 (incl. $0.20 Claude at list price, not billed) of $0.15 spent, $0.00 wasted',
+    '-- the budget is spent: $0.20 (incl. $0.20 Claude at list price, not billed) of $0.15',
     `-- continue with: pnpm lr-run-flow --resume ${RUN_DIR} --budget-usd <more>`,
   ]);
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
-  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the budget is spent, $0.20 of $0.15; give a larger one, or 0 for none, with --budget-usd`]);
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: the budget is spent, $0.20 (incl. $0.20 Claude at list price, not billed) of $0.15; give a larger one, or 0 for none, with --budget-usd`]);
   assert.equal(await runFlow(['--resume', RUN_DIR, '--budget-usd', '1'], s.deps), 0, s.out.join('\n'));
-  assert.equal(s.out.at(-1), '-- flow done: 3 runs, $0.30 of $1.00 spent, $0.00 wasted');
+  assert.equal(s.out.at(-1), '-- flow done: 3 runs, $0.30 (incl. $0.30 Claude at list price, not billed) of $1.00 spent, $0.00 wasted');
   assert.equal(JSON.parse(readFileSync(join(s.runDir, 'flow.json'), 'utf8')).config.budgetUsd, 1);
   // 0 is no ceiling: nothing caps a run
   const free = setup(CHAIN('0'));
@@ -1962,7 +1962,7 @@ edges:
     );
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   assert.equal(taken, true);
-  assert.ok(s.out.includes('-- the budget is spent: $0.30 of $0.25'), s.out.join('\n'));
+  assert.ok(s.out.includes('-- the budget is spent: $0.30 (incl. $0.30 Claude at list price, not billed) of $0.25'), s.out.join('\n'));
 });
 
 
@@ -2214,7 +2214,7 @@ test("a spend line mid-step that crosses --budget-usd tells the proxy it is spen
   const calls = s.proxy.calls.filter((c) => c === 'spent' || c.startsWith('end:') || c === 'flush');
   assert.deepEqual(calls, ['spent', 'end:1', 'flush']);
   assert.ok(Math.abs(s.state().runs[0].costUsd! - 0.2) < 1e-9, JSON.stringify(s.state().runs));
-  assert.ok(s.out.includes('-- the budget is spent: $0.20 of $0.15'), s.out.join('\n'));
+  assert.ok(s.out.includes('-- the budget is spent: $0.20 (incl. $0.20 Claude at list price, not billed) of $0.15'), s.out.join('\n'));
 });
 
 test("an over-budget stop leaves an agent waiting on a question to save its place: the proxy is not told it is spent", { timeout: 15_000 }, async (t) => {
@@ -3352,15 +3352,15 @@ test("a docker step's metered spend counts against the project's cap in the mont
   meterWhenStarted(s, 'build', spendOf(1, 0.2));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   assert.deepEqual(s.proxy.calls.filter((c) => c === 'spent'), ['spent']);
-  assert.ok(s.out.includes("-- the project's budget for October 2026 is spent: $1.05 of $1.00"), s.out.join('\n'));
+  assert.ok(s.out.includes("-- the project's budget for October 2026 is spent: $1.05 (incl. $0.20 Claude at list price, not billed) of $1.00"), s.out.join('\n'));
 });
 
 test("the end line of a run the project's cap paused makes sense when the cap is taken off meanwhile, set to 0, or raised", { timeout: 10_000 }, async (t) => {
-  const none = "-- the project's budget for October 2026 was spent: $1.05; the project has no monthly cap now";
+  const none = "-- the project's budget for October 2026 was spent: $1.05 (incl. $0.20 Claude at list price, not billed); the project has no monthly cap now";
   for (const [capUsd, how, line] of [
     [0, 'set to 0', none],
     [null, 'taken off', none],
-    [5, 'raised', "-- the project's budget for October 2026 was spent: $1.05; the project's monthly cap is $5.00 now"],
+    [5, 'raised', "-- the project's budget for October 2026 was spent: $1.05 (incl. $0.20 Claude at list price, not billed); the project's monthly cap is $5.00 now"],
   ] as const) {
     const s = normalSetup(t, ONE_BUILD, { build: ['long'] });
     const open = s.deps.openRunProxy!;
@@ -3417,14 +3417,14 @@ test("the start line, the alert, each run capped at what the project has left, a
   assert.ok(Math.abs((s.script.specs[1].limits?.maxBudgetUsd ?? 0) - 0.05) < 1e-9, JSON.stringify(s.script.specs[1].limits));
   assert.deepEqual(s.out.slice(-3), [
     '-- flow paused: 2 runs, $0.20 spent, $0.00 wasted',
-    "-- the project's budget for October 2026 is spent: $1.05 of $1.00",
+    "-- the project's budget for October 2026 is spent: $1.05 (incl. $0.20 Claude at list price, not billed) of $1.00",
     `-- continue with: pnpm lr-run-flow --resume ${RUN_DIR}`,
   ]);
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 2);
-  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: ${OVER}`]);
+  assert.deepEqual(s.err, [`${RUN_DIR}: cannot resume: ${OVER.replace('$1.05', '$1.05 (incl. $0.20 Claude at list price, not billed)')}`]);
   capProject(s, 2, 'pause');
   assert.equal(await runFlow(['--resume', RUN_DIR], s.deps), 0, s.out.join('\n'));
-  assert.ok(s.out.includes('-- project budget: $1.05 of $2.00 spent in October 2026'), s.out.join('\n'));
+  assert.ok(s.out.includes('-- project budget: $1.05 (incl. $0.20 Claude at list price, not billed) of $2.00 spent in October 2026'), s.out.join('\n'));
 });
 
 test('ask me first: a run the cap paused resumes with --over-project-budget', { timeout: 10_000 }, async () => {
@@ -3445,9 +3445,9 @@ test('both budgets spent at once: the end names both, and the hint carries both 
   spentRun(s, '2026-10-01T08-00-00-other', 0.85);
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   assert.deepEqual(s.out.slice(-4), [
-    '-- flow paused: 2 runs, $0.20 of $0.15 spent, $0.00 wasted',
-    '-- the budget is spent: $0.20 of $0.15',
-    "-- the project's budget for October 2026 is spent: $1.05 of $1.00",
+    '-- flow paused: 2 runs, $0.20 (incl. $0.20 Claude at list price, not billed) of $0.15 spent, $0.00 wasted',
+    '-- the budget is spent: $0.20 (incl. $0.20 Claude at list price, not billed) of $0.15',
+    "-- the project's budget for October 2026 is spent: $1.05 (incl. $0.20 Claude at list price, not billed) of $1.00",
     `-- continue with: pnpm lr-run-flow --resume ${RUN_DIR} --budget-usd <more> --over-project-budget`,
   ]);
 });
@@ -3458,7 +3458,7 @@ test("another run's spend counts while this one runs", { timeout: 10_000 }, asyn
   when(() => s.script.timeline.includes('start:plan'), () => spentRun(s, '2026-10-02T08-00-00-other', 5));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   assert.deepEqual(s.script.timeline.filter((x) => x.startsWith('start:')), ['start:plan']);
-  assert.ok(s.out.includes("-- the project's budget for October 2026 is spent: $5.10 of $1.00"), s.out.join('\n'));
+  assert.ok(s.out.includes("-- the project's budget for October 2026 is spent: $5.10 (incl. $0.10 Claude at list price, not billed) of $1.00"), s.out.join('\n'));
 });
 
 test("a run that crosses into a new month is checked against that month's spend", { timeout: 10_000 }, async () => {
@@ -3473,7 +3473,7 @@ test("a run that crosses into a new month is checked against that month's spend"
   });
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
   assert.deepEqual(s.script.timeline.filter((x) => x.startsWith('start:')), ['start:plan']);
-  assert.ok(s.out.includes("-- the project's budget for November 2026 is spent: $5.10 of $1.00"), s.out.join('\n'));
+  assert.ok(s.out.includes("-- the project's budget for November 2026 is spent: $5.10 (incl. $0.10 Claude at list price, not billed) of $1.00"), s.out.join('\n'));
 });
 
 test('no cap: no project budget lines, whatever other runs spent', async () => {
@@ -3521,7 +3521,7 @@ test('a capped run keeps its last good cap when projects.json breaks mid-run', {
   spentRun(s, '2026-10-01T08-00-00-other', 0.85);
   when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'projects.json'), '{oops'));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
-  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 (incl. $0.20 Claude at list price, not billed) of $1.00");
 });
 
 test('a capped run keeps its last good app-level cap when settings.json breaks mid-run', { timeout: 10_000 }, async () => {
@@ -3530,7 +3530,7 @@ test('a capped run keeps its last good app-level cap when settings.json breaks m
   spentRun(s, '2026-10-01T08-00-00-other', 0.85);
   when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'settings.json'), '{oops'));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
-  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 (incl. $0.20 Claude at list price, not billed) of $1.00");
 });
 
 test('a settings key Lamproom does not know leaves a cap edited mid-run in force', { timeout: 10_000 }, async () => {
@@ -3540,7 +3540,7 @@ test('a settings key Lamproom does not know leaves a cap edited mid-run in force
   const lowered = JSON.stringify({ budget: { capUsd: 1, alertAt: 80, onLimit: 'pause' }, someNewKey: 1 });
   when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'settings.json'), lowered));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
-  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 (incl. $0.20 Claude at list price, not billed) of $1.00");
 });
 
 test('another settings key that falls back leaves a cap edited mid-run in force', { timeout: 10_000 }, async () => {
@@ -3550,7 +3550,7 @@ test('another settings key that falls back leaves a cap edited mid-run in force'
   const lowered = JSON.stringify({ budget: { capUsd: 1, alertAt: 80, onLimit: 'pause' }, knowledge: 'oops' });
   when(() => s.script.timeline.includes('start:plan'), () => writeFileSync(join(s.base, 'data', 'settings.json'), lowered));
   assert.equal(await runFlow([...RUN, 'flow.yaml'], s.deps), 3, s.out.join('\n'));
-  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 of $1.00");
+  assert.equal(s.out.at(-2), "-- the project's budget for October 2026 is spent: $1.05 (incl. $0.20 Claude at list price, not billed) of $1.00");
 });
 
 test('a settings.json that does not parse refuses a start and a resume, naming the file and what to do', { timeout: 10_000 }, async () => {

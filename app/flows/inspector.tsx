@@ -447,10 +447,10 @@ function StepPanel({ id, draft, problems }: { id: string; draft: Draft; problems
                 (v) => {
                   const budget = or(v.budget, defaults.limits?.budget_usd);
                   const turns = or(v.max_turns, defaults.limits?.max_turns);
-                  return [budget ? `$${budget}` : 'no budget', turns ? `${turns} turns` : 'no turn cap', v.timeout ? `${v.timeout} min` : 'no timeout'].join(' · ');
+                  return [budget ? `$${budget}${or(v.adapter, defaults.adapter) === 'claude-code' ? ' list price, not billed' : ''}` : 'no budget', turns ? `${turns} turns` : 'no turn cap', v.timeout ? `${v.timeout} min` : 'no timeout'].join(' · ');
                 },
                 <div className="in-f">
-                  {input('budget', 'Budget', { type: 'number', min: 0.01, step: 0.1, placeholder: inherited(defaults.limits?.budget_usd) }, positive)}
+                  {input('budget', adapter === 'claude-code' ? 'Budget (list price, not billed)' : 'Budget', { type: 'number', min: 0.01, step: 0.1, placeholder: inherited(defaults.limits?.budget_usd) }, positive)}
                   {input('max_turns', 'Max turns', { type: 'number', min: 1, step: 1, placeholder: inherited(defaults.limits?.max_turns) }, whole)}
                   {input('timeout', 'Timeout', { type: 'number', min: 1, step: 1, placeholder: 'none (minutes)' }, positive)}
                 </div>,
