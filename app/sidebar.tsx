@@ -126,13 +126,13 @@ function Rail({ path, folder = null }: { path: string; folder?: string | null })
           <SidebarMenuItem>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <SidebarMenuButton size="lg" tooltip={p ? `Project: ${p.slug}` : 'All projects'} className="border border-border bg-card">
+                <SidebarMenuButton size="lg" tooltip={p ? `Project: ${p.slug}` : 'All projects'} className="border border-border bg-card group-data-[collapsible=icon]:p-[7px]!">
                   {p ? <FolderGit2 aria-hidden /> : <LayoutGrid aria-hidden />}
-                  <span className="grid min-w-0 flex-1 leading-tight">
+                  <span className="grid min-w-0 flex-1 leading-tight group-data-[collapsible=icon]:hidden">
                     <span className={label}>{p ? 'Project' : 'Lamproom'}</span>
                     <span className="truncate font-medium">{p ? p.slug : 'All projects'}</span>
                   </span>
-                  <ChevronsUpDown className="ml-auto" aria-hidden />
+                  <ChevronsUpDown className="ml-auto group-data-[collapsible=icon]:hidden" aria-hidden />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-56 font-mono text-[13px]">
