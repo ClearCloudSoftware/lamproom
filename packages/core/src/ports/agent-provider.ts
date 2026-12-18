@@ -15,7 +15,7 @@
  * which provider ran.
  */
 
-import type { NormalizedEvent, Usage } from './events.ts';
+import type { NormalizedEvent, PlanWindow, Usage } from './events.ts';
 import type { ExecHost } from './exec-host.ts';
 
 // ---------------------------------------------------------------------------
@@ -223,6 +223,9 @@ export interface AgentRun {
 
 /** What a run asks the owner to allow: a file edit by a tool, or a shell command. */
 export type ApprovalCall = { kind: 'edit'; tool: string; path: string } | { kind: 'shell'; command: string };
+
+/** A subscription plan's state, as one agent CLI reports it. `levels`: where the provider's own meter turns amber and red, in percent. */
+export interface PlanUsage { plan: string | null; windows: PlanWindow[]; levels?: { warning: number; critical: number } }
 
 // ---------------------------------------------------------------------------
 // The port

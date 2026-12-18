@@ -15,6 +15,11 @@ test('each kind of log line reads as one line of the drawer', () => {
   assert.equal(lineOf({ kind: 'result', at, exitCode: 1, output: '' })?.tone, 'bad');
   assert.deepEqual(lineOf({ kind: 'result', at, result: { outcome: 'pass', exitCode: 0, usage: { costUsd: 0.04 } } }), { at: local, type: '✓ end', text: 'pass · exit 0 · $0.04', tone: 'ok' });
   assert.deepEqual(lineOf({ kind: 'event', at, event: { type: 'warning', message: 'm has no low variant' } }), { at: local, type: 'warning', text: 'm has no low variant' });
+  assert.deepEqual(
+    lineOf({ kind: 'event', at, event: { type: 'plan', status: 'allowed', windows: [{ id: 'five_hour', usedPct: 42.4 }, { id: 'seven_day', usedPct: 63 }, { id: 'model:Sonnet', usedPct: null }, { id: 'x', usedPct: 'a' }] } }),
+    { at: local, type: 'plan', text: 'plan · 5-hour 42 % · week 63 %', tone: 'quiet' },
+  );
+  assert.equal(lineOf({ kind: 'event', at, event: { type: 'plan', windows: 'x' } })?.text, 'plan');
   assert.equal(lineOf({ kind: 'mystery', at })?.type, 'mystery');
   assert.deepEqual(lineOf({ kind: 'output', at, text: 'ok 1 a\nok 2 b\n' }), { at: local, type: 'output', text: 'ok 1 a ok 2 b' });
   assert.equal(lineOf({ kind: 'result', at, result: { outcome: 'pass', exitCode: 0, usage: { costUsd: 0.0043 } } })?.text, 'pass · exit 0 · $0.004');

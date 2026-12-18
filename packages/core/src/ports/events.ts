@@ -23,15 +23,19 @@ export interface Usage {
   costUsd?: number;
 }
 
+/** One window of a subscription plan: the share used (0-100, above 100 once usage ran past the cap) and when it resets. `id` as the provider names it. */
+export interface PlanWindow { id: string; usedPct: number | null; resetsAt: string | null; label?: string }
+
 export const ZERO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, numTurns: 0 };
 
 /**
- * The nine normalized event kinds. `usage` carries running totals for the run
+ * The ten normalized event kinds. `usage` carries running totals for the run
  * so far, emitted mid-run so the live view shows a running number. `warning`
  * says something went on past a problem (an effort dropped, a provider retry); it never fails the run. `raw`
  * carries the native message the event came from, for `run_events.raw`; an
  * error the adapter raises with no native message behind it (a thrown
- * exception, a limit it enforces) has none.
+ * exception, a limit it enforces) has none. `plan` carries a subscription plan's windows as the provider last
+ * reported them; `limiting` names the one that limits now.
  */
 export type NormalizedEvent = (
   | { type: 'assistant_text'; text: string }
@@ -43,4 +47,5 @@ export type NormalizedEvent = (
   | { type: 'result'; usage: Usage; outcome?: 'pass' | 'fail' }
   | { type: 'warning'; message: string }
   | { type: 'error'; message: string }
+  | { type: 'plan'; windows: PlanWindow[]; status: 'allowed' | 'warning' | 'rejected'; limiting?: string }
 ) & { raw?: unknown };

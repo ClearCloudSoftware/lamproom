@@ -5,7 +5,7 @@ module: Agent Providers
 
 # Normalized Event Envelope
 
-The envelope is built: nine event kinds in `packages/core/src/ports/events.ts`, each with an optional `raw`, and each run's log keeps every event. It has no schema version, no model field and no OTel names, and nothing exports it.
+The envelope is built: ten event kinds in `packages/core/src/ports/events.ts`, each with an optional `raw`, and each run's log keeps every event. The tenth, `plan`, carries a subscription plan's windows (`PlanWindow`: id, share used, reset time) with a `status` of `allowed`, `warning` or `rejected` and the `limiting` window; Claude emits it from the SDK's rate-limit event. It has no schema version, no model field and no OTel names, and nothing exports it.
 
 ## Versioned, standard names
 

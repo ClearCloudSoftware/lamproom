@@ -64,7 +64,7 @@ test('runs the recorded stream end to end', async () => {
   const events = await drain(run.events);
   assert.deepEqual(
     events.map((e) => e.type),
-    ['system', 'usage', 'assistant_text', 'usage', 'result'],
+    ['system', 'usage', 'assistant_text', 'usage', 'plan', 'result'],
   );
   assert.equal(await run.sessionId, 'f16d1674-d449-45b3-a129-112d72e35d53');
   assert.ok((await run.pid) > 0);

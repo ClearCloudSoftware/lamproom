@@ -17,6 +17,9 @@ import type { LogEvent, LogResult } from '../../packages/cli/src/live-cost.ts';
 export { usd };
 const money = (u: number | undefined) => (typeof u === 'number' ? ` · ${usd(u)}` : '');
 
+/** How a plan line names the two windows every plan has; any other id shows as the provider names it. */
+const WINDOW_NAMES: Record<string, string> = { five_hour: '5-hour', seven_day: 'week' };
+
 /** One log line, or null for the bookkeeping the drawer leaves out (pids). */
 export function lineOf(l: Record<string, unknown>): Line | null {
   const at = time(l.at);
@@ -53,6 +56,13 @@ export function lineOf(l: Record<string, unknown>): Line | null {
           const u = e.usage ?? {};
           const text = `${Math.round((u.input ?? 0) / 1000)}k in · ${((u.output ?? 0) / 1000).toFixed(1)}k out · ${u.numTurns ?? 0} turns${money(u.costUsd)}`;
           return { at, type: e.type, text: e.outcome ? `${e.outcome} · ${text}` : text, tone: 'cost' };
+        }
+        case 'plan': {
+          // the log is a file an agent can write: a window needs a string id, and a number to show
+          const shown = (Array.isArray(e.windows) ? e.windows : []).flatMap((w) =>
+            typeof w?.id === 'string' && typeof w.usedPct === 'number' && Number.isFinite(w.usedPct) ? [`${WINDOW_NAMES[w.id] ?? w.id} ${Math.round(w.usedPct)} %`] : [],
+          );
+          return { at, type: 'plan', text: ['plan', ...shown].join(' · '), tone: 'quiet' };
         }
         case 'warning':
           return { at, type: 'warning', text: short(e.message, 400) };
