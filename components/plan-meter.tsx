@@ -48,7 +48,7 @@ function Bars({ agent, now }: { agent: AgentPlan; now: number }) {
               // The week's reset is days away and too long for the column: it sits behind an icon.
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className="flex justify-end text-muted-foreground">
+                  <span className="flex h-full items-center justify-center text-muted-foreground">
                     <Clock3 className="size-3" aria-hidden />
                     <span className="sr-only">{resetsText(w, level, now)}</span>
                   </span>
