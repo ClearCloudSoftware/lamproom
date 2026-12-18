@@ -63,6 +63,9 @@ export interface ProviderModel {
  *   budget_cap        honours maxBudgetUsd; else it is advisory
  *   tool_hooks        enforces `RunSpec.guards` inside the agent; else the
  *                     sandbox alone guards the run, and the flow editor says so
+ *   plan_usage        reports a subscription plan's windows, on runs as `plan`
+ *                     events and on demand through `planUsage()`; else the
+ *                     meter skips this provider
  */
 export type Capability =
   | 'effort'
@@ -75,7 +78,8 @@ export type Capability =
   | 'native_cost'
   | 'partial_stream'
   | 'budget_cap'
-  | 'tool_hooks';
+  | 'tool_hooks'
+  | 'plan_usage';
 
 /** Permission modes, in Claude Code's vocabulary; other providers map them (OpenCode: rules plus its answers to asks). */
 export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk' | 'auto';
@@ -239,6 +243,8 @@ export interface AgentProvider {
   resolveModel(logical: string): string;
   /** The models this CLI can run on this machine, with the efforts each takes. Starts the CLI; sends no prompt. An aborted `signal` stops the CLI and rejects. */
   listModels(signal?: AbortSignal): Promise<ProviderModel[]>;
+  /** The subscription plan's windows. Starts the CLI; sends no prompt. `null`: this login can't read plan usage. Check the `plan_usage` capability first. */
+  planUsage?(signal?: AbortSignal): Promise<PlanUsage | null>;
   /** Launch one attempt. Non-blocking: returns a handle whose promises settle as the run proceeds. */
   launch(spec: RunSpec): AgentRun;
 }

@@ -184,9 +184,10 @@ describe('listModels', () => {
     { value: 'haiku', displayName: 'Haiku', description: '', supportsEffort: false },
     { value: 'claude-haiku-4-5', displayName: 'Haiku 4.5', description: '', resolvedModel: 'claude-haiku-4-5' },
   ] as ModelInfo[];
+  const noUsage = { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({}) as never };
   const fakeList = (supportedModels: () => Promise<ModelInfo[]>) => {
     const calls = { close: 0 };
-    const listQuery: ListQueryFn = () => ({ supportedModels, close: () => void calls.close++ });
+    const listQuery: ListQueryFn = () => ({ supportedModels, ...noUsage, close: () => void calls.close++ });
     return { calls, provider: new ClaudeCodeProvider({ listQuery }) };
   };
 
@@ -202,7 +203,7 @@ describe('listModels', () => {
 
   test('starts the CLI as a launch does: its own login, no settings files, outside the app folder', async () => {
     let options: Parameters<ListQueryFn>[0]['options'] | undefined;
-    const listQuery: ListQueryFn = (p) => ((options = p.options), { supportedModels: async () => rows, close: () => {} });
+    const listQuery: ListQueryFn = (p) => ((options = p.options), { supportedModels: async () => rows, ...noUsage, close: () => {} });
     const env = { PATH: '/bin', ANTHROPIC_API_KEY: 'sk-x', ANTHROPIC_AUTH_TOKEN: 't' };
     await new ClaudeCodeProvider({ listQuery, env, claudePath: '/x/claude' }).listModels();
     assert.deepEqual([options?.env, options?.settingSources, options?.cwd, options?.pathToClaudeCodeExecutable], [{ PATH: '/bin' }, [], tmpdir(), '/x/claude']);
@@ -220,7 +221,7 @@ describe('listModels', () => {
     const listQuery: ListQueryFn = (p) => {
       const child = p.options.spawnClaudeCodeProcess!({ command: process.execPath, args: ['-e', "process.stderr.write('Invalid API key')"], cwd: tmpdir(), env: process.env, signal: new AbortController().signal });
       const exited = new Promise((r) => (child as unknown as NodeJS.EventEmitter).once('exit', r));
-      return { supportedModels: () => exited.then(() => Promise.reject(new Error('process exited with code 1'))), close: () => {} };
+      return { supportedModels: () => exited.then(() => Promise.reject(new Error('process exited with code 1'))), ...noUsage, close: () => {} };
     };
     await assert.rejects(new ClaudeCodeProvider({ listQuery }).listModels(), /process exited with code 1\nInvalid API key/);
   });
@@ -229,5 +230,92 @@ describe('listModels', () => {
     const { calls, provider } = fakeList(() => Promise.reject(new Error('no login')));
     await assert.rejects(provider.listModels(), /no login/);
     assert.equal(calls.close, 1);
+  });
+});
+
+describe('planUsage', () => {
+  // The shape the CLI answered live on 2026-12-18, plus junk: dozens of codenamed keys, null windows, rows without a label.
+  const answer = {
+    subscription_type: 'max',
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: { utilization: 9, utilization_precise: 8.5, resets_at: '2026-12-18T15:00:00Z' },
+      seven_day: { utilization: 1, resets_at: '2026-12-22T07:00:00Z' },
+      seven_day_opus: null,
+      tangelo_vine: null,
+      limits: [
+        { kind: 'session', percent: 9, percent_precise: 8.5, resets_at: '2026-12-18T15:00:00Z' },
+        { kind: 'weekly_all', percent: 1, percent_precise: 1.4, resets_at: '2026-12-22T07:00:00Z' },
+        { kind: 'weekly_scoped', percent: 3, percent_precise: 'junk', scope: { model: { display_name: 'Sonnet' } }, resets_at: 'not a date' },
+        { kind: 'weekly_scoped', percent: 4 }, // no model: no id, skipped
+        { kind: 'weekly_all', percent: 99 }, // a repeat of an id: the first wins
+        { kind: 'extra', percent: 5, resets_at: 1798200000000 },
+        'junk',
+      ],
+      meter: { warning: 75, critical: 90 },
+    },
+  };
+  const fakeUsage = (get: () => Promise<unknown>) => {
+    const seen = { close: 0, opts: undefined as unknown, env: undefined as NodeJS.ProcessEnv | undefined };
+    const listQuery: ListQueryFn = (p) => (
+      (seen.env = p.options.env),
+      {
+        supportedModels: async () => [],
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: (opts) => ((seen.opts = opts), get() as never),
+        close: () => void seen.close++,
+      }
+    );
+    return { seen, provider: new ClaudeCodeProvider({ listQuery, env: { PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 'tok', CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: '3', ANTHROPIC_API_KEY: 'sk-x' } }) };
+  };
+
+  test('is a capability of Claude', () => {
+    assert.ok(new ClaudeCodeProvider().capabilities.has('plan_usage'));
+  });
+
+  test('maps limits[] to windows, skipping the junk, and reads the meter levels', async () => {
+    const { seen, provider } = fakeUsage(async () => answer);
+    assert.deepEqual(await provider.planUsage(), {
+      plan: 'max',
+      windows: [
+        { id: 'five_hour', usedPct: 8.5, resetsAt: '2026-12-18T15:00:00.000Z' },
+        { id: 'seven_day', usedPct: 1.4, resetsAt: '2026-12-22T07:00:00.000Z' },
+        { id: 'model:Sonnet', usedPct: 3, resetsAt: null, label: 'Sonnet' },
+        { id: 'extra', usedPct: 5, resetsAt: new Date(1798200000000).toISOString() },
+      ],
+      levels: { warning: 75, critical: 90 },
+    });
+    assert.deepEqual(seen.opts, { skipBehaviors: true });
+    assert.equal(seen.close, 1);
+  });
+
+  test('falls back to the named keys and model_scoped[] when limits[] is absent', async () => {
+    const { five_hour, seven_day, seven_day_opus, tangelo_vine } = answer.rate_limits;
+    const old = { ...answer, rate_limits: { five_hour, seven_day, seven_day_opus, tangelo_vine, model_scoped: [{ display_name: 'Opus', utilization: 7, resets_at: '2026-12-22T07:00:00Z' }, { utilization: 1 }] } };
+    const got = await fakeUsage(async () => old).provider.planUsage();
+    assert.deepEqual(got, {
+      plan: 'max',
+      windows: [
+        { id: 'five_hour', usedPct: 8.5, resetsAt: '2026-12-18T15:00:00.000Z' },
+        { id: 'seven_day', usedPct: 1, resetsAt: '2026-12-22T07:00:00.000Z' },
+        { id: 'model:Opus', usedPct: 7, resetsAt: '2026-12-22T07:00:00.000Z', label: 'Opus' },
+      ],
+    });
+  });
+
+  test('is null when this login reads no plan usage, and plan is null without a subscription type', async () => {
+    assert.equal(await fakeUsage(async () => ({ rate_limits_available: false, rate_limits: answer.rate_limits })).provider.planUsage(), null);
+    assert.deepEqual(await fakeUsage(async () => ({ rate_limits_available: true })).provider.planUsage(), { plan: null, windows: [] });
+  });
+
+  test('an aborted call rejects and closes the query, even when the CLI never answers', async () => {
+    const { seen, provider } = fakeUsage(() => new Promise(() => {}));
+    await assert.rejects(provider.planUsage(AbortSignal.timeout(10)), { name: 'TimeoutError' });
+    assert.equal(seen.close, 1);
+  });
+
+  test('starts the CLI on its own login: neither OAuth token variable, the API keys gone too', async () => {
+    const { seen, provider } = fakeUsage(async () => answer);
+    await provider.planUsage();
+    assert.deepEqual(seen.env, { PATH: '/bin' });
   });
 });

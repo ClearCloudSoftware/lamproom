@@ -10,15 +10,57 @@ import path from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { Options, Query, SDKMessage, SDKUserMessage, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { effortsFrom, ZERO_USAGE } from '@lamproom/core';
-import type { AgentProvider, AgentRun, Capability, NormalizedEvent, ProviderModel, RunResult, RunSpec } from '@lamproom/core';
+import type { AgentProvider, AgentRun, Capability, NormalizedEvent, PlanUsage, PlanWindow, ProviderModel, RunResult, RunSpec } from '@lamproom/core';
 import { hostExecHost } from '../../exec/host.ts';
 import { createNormalizer } from './normalize.ts';
 import { buildQuery, cliEnv } from './options.ts';
 import { KILL_GRACE_MS, terminate } from '../../exec/terminate.ts';
 
 export type QueryFn = (p: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
-/** query() as listModels() uses it: only the model list is read, so no prompt is ever sent. */
-export type ListQueryFn = (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Pick<Query, 'supportedModels' | 'close'>;
+/** query() as listModels() and planUsage() use it: only the model list or the usage is read, so no prompt is ever sent. */
+export type ListQueryFn = (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Pick<Query, 'supportedModels' | 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET' | 'close'>;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const iso = (v: unknown): string | null => {
+  const t = typeof v === 'string' || typeof v === 'number' ? new Date(v).getTime() : NaN;
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+};
+const LIMIT_IDS: Record<string, string> = { session: 'five_hour', weekly_all: 'seven_day' };
+
+/** The plan windows in the answer of the CLI's usage call. Every field is guarded: the answer also holds dozens of codenamed keys, and its shape is experimental. */
+export function planUsageOf(answer: unknown): PlanUsage | null {
+  if (!isObj(answer) || answer.rate_limits_available !== true) return null;
+  const rl = isObj(answer.rate_limits) ? answer.rate_limits : {};
+  const windows = new Map<string, PlanWindow>();
+  const add = (w: PlanWindow) => windows.has(w.id) || windows.set(w.id, w);
+  const rows = Array.isArray(rl.limits) ? rl.limits.filter(isObj) : [];
+  for (const r of rows) {
+    const kind = typeof r.kind === 'string' ? r.kind : '';
+    const model = isObj(r.scope) && isObj(r.scope.model) && typeof r.scope.model.display_name === 'string' ? r.scope.model.display_name : '';
+    const id = kind === 'weekly_scoped' ? (model && `model:${model}`) : (LIMIT_IDS[kind] ?? kind);
+    if (id) add({ id, usedPct: num(r.percent_precise) ?? num(r.percent), resetsAt: iso(r.resets_at), ...(model && kind === 'weekly_scoped' && { label: model }) });
+  }
+  if (!windows.size) {
+    // ponytail: no limits[] rows (an older CLI): the named keys, whatever their name.
+    for (const [id, v] of Object.entries(rl)) {
+      if (isObj(v) && ('utilization' in v || 'utilization_precise' in v)) add({ id, usedPct: num(v.utilization_precise) ?? num(v.utilization), resetsAt: iso(v.resets_at) });
+    }
+    for (const list of [rl.model_scoped, answer.model_scoped]) {
+      for (const r of Array.isArray(list) ? list : []) {
+        const name = isObj(r) && typeof r.display_name === 'string' && r.display_name ? r.display_name : undefined;
+        if (name && isObj(r)) add({ id: `model:${name}`, usedPct: num(r.utilization_precise) ?? num(r.utilization), resetsAt: iso(r.resets_at), label: name });
+      }
+    }
+  }
+  const meter = isObj(rl.meter) ? rl.meter : {};
+  const [warning, critical] = [num(meter.warning), num(meter.critical)];
+  return {
+    plan: typeof answer.subscription_type === 'string' ? answer.subscription_type : null,
+    windows: [...windows.values()],
+    ...(warning !== null && critical !== null && { levels: { warning, critical } }),
+  };
+}
 
 export class ClaudeCodeProvider implements AgentProvider {
   readonly id = 'claude-code' as const;
@@ -34,6 +76,7 @@ export class ClaudeCodeProvider implements AgentProvider {
     'partial_stream',
     'budget_cap',
     'tool_hooks',
+    'plan_usage',
   ]);
 
   private readonly claudePath: string;
@@ -57,6 +100,26 @@ export class ClaudeCodeProvider implements AgentProvider {
   }
 
   async listModels(signal?: AbortSignal): Promise<ProviderModel[]> {
+    const models = await this.idleQuery(signal, (q) => q.supportedModels());
+    return models.map((m) => ({
+      id: m.value,
+      name: m.displayName,
+      ...(m.resolvedModel && m.resolvedModel !== m.value && { resolvesTo: m.resolvedModel }),
+      efforts: m.supportsEffort === false ? [] : effortsFrom(m.supportedEffortLevels ?? []),
+    }));
+  }
+
+  /** The 5-hour and weekly windows, from the CLI's own login: a setup-token is left out of its env, as it reads no plan usage. `null` when this login can't. */
+  async planUsage(signal?: AbortSignal): Promise<PlanUsage | null> {
+    const env = { ...this.env };
+    delete env.CLAUDE_CODE_OAUTH_TOKEN;
+    delete env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR;
+    // `skipBehaviors` skips the scan of 7 days of local transcripts.
+    return planUsageOf(await this.idleQuery(signal, (q) => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), env));
+  }
+
+  /** Starts the CLI with no prompt, asks it one thing, and closes it; an aborted `signal` rejects. */
+  private async idleQuery<T>(signal: AbortSignal | undefined, ask: (q: ReturnType<ListQueryFn>) => Promise<T>, env = this.env): Promise<T> {
     // An input stream that never yields keeps the CLI waiting for a prompt, so nothing is sent or billed.
     const idle = (async function* (): AsyncGenerator<SDKUserMessage> {
       await new Promise(() => {});
@@ -70,7 +133,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       o.signal.addEventListener('abort', () => terminate(child, this.killGraceMs, true), { once: true });
       return child;
     };
-    const q = this.listQuery({ prompt: idle, options: { pathToClaudeCodeExecutable: this.claudePath, env: cliEnv(this.env), settingSources: [], cwd: tmpdir(), spawnClaudeCodeProcess } });
+    const q = this.listQuery({ prompt: idle, options: { pathToClaudeCodeExecutable: this.claudePath, env: cliEnv(env), settingSources: [], cwd: tmpdir(), spawnClaudeCodeProcess } });
     let onAbort: (() => void) | undefined;
     try {
       // The abort only rejects; the `finally` closes the query, which ends the CLI.
@@ -81,15 +144,10 @@ export class ClaudeCodeProvider implements AgentProvider {
         else signal.addEventListener('abort', onAbort, { once: true });
       });
       // The SDK keeps the CLI's stderr only for a spawn of its own, so a failure gets it from here.
-      const listed = q.supportedModels().catch((e: Error) => {
+      const answer = ask(q).catch((e: Error) => {
         throw stderrTail.trim() ? new Error(`${e.message}\n${stderrTail.trim()}`, { cause: e }) : e;
       });
-      return (await Promise.race([listed, aborted])).map((m) => ({
-        id: m.value,
-        name: m.displayName,
-        ...(m.resolvedModel && m.resolvedModel !== m.value && { resolvesTo: m.resolvedModel }),
-        efforts: m.supportsEffort === false ? [] : effortsFrom(m.supportedEffortLevels ?? []),
-      }));
+      return await Promise.race([answer, aborted]);
     } finally {
       if (onAbort) signal?.removeEventListener('abort', onAbort);
       q.close();
