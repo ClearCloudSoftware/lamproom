@@ -7,13 +7,12 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/r
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from 'cn';
 import { call } from '../app/flows/api.ts';
 import { useNow } from '../app/use-now.ts';
 import type { AgentPlan } from '../packages/cli/src/plan-usage.ts';
 import { HARNESSES, type Harness } from '../packages/cli/src/settings.ts';
-import { asOf, type Level, orderWindows, resetsText, usedText, windowLabel, windowLevel } from './plan-usage-format.ts';
+import { type Level, orderWindows, resetsText, usedText, windowLabel, windowLevel } from './plan-usage-format.ts';
 
 const KEY = ['plan-usage'];
 const API = '/api/plan-usage';
@@ -43,12 +42,6 @@ function Row({ w, agent, compact, now }: { w: AgentPlan['windows'][number]; agen
       <span className={cn('text-xs', USED[level], col, level === 'past' && 'text-muted-foreground')}>{used}</span>
       <span className={cn('grid text-xs text-[var(--ink-2)] sm:justify-items-end', col, !compact && 'sm:text-right')}>
         {resetsText(w, level, now)}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <small className="text-[11px] text-muted-foreground">{asOf(w, agent.name)}</small>
-          </TooltipTrigger>
-          <TooltipContent>{w.source === 'run' ? 'Read from a rate-limit report a run received.' : `Asked of ${agent.name} directly.`}</TooltipContent>
-        </Tooltip>
       </span>
     </div>
   );
