@@ -7,7 +7,7 @@ import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ZERO_USAGE } from '@lamproom/core';
-import type { AgentProvider, AgentRun, RunResult, RunSpec } from '@lamproom/core';
+import type { AgentProvider, AgentRun, NormalizedEvent, RunResult, RunSpec } from '@lamproom/core';
 import { ClaudeCodeProvider, OpencodeProvider } from '@lamproom/adapters';
 import type { connectBox, dockerExecHost, openBox, openRunProxy, pruneProxyNetworks } from '@lamproom/adapters';
 import { SHIM_ENTRY } from '@lamproom/ask-user';
@@ -128,11 +128,12 @@ export function openLog(dir: string, name: string): { fd: number; path: string }
 
 export type Log = (kind: string, body: object) => void;
 
-/** Launches and streams one run: each event is logged and shown; a launch or stream failure becomes a result with `error`. */
+/** Launches and streams one run: each event is logged, shown and handed to `onEvent`; a launch or stream failure becomes a result with `error`. */
 export async function streamRun(
   launch: () => AgentRun,
   log: Log,
   show: (line: string) => void,
+  onEvent?: (ev: NormalizedEvent) => void,
 ): Promise<{ result: RunResult; failedTools: number; last?: string }> {
   let run: AgentRun | undefined;
   let failedTools = 0;
@@ -143,6 +144,7 @@ export async function streamRun(
     run = launch();
     for await (const ev of run.events) {
       log('event', { event: ev });
+      onEvent?.(ev);
       if (ev.type === 'usage') usage = ev.usage;
       if (ev.type === 'tool_result' && !ev.ok) failedTools += 1;
       if (ev.type === 'assistant_text') lastText = ev.text;

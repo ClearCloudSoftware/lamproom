@@ -31,6 +31,8 @@ import { budgetState, costTime, monthName, monthOf, nextMonthName, usd } from '.
 import { keepArtifacts, listRuns } from './flow-logs.ts';
 import { addMemories, choicesOf, readMemories, recall, RUN_MAX, runNotes } from './memory.ts';
 import type { Choice } from './memory.ts';
+import { openDb } from './db.ts';
+import { savePlanWindows } from './plan-usage-store.ts';
 import { recordVersion } from './flow-versions.ts';
 import type { FlowVersion } from './flow-versions.ts';
 import { guardQueue, openRunQueue, type RunQueue } from './run-queue.ts';
@@ -1380,6 +1382,7 @@ async function drive(d: Drive, deps: RunDeps): Promise<number> {
     onInterrupt: () => interrupt(), // Ctrl+C at an agent's question
     temps,
     opencodeConfig: opencodeConfigFor(d.dataDir),
+    savePlan: (agent, windows) => savePlanWindows(openDb(join(d.dataDir, 'lamproom.db')), agent, windows, 'run'),
     ...(config.sandbox?.runtime === 'docker' && { sandbox: sandboxFor(config.sandbox, d.artifactsDir, d.repoPath, d.dataDir, dirname(d.runDir), d.proxy, deps.dockerExecHost, d.mapsDir) }),
     ...(config.sandbox?.runtime === 'docker' && config.sandbox.kit && { node: `${KIT_DIR}/bin/node` }),
     ...(d.box && {
