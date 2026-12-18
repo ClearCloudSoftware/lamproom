@@ -62,7 +62,7 @@ function Group({ agent, compact, now, refresh }: { agent: AgentPlan; compact: bo
       {!compact && (
         <header className="flex items-center gap-2.5 border-b border-border px-3.5 py-2">
           <h2 className="m-0 font-sans text-sm font-semibold">
-            {agent.name} plan{agent.plan && ` · ${agent.plan}`}
+            {agent.name} plan{agent.plan && <span className="capitalize"> · {agent.plan}</span>}
           </h2>
           <span className="flex-1" />
           {refresh && (

@@ -38,7 +38,7 @@ test('only agents with plan_usage appear, and an OpenCode that has none is never
   const v = await planUsageView(data, { plan, now: T0 });
   assert.deepEqual(asked, ['claude-code']);
   assert.equal(existsSync(started), false);
-  assert.deepEqual(v.agents.map((a) => [a.id, a.name]), [['claude-code', 'Claude Code']]);
+  assert.deepEqual(v.agents.map((a) => [a.id, a.name]), [['claude-code', 'Claude']]);
 });
 
 test('the answer is stored as probe rows, with plan and default levels from the probe, and read back as the route shape', async () => {
@@ -46,7 +46,7 @@ test('the answer is stored as probe rows, with plan and default levels from the 
   const v = await planUsageView(data, { plan: async () => answer, now: T0 });
   assert.deepEqual(v, {
     agents: [{
-      id: 'claude-code', name: 'Claude Code', plan: 'max', levels: { warning: 75, critical: 90 },
+      id: 'claude-code', name: 'Claude', plan: 'max', levels: { warning: 75, critical: 90 },
       windows: [
         { id: 'five_hour', usedPct: 42, resetsAt: '2026-12-18T15:00:00.000Z', source: 'probe', seenAt: T0.toISOString() },
         { id: 'model:Opus', usedPct: 7, resetsAt: '2026-12-18T15:00:00.000Z', label: 'Opus', source: 'probe', seenAt: T0.toISOString() },

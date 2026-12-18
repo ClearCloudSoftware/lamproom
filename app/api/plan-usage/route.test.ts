@@ -32,7 +32,7 @@ test('GET /api/plan-usage: an installed Claude whose probe fails still answers i
   const v = await (await get('?refresh=1')).json();
   assert.equal(v.agents.length, 1);
   const [a] = v.agents;
-  assert.deepEqual([a.id, a.name, a.plan, a.levels, a.windows], ['claude-code', 'Claude Code', null, { warning: 75, critical: 90 }, []]);
+  assert.deepEqual([a.id, a.name, a.plan, a.levels, a.windows], ['claude-code', 'Claude', null, { warning: 75, critical: 90 }, []]);
   assert.equal(typeof a.probe.at, 'string');
   assert.equal(typeof a.probe.error, 'string');
 });

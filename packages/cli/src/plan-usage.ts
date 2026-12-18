@@ -18,6 +18,8 @@ export type PlanFn = (cli: Harness, path: string | null, signal: AbortSignal) =>
 const PROBE_TIMEOUT_MS = 20_000;
 const PROBE_MAX_AGE_MS = 5 * 60_000;
 const REFRESH_MAX_AGE_MS = 60_000;
+/** The plan's product name, where it differs from the CLI's ("Claude Code" is the CLI; the plan is Claude's). */
+const PRODUCT: Partial<Record<Harness, string>> = { 'claude-code': 'Claude' };
 const LEVELS = { warning: 75, critical: 90 };
 
 /** The provider as `defaultList` in agent-models.ts builds it. Building starts nothing; only a call does. */
@@ -71,7 +73,7 @@ export async function planUsageView(dataDir: string, { refresh = false, plan = d
     const p = probes.get(key);
     agents.push({
       id: cli,
-      name: HARNESSES[cli].name,
+      name: PRODUCT[cli] ?? HARNESSES[cli].name,
       plan: p?.plan ?? null,
       levels: p?.levels ?? LEVELS,
       windows: readPlanWindows(db).filter((r) => r.agent === cli).map(({ agent: _a, label, ...r }) => ({ ...r, ...(label && { label }) })),

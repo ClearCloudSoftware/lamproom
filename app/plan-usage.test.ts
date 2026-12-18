@@ -54,6 +54,6 @@ test('row texts', () => {
   assert.equal(resetsText(win(), 'ok', now), 'resets in 2 h 15 m (23:00)');
   assert.equal(resetsText(win({ resetsAt: new Date(at(20, 0)).toISOString() }), 'past', now), 'reset at 20:00, no reading since');
   assert.equal(resetsText(win({ resetsAt: null }), 'ok', now), '');
-  assert.equal(asOf(win(), 'Claude Code'), 'as of 20:41, from a run');
-  assert.equal(asOf(win({ source: 'probe' }), 'Claude Code'), 'as of 20:41, from Claude Code');
+  assert.equal(asOf(win(), 'Claude'), 'as of 20:41, from a run');
+  assert.equal(asOf(win({ source: 'probe' }), 'Claude'), 'as of 20:41, from Claude');
 });
